@@ -14,6 +14,8 @@ import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackUploadStatus
 import com.relay.sms.domain.stickers.SyncedStickerPack
 import com.relay.sms.domain.stickers.SyncedStickerPackItem
+import com.relay.sms.domain.stickers.validRelayCatalogSlug
+import com.relay.sms.domain.stickers.validTelegramSetName
 import com.relay.sms.sync.AttachmentData
 import com.relay.sms.sync.AttachmentOpenResult
 import com.relay.sms.sync.StickerPackSyncSource
@@ -202,6 +204,11 @@ class RepositoryStickerPackSyncSource @Inject constructor(
             author = author,
             coverFile = coverFile,
             createdAt = createdAt,
+            signalPackKey = signalPackKey,
+            // Malformed carried name dropped; omission
+            // (older tablet) never erases a stored name.
+            telegramSetName = validTelegramSetName(),
+            relayCatalogSlug = validRelayCatalogSlug(),
             items = stickers.map { item ->
                 SyncedStickerPackItem(
                     file = item.file,
@@ -230,6 +237,9 @@ class RepositoryStickerPackSyncSource @Inject constructor(
             author = author,
             coverFile = stickers.firstOrNull { it.file == coverFile }?.file ?: stickers.first().file,
             createdAt = createdAt,
+            signalPackKey = signalPackKey,
+            telegramSetName = validTelegramSetName(telegramSetName),
+            relayCatalogSlug = validRelayCatalogSlug(relayCatalogSlug),
             stickers = stickers,
         )
     }

@@ -3089,11 +3089,23 @@ private fun BlockedConversationDialogs(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             },
+            // Kristin 2026-12-15: the main (filled) button always sits
+            // on the right. AlertDialog renders dismissButton left and
+            // confirmButton right, so the filled Delete pill is the
+            // confirm slot and Unblock the dismiss slot; in client mode
+            // (no Delete) Unblock is the primary, Cancel the dismiss.
             confirmButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_unblock),
-                    onClick = { onUnblock(conv) },
-                )
+                if (isClientMode) {
+                    RelayTextButton(
+                        text = stringResource(R.string.action_unblock),
+                        onClick = { onUnblock(conv) },
+                    )
+                } else {
+                    RelayDestructiveButton(
+                        text = stringResource(R.string.action_delete),
+                        onClick = { onRequestDelete(conv) },
+                    )
+                }
             },
             dismissButton = {
                 if (isClientMode) {
@@ -3102,9 +3114,9 @@ private fun BlockedConversationDialogs(
                         onClick = onDismissActions,
                     )
                 } else {
-                    RelayDestructiveButton(
-                        text = stringResource(R.string.action_delete),
-                        onClick = { onRequestDelete(conv) },
+                    RelayTextButton(
+                        text = stringResource(R.string.action_unblock),
+                        onClick = { onUnblock(conv) },
                     )
                 }
             },

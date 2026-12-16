@@ -39,8 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -53,8 +51,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.launch
@@ -62,8 +58,10 @@ import kotlin.math.roundToInt
 
 /**
  * Emoji tab of the new picker (round 13): a scrollable grid of the curated
- * Twemoji set ([EMOJI_SECTIONS]), rendered from the bundled SVGs so every
- * cell stays crisp. Emojis are grouped under titled sections (Smileys,
+ * emoji set ([EMOJI_SECTIONS]), rendered with the system emoji font so it
+ * matches the reaction bar and messages (Kristin, 2026-12-15). No bundled
+ * emoji font: older Android naturally falls back to its system glyphs.
+ * Emojis are grouped under titled sections (Smileys,
  * Hands, Hearts, …) in the main screen's section-header style
  * ([RelayText.SectionHeader]); tapping an emoji calls [onEmojiSelected] with
  * its Unicode string, which is what gets sent in the text.
@@ -89,7 +87,6 @@ fun EmojiGrid(
      */
     showRecents: Boolean = false,
 ) {
-    val imageLoader = rememberTwemojiImageLoader()
     var tonePickerFor by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val recentsStore = remember(context) { PickerRecentsStore(context.applicationContext) }
@@ -136,7 +133,6 @@ fun EmojiGrid(
                                     Box(modifier = Modifier.width(EMOJI_CELL_MIN_DP.dp)) {
                                         EmojiCell(
                                             emoji = emoji,
-                                            imageLoader = imageLoader,
                                             showTonePicker = tonePickerFor == emoji,
                                             onLongPress = { tonePickerFor = emoji },
                                             onTonePickerDismiss = { tonePickerFor = null },
@@ -164,7 +160,6 @@ fun EmojiGrid(
                         items(section.emojis, key = { it }) { emoji ->
                             EmojiCell(
                                 emoji = emoji,
-                                imageLoader = imageLoader,
                                 showTonePicker = tonePickerFor == emoji,
                                 onLongPress = { tonePickerFor = emoji },
                                 onTonePickerDismiss = { tonePickerFor = null },
@@ -191,7 +186,6 @@ fun EmojiGrid(
                     items(searchResults, key = { it }) { emoji ->
                         EmojiCell(
                             emoji = emoji,
-                            imageLoader = imageLoader,
                             showTonePicker = tonePickerFor == emoji,
                             onLongPress = { tonePickerFor = emoji },
                             onTonePickerDismiss = { tonePickerFor = null },
@@ -212,7 +206,6 @@ fun EmojiGrid(
 @Composable
 private fun EmojiCell(
     emoji: String,
-    imageLoader: coil.ImageLoader,
     showTonePicker: Boolean,
     onLongPress: () -> Unit,
     onTonePickerDismiss: () -> Unit,
@@ -245,11 +238,10 @@ private fun EmojiCell(
             .padding(6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        TwemojiImage(emoji = emoji, imageLoader = imageLoader)
+        SystemEmojiGlyph(emoji = emoji)
         if (showTonePicker) {
             TonePickerPopup(
                 base = emoji,
-                imageLoader = imageLoader,
                 anchorCenterX = position.centerX,
                 onToneSelected = { variant ->
                     onTonePickerDismiss()
@@ -277,7 +269,6 @@ private class CellPosition {
 @Composable
 private fun TonePickerPopup(
     base: String,
-    imageLoader: coil.ImageLoader,
     anchorCenterX: Float,
     onToneSelected: (String) -> Unit,
     onDismissRequest: () -> Unit,
@@ -321,7 +312,7 @@ private fun TonePickerPopup(
                         .clickable { onToneSelected(variant) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    TwemojiImage(emoji = variant, imageLoader = imageLoader)
+                    SystemEmojiGlyph(emoji = variant)
                 }
             }
         }
@@ -329,45 +320,31 @@ private fun TonePickerPopup(
 }
 
 /**
- * One Twemoji SVG at grid size. If it fails to load (e.g. the SVG decoder
- * is stripped in a release build), the emoji falls back to the system font
- * so the grid is never an empty wall of invisible cells.
+ * One emoji at grid size, rendered by the device's system emoji font —
+ * the same glyphs as the quick-reaction bar and message bubbles. The
+ * fixed 36dp box preserves the grid/header geometry the Twemoji image
+ * used; the glyph itself is 32sp so it sits inside that box on the
+ * fonts Relay ships against (Noto on GrapheneOS/Pixel, Samsung's own
+ * emoji on Samsung, and each older Android's system fallback).
  */
 @Composable
-internal fun TwemojiImage(
-    emoji: String,
-    imageLoader: coil.ImageLoader,
-) {
-    val context = LocalContext.current
-    val cs = MaterialTheme.colorScheme
-    var loadFailed by remember(emoji) { mutableStateOf(false) }
-    if (loadFailed) {
-        Text(text = emoji, fontSize = 28.sp)
-    } else {
-        // Round 17 — the near-black glyphs in [DARK_GLYPH_EMOJIS] vanish on
-        // the dark panel, so in dark mode they get a light tint (the shape
-        // is kept, only the colour is replaced). In light mode they render
-        // as-is. Dark is the surface-luminance split the app uses elsewhere.
-        val darkGlyph = cs.surface.luminance() < 0.5f && emoji in DARK_GLYPH_EMOJIS
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(twemojiSvgAssetUri(emoji))
-                .size(144)
-                .build(),
-            imageLoader = imageLoader,
-            contentDescription = emoji,
-            colorFilter = if (darkGlyph) ColorFilter.tint(cs.onSurface) else null,
-            onError = { loadFailed = true },
-            modifier = Modifier.size(EMOJI_IMAGE_SIZE_DP.dp),
-        )
+internal fun SystemEmojiGlyph(emoji: String) {
+    Box(
+        modifier = Modifier.size(EMOJI_IMAGE_SIZE_DP.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = emoji, fontSize = EMOJI_GLYPH_SIZE_SP.sp, lineHeight = EMOJI_IMAGE_SIZE_DP.sp)
     }
 }
 
 /** Grid cell minimum size — the adaptive column count derives from this. */
 internal const val EMOJI_CELL_MIN_DP = 48
 
-/** The Twemoji image size inside each cell (centred, so the header inset is half the leftover cell width). */
+/** The emoji glyph box inside each cell (centred, so the header inset is half the leftover cell width). */
 internal const val EMOJI_IMAGE_SIZE_DP = 36
+
+/** System-emoji glyph size inside the [EMOJI_IMAGE_SIZE_DP] box. */
+private const val EMOJI_GLYPH_SIZE_SP = 32
 
 /**
  * Tap-highlight corner radius for emoji cells and tone options (round 15) —

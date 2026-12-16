@@ -1,0 +1,61 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.system.sync
+
+import com.relay.sms.data.carrier.EncryptedSmsCounter
+import com.relay.sms.data.carrier.EncryptedSmsSnapshot
+import com.relay.sms.sync.MessagingDiagnosticsSyncSource
+import com.relay.sms.sync.SyncProtocol
+
+/**
+ * Messaging diagnostics — the hub counter behind
+ * `messaging_diagnostics` and its reset write-backs: the
+ * same counter the phone's Diagnostics screen reads. The
+ * hub is authoritative; the counts never leave the device
+ * link. A null counter (tests) answers null and the frame
+ * is skipped. Split out of [RepositoryE2eSyncSource] so it
+ * stays under the Detekt TooManyFunctions ceiling.
+ */
+class RepositoryMessagingDiagnostics(
+    private val counter: EncryptedSmsCounter?,
+) : MessagingDiagnosticsSyncSource {
+
+    override suspend fun messagingDiagnostics():
+        SyncProtocol.MessagingDiagnostics? =
+        counter?.snapshot()?.toSynced()
+
+    override suspend fun setDiagnosticsResetDay(
+        resetDay: Int,
+    ): SyncProtocol.MessagingDiagnostics? {
+        val wired = counter ?: return null
+        wired.setResetDay(resetDay)
+        return wired.snapshot().toSynced()
+    }
+
+    override suspend fun resetMessagingDiagnostics():
+        SyncProtocol.MessagingDiagnostics? {
+        val wired = counter ?: return null
+        wired.reset()
+        return wired.snapshot().toSynced()
+    }
+}
+
+/** Messaging diagnostics — the hub counter snapshot → its wire DTO. */
+private fun EncryptedSmsSnapshot.toSynced():
+    SyncProtocol.MessagingDiagnostics =
+    SyncProtocol.MessagingDiagnostics(
+        month = month,
+        userMessageSegments = userMessageSegments,
+        internalSegments = internalSegments,
+        mediaKeySegments = mediaKeySegments,
+        mmsDispatched = mmsDispatched,
+        encryptedMessagesSent = encryptedMessagesSent,
+        cycleStart = cycleStart.toString(),
+        nextReset = nextReset.toString(),
+        resetDay = resetDay,
+    )

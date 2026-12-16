@@ -815,6 +815,22 @@ private fun DetailsPanelContent(
                     }
                 }
             }
+            // Encrypted-SMS segment counter (2026-12-15): this
+            // conversation's share of this month's total, small
+            // at the bottom. A group sums its members.
+            item(key = "sms-counter") {
+                val counterViewModel: com.relay.sms.ui.screens.settings
+                    .EncryptedSmsCounterViewModel = hiltViewModel()
+                val segments = counterViewModel.segmentsFor(
+                    conversation.addresses.map { it.raw },
+                )
+                Text(
+                    text = stringResource(R.string.details_sms_counter, segments),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                )
+            }
             item(key = "bottom-spacing") {
                 Spacer(Modifier.height(32.dp))
             }

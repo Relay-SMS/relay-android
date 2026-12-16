@@ -64,6 +64,15 @@ class MmsSentReceiver : BroadcastReceiver() {
 
     @Inject lateinit var messageDaoLazy: dagger.Lazy<MessageDao>
 
+    // Immediate failed-chunk retry (2026-12-16): Lazy like
+    // the DAOs — the resender graph must not be built on the
+    // receiver's main-thread injection path.
+    @Inject lateinit var attachmentDaoLazy:
+        dagger.Lazy<com.relay.sms.data.local.db.dao.AttachmentDao>
+
+    @Inject lateinit var chunkResenderLazy:
+        dagger.Lazy<com.relay.sms.e2e.E2eChunkResender>
+
     @Inject lateinit var settings: SettingsRepository
 
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
@@ -122,6 +131,12 @@ class MmsSentReceiver : BroadcastReceiver() {
             Timber.i("handleOk(local=%d, sys=%d) skipped — stale broadcast vs current Room row", localId, mmsSystemId)
             return
         }
+        // Dynamic chunk window: Android finished this MMS
+        // dispatch (carrier accepted), so its in-flight slot
+        // refills. After the stale guard, so a superseded
+        // attempt cannot free the retry's slot.
+        com.relay.sms.system.carrier.ChunkMmsGate
+            .noteDispatchFinished(localId)
 
         mirrorLazy.get().updateOutgoingStatus(localId, MessageStatus.SENT)
         if (mmsSystemId <= 0L) return
@@ -173,6 +188,10 @@ class MmsSentReceiver : BroadcastReceiver() {
             Timber.i("handleFailure(local=%d, sys=%d, rc=%d) skipped — stale broadcast", localId, mmsSystemId, rc)
             return
         }
+        // Failed dispatch also left Android's queue: refill
+        // the dynamic chunk window slot (see handleOk).
+        com.relay.sms.system.carrier.ChunkMmsGate
+            .noteDispatchFinished(localId)
 
         // Group-send own-number fix (MMS failure logging) — the
         // carrier's response status joins the result code, so the
@@ -200,6 +219,22 @@ class MmsSentReceiver : BroadcastReceiver() {
             // not downgrade it, and its system row stays.
             Timber.i("handleFailure(local=%d, sys=%d) skipped — row already confirmed sent", localId, mmsSystemId)
             return
+        }
+        // On-the-spot retry of this one chunk if it is a
+        // chunked-transfer part (Kristin, 2026-12-16): the
+        // resender re-sends exactly that index from the
+        // retained source, bounded and carrier-safe gated.
+        // Launched outside the goAsync budget — its backoff
+        // must not hold the broadcast open. Non-chunk MMS
+        // names parse to null there and nothing happens.
+        scope.launch {
+            val chunkName = runCatching {
+                attachmentDaoLazy.get().chunkNameForMessage(localId)
+            }.getOrNull()
+            if (chunkName != null) {
+                chunkResenderLazy.get()
+                    .onChunkDispatchFailed(chunkName)
+            }
         }
         if (mmsSystemId > 0L) {
             // Important : on garde `mmsSystemId` côté Room pour que le prochain retry puisse

@@ -49,6 +49,12 @@ class SmsDeliveredReceiver : BroadcastReceiver() {
         com.relay.sms.system.carrier.CarrierBlockStore,
         >
 
+    // Clears the carrier-blocked banner/pill notices when a
+    // delivery report ends the episode (see CarrierSafeRecovery).
+    @Inject lateinit var noticeStoreLazy: dagger.Lazy<
+        com.relay.sms.e2e.E2eNoticeStore,
+        >
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != SmsSenderImpl.ACTION_SMS_DELIVERED) return
         val localId = intent.getLongExtra(SmsSenderImpl.EXTRA_LOCAL_ID, -1L)
@@ -76,6 +82,7 @@ class SmsDeliveredReceiver : BroadcastReceiver() {
                     com.relay.sms.system.carrier.CarrierSafeRecovery(
                         settingsLazy.get(),
                         carrierBlockStoreLazy.get(),
+                        noticeStoreLazy.get(),
                     ).check(deliveredMessageAt = deliveredMessageAt)
                 }
             } finally {

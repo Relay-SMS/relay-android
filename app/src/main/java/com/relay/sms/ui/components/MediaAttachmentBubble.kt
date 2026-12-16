@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Refresh
@@ -84,6 +85,8 @@ import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.bubbleIncomingColor
 import com.relay.sms.ui.theme.onBrandBlue
 import com.relay.sms.ui.theme.resolveBubbleColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
 import kotlin.math.roundToInt
@@ -2017,18 +2020,14 @@ private fun ImagePreview(
     var loadedGifSize by remember(attachment.id, attachment.localUri) {
         mutableStateOf<Pair<Int, Int>?>(null)
     }
-    val tileHeight = when {
-        uniformTile -> uniformTileHeight
-        isGif -> gifTileHeight(
-            widthPx = attachment.width ?: loadedGifSize?.first,
-            heightPx = attachment.height ?: loadedGifSize?.second,
-        )
-        else -> naturalAspectTileHeight(
-            naturalAspect = naturalAspect,
-            widthPx = attachment.width,
-            heightPx = attachment.height,
-        )
-    }
+    val tileHeight = imagePreviewTileHeight(
+        uniformTile,
+        uniformTileHeight,
+        isGif,
+        naturalAspect,
+        attachment,
+        loadedGifSize,
+    )
     val isStickerCandidate = attachment.isAnimatedStickerCandidate()
     // Reassembled HD tile: same cached bitmap the Sending card
     // painted, no crossfade and a neutral surface behind it —
@@ -2038,6 +2037,36 @@ private fun ImagePreview(
     val hdTilePainter = ColorPainter(
         MaterialTheme.colorScheme.surfaceContainerHigh,
     )
+    // System-store fallback (Kristin 2026-12-15): an older
+    // outgoing photo whose local file was pruned (sent before
+    // durable outgoing storage) still has its bytes in the
+    // system MMS store. Resolve that part off-thread and load
+    // it instead of painting the solid bubble-colour error
+    // tile. Also armed by a Coil error below (a dead
+    // content:// row whose part id moved). Plain path only —
+    // an override model is decrypted bytes, never a file.
+    var systemPartUri by remember(attachment.id, attachment.localUri) {
+        mutableStateOf<Uri?>(null)
+    }
+    var systemPartTried by remember(attachment.id, attachment.localUri) {
+        mutableStateOf(false)
+    }
+    var loadFailed by remember(attachment.id, attachment.localUri) {
+        mutableStateOf(false)
+    }
+    val localMissing = !hasOverride && attachmentLocalBytesMissing(attachment)
+    LaunchedEffect(attachment.id, localMissing, loadFailed) {
+        if (hasOverride || systemPartTried) return@LaunchedEffect
+        if (!localMissing && !loadFailed) return@LaunchedEffect
+        systemPartTried = true
+        val resolved = withContext(Dispatchers.IO) {
+            resolveSystemMmsPartUri(context, attachment)
+        }
+        if (resolved != null) {
+            systemPartUri = resolved
+            loadFailed = false
+        }
+    }
     Box(
         modifier = Modifier
             .widthIn(min = 80.dp, max = MEDIA_IMAGE_WIDTH)
@@ -2086,7 +2115,7 @@ private fun ImagePreview(
             // moving toward an edge is not cut off (the central
             // renderer coerces Crop too — this states it here).
             StickerImage(
-                model = modelOverride ?: attachment.modeleImage(),
+                model = modelOverride ?: systemPartUri ?: attachment.modeleImage(),
                 contentDescription = attachment.fileName
                     ?: stringResource(R.string.attachment_image_label),
                 contentScale = ContentScale.Fit,
@@ -2094,13 +2123,13 @@ private fun ImagePreview(
                     width = MEDIA_IMAGE_WIDTH,
                     height = if (uniformTile) tileHeight else MEDIA_IMAGE_WIDTH,
                 ),
-                error = ColorPainter(bgColor),
-                fallback = ColorPainter(bgColor),
+                error = ColorPainter(Color.Transparent),
+                fallback = ColorPainter(Color.Transparent),
             )
         } else if (!hasOverride || modelOverride != null) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(modelOverride ?: attachment.modeleImage())
+                    .data(modelOverride ?: systemPartUri ?: attachment.modeleImage())
                     .size(THUMBNAIL_PX)
                     .crossfade(
                         imagePreviewCrossfade(
@@ -2116,18 +2145,10 @@ private fun ImagePreview(
                     // of staying grey until scroll remounts it
                     // (Kristin 2026-12-04).
                     .memoryCacheKey(
-                        if (hasOverride) {
-                            null
-                        } else {
-                            imagePreviewCacheKey(attachment)
-                        },
+                        imagePreviewModelCacheKey(hasOverride, systemPartUri, attachment),
                     )
                     .diskCacheKey(
-                        if (hasOverride) {
-                            null
-                        } else {
-                            imagePreviewCacheKey(attachment)
-                        },
+                        imagePreviewModelCacheKey(hasOverride, systemPartUri, attachment),
                     )
                     // Round 48 — an override model is decrypted
                     // plaintext (notes / encrypted media): Coil
@@ -2145,12 +2166,8 @@ private fun ImagePreview(
                 onSuccess = { state ->
                     if (isGif) {
                         val intrinsic = state.painter.intrinsicSize
-                        val finite = intrinsic.width.isFinite() && intrinsic.height.isFinite()
-                        val positive = intrinsic.width > 0f && intrinsic.height > 0f
-                        if (finite && positive) {
-                            loadedGifSize =
-                                intrinsic.width.roundToInt() to intrinsic.height.roundToInt()
-                        }
+                        loadedGifSizeOrNull(intrinsic.width, intrinsic.height)
+                            ?.let { loadedGifSize = it }
                     }
                 },
                 // F-11 — les MMS importés du système stockent `content://mms/part/N` sans copie
@@ -2158,13 +2175,29 @@ private fun ImagePreview(
                 // Telephony est purgé (réinstallation, changement temporaire d'app SMS par défaut,
                 // suppression cross-app), l'URI devient invalide → Coil échoue. On rend alors un
                 // tile neutre (au lieu d'un trou blanc) et on logue pour diagnostic.
-                placeholder = if (isHdTile) hdTilePainter else null,
-                error = if (isHdTile) hdTilePainter else ColorPainter(bgColor),
-                fallback = if (isHdTile) hdTilePainter else ColorPainter(bgColor),
+                // Neutral tile, never the bubble colour: a
+                // missing photo must not render as a solid blue
+                // block indistinguishable from a sent bubble
+                // (Kristin 2026-12-15). The icon overlay below
+                // marks it honestly once loading has failed.
+                placeholder = if (isHdTile || localMissing) hdTilePainter else null,
+                error = hdTilePainter,
+                fallback = hdTilePainter,
                 onError = {
                     Timber.w("MMS thumbnail load failed for attachment %d", attachment.id)
+                    if (!hasOverride && systemPartUri == null) loadFailed = true
                 },
             )
+            if (loadFailed && systemPartUri == null) {
+                Icon(
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = stringResource(R.string.attachment_image_label),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(40.dp),
+                )
+            }
         }
     }
 }
@@ -2400,8 +2433,10 @@ internal fun com.relay.sms.domain.model.Attachment.toShareableUri(
     // via PDU MMS corrompu ou migration DB) est rejeté AVANT même de toucher FileProvider.
     val canonicalFile = runCatching { File(localUri).canonicalFile }.getOrNull()
     if (canonicalFile == null || !canonicalFile.exists()) {
-        Timber.w("Attachment.toShareableUri: file not found or unresolvable")
-        return null
+        // Pruned local file: the system MMS store still holds
+        // the part (see SystemMmsPart.kt) — open that instead
+        // of dying silently.
+        return resolveSystemMmsPartUri(context, this)
     }
     val allowedPrefixes = listOf(
         runCatching { context.filesDir.canonicalPath }.getOrNull(),

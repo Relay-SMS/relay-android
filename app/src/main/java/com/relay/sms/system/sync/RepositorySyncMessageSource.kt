@@ -16,6 +16,7 @@ import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.mms.MmsConstants
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.mms.CarrierMmsLimit
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.data.stickers.parseChunkTransfer
@@ -874,6 +875,19 @@ class RepositorySyncMessageSource @Inject constructor(
                     )
                 }
             }
+            // Cancel tombstone (2026-12-15): a chunk payload for
+            // a cancelled transfer never dispatches from the hub,
+            // even if the linked device keeps sending parts.
+            if (chunkRefs.any {
+                    com.relay.sms.e2e.HdTransferCancelStore(context)
+                        .isCancelled(it.transferId)
+                }
+            ) {
+                return@withLock SendResult.Failed(
+                    SyncProtocol.MessageFailed.SEND_FAILED,
+                    "That send was cancelled.",
+                )
+            }
             // Bulk pack chunks wait out a carrier cooldown, like
             // the phone's own pack send: dispatching dozens of
             // MMS into an active block only collects notices.
@@ -896,7 +910,7 @@ class RepositorySyncMessageSource @Inject constructor(
             // chunks (pack chunks far slower): this seam had
             // no pacing at all, so a desktop/tablet pack or HD
             // burst left as fast as uploads arrived.
-            if (chunkRefs.isNotEmpty()) {
+            val chunkPermit = if (chunkRefs.isNotEmpty()) {
                 com.relay.sms.system.carrier.CarrierBlockStore.paceChunkSend(
                     if (packChunk != null) {
                         com.relay.sms.system.carrier.CarrierBlockStore
@@ -905,6 +919,22 @@ class RepositorySyncMessageSource @Inject constructor(
                         com.relay.sms.system.carrier.CarrierBlockStore
                             .CHUNK_PACING_MS
                     },
+                )
+            } else {
+                null
+            }
+            // Recheck the tombstone after the pacing wait: a
+            // cancel tapped while this chunk waited for its
+            // window slot must stop it at the hub too.
+            if (chunkRefs.any {
+                    com.relay.sms.e2e.HdTransferCancelStore(context)
+                        .isCancelled(it.transferId)
+                }
+            ) {
+                chunkPermit?.release()
+                return@withLock SendResult.Failed(
+                    SyncProtocol.MessageFailed.SEND_FAILED,
+                    "That send was cancelled.",
                 )
             }
             // HD-send recovery — retain chunk parts on the hub as
@@ -936,6 +966,11 @@ class RepositorySyncMessageSource @Inject constructor(
                     replyQuote = replyQuote,
                     clientMessageId = clientMessageId,
                 )
+            }
+            when (outcome) {
+                is Outcome.Success ->
+                    chunkPermit?.bind(outcome.value.dispatched)
+                is Outcome.Failure -> chunkPermit?.release()
             }
             mapSendOutcome(outcome)
         }
@@ -1448,12 +1483,17 @@ class RepositorySyncMessageSource @Inject constructor(
     ): UploadResult = sendMutex.withLock {
         // Round 36 phase 2 — note uploads (`kind: "note"`) store
         // originals, so they get the 25 MB note cap; anything else
-        // keeps the 280 KB carrier cap (a file over it could never
-        // be sent as MMS anyway).
+        // keeps the hub carrier's dynamic MMS budget (280 KiB
+        // fallback; a file over it could never be sent as MMS).
+        // The hub phone is the sending device, so its carrier
+        // config is authoritative for linked-device sends.
         val cap = if (kind == SyncProtocol.UPLOAD_KIND_NOTE) {
             SyncProtocol.MAX_NOTE_ATTACHMENT_UPLOAD_BYTES
         } else {
-            MmsConstants.CARRIER_PAYLOAD_CAP_BYTES
+            maxOf(
+                MmsConstants.CARRIER_PAYLOAD_CAP_BYTES,
+                CarrierMmsLimit.payloadBudgetBytes(context),
+            )
         }
         if (sizeBytes > cap) {
             return UploadResult.Failed(
@@ -1732,8 +1772,16 @@ class RepositorySyncMessageSource @Inject constructor(
             input.fileName ?: input.stickerFile.orEmpty()
         }
         val targetDir = File(uploadDir(context.cacheDir, clientMessageId), "pack-sticker-$position")
+        // Derived downscaled PNGs cache with the phone's own
+        // sticker sends, so a desktop re-send of the same large
+        // plain-MMS sticker is instant too.
+        val downscaleCache = File(context.cacheDir, "mms_outgoing/sticker_downscale")
         return when (
-            val result = customStickerSendFile(sourceBytes, sourceFileName, encrypted, targetDir)
+            val result = customStickerSendFile(
+                sourceBytes, sourceFileName, encrypted, targetDir,
+                downscaleCacheDir = downscaleCache,
+                payloadBudgetBytes = CarrierMmsLimit.payloadBudgetBytes(context),
+            )
         ) {
             is CustomStickerSendFileResult.Ready -> AttachmentMapping.Ok(
                 listOf(

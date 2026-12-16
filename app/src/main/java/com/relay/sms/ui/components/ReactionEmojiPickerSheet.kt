@@ -117,7 +117,7 @@ fun ReactionEmojiPickerSheet(
             // only when the reaction's owner is known.
             if (reactedByLabel != null) {
                 // Kristin 2026-12-15 — the reactor's emoji renders at
-                // the grid's own size ([EMOJI_IMAGE_SIZE_DP] Twemoji,
+                // the grid's own size ([EMOJI_IMAGE_SIZE_DP] system glyph,
                 // not a small text glyph) and its left edge sits on
                 // the same line as the first grid emoji below: the
                 // grid cells are adaptive (48dp minimum) with the
@@ -141,10 +141,7 @@ fun ReactionEmojiPickerSheet(
                                 bottom = 16.dp,
                             ),
                         ) {
-                            TwemojiImage(
-                                emoji = reactedEmoji,
-                                imageLoader = rememberTwemojiImageLoader(),
-                            )
+                            SystemEmojiGlyph(emoji = reactedEmoji)
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = reactedByLabel

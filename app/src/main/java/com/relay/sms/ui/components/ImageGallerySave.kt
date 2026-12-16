@@ -335,7 +335,15 @@ private fun readAttachmentBytes(context: Context, attachment: Attachment): ByteA
             context.contentResolver.openInputStream(Uri.parse(uri))?.use { it.readBytes() }
         }.getOrNull()
 
+        // Pruned local file: fall back to the system MMS
+        // store part, same as the thread tile.
         else -> readSandboxFileBytes(context, uri)
+            ?: resolveSystemMmsPartUri(context, attachment)?.let { partUri ->
+                runCatching {
+                    context.contentResolver.openInputStream(partUri)
+                        ?.use { it.readBytes() }
+                }.getOrNull()
+            }
     }
 }
 

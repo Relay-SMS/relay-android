@@ -29,35 +29,36 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Twemoji content for the new emoji / sticker picker (round 13).
+ * Emoji data for the picker, plus the Twemoji sticker subset.
  *
- * Emojis and stickers come from the jdecked/twemoji fork (Unicode 17), NOT
- * the original twitter/twemoji (unmaintained since 2023, Unicode 14 only).
- * Code MIT, graphics CC-BY 4.0 — see THIRD_PARTY_NOTICES.md and the
- * `twemoji_attribution` string shown on the License screen.
+ * The emoji drawer/search/reaction picker render Unicode emoji with the
+ * device's system emoji font (Kristin, 2026-12-15), matching the
+ * quick-reaction bar and messages. No emoji font is bundled: GrapheneOS/
+ * Pixel show Noto, Samsung shows Samsung's emoji, and older Android uses
+ * its own system fallback. The emoji sent in a text or reaction is just
+ * Unicode either way.
  *
- * The emoji sent in a text is just Unicode — the picker only changes how it
- * looks inside Relay. Stickers are the same Twemoji graphics rendered
- * larger; a sticker is sent as an MMS image attachment, so the send path
- * gets a PNG ([stickerSendUri]), never an SVG (carriers expect image/png).
+ * Twemoji graphics remain only for the built-in Relay Mix sticker subset
+ * ([STICKER_EMOJIS]), from the jdecked/twemoji fork (Unicode 17), NOT the
+ * original twitter/twemoji (unmaintained since 2023, Unicode 14 only).
+ * Graphics CC-BY 4.0 — see THIRD_PARTY_NOTICES.md and the
+ * `twemoji_attribution` string shown on the License screen. A sticker is
+ * sent as an MMS image attachment, so the send path gets a PNG
+ * ([stickerSendUri]), never an SVG (carriers expect image/png).
  *
  * Assets, bundled from the fork's `assets/svg/` and `assets/72x72/`:
- * - `assets/twemoji/svg/<codepoint>.svg` — one SVG per picker emoji, rendered
- *   by Coil (`coil-svg`) so it stays crisp at any grid or sticker size.
- * - `assets/twemoji/png/<codepoint>.png` — 72x72 PNG, sticker subset only,
- *   for sending as an MMS attachment.
+ * - `assets/twemoji/svg/<codepoint>.svg` — Relay Mix subset only,
+ *   rendered by Coil (`coil-svg`) in the sticker grid and to a 512px PNG
+ *   at send time.
+ * - `assets/twemoji/png/<codepoint>.png` — 72x72 PNG, same subset, the
+ *   send-time fallback if the SVG render fails.
  *
  * Filename rule (verified against the fork, round 14): the emoji's code
  * points in lowercase hex joined with `-`. U+FE0F is stripped ONLY for a
  * single-codepoint emoji — the red heart is `2764.svg`, not
  * `2764-fe0f.svg` — but KEPT in multi-codepoint sequences: the man health
  * worker is `1f468-200d-2695-fe0f.svg`, the rainbow flag is
- * `1f3f3-fe0f-200d-1f308.svg` (see [twemojiFileName]). The set started as
- * single-codepoint emojis only; round 14 added ZWJ sequences (families,
- * couples, professions) and flags. Skin-tone variants are base + modifier
- * for singles, e.g. `1f44d-1f3fb.svg`; for ZWJ sequences the modifier
- * follows each person component, e.g. `1f469-1f3fb-200d-1f4bb.svg`
- * (see [skinToneVariants]).
+ * `1f3f3-fe0f-200d-1f308.svg` (see [twemojiFileName]).
  */
 
 /** One titled section of the emoji grid. */
@@ -114,9 +115,7 @@ val FAMILY_EMOJIS: List<String> = listOf(
  * Round 14 — the couples. Hearts and kisses take skin tones (Unicode 14,
  * both people — see [COUPLE_TONE_EMOJIS]); the plain holding-hands
  * pair (👫) and 💑💏 do not. The gendered holding-hands (👩‍🤝‍👨
- * and friends) are NOT here: Twemoji ships no picture for them at all —
- * base or toned — in either the fork or the original repo, so only the
- * neutral 🧑‍🤝‍🧑 (full set) is included. Round 15 — the same-sex
+ * and friends) are NOT here; only the neutral 🧑‍🤝‍🧑 is included. Round 15 — the same-sex
  * pairs (👨‍❤️‍👨 👩‍❤️‍👩 👨‍❤️‍💋‍👨 👩‍❤️‍💋‍👩 👭 👬) are
  * deliberately not included, per Kristin.
  */
@@ -166,7 +165,7 @@ val FLAG_EMOJIS: List<String> = listOf(
 )
 
 /**
- * The curated Twemoji set, grouped into titled sections (same order as
+ * The curated emoji set, grouped into titled sections (same order as
  * before — most common first within each section). The grid renders one
  * header per section in the main screen's section-header style.
  */
@@ -266,23 +265,6 @@ val EMOJI_SECTIONS: List<EmojiSection> = listOf(
 
 /** Flat view of [EMOJI_SECTIONS], for callers that do not need sections. */
 val EMOJI_GRID_EMOJIS: List<String> = EMOJI_SECTIONS.flatMap { it.emojis }
-
-/**
- * Round 17 — the grid emojis whose Twemoji SVG is drawn entirely in
- * near-black (`#31373D`, or black by default): on the dark picker panel they
- * vanish. A scan of all 487 grid SVGs found 8 such files; only these 6 are
- * text symbols whose colour carries no meaning, so only these get a light
- * tint in dark mode (see `TwemojiImage`). 🖤 and 🕶️ are dark by design and
- * stay untouched — tinting them would change what they are.
- */
-val DARK_GLYPH_EMOJIS: Set<String> = setOf(
-    "➕",
-    "➖",
-    "✖️",
-    "©️",
-    "®️",
-    "™️",
-)
 
 /**
  * Round 17 — true when the text is only emoji, up to [maxEmojis] of them
@@ -461,11 +443,9 @@ private const val ZERO_WIDTH_JOINER = 0x200D
 /**
  * The base emoji plus its five skin-tone variants, for the long-press
  * picker. For a single emoji the modifier replaces U+FE0F — "✌🏻" is U+270C
- * U+1F3FB, and [twemojiFileName] strips FE0F for singles either way, so
- * the asset is `270c-1f3fb.svg`. For a ZWJ sequence the modifier follows
- * each person component and the other components keep their FE0F:
- * "👩🏻‍⚕️" is U+1F469 U+1F3FB U+200D U+2695 U+FE0F, asset
- * `1f469-1f3fb-200d-2695-fe0f.svg`. The base itself stays first: the
+ * U+1F3FB. For a ZWJ sequence the modifier follows each person component
+ * and the other components keep their FE0F: "👩🏻‍⚕️" is U+1F469 U+1F3FB
+ * U+200D U+2695 U+FE0F. The base itself stays first: the
  * default yellow is a valid pick too.
  */
 fun skinToneVariants(base: String): List<String> {

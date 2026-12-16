@@ -52,6 +52,12 @@ class SmsSentReceiver : BroadcastReceiver() {
         com.relay.sms.system.carrier.CarrierBlockStore,
         >
 
+    // Clears the carrier-blocked banner/pill notices when the
+    // quiet-grace recovery ends the episode.
+    @Inject lateinit var noticeStoreLazy: dagger.Lazy<
+        com.relay.sms.e2e.E2eNoticeStore,
+        >
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != SmsSenderImpl.ACTION_SMS_SENT) return
         val localId = intent.getLongExtra(SmsSenderImpl.EXTRA_LOCAL_ID, -1L)
@@ -70,6 +76,7 @@ class SmsSentReceiver : BroadcastReceiver() {
                     val recovery = com.relay.sms.system.carrier.CarrierSafeRecovery(
                         settingsLazy.get(),
                         carrierBlockStoreLazy.get(),
+                        noticeStoreLazy.get(),
                     )
                     recovery.recordUserSmsSentOk()
                     // If the process lives, re-check after the

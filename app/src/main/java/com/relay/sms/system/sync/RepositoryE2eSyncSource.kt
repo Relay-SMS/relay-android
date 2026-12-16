@@ -179,7 +179,48 @@ class RepositoryE2eSyncSource @Inject constructor(
     // (round-67 Hilt trap); tests pass null explicitly.
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore?,
-) : E2eSyncSource {
+    // Blocked-peer gate for linked-device signals (SMS-cap
+    // audit, 2026-12-15): the hub forwards desktop/tablet
+    // presence, typing and read receipts, so it must apply
+    // the same blocked/Vault/left gate the phone's thread
+    // ViewModel applies — otherwise viewing a blocked or
+    // Vault thread on desktop heartbeats presence to that
+    // peer through the hub. Nullable, no default (round-67
+    // Hilt trap); tests pass null explicitly.
+    private val blockedRepo: com.relay.sms.domain.repository.BlockedNumberRepository?,
+    // Messaging diagnostics — the hub's encrypted-SMS
+    // counter for `messaging_diagnostics` and its reset
+    // write-backs: the same counter the phone's Diagnostics
+    // screen reads. Nullable, no default (round-67 Hilt
+    // trap); Hilt provides the real counter in production,
+    // tests pass null and the frame is skipped.
+    private val diagnosticsCounter:
+    com.relay.sms.data.carrier.EncryptedSmsCounter?,
+) : E2eSyncSource,
+    com.relay.sms.sync.MessagingDiagnosticsSyncSource by
+    RepositoryMessagingDiagnostics(diagnosticsCounter) {
+
+    /**
+     * True when linked-device signals for [conversation] must
+     * not leave the hub: Vault, left/blocked group, or any
+     * member address blocked. A blocked-read error fails
+     * closed, like [com.relay.sms.e2e.ProfileSender].
+     */
+    private suspend fun signalsClosed(
+        conversation: com.relay.sms.data.local.db.entity.ConversationEntity,
+        addresses: List<String>,
+    ): Boolean {
+        if (conversation.inVault ||
+            conversation.groupLeftAt != null ||
+            conversation.groupBlockedAt != null
+        ) {
+            return true
+        }
+        val repo = blockedRepo ?: return false
+        return addresses.any { address ->
+            runCatching { repo.isBlocked(address) }.getOrDefault(true)
+        }
+    }
 
     override suspend fun safetyNumbers(): List<SyncedE2ePeer> =
         deriveAll(peerRepository.allPeers())
@@ -304,6 +345,7 @@ class RepositoryE2eSyncSource @Inject constructor(
                 ?: return@withContext false
             val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
             if (addresses.size != 1) return@withContext false
+            if (signalsClosed(conversation, addresses)) return@withContext false
             val address = addresses.first()
             if (peerRepository.state(address) != E2ePeerState.ENCRYPTED) {
                 return@withContext false
@@ -337,6 +379,7 @@ class RepositoryE2eSyncSource @Inject constructor(
                 ?: return@withContext false
             val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
             if (addresses.size < 2) return@withContext false
+            if (signalsClosed(conversation, addresses)) return@withContext false
             if (groupStateProvider.groupState(addresses) != GroupEncryptionState.Encrypted) {
                 return@withContext false
             }
@@ -377,6 +420,7 @@ class RepositoryE2eSyncSource @Inject constructor(
                 ?: return@withContext false
             val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
             if (addresses.isEmpty()) return@withContext false
+            if (signalsClosed(conversation, addresses)) return@withContext false
             if (addresses.size == 1) {
                 if (peerRepository.state(addresses.first()) != E2ePeerState.ENCRYPTED) {
                     return@withContext false
@@ -428,6 +472,7 @@ class RepositoryE2eSyncSource @Inject constructor(
                 ?: return@withContext false
             val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
             if (addresses.isEmpty()) return@withContext false
+            if (signalsClosed(conversation, addresses)) return@withContext false
             if (addresses.size == 1) {
                 if (peerRepository.state(addresses.first()) != E2ePeerState.ENCRYPTED) {
                     return@withContext false
@@ -515,10 +560,22 @@ class RepositoryE2eSyncSource @Inject constructor(
                         encryption = current.encryption.copy(readReceipts = value),
                     )
                 }
+            SyncProtocol.SetEncryptionSetting.SETTING_AVATAR_SMS_FALLBACK ->
+                { current ->
+                    current.copy(
+                        encryption = current.encryption.copy(avatarSmsFallback = value),
+                    )
+                }
             SyncProtocol.SetEncryptionSetting.SETTING_CARRIER_SAFE_MODE ->
                 { current ->
                     current.copy(
                         sending = current.sending.copy(carrierSafeMode = value),
+                    )
+                }
+            SyncProtocol.SetEncryptionSetting.SETTING_HD_PHOTOS_VIDEOS ->
+                { current ->
+                    current.copy(
+                        sending = current.sending.copy(chunkedHdSending = value),
                     )
                 }
             else -> null
@@ -533,7 +590,18 @@ class RepositoryE2eSyncSource @Inject constructor(
             SyncProtocol.SetEncryptionSetting.SETTING_CARRIER_SAFE_MODE &&
             !value
         ) {
-            runCatching { carrierBlockStore?.clearCarrierSafeEpisode() }
+            // Manual off from a linked device ends the episode
+            // on the hub: pause AND banner/pill notices (the
+            // notice deletion syncs back to every device).
+            carrierBlockStore?.let { store ->
+                runCatching {
+                    com.relay.sms.system.carrier.CarrierSafeRecovery(
+                        settings,
+                        store,
+                        noticeStore,
+                    ).clearEpisode()
+                }
+            }
         }
         return ActionResult(ok = true)
     }
@@ -994,6 +1062,8 @@ private fun AppSettings.toSynced(): SyncProtocol.EncryptionSettings =
         presenceIndicators = encryption.presenceIndicators,
         readReceipts = encryption.readReceipts,
         carrierSafeMode = sending.carrierSafeMode,
+        avatarSmsFallback = encryption.avatarSmsFallback,
+        hdPhotosVideos = sending.chunkedHdSending,
     )
 
 /** Display-settings sync — the phone's display values → their wire DTO. */

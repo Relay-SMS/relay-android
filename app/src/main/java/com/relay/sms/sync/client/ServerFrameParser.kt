@@ -113,6 +113,16 @@ sealed interface ServerFrame {
     data class EncryptionSettings(val value: SyncProtocol.EncryptionSettings) : ServerFrame
 
     /**
+     * Messaging diagnostics — the hub's counts. The tablet
+     * parses and ignores it: its own Diagnostics screen
+     * reads its local counter, and the hub numbers are the
+     * desktop screen's surface.
+     */
+    data class MessagingDiagnostics(
+        val value: SyncProtocol.MessagingDiagnostics,
+    ) : ServerFrame
+
+    /**
      * Vault-PIN sync — the hub's Vault PIN gate state (after
      * every snapshot, right after `display_settings`, and live
      * whenever the PIN is set, changed, or disabled on the
@@ -411,6 +421,9 @@ object ServerFrameParser {
         // the range means a corrupt frame, not a new choice.
         "encryption_settings" -> decode<SyncProtocol.EncryptionSettings>(obj)
             ?.let(ServerFrame::EncryptionSettings) ?: ServerFrame.Malformed
+        "messaging_diagnostics" -> decode<SyncProtocol.MessagingDiagnostics>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(ServerFrame::MessagingDiagnostics) ?: ServerFrame.Malformed
         "display_settings" -> decode<SyncProtocol.DisplaySettings>(obj)
             ?.takeIf { it.previewLines in 1..2 }
             ?.let(ServerFrame::DisplaySettings) ?: ServerFrame.Malformed

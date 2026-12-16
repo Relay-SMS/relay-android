@@ -105,9 +105,9 @@ import kotlin.math.ceil
  * shown disabled because the Cloud service and its billing backend do
  * not exist yet (launch-safe: nothing here can be bought or enabled).
  *
- * Key activation verifies a signed offline key (see [LicenseKey]); while
- * no backend public key is embedded it answers "not available yet"
- * rather than blaming the key. There is no onboarding and no purchase
+ * Key activation verifies a signed offline key (see [LicenseKey])
+ * against the embedded kid-1 backend public key. There is no
+ * onboarding and no purchase
  * flow in this barebones version.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -177,95 +177,82 @@ fun RelayProScreen(onBack: () -> Unit) {
                 },
             )
 
-            // License key (Kristin mockup 2026-12-14): label, then a
-            // rounded container holding the pill input and the blue
-            // circle arrow that activates — the arrow replaces the
-            // old full-width Activate button. Input and arrow are
-            // 48dp, matching the composer / search pill / send button.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 28.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.pro_key_label),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                // Scan instead of typing/pasting: opens the shared
-                // QR scanner; a scanned key activates right away.
-                OutlinedButton(
+            // License key (Kristin, 2026-12-15): a group of two —
+            // a "Scan QR code" row like the Devices "Link a device"
+            // row (round icon badge, title, short subtext, chevron)
+            // on top, then the manual entry row: the pill input and
+            // the blue circle arrow that activates. Scanning fills
+            // and activates with no extra tap; pasting plus the
+            // arrow does the same. Input and arrow are 48dp,
+            // matching the composer / search pill / send button.
+            Text(
+                text = stringResource(R.string.pro_key_label),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(start = 28.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+            )
+            RelaySettingsGroup {
+                item(
                     onClick = {
                         scanError = null
                         lastScannedText = null
                         scannerOpen = true
                     },
-                    modifier = Modifier.height(40.dp),
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                 ) {
-                    Icon(
-                        Icons.Outlined.QrCodeScanner,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.pro_key_scan),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                    RelaySettingRow(
+                        icon = Icons.Outlined.QrCodeScanner,
+                        title = stringResource(R.string.pro_key_scan),
+                        subtitle = stringResource(R.string.pro_key_scan_subtitle),
+                        chevron = true,
                     )
                 }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 16.dp, vertical = 22.dp),
-            ) {
-                RelayTextField(
-                    value = keyText,
-                    onValueChange = { keyText = it },
-                    placeholder = stringResource(R.string.pro_key_hint),
-                    singleLine = true,
-                    cornerRadius = 24.dp,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = { if (keyText.isNotBlank()) activate(keyText) },
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                )
-                Spacer(Modifier.width(16.dp))
-                val activateLabel = stringResource(R.string.pro_key_activate)
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .alpha(if (keyText.isNotBlank()) 1f else 0.38f)
-                        .clip(CircleShape)
-                        .background(brandBlue())
-                        .clickable(enabled = keyText.isNotBlank()) { activate(keyText) }
-                        .semantics {
-                            contentDescription = activateLabel
-                            role = Role.Button
-                        },
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = null,
-                        tint = onBrandBlue(),
-                        modifier = Modifier.size(24.dp),
-                    )
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                    ) {
+                        RelayTextField(
+                            value = keyText,
+                            onValueChange = { keyText = it },
+                            placeholder = stringResource(R.string.pro_key_hint),
+                            singleLine = true,
+                            cornerRadius = 24.dp,
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = { if (keyText.isNotBlank()) activate(keyText) },
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                        )
+                        Spacer(Modifier.width(16.dp))
+                        val activateLabel = stringResource(R.string.pro_key_activate)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .alpha(if (keyText.isNotBlank()) 1f else 0.38f)
+                                .clip(CircleShape)
+                                .background(brandBlue())
+                                .clickable(enabled = keyText.isNotBlank()) { activate(keyText) }
+                                .semantics {
+                                    contentDescription = activateLabel
+                                    role = Role.Button
+                                },
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                tint = onBrandBlue(),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
                 }
             }
             message?.let {

@@ -9,10 +9,54 @@
 
 package com.relay.sms.ui.components
 
+import android.net.Uri
+import androidx.compose.ui.unit.Dp
 import coil.request.ImageRequest
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.stickers.hdTileCacheKey
 import com.relay.sms.stickers.stickerImageLoader
+import kotlin.math.roundToInt
+
+internal fun imagePreviewTileHeight(
+    uniformTile: Boolean,
+    uniformTileHeight: androidx.compose.ui.unit.Dp,
+    isGif: Boolean,
+    naturalAspect: Boolean,
+    attachment: Attachment,
+    loadedGifSize: Pair<Int, Int>?,
+): androidx.compose.ui.unit.Dp = when {
+    uniformTile -> uniformTileHeight
+    isGif -> gifTileHeight(
+        widthPx = attachment.width ?: loadedGifSize?.first,
+        heightPx = attachment.height ?: loadedGifSize?.second,
+    )
+    else -> naturalAspectTileHeight(
+        naturalAspect = naturalAspect,
+        widthPx = attachment.width,
+        heightPx = attachment.height,
+    )
+}
+
+internal fun imagePreviewModelCacheKey(
+    hasOverride: Boolean,
+    systemPartUri: Uri?,
+    attachment: Attachment,
+): String? = when {
+    hasOverride -> null
+    systemPartUri != null -> "mms-part:$systemPartUri:${attachment.sizeBytes}"
+    else -> imagePreviewCacheKey(attachment)
+}
+
+internal fun loadedGifSizeOrNull(
+    width: Float,
+    height: Float,
+): Pair<Int, Int>? =
+    if (width.isFinite() && height.isFinite() && width > 0f && height > 0f) {
+        width.roundToInt() to height.roundToInt()
+    } else {
+        null
+    }
+
 
 /**
  * Whether [ImagePreview] crossfades its photo in. Grouped

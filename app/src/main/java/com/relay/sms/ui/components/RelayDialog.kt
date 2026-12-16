@@ -38,7 +38,12 @@ import com.relay.sms.ui.theme.brandBlue
 /**
  * Dialog shell of the Relay design system: 28dp corners, flat canvas background, title in
  * 17sp/600. Buttons are the caller's responsibility — use [RelayTextButton] (confirm blue
- * 600) and [RelayDestructiveButton] so every dialog reads the same. Pass [icon] for the
+ * 600) and [RelayDestructiveButton] so every dialog reads the same. Button order is a
+ * design-system rule (Kristin 2026-12-15): the main (filled blue/destructive) button
+ * always sits on the RIGHT, Cancel/Dismiss on its left — AlertDialog renders
+ * [dismissButton] left and [confirmButton] right, so the primary action belongs in
+ * [confirmButton] even when it is destructive and the secondary action is the
+ * "nicer" one (e.g. Unblock beside Delete). Pass [icon] for the
  * rare dialog that leads with a status glyph, and [titleColor] when the title itself
  * carries the state (the wipe report's red title when the wipe was incomplete). Pass
  * [properties] when the dialog holds a text field the keyboard must not cover — the

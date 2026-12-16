@@ -466,34 +466,51 @@ class CarrierBlockStore internal constructor(
          */
         const val RECENT_NOTICE_WINDOW_MS: Long = TTL_MS
 
-        // Next free chunk-send slot (epoch ms), shared by
-        // every dispatch loop in the process — media, sticker,
-        // pack, re-sends — so the rate window is cumulative
-        // across transfers, not per transfer. Guarded by
-        // [paceLock]; reservation is atomic, the wait itself
-        // is a cancellable delay outside the lock.
+        // Guards the internal-SMS pacing state below. Chunk
+        // pacing state lives in [ChunkMmsGate].
         private val paceLock = Any()
-        private var nextChunkSlotMs = 0L
 
         /**
-         * Waits for this chunk's slot in the cumulative rate
-         * window (see [CHUNK_PACING_MS]). Call immediately
+         * In-flight chunk window (Kristin, 2026-12-15/16):
+         * at most [IN_FLIGHT_CHUNK_WINDOW] chunk MMS are
+         * handed to Android awaiting its sent result, on top
+         * of the [CHUNK_PACING_MS] minimum spacing. The
+         * window is DYNAMIC ([ChunkMmsGate]): a slot refills
+         * when Android's sentIntent reports that MMS finished
+         * (carrier acceptance or failure), not on a static
+         * timer — the 2026-12-15 "3 per 3 seconds" slide is
+         * gone. A completion that never arrives expires
+         * after [IN_FLIGHT_COMPLETION_TIMEOUT_MS] so pacing
+         * degrades to a slow timer, never a stall. Chunks
+         * already handed off cannot be recalled by cancel,
+         * so the small window is what makes cancel actually
+         * save carrier volume.
+         */
+        const val IN_FLIGHT_CHUNK_WINDOW: Int = ChunkMmsGate.WINDOW
+        const val IN_FLIGHT_COMPLETION_TIMEOUT_MS: Long =
+            ChunkMmsGate.COMPLETION_TIMEOUT_MS
+
+        /**
+         * Waits for this chunk's slot: a free in-flight
+         * window slot plus the cumulative minimum-spacing
+         * slot (see [CHUNK_PACING_MS]). Call immediately
          * before dispatching each chunk MMS, after the
-         * cancel/blocked checks. The first chunk after an
-         * idle stretch goes at once; a chunk that follows
-         * another transfer's burst waits its turn instead of
-         * stacking a second burst on the first.
+         * cancel/blocked checks, recheck them after the
+         * wait, then bind the permit to the dispatched
+         * message ids (or release it if not dispatching).
+         * The first chunk after an idle stretch goes at
+         * once; a chunk that follows another transfer's
+         * burst waits its turn instead of stacking a second
+         * burst on the first.
          */
         suspend fun paceChunkSend(
             intervalMs: Long = CHUNK_PACING_MS,
-            nowMs: Long = System.currentTimeMillis(),
-        ) {
-            val waitMs = synchronized(paceLock) {
-                val slot = maxOf(nowMs, nextChunkSlotMs)
-                nextChunkSlotMs = slot + intervalMs
-                slot - nowMs
-            }
-            if (waitMs > 0) kotlinx.coroutines.delay(waitMs)
+            nowMs: () -> Long = System::currentTimeMillis,
+        ): ChunkMmsGate.Permit = ChunkMmsGate.acquire(intervalMs, nowMs)
+
+        /** Test-only: the pacer is process-wide static state. */
+        internal fun resetChunkPacingForTest() {
+            ChunkMmsGate.resetForTest()
         }
 
         /**
