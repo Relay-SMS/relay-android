@@ -15,6 +15,7 @@ import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.MediaFileInput
 import com.relay.sms.domain.mms.MmsDispatcher
+import com.relay.sms.domain.mms.MmsPayloadBudgetProvider
 import com.relay.sms.domain.mms.OutgoingAttachmentStore
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.SendReport
@@ -77,6 +78,9 @@ class SendVoiceMmsUseCase @Inject constructor(
      * keeps the existing tests compiling untouched.
      */
     private val groupGate: E2eGroupSendGate = E2eGroupSendGate.NoOp,
+    /** Dynamic MMS payload budget; see [SendMediaMmsUseCase]. */
+    private val payloadBudget: MmsPayloadBudgetProvider =
+        MmsPayloadBudgetProvider.Conservative,
 ) {
     private val envoi = EnvoiParDestinataire(blockedRepo, mirror)
 
@@ -101,7 +105,13 @@ class SendVoiceMmsUseCase @Inject constructor(
         // check runs first (it never touches the number), the
         // group-number guard second.
         val groupeMms = groupMms && recipients.size > 1
-        val earlyFailure = refusPrealable(recipients, audioFile)
+        val s = settings.hydratedOrNull() ?: AppSettings()
+        val effectiveSubId = subId ?: s.sending.defaultSubId
+        val earlyFailure = refusPrealable(
+            recipients,
+            audioFile,
+            payloadBudget.payloadBudgetBytes(effectiveSubId),
+        )
             ?: if (groupeMms && !ownNumberEnsurer.ensureForGroupSend()) {
                 AppError.OwnNumberMissing
             } else {
@@ -114,9 +124,7 @@ class SendVoiceMmsUseCase @Inject constructor(
         // v1.27.2 — mais pas via `state.value`, qui rend les valeurs PAR DÉFAUT sur un processus
         // non hydraté. Aligné sur [SendSmsUseCase] et [SendMediaMmsUseCase] : les trois chemins
         // d'envoi lisent désormais la même chose de la même façon.
-        val s = settings.hydratedOrNull() ?: AppSettings()
         val deliveryReports = s.sending.deliveryReports
-        val effectiveSubId = subId ?: s.sending.defaultSubId
 
         // Promote the recorded clip out of `cacheDir/voice_mms/` (wiped on every lock cycle by
         // AutoLockObserver + pruned by VoiceRecorder.pruneOld) into durable storage BEFORE
@@ -330,13 +338,17 @@ class SendVoiceMmsUseCase @Inject constructor(
      * same as the old recorder cap — SMIL + headers add ~1 KB on
      * top, so a clip just under the cap still fits.
      */
-    private fun refusPrealable(recipients: List<PhoneAddress>, audioFile: File): AppError? = when {
+    private fun refusPrealable(
+        recipients: List<PhoneAddress>,
+        audioFile: File,
+        payloadBudgetBytes: Long = MmsConstants.CARRIER_PAYLOAD_CAP_BYTES,
+    ): AppError? = when {
         !defaultAppManager.isDefault() -> AppError.NotDefaultSmsApp
         recipients.isEmpty() -> AppError.Validation("no recipients")
         !audioFile.exists() || audioFile.length() == 0L ->
             AppError.Validation("audio file missing or empty")
-        audioFile.length() > MmsConstants.CARRIER_PAYLOAD_CAP_BYTES ->
-            AppError.Validation("voice message exceeds the 280 KB MMS payload cap")
+        audioFile.length() > payloadBudgetBytes ->
+            AppError.Validation("voice message exceeds the MMS payload cap")
         else -> null
     }
 }

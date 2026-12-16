@@ -31,7 +31,7 @@ object StickerPackLimits {
     const val MAX_STICKERS_PER_PACK = 200
 
     /** Accepted sticker file extensions (lowercase, without the dot). */
-    val SUPPORTED_EXTENSIONS: Set<String> = setOf("webp", "png", "tgs")
+    val SUPPORTED_EXTENSIONS: Set<String> = setOf("webp", "png", "tgs", "jpg", "jpeg", "gif")
 
     /**
      * Cap on one synced sticker file (hub snapshot download and
@@ -49,6 +49,11 @@ object StickerPackLimits {
      * cannot make it buffer unbounded bytes.
      */
     const val MAX_SYNCED_PACK_BYTES = 64L * 1024L * 1024L
+
+    /** ZIP safety caps: generous for high-MB APNG packs, finite against zip bombs. */
+    const val MAX_ZIP_ENTRIES = 1024
+    const val MAX_ZIP_ENTRY_BYTES = 16L * 1024L * 1024L
+    const val MAX_ZIP_TOTAL_BYTES = 128L * 1024L * 1024L
 
     /** Cap on a .tgs sticker's decompressed Lottie JSON (zip-bomb guard). */
     const val MAX_TGS_JSON_BYTES = 2L * 1024L * 1024L

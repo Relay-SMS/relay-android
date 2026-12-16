@@ -101,6 +101,9 @@ class RetrySendUseCase @Inject constructor(
      * [EnvoyerMessageUseCase]. Default [OwnNumberEnsurer.NoOp].
      */
     private val ownNumberEnsurer: OwnNumberEnsurer = OwnNumberEnsurer.NoOp,
+    /** Dynamic MMS payload budget; see [SendMediaMmsUseCase]. */
+    private val payloadBudget: com.relay.sms.domain.mms.MmsPayloadBudgetProvider =
+        com.relay.sms.domain.mms.MmsPayloadBudgetProvider.Conservative,
 ) {
     suspend operator fun invoke(messageId: Long): Outcome<Unit> {
         val msg = conversationRepo.findMessageForResend(messageId)
@@ -389,7 +392,14 @@ class RetrySendUseCase @Inject constructor(
         // Voix : pas de plafond au premier envoi (SendVoiceMmsUseCase),
         // on n'en met pas au renvoi non plus ; média : le plafond 300 Ko
         // du premier envoi (SendMediaMmsUseCase).
-        val cap = if (rebuild.isVoice) Long.MAX_VALUE else SendMediaMmsUseCase.MAX_PAYLOAD_BYTES
+        val cap = if (rebuild.isVoice) {
+            Long.MAX_VALUE
+        } else {
+            maxOf(
+                SendMediaMmsUseCase.MAX_PAYLOAD_BYTES,
+                payloadBudget.payloadBudgetBytes(msg.subId),
+            )
+        }
         val prepared = mediaGate.prepareMediaSend(
             address = msg.address,
             files = rebuild.attachments.map { MediaFileInput(it.file, it.mimeType) },
@@ -460,7 +470,10 @@ class RetrySendUseCase @Inject constructor(
         val prepared = groupGate.prepareGroupMediaSend(
             memberAddresses = recipients,
             files = rebuild.attachments.map { MediaFileInput(it.file, it.mimeType) },
-            maxTotalBytes = SendMediaMmsUseCase.MAX_PAYLOAD_BYTES,
+            maxTotalBytes = maxOf(
+                SendMediaMmsUseCase.MAX_PAYLOAD_BYTES,
+                payloadBudget.payloadBudgetBytes(msg.subId),
+            ),
             date = msg.date,
             subId = msg.subId,
             caption = rebuild.textBody,

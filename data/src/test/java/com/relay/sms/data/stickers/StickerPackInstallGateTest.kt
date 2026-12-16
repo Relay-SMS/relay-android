@@ -182,6 +182,31 @@ class StickerPackInstallGateTest {
         }
 
     @Test
+    fun `reinstalling a Telegram pack backfills its set name, never erases it`() =
+        runTest {
+            // Installed before set names were stored.
+            install("cats", StickerPackInstallSource.TELEGRAM_LINK)
+            assertThat(repository.findById("cats")?.telegramSetName).isNull()
+            val again = repository.installAssembledPack(
+                pack = pack("cats").copy(telegramSetName = "Cats_By_Example"),
+                stickerBytes = mapOf("0.webp" to ByteArray(16) { 1 }),
+                source = StickerPackInstallSource.TELEGRAM_LINK,
+            )
+            val already = again as StickerPackRepository.InstallResult.AlreadyInstalled
+            assertThat(already.pack.telegramSetName).isEqualTo("Cats_By_Example")
+            assertThat(repository.findById("cats")?.telegramSetName)
+                .isEqualTo("Cats_By_Example")
+            // A later reinstall carrying no name keeps the stored one.
+            val third = repository.installAssembledPack(
+                pack = pack("cats"),
+                stickerBytes = mapOf("0.webp" to ByteArray(16) { 1 }),
+                source = StickerPackInstallSource.RECEIVED_PACK,
+            )
+            val still = third as StickerPackRepository.InstallResult.AlreadyInstalled
+            assertThat(still.pack.telegramSetName).isEqualTo("Cats_By_Example")
+        }
+
+    @Test
     fun `existing custom pack stays manageable after a lapse`() = runTest {
         pro = true
         install("mine", StickerPackInstallSource.CUSTOM_CREATION)

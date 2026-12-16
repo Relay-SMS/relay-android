@@ -705,6 +705,17 @@ data class EncryptionSettings(
      * ViewModel's read-receipt gate.
      */
     val readReceipts: Boolean = true,
+    /**
+     * Avatar SMS fallback (Kristin, 2026-12-15), OFF by default:
+     * when the avatar MMS fast path is unavailable or fails, the
+     * thumbnail otherwise travels as ~27 SMS chunk segments per
+     * peer (up to ~71) — heavy against carrier SMS caps. OFF
+     * means no avatar SMS chunks or SMS repair parts are sent;
+     * the name/profile packet and the avatar MMS still go out,
+     * and receiving avatars is unchanged. ON restores the SMS
+     * chunk fallback. Toggled on the Encryption settings screen.
+     */
+    val avatarSmsFallback: Boolean = false,
 )
 
 enum class LockMode { OFF, PIN, PATTERN, BIOMETRIC }

@@ -25,6 +25,8 @@ import com.relay.sms.domain.stickers.StickerPackSource
 import com.relay.sms.domain.stickers.StickerPackUploadStatus
 import com.relay.sms.domain.stickers.SyncedStickerPack
 import com.relay.sms.domain.stickers.SyncedStickerPackItem
+import com.relay.sms.domain.stickers.validRelayCatalogSlug
+import com.relay.sms.domain.stickers.validTelegramSetName
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
@@ -105,7 +107,7 @@ class StickerPackRepositoryImpl @Inject constructor(
         ) { packs, items, order, storedActive ->
             val byPack = items.groupBy { it.packId }
             val domain = packs.map { pack ->
-                withStoredSignalKey(context, pack.toDomain(byPack[pack.id].orEmpty()))
+                withStoredPackLinkSources(context, pack.toDomain(byPack[pack.id].orEmpty()))
             }
             val sorted = sortPacks(
                 domain,
@@ -184,7 +186,7 @@ class StickerPackRepositoryImpl @Inject constructor(
 
     override suspend fun findById(id: String): StickerPack? = withContext(io) {
         val pack = dao.findPackById(id) ?: return@withContext null
-        withStoredSignalKey(context, pack.toDomain(dao.itemsForPack(id)))
+        withStoredPackLinkSources(context, pack.toDomain(dao.itemsForPack(id)))
     }
 
     override suspend fun installAssembledPack(
@@ -223,26 +225,42 @@ class StickerPackRepositoryImpl @Inject constructor(
                     File(dir, item.file).outputStream().use { it.write(bytes) }
                 }
             }
-            var full = withStoredSignalKey(context, existing.toDomain(existingItems))
-            // A pack installed before pack keys were stored gains
-            // its key when the user reinstalls from the link, so it
-            // can be sent on as a link instead of a file.
+            var full = withStoredPackLinkSources(context, existing.toDomain(existingItems))
+            // A pack installed before link sources were stored
+            // gains its Signal key / Telegram set name when the
+            // user reinstalls from the link, so it can be sent
+            // on as a link instead of a file. A stored source
+            // is never overwritten or erased by a reinstall
+            // that carries none (or only the other kind).
             val newKey = pack.signalPackKey?.takeIf { it.isNotBlank() }
-            if (full.signalPackKey == null && newKey != null) {
+            val newSetName = validTelegramSetName(pack.telegramSetName)
+            val newSlug = validRelayCatalogSlug(pack.relayCatalogSlug)
+            val gainsKey = full.signalPackKey == null && newKey != null
+            val gainsSetName = full.telegramSetName == null && newSetName != null
+            val gainsSlug = full.relayCatalogSlug == null && newSlug != null
+            if (gainsKey || gainsSetName || gainsSlug) {
                 val manifest = RelayPackManifest(
                     id = full.id,
                     title = full.title,
                     author = full.author,
                     cover = full.coverFile,
                     stickers = full.items.map { RelayPackSticker(file = it.file, emoji = it.emoji) },
-                    signalPackKey = newKey,
+                    signalPackKey = full.signalPackKey ?: newKey,
+                    telegramSetName = full.telegramSetName ?: newSetName,
+                    relayCatalogSlug = full.relayCatalogSlug ?: newSlug,
                 )
                 val wrote = runCatching {
                     StickerPackFiles.manifestFile(context, full.id).outputStream().use {
                         it.write(manifest.toJsonBytes())
                     }
                 }.isSuccess
-                if (wrote) full = full.copy(signalPackKey = newKey)
+                if (wrote) {
+                    full = full.copy(
+                        signalPackKey = manifest.signalPackKey,
+                        telegramSetName = manifest.telegramSetName,
+                        relayCatalogSlug = manifest.relayCatalogSlug,
+                    )
+                }
             }
             // Installing a pack the user once removed from the
             // synced set clears its tombstone — it is a
@@ -271,6 +289,8 @@ class StickerPackRepositoryImpl @Inject constructor(
                 cover = pack.coverFile,
                 stickers = pack.items.map { RelayPackSticker(file = it.file, emoji = it.emoji) },
                 signalPackKey = pack.signalPackKey,
+                telegramSetName = validTelegramSetName(pack.telegramSetName),
+                relayCatalogSlug = validRelayCatalogSlug(pack.relayCatalogSlug),
             )
             StickerPackFiles.manifestFile(context, pack.id).outputStream().use {
                 it.write(manifest.toJsonBytes())
@@ -374,7 +394,7 @@ class StickerPackRepositoryImpl @Inject constructor(
                 packsDir().recordPendingRename(id, cleanTitle)
             }
             // Keep the pack dir's manifest title in step (export
-            // and the stored Signal key read it), preserving the
+            // and the stored link sources read it), preserving the
             // rest of the manifest as written.
             runCatching {
                 val manifestFile = StickerPackFiles.manifestFile(context, id)
@@ -892,8 +912,9 @@ private suspend fun Context.contentIdentical(
  * [source] is PHONE for a snapshot merge; the hub's
  * metadata refresh of an identical uploaded pack keeps the
  * stored source. [titleOverride] keeps a pending local
- * rename over the snapshot's title. A stored Signal pack
- * key survives the manifest rewrite.
+ * rename over the snapshot's title. Stored link sources
+ * (Signal key, Telegram set name) survive the manifest
+ * rewrite: an older peer that omits one never erases it.
  */
 private suspend fun Context.upsertSyncedPack(
     dao: StickerPackDao,
@@ -904,10 +925,13 @@ private suspend fun Context.upsertSyncedPack(
     val cover = synced.items.firstOrNull { it.file == synced.coverFile }?.file
         ?: synced.items.first().file
     val title = titleOverride ?: synced.title.trim()
-    val storedSignalKey = runCatching {
+    val storedManifest = runCatching {
         parseRelayManifest(StickerPackFiles.manifestFile(this, synced.id).readBytes())
-            ?.signalPackKey
     }.getOrNull()
+    val storedSignalKey = storedManifest?.signalPackKey
+    val storedTelegramSetName = validTelegramSetName(storedManifest?.telegramSetName)
+    val storedRelayCatalogSlug =
+        validRelayCatalogSlug(storedManifest?.relayCatalogSlug)
     dao.replacePackWithItems(
         StickerPackEntity(
             id = synced.id,
@@ -940,7 +964,14 @@ private suspend fun Context.upsertSyncedPack(
                     emoji = it.emoji.trim().ifEmpty { StickerPackImporter.DEFAULT_EMOJI },
                 )
             },
-            signalPackKey = storedSignalKey,
+            // The snapshot's source wins; an older peer that
+            // omits it never erases a stored one, and a
+            // malformed carried name is dropped, not stored.
+            signalPackKey = synced.validSignalPackKey() ?: storedSignalKey,
+            telegramSetName = synced.validTelegramSetName()
+                ?: storedTelegramSetName,
+            relayCatalogSlug = synced.validRelayCatalogSlug()
+                ?: storedRelayCatalogSlug,
         )
         StickerPackFiles.manifestFile(this, synced.id).outputStream().use {
             it.write(manifest.toJsonBytes())
@@ -998,6 +1029,9 @@ private suspend fun Context.installUploadedAbsent(
                         .ifEmpty { StickerPackImporter.DEFAULT_EMOJI },
                 )
             },
+            signalPackKey = pack.validSignalPackKey(),
+            telegramSetName = pack.validTelegramSetName(),
+            relayCatalogSlug = pack.validRelayCatalogSlug(),
         )
         StickerPackFiles.manifestFile(this, pack.id).outputStream().use {
             it.write(manifest.toJsonBytes())

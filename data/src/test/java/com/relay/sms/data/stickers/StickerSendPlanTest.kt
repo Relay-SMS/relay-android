@@ -13,8 +13,9 @@ import org.junit.jupiter.api.Test
 /**
  * Round A — the single-sticker send decision: plain MMS converts
  * WebP → PNG (carriers expect PNG), E2E sends the original WebP
- * through the format-agnostic media path, and an over-cap sticker
- * is refused in both modes — never JPEG-compressed.
+ * through the format-agnostic media path, a plain over-cap
+ * sticker downscales automatically, and an encrypted over-cap
+ * sticker keeps the chunked-path signal — never JPEG-compressed.
  */
 class StickerSendPlanTest {
 
@@ -55,13 +56,17 @@ class StickerSendPlanTest {
     }
 
     @Test
-    fun `an over-cap sticker is refused plain`() {
+    fun `an over-cap sticker downscales plain instead of refusing`() {
         assertThat(decideStickerSend(StickerImageFormat.WEBP, encrypted = false, 300_000, "0.webp"))
-            .isEqualTo(StickerSendPlan.RefusedTooLarge)
+            .isEqualTo(StickerSendPlan.DownscaleAsPng("sticker-0.png"))
+        assertThat(decideStickerSend(StickerImageFormat.PNG, encrypted = false, 900_000, "0.png"))
+            .isEqualTo(StickerSendPlan.DownscaleAsPng("sticker-0.png"))
+        assertThat(decideStickerSend(StickerImageFormat.TGS, encrypted = false, 900_000, "0.tgs"))
+            .isEqualTo(StickerSendPlan.DownscaleAsPng("sticker-0.png"))
     }
 
     @Test
-    fun `an over-cap sticker is refused E2E too`() {
+    fun `an over-cap sticker is refused E2E so it can chunk`() {
         assertThat(decideStickerSend(StickerImageFormat.WEBP, encrypted = true, 300_000, "0.webp"))
             .isEqualTo(StickerSendPlan.RefusedTooLarge)
     }
@@ -83,5 +88,30 @@ class StickerSendPlanTest {
         assertThat(stickerSendFileName("0.webp")).isEqualTo("sticker-0.webp")
         assertThat(stickerSendFileName("sticker-0.webp")).isEqualTo("sticker-0.webp")
         assertThat(stickerSendFileName("0.webp", forcePng = true)).isEqualTo("sticker-0.png")
+    }
+
+    @Test
+    fun `downscale target sits safely under the carrier cap`() {
+        assertThat(STICKER_MMS_TARGET_BYTES).isEqualTo(256L * 1024L)
+        assertThat(STICKER_MMS_TARGET_BYTES)
+            .isLessThan(com.relay.sms.core.mms.MmsConstants.CARRIER_PAYLOAD_CAP_BYTES)
+    }
+
+    @Test
+    fun `downscale ladder predicts from byte ratio then descends`() {
+        assertThat(stickerMmsDownscaleSides(512, 512, 300_000))
+            .containsExactly(448, 384, 320, 256, 192, 128, 96, 64).inOrder()
+        val huge = stickerMmsDownscaleSides(512, 512, 2_000_000)
+        assertThat(huge.first()).isEqualTo(128)
+        assertThat(huge.last()).isEqualTo(64)
+        assertThat(huge).isEqualTo(huge.sortedDescending())
+    }
+
+    @Test
+    fun `scaled dimensions preserve aspect and alpha-safe minimums`() {
+        assertThat(stickerScaledDimensions(512, 256, 320)).isEqualTo(320 to 160)
+        assertThat(stickerScaledDimensions(512, 8, 64)).isEqualTo(64 to 1)
+        assertThat(stickerScaledDimensions(256, 512, 512)).isEqualTo(256 to 512)
+        assertThat(stickerScaledDimensions(0, 512, 320)).isNull()
     }
 }

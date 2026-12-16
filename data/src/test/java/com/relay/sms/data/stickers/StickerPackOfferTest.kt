@@ -220,6 +220,22 @@ class StickerPackOfferTest {
     }
 
     @Test
+    fun `an incoming Telegram link is an offer, case kept`() {
+        val messages = listOf(
+            message(1, body = "Cats\nhttps://t.me/addstickers/Cats_By_Example"),
+        )
+        val offer = latestStickerPackOffer(messages) as StickerPackOffer.TelegramLink
+        assertThat(offer.link).isEqualTo(PackLink.Telegram("Cats_By_Example"))
+        assertThat(offer.offerId).isEqualTo("telegram:Cats_By_Example")
+        // Outgoing never offers — we sent those.
+        assertThat(
+            latestStickerPackOffer(
+                listOf(message(1, incoming = false, body = telegramPackLink("cats"))),
+            ),
+        ).isNull()
+    }
+
+    @Test
     fun `transfers group chunks for the pack bubble, both directions`() {
         val messages = listOf(
             message(1, attachments = listOf(10L to stickerPackChunkFileName(transfer, 1, 2))),

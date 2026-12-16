@@ -13,6 +13,7 @@ import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoOpClientSendGateway
 import com.relay.sms.domain.licensing.ProEntitlement
+import com.relay.sms.domain.mms.MmsPayloadBudgetProvider
 import com.relay.sms.domain.mms.OutgoingAttachmentStore
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ScheduledMessageRepository
@@ -41,6 +42,9 @@ class ScheduleMessageUseCase @Inject constructor(
      * (re)connect.
      */
     private val sink: ScheduledSyncSink = NoOpScheduledSyncSink,
+    /** Dynamic MMS payload budget; see [SendMediaMmsUseCase]. */
+    private val payloadBudget: MmsPayloadBudgetProvider =
+        MmsPayloadBudgetProvider.Conservative,
 ) {
     /**
      * v1.26.0 — [attachments] non vide programme un **MMS** au lieu d'un SMS.
@@ -116,7 +120,11 @@ class ScheduleMessageUseCase @Inject constructor(
             }
         }
         val totalBytes = attachments.sumOf { it.file.length() }
-        if (totalBytes > SendMediaMmsUseCase.MAX_PAYLOAD_BYTES) {
+        val attachmentCapBytes = maxOf(
+            SendMediaMmsUseCase.MAX_PAYLOAD_BYTES,
+            payloadBudget.payloadBudgetBytes(subId),
+        )
+        if (totalBytes > attachmentCapBytes) {
             return Outcome.Failure(AppError.Validation("payload exceeds cap ($totalBytes B)"))
         }
 

@@ -148,9 +148,11 @@ internal fun File.pruneConflictRecords(standingConflicts: Set<String>) {
  * [installUploadedAbsent]); the new files stage in a
  * sibling dir first and swap in only once whole, so a
  * failed write leaves the hub's pack untouched. The stored
- * source stays (the pack was already the hub's), and any
- * stored Signal key goes with the old pack — the
- * replacement is a different pack.
+ * source stays (the pack was already the hub's). Any
+ * stored link source goes with the old pack — the
+ * replacement is a different pack — and the replacement's
+ * own Signal key / Telegram set name, when it carries
+ * one, takes its place.
  */
 @Suppress("ReturnCount") // Guard clauses: every refusal leaves the hub pack untouched.
 internal suspend fun Context.replaceUploadedPack(
@@ -193,6 +195,9 @@ internal suspend fun Context.replaceUploadedPack(
                         .ifEmpty { StickerPackImporter.DEFAULT_EMOJI },
                 )
             },
+            signalPackKey = pack.validSignalPackKey(),
+            telegramSetName = pack.validTelegramSetName(),
+            relayCatalogSlug = pack.validRelayCatalogSlug(),
         )
         File(staging, StickerPackLimits.MANIFEST_FILE_NAME)
             .outputStream().use { it.write(manifest.toJsonBytes()) }
@@ -259,9 +264,10 @@ internal suspend fun Context.replaceUploadedPack(
  * and a disambiguated title first (files, manifest, rows),
  * and only then does the original id free up for the
  * phone's pack to mirror down. The copy is a locally
- * installed pack, so it uploads as a new pack; a stored
- * Signal key does not carry over (the copy is no longer
- * that Signal pack). Any failure leaves the conflict
+ * installed pack, so it uploads as a new pack; stored
+ * link sources do not carry over (the copy is no longer
+ * that Signal / Telegram / catalog pack — it sends as a file). Any
+ * failure leaves the conflict
  * standing, untouched.
  */
 @Suppress("ReturnCount") // Guard clauses: every refusal leaves the conflict standing.
@@ -291,6 +297,8 @@ internal suspend fun Context.keepBothConflictCopy(
         for ((file, content) in bytes) {
             File(newDir, file).outputStream().use { it.write(content) }
         }
+        // No signalPackKey / telegramSetName / relayCatalogSlug: the fresh copy
+        // is not the linked pack any more.
         val manifest = RelayPackManifest(
             id = newId,
             title = newTitle,

@@ -7,6 +7,9 @@
 
 package com.relay.sms.data.stickers
 
+import com.relay.sms.domain.stickers.SyncedStickerPack
+import com.relay.sms.domain.stickers.validRelayCatalogSlug
+import com.relay.sms.domain.stickers.validTelegramSetName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -44,6 +47,22 @@ data class RelayPackManifest(
      * custom packs and in manifests written before keys were stored.
      */
     val signalPackKey: String? = null,
+    /**
+     * For a Telegram-origin pack, the case-sensitive
+     * sticker-set name from its install link, so the pack
+     * can be sent on as that link. Absent in custom packs
+     * and in manifests written before set names were stored.
+     * A malformed value is dropped at import, never stored.
+     */
+    val telegramSetName: String? = null,
+    /**
+     * For a Relay-hosted catalog pack, its catalog slug, so
+     * the pack can be sent on as that link. Absent in
+     * custom packs and in manifests written before slugs
+     * were stored. A malformed value is dropped at import,
+     * never stored.
+     */
+    val relayCatalogSlug: String? = null,
     val stickers: List<RelayPackSticker>,
 )
 
@@ -71,6 +90,7 @@ data class ParsedPack(
      * (Relay / Signal manifest title) installs as-is, no prompt.
      */
     val titleIsDerived: Boolean = false,
+    val importSummary: StickerImportSummary = StickerImportSummary(),
 ) {
     /** This pack renamed to [title] (trimmed; blank keeps the current title). */
     fun withTitle(title: String): ParsedPack {
@@ -81,6 +101,16 @@ data class ParsedPack(
             titleIsDerived = false,
         )
     }
+}
+
+/** Plain import outcome: what landed, what was skipped and why. */
+data class StickerImportSummary(
+    val kept: Int = 0,
+    val converted: Int = 0,
+    val skipped: List<SkippedSticker> = emptyList(),
+) {
+    data class SkippedSticker(val name: String, val reason: String)
+    val skippedCount: Int get() = skipped.size
 }
 
 sealed interface PackValidationError {
@@ -145,3 +175,36 @@ private fun stickerListError(
 /** The cover file: the manifest's `cover`, else the first sticker. */
 fun RelayPackManifest.effectiveCoverFile(): String =
     cover?.takeIf { it.isNotBlank() } ?: stickers.first().file
+
+/**
+ * A synced pack's carried Signal pack key, only when it can
+ * form a real source link: a 32-hex Signal pack id and a
+ * 64-hex key. Anything else is dropped, never stored — the
+ * pack itself still syncs and sends as a file.
+ */
+internal fun SyncedStickerPack.validSignalPackKey(): String? =
+    signalPackKey?.takeIf { key ->
+        id.length == 32 && id.all { it.isHexDigit() } &&
+            key.length == 64 && key.all { it.isHexDigit() }
+    }
+
+private fun Char.isHexDigit(): Boolean =
+    this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
+
+/**
+ * A synced pack's carried Telegram set name, only when it
+ * is exactly the link shape (`[A-Za-z0-9_]{1,64}`,
+ * case-sensitive). Anything else is dropped, never stored —
+ * the pack itself still syncs and sends as a file.
+ */
+internal fun SyncedStickerPack.validTelegramSetName(): String? =
+    validTelegramSetName(telegramSetName)
+
+/**
+ * A synced pack's carried Relay catalog slug, only when it
+ * is exactly the catalog shape (`[a-z0-9][a-z0-9-]{0,63}`).
+ * Anything else is dropped, never stored — the pack itself
+ * still syncs and sends as a file.
+ */
+internal fun SyncedStickerPack.validRelayCatalogSlug(): String? =
+    validRelayCatalogSlug(relayCatalogSlug)

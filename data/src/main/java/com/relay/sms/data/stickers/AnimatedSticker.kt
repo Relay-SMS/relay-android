@@ -11,9 +11,9 @@ package com.relay.sms.data.stickers
  * Animated-sticker detection from container headers only (pure JVM):
  * an animated WebP carries the VP8X animation flag and/or an `ANIM`
  * chunk; an APNG carries an `acTL` chunk before the first `IDAT`.
- * The importer uses this to never flatten: an animated sticker of
- * any size imports with its bytes preserved untouched, while only
- * static stickers are ever normalized.
+ * The importer uses this to never flatten: statics normalize by
+ * resizing, an oversized APNG converts to animated WebP, and
+ * animated WebP / .tgs import with their bytes preserved.
  */
 
 /** True when [bytes] is an animated WebP or an APNG. */
@@ -21,6 +21,8 @@ fun isAnimatedSticker(bytes: ByteArray): Boolean = when (detectStickerFormat(byt
     StickerImageFormat.WEBP -> isAnimatedWebP(bytes)
     StickerImageFormat.PNG -> isApng(bytes)
     StickerImageFormat.TGS -> true
+    StickerImageFormat.GIF -> gifFrameCount(bytes) > 1
+    StickerImageFormat.JPEG -> false
     null -> false
 }
 
@@ -95,3 +97,52 @@ private const val RIFF_HEADER_BYTES = 12
 private const val PNG_SIGNATURE_BYTES = 8
 private const val CHUNK_HEADER_BYTES = 8
 private const val CRC_BYTES = 4
+
+/** Best-effort GIF image-descriptor count (0x2C at block starts is not scanned naively). */
+fun gifFrameCount(bytes: ByteArray): Int {
+    var frames = 0
+    if (bytes.size >= 13) {
+        var i = 13
+        val packed = bytes[10].toInt() and 0xFF
+        if ((packed and 0x80) != 0) i += 3 * (1 shl ((packed and 0x07) + 1))
+        var done = false
+        fun skipSubBlocks(): Boolean {
+            var ok = true
+            var ended = false
+            while (ok && !ended && i < bytes.size) {
+                val n = bytes[i].toInt() and 0xFF
+                i++
+                if (n == 0) ended = true else {
+                    i += n
+                    ok = i <= bytes.size
+                }
+            }
+            return ok && ended
+        }
+        while (!done && i < bytes.size) {
+            when (bytes[i].toInt() and 0xFF) {
+                0x3B -> done = true
+                0x21 -> {
+                    i += 2
+                    done = !skipSubBlocks()
+                }
+                0x2C -> {
+                    if (i + 10 > bytes.size) {
+                        done = true
+                    } else {
+                        frames++
+                        val ip = bytes[i + 9].toInt() and 0xFF
+                        i += 10
+                        if ((ip and 0x80) != 0) i += 3 * (1 shl ((ip and 0x07) + 1))
+                        if (i >= bytes.size) done = true else {
+                            i++
+                            done = !skipSubBlocks()
+                        }
+                    }
+                }
+                else -> done = true
+            }
+        }
+    }
+    return frames
+}

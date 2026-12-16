@@ -150,6 +150,51 @@ class SyncedStickerPackMirrorTest {
         assertThat(File(packDir("pack-1"), "manifest.json").exists()).isTrue()
     }
 
+    @Test fun `a snapshot Signal key lands in the manifest and survives an older snapshot`() =
+        runTest {
+            val packId = "0123456789abcdef0123456789abcdef"
+            val packKey = "cd".repeat(32)
+            repository.applyPhoneSyncedPacks(
+                listOf(syncedPack(id = packId).copy(signalPackKey = packKey)),
+            )
+            val manifest = File(packDir(packId), "manifest.json").readText()
+            assertThat(manifest).contains(packKey)
+            // An older hub omits the key: the stored source
+            // is never erased by its absence.
+            repository.applyPhoneSyncedPacks(listOf(syncedPack(id = packId)))
+            assertThat(File(packDir(packId), "manifest.json").readText())
+                .contains(packKey)
+        }
+
+    @Test fun `a snapshot Telegram set name lands in the manifest and survives an older snapshot`() =
+        runTest {
+            repository.applyPhoneSyncedPacks(
+                listOf(syncedPack().copy(telegramSetName = "Cats_By_Example")),
+            )
+            val manifest = File(packDir("pack-1"), "manifest.json").readText()
+            assertThat(manifest).contains("Cats_By_Example")
+            assertThat(repository.findById("pack-1")?.telegramSetName)
+                .isEqualTo("Cats_By_Example")
+            // An older hub omits the name: the stored source
+            // is never erased by its absence.
+            repository.applyPhoneSyncedPacks(listOf(syncedPack()))
+            assertThat(File(packDir("pack-1"), "manifest.json").readText())
+                .contains("Cats_By_Example")
+            assertThat(repository.findById("pack-1")?.telegramSetName)
+                .isEqualTo("Cats_By_Example")
+        }
+
+    @Test fun `a malformed snapshot Telegram set name is dropped, pack still syncs`() =
+        runTest {
+            repository.applyPhoneSyncedPacks(
+                listOf(syncedPack().copy(telegramSetName = "not a set name!")),
+            )
+            assertThat(dao.packs).containsKey("pack-1")
+            assertThat(File(packDir("pack-1"), "manifest.json").readText())
+                .doesNotContain("not a set name")
+            assertThat(repository.findById("pack-1")?.telegramSetName).isNull()
+        }
+
     @Test fun `a file already present with the claimed digest is not re-requested`() = runTest {
         repository.applyPhoneSyncedPacks(listOf(syncedPack()))
         assertThat(

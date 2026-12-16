@@ -43,11 +43,10 @@ data class Attachment(
     /**
      * Round 36 — the carrying message's id in the system MMS
      * store (`messages.mms_system_id`, set when the message
-     * was written there on send). Only the media query
-     * populates it: the gallery's fallback probe reads the
-     * bytes back from the system store when the cache file
-     * is gone (see `MediaGalleryViewModel`). Everywhere else
-     * it stays `null`.
+     * was written there on send). The media query and the
+     * thread message flows populate it: the gallery probe and
+     * the thread tile read the bytes back from the system
+     * store when the local file is gone.
      */
     val mmsSystemId: Long? = null,
 ) {

@@ -62,6 +62,28 @@ data class StickerPack(
      */
     val signalPackKey: String? = null,
     /**
+     * For a pack installed from a Telegram link (directly, from
+     * a converted ZIP chosen in that flow, or received as a
+     * link), the Telegram sticker-set name from that link —
+     * case-sensitive, `[A-Za-z0-9_]{1,64}` — stored from
+     * install time onward so the pack can be sent on as its
+     * `https://t.me/addstickers/<name>` link. Null for custom
+     * packs and for Telegram packs installed before set names
+     * were stored — those send as a pack file instead.
+     */
+    val telegramSetName: String? = null,
+    /**
+     * For a Relay-hosted catalog pack, its catalog slug
+     * (`[a-z0-9][a-z0-9-]{0,63}`), stored from install time
+     * onward so the pack can be sent on as its one
+     * `https://getrelaysms.com/stickers/<slug>` link. Null
+     * for custom packs and for catalog packs installed
+     * before slugs were stored — those fall back to the
+     * unique-title catalog match at send time, then to a
+     * pack file.
+     */
+    val relayCatalogSlug: String? = null,
+    /**
      * Whether this pack is one of the active packs (Kristin
      * 2026-12-12): Free keeps 3 packs active — custom uploads
      * count — and the rest stay installed, visible dimmed with
@@ -111,7 +133,58 @@ data class SyncedStickerPack(
     /** Epoch millis of the install on the hub phone. */
     val createdAt: Long,
     val items: List<SyncedStickerPackItem>,
+    /**
+     * For a Signal-imported pack, the hex pack key from its
+     * source link, so a linked device can send the pack on as
+     * that one link instead of a pack file. Null for custom
+     * packs and from an older peer that does not carry it.
+     */
+    val signalPackKey: String? = null,
+    /**
+     * For a Telegram-imported pack, the case-sensitive
+     * sticker-set name from its source link, so a linked
+     * device can send the pack on as that one link instead
+     * of a pack file. Null for custom packs and from an
+     * older peer that does not carry it — an omission never
+     * erases a stored name.
+     */
+    val telegramSetName: String? = null,
+    /**
+     * For a Relay-hosted catalog pack, its catalog slug, so
+     * a linked device can send the pack on as that one link
+     * instead of a pack file. Null for custom packs and
+     * from an older peer that does not carry it — an
+     * omission never erases a stored slug.
+     */
+    val relayCatalogSlug: String? = null,
 )
+
+/**
+ * A Relay catalog slug, only when it is exactly the
+ * catalog's own shape: `[a-z0-9][a-z0-9-]{0,63}`. Anything
+ * else — a malformed manifest field, a malformed sync
+ * field — is dropped, never stored; the pack itself still
+ * installs and syncs, it just sends as a file (or by the
+ * unique-title match).
+ */
+fun validRelayCatalogSlug(slug: String?): String? =
+    slug?.takeIf { RELAY_CATALOG_SLUG.matches(it) }
+
+private val RELAY_CATALOG_SLUG = Regex("[a-z0-9][a-z0-9-]{0,63}")
+
+/**
+ * A Telegram sticker-set name, only when it is exactly the
+ * shape a `t.me/addstickers/<name>` link carries:
+ * `[A-Za-z0-9_]{1,64}`, case-sensitive (the name is kept
+ * exactly as given, never folded). Anything else — a
+ * malformed manifest field, a malformed sync field — is
+ * dropped, never stored; the pack itself still installs
+ * and syncs, it just sends as a file.
+ */
+fun validTelegramSetName(name: String?): String? =
+    name?.takeIf { TELEGRAM_SET_NAME.matches(it) }
+
+private val TELEGRAM_SET_NAME = Regex("[A-Za-z0-9_]{1,64}")
 
 /** One sticker of a [SyncedStickerPack]. */
 data class SyncedStickerPackItem(
@@ -268,9 +341,10 @@ enum class StickerPackInstallSource {
     SIGNAL_LINK,
 
     /**
-     * An existing Telegram pack: its link guides the user to
-     * convert it, and the converted ZIP chosen from that flow
-     * installs under this source. Free.
+     * An existing Telegram pack: its link downloads through
+     * Relay's sticker proxy, or — when that is unavailable —
+     * guides the user to convert it and the converted ZIP
+     * chosen from that flow installs under this source. Free.
      */
     TELEGRAM_LINK,
 

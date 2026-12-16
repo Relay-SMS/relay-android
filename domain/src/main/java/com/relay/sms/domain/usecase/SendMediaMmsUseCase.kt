@@ -17,6 +17,7 @@ import com.relay.sms.domain.mms.CHUNK_ENCRYPTION_REFUSED
 import com.relay.sms.domain.mms.MediaAttachmentSpec
 import com.relay.sms.domain.mms.MmsAttachment
 import com.relay.sms.domain.mms.MmsDispatcher
+import com.relay.sms.domain.mms.MmsPayloadBudgetProvider
 import com.relay.sms.domain.mms.OutgoingAttachmentStore
 import com.relay.sms.domain.mms.isChunkedTransferName
 import com.relay.sms.domain.model.PhoneAddress
@@ -95,6 +96,14 @@ class SendMediaMmsUseCase @Inject constructor(
      * provides the real gate (bound in `E2eModule`).
      */
     private val groupGate: E2eGroupSendGate = E2eGroupSendGate.NoOp,
+    /**
+     * Dynamic plain-MMS payload budget from the sending carrier's
+     * Android carrier config (Kristin 2026-12-15). Default keeps
+     * tests on the historic conservative budget; Hilt binds the
+     * carrier-backed provider on the hub.
+     */
+    private val payloadBudget: MmsPayloadBudgetProvider =
+        MmsPayloadBudgetProvider.Conservative,
 ) {
     private val envoi = EnvoiParDestinataire(blockedRepo, mirror)
 
@@ -128,7 +137,19 @@ class SendMediaMmsUseCase @Inject constructor(
         replyToMessageId: Long? = null,
         replyQuote: ReplyQuote? = null,
     ): Outcome<SendReport> {
-        refusPrealable(recipients, attachments, textBody, groupMms)?.let { return Outcome.Failure(it) }
+        val s = settings.hydratedOrNull() ?: AppSettings()
+        val effectiveSubId = subId ?: s.sending.defaultSubId
+        // Attachment cap: the dynamic payload budget, never below
+        // the historic 300 KiB domain cap (scheduled sends accepted
+        // under it must not break). The budget already reserves
+        // PDU overhead, so text + attachments sized by the UI to
+        // the budget pass here.
+        val attachmentCapBytes = maxOf(
+            MAX_PAYLOAD_BYTES,
+            payloadBudget.payloadBudgetBytes(effectiveSubId),
+        )
+        refusPrealable(recipients, attachments, textBody, groupMms, attachmentCapBytes)
+            ?.let { return Outcome.Failure(it) }
 
         // Promote the UI-staged cache files into durable storage BEFORE mirroring/dispatch so the
         // `AttachmentEntity.localUri` we persist survives the outbound-cache pruners (otherwise the
@@ -147,8 +168,6 @@ class SendMediaMmsUseCase @Inject constructor(
         // l'interface — [com.relay.sms.system.scheduler.ScheduledSendAttempt] le rejoue depuis
         // un worker réveillé à froid. `defaultSubId` y valait alors `null` : le renvoi partait de
         // la SIM système au lieu de celle choisie. Même correctif que [SendSmsUseCase].
-        val s = settings.hydratedOrNull() ?: AppSettings()
-        val effectiveSubId = subId ?: s.sending.defaultSubId
         val deliveryReports = s.sending.deliveryReports
         val now = System.currentTimeMillis()
 
@@ -204,6 +223,7 @@ class SendMediaMmsUseCase @Inject constructor(
                 clientMessageId,
                 replyToMessageId,
                 chunked,
+                attachmentCapBytes,
             )
         }
 
@@ -244,7 +264,7 @@ class SendMediaMmsUseCase @Inject constructor(
                     val gateResult = mediaGate.prepareMediaSend(
                         address = r.raw,
                         files = mediaInputs,
-                        maxTotalBytes = MAX_PAYLOAD_BYTES,
+                        maxTotalBytes = attachmentCapBytes,
                         date = now,
                         subId = effectiveSubId,
                         // Round 69 — the caption rides the
@@ -392,11 +412,12 @@ class SendMediaMmsUseCase @Inject constructor(
         clientMessageId: String? = null,
         replyToMessageId: Long? = null,
         chunked: Boolean = false,
+        attachmentCapBytes: Long = MAX_PAYLOAD_BYTES,
     ): Outcome<SendReport> {
         val prepared = groupGate.prepareGroupMediaSend(
             memberAddresses = recipients.map { it.raw },
             files = mirrorSpecs.map { MediaFileInput(it.file, it.mimeType) },
-            maxTotalBytes = MAX_PAYLOAD_BYTES,
+            maxTotalBytes = attachmentCapBytes,
             date = System.currentTimeMillis(),
             subId = subId,
             // Round 69 — the caption rides the first file's key
@@ -458,6 +479,7 @@ class SendMediaMmsUseCase @Inject constructor(
         attachments: List<AttachmentPayload>,
         textBody: String,
         groupMms: Boolean,
+        attachmentCapBytes: Long = MAX_PAYLOAD_BYTES,
     ): AppError? {
         val totalBytes = attachments.sumOf { it.file.length() }
         return when {
@@ -466,8 +488,8 @@ class SendMediaMmsUseCase @Inject constructor(
             attachments.isEmpty() && textBody.isBlank() -> AppError.Validation("no payload")
             attachments.any { !it.file.exists() || it.file.length() == 0L } ->
                 AppError.Validation("attachment file missing or empty")
-            totalBytes > MAX_PAYLOAD_BYTES ->
-                AppError.Validation("payload exceeds 300 KB cap ($totalBytes B)")
+            totalBytes > attachmentCapBytes ->
+                AppError.Validation("payload exceeds MMS cap ($totalBytes B)")
             // The multi-recipient echo path consults no gate, so
             // it can only dispatch plain — a chunk refuses instead
             // (the group-MMS path is gated, so it is exempt here).

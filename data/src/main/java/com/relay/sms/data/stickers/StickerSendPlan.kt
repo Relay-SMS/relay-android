@@ -8,6 +8,11 @@
 package com.relay.sms.data.stickers
 
 import com.relay.sms.core.mms.MmsConstants
+import com.relay.sms.core.mms.MmsSizePolicy
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Round A — the single-sticker send decision, pure Kotlin so it is
@@ -26,33 +31,59 @@ import com.relay.sms.core.mms.MmsConstants
  * - Either way the staged file keeps the `sticker-` prefix: desktop
  *   sticker detection, the Photos tab and the file-rename fix all
  *   match on it.
- * - The MMS cap is 280 KB total ([MmsConstants.CARRIER_PAYLOAD_CAP_BYTES]):
- *   a sticker over the cap is REFUSED with a clear message. It is
- *   NOT JPEG-compressed like photos — that would destroy the
- *   transparency the import check just verified. (The existing image
- *   path compresses photos to JPEG; stickers are exempt from that
- *   step in `ThreadViewModel.onAttachmentPicked` for exactly this
- *   reason.)
+ * - The MMS cap is the dynamic payload budget from the sending
+ *   carrier's Android carrier config ([MmsSizePolicy], 280 KiB
+ *   fallback, 600 KiB intercarrier ceiling).
+ *   A plain-MMS sticker over the cap is automatically downscaled as a
+ *   transparent PNG (never JPEG-flattened, never a can't-send prompt).
+ *   An encrypted sticker over the cap keeps the [RefusedTooLarge]
+ *   signal so the picker can route it to the chunked Relay-to-Relay
+ *   path instead of silently shrinking the original.
  * - No pack offer rides on a single send in v1.
  */
 sealed interface StickerSendPlan {
     /** Send as PNG (already PNG, or WebP converted at send time). */
     data class SendAsPng(val fileName: String) : StickerSendPlan
 
+    /** Plain MMS only: downscale/re-encode as transparent PNG under the cap. */
+    data class DownscaleAsPng(val fileName: String) : StickerSendPlan
+
     /** Send the original file untouched (E2E path only). */
     data class SendOriginal(val fileName: String, val mimeType: String) : StickerSendPlan
 
-    /** Refuse: the sticker alone exceeds the MMS cap. */
+    /** Encrypted only: over the single-MMS cap, so chunk it Relay-to-Relay. */
     data object RefusedTooLarge : StickerSendPlan
 }
+
+/**
+ * Derived plain-MMS stickers target 256 KiB at the fallback
+ * budget, safely under the payload cap, leaving room for overhead
+ * and a short caption if one ever rides along.
+ */
+const val STICKER_MMS_TARGET_BYTES: Long = 256L * 1024L
+
+/** Derived-sticker target inside a dynamic [payloadBudgetBytes]. */
+fun stickerMmsTargetBytes(payloadBudgetBytes: Long): Long =
+    MmsSizePolicy.stickerTargetBytes(payloadBudgetBytes)
+
+/** Longest-side ladder for the transparent-PNG downscale, largest first. */
+val STICKER_MMS_DOWNSCALE_SIDES: IntArray =
+    intArrayOf(512, 448, 384, 320, 256, 192, 128, 96, 64)
 
 fun decideStickerSend(
     format: StickerImageFormat,
     encrypted: Boolean,
     sizeBytes: Long,
     fileName: String,
+    payloadBudgetBytes: Long = MmsConstants.CARRIER_PAYLOAD_CAP_BYTES,
 ): StickerSendPlan {
-    if (sizeBytes > MmsConstants.CARRIER_PAYLOAD_CAP_BYTES) return StickerSendPlan.RefusedTooLarge
+    if (sizeBytes > payloadBudgetBytes) {
+        return if (encrypted) {
+            StickerSendPlan.RefusedTooLarge
+        } else {
+            StickerSendPlan.DownscaleAsPng(stickerSendFileName(fileName, forcePng = true))
+        }
+    }
     return if (encrypted) {
         StickerSendPlan.SendOriginal(stickerSendFileName(fileName), format.mimeType)
     } else {
@@ -60,6 +91,50 @@ fun decideStickerSend(
         // staged name is always `.png` (see `customStickerSendUri`).
         StickerSendPlan.SendAsPng(stickerSendFileName(fileName, forcePng = true))
     }
+}
+
+/**
+ * The longest sides to try, in order, for a sticker whose first
+ * frame is [sourceWidth]×[sourceHeight] and whose encoded size is
+ * about [sourceBytes]. Starts at the ladder step the byte ratio
+ * predicts will fit (PNG bytes scale roughly with pixel area), so
+ * the common case encodes once instead of walking every step, then
+ * keeps stepping down to 64px — a 64px transparent PNG is far
+ * under the target, so a decodable sticker always lands.
+ */
+fun stickerMmsDownscaleSides(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    sourceBytes: Long,
+    targetBytes: Long = STICKER_MMS_TARGET_BYTES,
+): List<Int> {
+    val longest = max(sourceWidth, sourceHeight)
+    if (longest <= 0) return emptyList()
+    val capped = min(longest, STICKER_MMS_DOWNSCALE_SIDES.first())
+    val ratio = if (sourceBytes > targetBytes && targetBytes > 0) {
+        sqrt(targetBytes.toDouble() / sourceBytes.toDouble())
+    } else {
+        1.0
+    }
+    val predicted = max(64, (capped * ratio).roundToInt())
+    val start = STICKER_MMS_DOWNSCALE_SIDES.firstOrNull { it <= predicted }
+        ?: STICKER_MMS_DOWNSCALE_SIDES.last()
+    return STICKER_MMS_DOWNSCALE_SIDES.filter { it <= start && it <= capped }
+        .ifEmpty { listOf(min(capped, STICKER_MMS_DOWNSCALE_SIDES.last())) }
+}
+
+/** Dimensions for [longestSide], aspect preserved, never below 1px. */
+fun stickerScaledDimensions(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    longestSide: Int,
+): Pair<Int, Int>? {
+    val longest = max(sourceWidth, sourceHeight)
+    if (sourceWidth <= 0 || sourceHeight <= 0 || longestSide <= 0) return null
+    if (longest <= longestSide) return sourceWidth to sourceHeight
+    val scale = longestSide.toFloat() / longest.toFloat()
+    return max(1, (sourceWidth * scale).roundToInt()) to
+        max(1, (sourceHeight * scale).roundToInt())
 }
 
 /**
@@ -85,5 +160,7 @@ fun stickerMimeTypeForFileName(fileName: String?): String? =
         "tgs" -> StickerImageFormat.TGS.mimeType
         "webp" -> StickerImageFormat.WEBP.mimeType
         "png" -> StickerImageFormat.PNG.mimeType
+        "jpg", "jpeg" -> StickerImageFormat.JPEG.mimeType
+        "gif" -> StickerImageFormat.GIF.mimeType
         else -> null
     }

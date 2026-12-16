@@ -16,6 +16,8 @@ import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.carrier.EncryptedSmsCategory
+import com.relay.sms.data.carrier.EncryptedSmsCounter
 import com.relay.sms.domain.sender.SmsSender
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
@@ -68,6 +70,10 @@ internal fun partiesAEnvoyer(text: String, decoupageSysteme: (String) -> ArrayLi
 class SmsSenderImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val wireFormatter: PhoneNumberWireFormatter,
+    // Diagnostic segment counter (2026-12-15): nullable with a
+    // null default so hand-constructed tests keep compiling;
+    // Hilt provides the real counter.
+    private val smsCounter: EncryptedSmsCounter? = null,
 ) : SmsSender {
 
     override fun send(
@@ -188,6 +194,13 @@ class SmsSenderImpl @Inject constructor(
             sentIntents,
             if (requestDeliveryReport) deliveredIntents else null,
         )
+        // Encrypted fragments only: plain SMS parts are not
+        // encrypted communication and never enter the counter.
+        if (e2eFragment) {
+            repeat(parts.size) {
+                smsCounter?.recordSegment(EncryptedSmsCategory.USER_MESSAGE, wireDestination)
+            }
+        }
         return Outcome.Success(Unit)
     }
 

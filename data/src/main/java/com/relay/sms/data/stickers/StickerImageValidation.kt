@@ -51,6 +51,8 @@ sealed interface StickerImageError {
 enum class StickerImageFormat(val extension: String, val mimeType: String) {
     WEBP("webp", "image/webp"),
     PNG("png", "image/png"),
+    JPEG("jpg", "image/jpeg"),
+    GIF("gif", "image/gif"),
 
     /** Telegram animated sticker: gzipped Lottie JSON. */
     TGS("tgs", "application/x-tgsticker"),
@@ -103,25 +105,51 @@ fun stickerDimensions(bytes: ByteArray, format: StickerImageFormat): Pair<Int, I
         StickerImageFormat.PNG -> probePngDimensions(ByteArrayInputStream(bytes))
         StickerImageFormat.WEBP -> probeWebpDimensions(ByteArrayInputStream(bytes))
         StickerImageFormat.TGS -> parseTelegramSticker(bytes)?.let { it.width to it.height }
+        StickerImageFormat.JPEG -> jpegDimensions(bytes)
+        StickerImageFormat.GIF -> gifDimensions(bytes)
     }
 
-/** Detects WebP vs PNG vs .tgs (gzip) from magic bytes; `null` for anything else. */
-fun detectStickerFormat(bytes: ByteArray): StickerImageFormat? {
-    if (bytes.size >= 12 &&
-        bytes.copyOfRange(0, 4).contentEquals("RIFF".toByteArray(Charsets.US_ASCII)) &&
-        bytes.copyOfRange(8, 12).contentEquals("WEBP".toByteArray(Charsets.US_ASCII))
-    ) {
-        return StickerImageFormat.WEBP
+private fun gifDimensions(bytes: ByteArray): Pair<Int, Int>? {
+    if (bytes.size < 10) return null
+    val w = (bytes[6].toInt() and 0xFF) or ((bytes[7].toInt() and 0xFF) shl 8)
+    val h = (bytes[8].toInt() and 0xFF) or ((bytes[9].toInt() and 0xFF) shl 8)
+    return if (w > 0 && h > 0) w to h else null
+}
+
+private fun jpegDimensions(bytes: ByteArray): Pair<Int, Int>? {
+    var i = 2
+    while (i + 9 < bytes.size) {
+        if (bytes[i] != 0xFF.toByte()) { i++; continue }
+        val marker = bytes[i + 1].toInt() and 0xFF
+        if (marker == 0xD9 || marker == 0xDA) break
+        if (marker in 0xD0..0xD7 || marker == 0x01) { i += 2; continue }
+        val len = ((bytes[i + 2].toInt() and 0xFF) shl 8) or (bytes[i + 3].toInt() and 0xFF)
+        if (len < 2 || i + 2 + len > bytes.size) return null
+        if (marker in setOf(0xC0,0xC1,0xC2,0xC3,0xC5,0xC6,0xC7,0xC9,0xCA,0xCB,0xCD,0xCE,0xCF)) {
+            val h = ((bytes[i + 5].toInt() and 0xFF) shl 8) or (bytes[i + 6].toInt() and 0xFF)
+            val w = ((bytes[i + 7].toInt() and 0xFF) shl 8) or (bytes[i + 8].toInt() and 0xFF)
+            return if (w > 0 && h > 0) w to h else null
+        }
+        i += 2 + len
     }
-    if (bytes.size >= 8 &&
-        bytes.copyOfRange(0, 8).contentEquals(
-            byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A),
-        )
-    ) {
-        return StickerImageFormat.PNG
-    }
-    if (isTelegramStickerBytes(bytes)) return StickerImageFormat.TGS
     return null
+}
+
+/** Detects WebP vs PNG vs .tgs (gzip) from magic bytes; `null` for anything else. */
+fun detectStickerFormat(bytes: ByteArray): StickerImageFormat? = when {
+    bytes.size >= 12 &&
+        bytes.copyOfRange(0, 4).contentEquals("RIFF".toByteArray(Charsets.US_ASCII)) &&
+        bytes.copyOfRange(8, 12).contentEquals("WEBP".toByteArray(Charsets.US_ASCII)) ->
+        StickerImageFormat.WEBP
+    bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(
+        byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A),
+    ) -> StickerImageFormat.PNG
+    bytes.size >= 3 && bytes[0] == 0xFF.toByte() &&
+        bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte() -> StickerImageFormat.JPEG
+    bytes.size >= 6 && bytes.copyOfRange(0, 6).decodeToString() in setOf("GIF87a", "GIF89a") ->
+        StickerImageFormat.GIF
+    isTelegramStickerBytes(bytes) -> StickerImageFormat.TGS
+    else -> null
 }
 
 /**
@@ -136,6 +164,11 @@ fun headerHasAlpha(bytes: ByteArray, format: StickerImageFormat): Boolean = when
     StickerImageFormat.WEBP -> webpHeaderHasAlpha(bytes)
     // Lottie draws on transparency; there is no alpha header to check.
     StickerImageFormat.TGS -> true
+    StickerImageFormat.JPEG -> false
+    StickerImageFormat.GIF -> bytes.indices.any { i ->
+        i + 3 < bytes.size && bytes[i] == 0x21.toByte() && bytes[i + 1] == 0xF9.toByte() &&
+            (bytes[i + 3].toInt() and 0x01) != 0
+    }
 }
 
 private fun pngHeaderHasAlpha(bytes: ByteArray): Boolean {

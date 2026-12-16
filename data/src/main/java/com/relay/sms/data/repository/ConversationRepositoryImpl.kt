@@ -313,7 +313,14 @@ class ConversationRepositoryImpl @Inject constructor(
                     emptyMap()
                 }
             val messages = rows.map { entity ->
-                entity.toDomain(attachmentsByMessage[entity.id].orEmpty())
+                // The system MMS id rides on each attachment too:
+                // the thread tile falls back to the system-store
+                // part when the local file is gone (pruned cache
+                // rows from before durable outgoing storage).
+                entity.toDomain(
+                    attachmentsByMessage[entity.id].orEmpty()
+                        .map { it.copy(mmsSystemId = entity.mmsSystemId) },
+                )
             }
             inVault to messages
         }.flowOn(io)
@@ -448,7 +455,10 @@ class ConversationRepositoryImpl @Inject constructor(
         }
         val mapped = combine(inVaultFlow, expandedFlow) { inVault, window ->
             val messages = window.rows.map { entity ->
-                entity.toDomain(window.attachmentsByMessage[entity.id].orEmpty())
+                entity.toDomain(
+                    window.attachmentsByMessage[entity.id].orEmpty()
+                        .map { it.copy(mmsSystemId = entity.mmsSystemId) },
+                )
             }
             Triple(inVault, messages, window.hasMoreOlder to window.hasMoreNewer)
         }.flowOn(io)

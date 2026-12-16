@@ -7,17 +7,21 @@
 
 package com.relay.sms.data.stickers
 
+import com.relay.sms.domain.stickers.validTelegramSetName
+
 /**
  * Round A — classifying a pasted link in the install flow.
  *
  * - Signal: `https://signal.art/addstickers/#pack_id=…&pack_key=…` and the
  *   `sgnl://addstickers/?pack_id=…&pack_key=…` deep-link form. Relay
  *   downloads the pack from Signal's CDN and installs it.
- * - Telegram: a `t.me/addstickers` link does NOT work directly — Relay
- *   cannot fetch the pack from Telegram's servers (no public download).
- *   The UI accepts the link and guides the user to convert it first
- *   (z.tools Telegram Sticker Downloader, or ConvertStickers.com),
- *   then import the resulting ZIP.
+ * - Telegram: a `t.me/addstickers/<name>` link. Relay first tries
+ *   its own sticker proxy (`getrelaysms.com/api/stickers/telegram/`),
+ *   which fetches the set from Telegram server-side; when that is
+ *   unavailable the UI guides the user to convert the link first
+ *   (z.tools Telegram Sticker Downloader, or ConvertStickers.com)
+ *   and import the resulting ZIP, keeping the set name either way
+ *   so the pack can be sent on as its link.
  * - Anything else is not a pack link.
  */
 sealed interface PackLink {
@@ -27,8 +31,14 @@ sealed interface PackLink {
     /** A Relay-hosted catalog pack, by its catalog slug. */
     data class RelayCatalog(val slug: String) : PackLink
 
-    /** A Telegram pack link: convertible elsewhere, not importable here. */
-    data class Telegram(val url: String) : PackLink
+    /**
+     * A Telegram pack link: the case-sensitive sticker-set
+     * name, plus its canonical `https://t.me/addstickers/`
+     * URL (derived, so it can never disagree with the name).
+     */
+    data class Telegram(val setName: String) : PackLink {
+        val url: String get() = telegramPackLink(setName)
+    }
 
     /** Not a recognised pack link. */
     data object Unknown : PackLink
@@ -51,16 +61,11 @@ val SUGGESTED_STICKER_SOURCES: List<String> = listOf(
  */
 fun classifyPackLink(rawText: String): PackLink {
     val text = rawText.trim()
-    val lower = text.lowercase()
-    return when {
-        text.isEmpty() -> PackLink.Unknown
-        else -> parseSignalLink(text) ?: parseRelayCatalogLink(text) ?: if (
-            lower.contains("t.me/addstickers") || lower.contains("telegram.me/addstickers")
-        ) {
-            PackLink.Telegram(text)
-        } else {
-            PackLink.Unknown
-        }
+    return if (text.isEmpty()) {
+        PackLink.Unknown
+    } else {
+        parseSignalLink(text) ?: parseRelayCatalogLink(text)
+            ?: parseTelegramLink(text) ?: PackLink.Unknown
     }
 }
 
@@ -128,7 +133,7 @@ fun signalPackMessage(title: String, packId: String, packKeyHex: String): String
     val cleanTitle = title
         .replace(Regex("\\s+"), " ")
         .trim()
-        .take(MAX_SIGNAL_PACK_TITLE_CHARS)
+        .take(MAX_PACK_TITLE_CHARS)
         .trim()
     val link = signalPackLink(packId, packKeyHex)
     return if (cleanTitle.isEmpty()) link else "$cleanTitle\n$link"
@@ -150,8 +155,9 @@ fun parseSignalPackMessage(body: String): SignalPackMessage? {
             val link = parseSignalLink(lines[1])
             if (
                 link == null ||
-                title.length > MAX_SIGNAL_PACK_TITLE_CHARS ||
-                findSignalPackLink(title) != null
+                title.length > MAX_PACK_TITLE_CHARS ||
+                findSignalPackLink(title) != null ||
+                findTelegramPackLink(title) != null
             ) {
                 null
             } else {
@@ -177,34 +183,56 @@ fun signalPackPreviewLabel(body: String): String? {
     }
 }
 
-/** [text] with a Signal pack message replaced by its safe label. */
+/**
+ * [text] with a Signal or Telegram pack message replaced by
+ * its safe label. (The name predates Telegram parity; every
+ * preview / notification surface already routes through
+ * here, so this one place keeps both pack links out of
+ * previews.)
+ */
 fun hideSignalPackLink(text: String): String =
-    signalPackPreviewLabel(text) ?: text
+    signalPackPreviewLabel(text) ?: telegramPackPreviewLabel(text) ?: text
+
+/** [text] with a Telegram pack message replaced by its safe label. */
+fun hideTelegramPackLink(text: String): String =
+    telegramPackPreviewLabel(text) ?: text
 
 /**
- * [text] with every Signal pack link inside it replaced by the
- * generic pack label, surrounding words kept. For excerpt/preview
- * surfaces (message search) where the exact whole-body shape no
- * longer holds because the excerpt is truncated or highlighted:
- * the URL itself still never renders. Ordinary prose elsewhere
- * is untouched — only a valid pack link is replaced.
+ * [text] with every Signal or Telegram pack link inside it
+ * replaced by the generic pack label, surrounding words kept.
+ * For excerpt/preview surfaces (message search) where the
+ * exact whole-body shape no longer holds because the excerpt
+ * is truncated or highlighted: the URL itself still never
+ * renders. Ordinary prose elsewhere is untouched — only a
+ * valid pack link is replaced.
  */
 fun hideSignalPackLinksInText(text: String): String {
     var result = text
     var searching = true
     while (searching) {
         val lower = result.lowercase()
-        val start = SIGNAL_LINK_MARKERS
+        val starts = (SIGNAL_LINK_MARKERS + TELEGRAM_LINK_MARKERS)
             .mapNotNull { marker -> lower.indexOf(marker).takeIf { it >= 0 } }
-            .minOrNull()
-        val candidate = start?.let {
-            result.substring(it).takeWhile { char -> !char.isWhitespace() }
+            .sorted()
+        // The earliest marker whose candidate actually parses:
+        // a lookalike earlier in the excerpt never hides a
+        // real pack link later in it.
+        val hit = starts.firstNotNullOfOrNull { start ->
+            val candidate = result.substring(start)
+                .takeWhile { char -> !char.isWhitespace() }
                 .trimEnd('…', '.', ',', ')', ']', '}', '"', '\'')
+            val parses = parseSignalLink(candidate) != null ||
+                parseTelegramLink(candidate) != null
+            if (parses) start to candidate else null
         }
-        if (start == null || candidate == null || parseSignalLink(candidate) == null) {
+        if (hit == null) {
             searching = false
         } else {
-            result = result.replaceRange(start, start + candidate.length, "🏷️ Sticker pack")
+            result = result.replaceRange(
+                hit.first,
+                hit.first + hit.second.length,
+                "🏷️ Sticker pack",
+            )
         }
     }
     return result
@@ -217,7 +245,7 @@ private val SIGNAL_LINK_MARKERS = listOf(
     "sgnl://addstickers/",
 )
 
-private const val MAX_SIGNAL_PACK_TITLE_CHARS = 160
+private const val MAX_PACK_TITLE_CHARS = 160
 
 /**
  * Finds a Signal pack link anywhere inside [text] (a received
@@ -231,6 +259,140 @@ fun findSignalPackLink(text: String): PackLink.Signal? {
     val start = starts.minOrNull() ?: return null
     val candidate = text.substring(start).takeWhile { !it.isWhitespace() }
     return parseSignalLink(candidate)
+}
+
+/**
+ * A Telegram pack link, exact shapes only:
+ * `https://t.me/addstickers/<name>` (also `http://`, the bare
+ * host, and `telegram.me`), and the `tg://addstickers?set=<name>`
+ * deep-link form. Scheme, host and path match
+ * case-insensitively; the set name itself is case-sensitive
+ * and kept exactly. Anything else — extra path, a query on
+ * the web form, a name outside `[A-Za-z0-9_]{1,64}` — is not
+ * a pack link, never a guess.
+ */
+private val TELEGRAM_WEB_LINK = Regex(
+    """(?i:(?:https?://)?(?:t\.me|telegram\.me)/addstickers/)([A-Za-z0-9_]{1,64})/?""",
+)
+
+private val TELEGRAM_DEEP_LINK = Regex(
+    """(?i:tg://addstickers/?\?set=)([A-Za-z0-9_]{1,64})""",
+)
+
+/** Parses a whole-text Telegram pack link, or null. */
+fun parseTelegramLink(text: String): PackLink.Telegram? {
+    val trimmed = text.trim()
+    val match = TELEGRAM_WEB_LINK.matchEntire(trimmed)
+        ?: TELEGRAM_DEEP_LINK.matchEntire(trimmed)
+        ?: return null
+    val setName = validTelegramSetName(match.groupValues[1]) ?: return null
+    return PackLink.Telegram(setName)
+}
+
+/** The canonical shareable Telegram link for a set name. */
+fun telegramPackLink(setName: String): String =
+    "https://t.me/addstickers/$setName"
+
+/**
+ * A Relay-sent Telegram-origin pack message: the pack's own
+ * name on the first line and its install link on the second
+ * — the Signal pack message's exact shape. The link is the
+ * internal install payload only: thread, preview and
+ * notification renderers recognise this shape and show the
+ * pack card/label instead of ever rendering or linkifying
+ * the URL. [title] is null for a link-only message; its real
+ * name is not fetched until the user taps Add Stickers.
+ */
+data class TelegramPackMessage(
+    val title: String?,
+    val link: PackLink.Telegram,
+)
+
+/** Builds the Relay-to-Relay body for a Telegram-origin pack. */
+fun telegramPackMessage(title: String, setName: String): String {
+    val cleanTitle = title
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(MAX_PACK_TITLE_CHARS)
+        .trim()
+    val link = telegramPackLink(setName)
+    return if (cleanTitle.isEmpty()) link else "$cleanTitle\n$link"
+}
+
+/**
+ * Parses a whole message body as a Telegram pack offer, or
+ * null. Only the exact Relay-sent shape (one title line +
+ * the link) and the link-only shape qualify: a link embedded
+ * in ordinary prose stays ordinary text, so manual messages
+ * are not swallowed by the pack card.
+ */
+fun parseTelegramPackMessage(body: String): TelegramPackMessage? {
+    val lines = body.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
+    return when (lines.size) {
+        1 -> parseTelegramLink(lines[0])?.let { TelegramPackMessage(null, it) }
+        2 -> {
+            val title = lines[0]
+            val link = parseTelegramLink(lines[1])
+            if (
+                link == null ||
+                title.length > MAX_PACK_TITLE_CHARS ||
+                findTelegramPackLink(title) != null ||
+                findSignalPackLink(title) != null
+            ) {
+                null
+            } else {
+                TelegramPackMessage(title, link)
+            }
+        }
+        else -> null
+    }
+}
+
+/**
+ * The conversation-preview / notification label for a
+ * Telegram pack message, or null when [body] is not one.
+ * The pack name rides in the label when Relay sent it; a
+ * link-only message gets the generic label with no network
+ * fetch to learn its name.
+ */
+fun telegramPackPreviewLabel(body: String): String? {
+    val pack = parseTelegramPackMessage(body) ?: return null
+    return if (pack.title.isNullOrBlank()) {
+        "🏷️ Sticker pack"
+    } else {
+        "🏷️ Sticker pack: ${pack.title}"
+    }
+}
+
+private val TELEGRAM_LINK_MARKERS = listOf(
+    "https://t.me/addstickers/",
+    "http://t.me/addstickers/",
+    "https://telegram.me/addstickers/",
+    "http://telegram.me/addstickers/",
+    "t.me/addstickers/",
+    "telegram.me/addstickers/",
+    "tg://addstickers?set=",
+    "tg://addstickers/?set=",
+)
+
+/**
+ * Finds a Telegram pack link anywhere inside [text] (a
+ * received message body may carry words around the link),
+ * or null. The candidate runs from the link start to the
+ * next whitespace, trailing sentence punctuation trimmed;
+ * the set name's case is preserved.
+ */
+fun findTelegramPackLink(text: String): PackLink.Telegram? {
+    val lower = text.lowercase()
+    val starts = TELEGRAM_LINK_MARKERS
+        .mapNotNull { marker -> lower.indexOf(marker).takeIf { it >= 0 } }
+        .sorted()
+    return starts.firstNotNullOfOrNull { start ->
+        val candidate = text.substring(start)
+            .takeWhile { !it.isWhitespace() }
+            .trimEnd('…', '.', ',', ')', ']', '}', '"', '\'')
+        parseTelegramLink(candidate)
+    }
 }
 
 /**
@@ -264,7 +426,7 @@ fun findRelayCatalogLink(text: String): PackLink.RelayCatalog? {
 /** The Relay-to-Relay body for a hosted catalog pack. */
 fun relayCatalogPackMessage(title: String, slug: String): String {
     val cleanTitle = title.replace(Regex("\\s+"), " ").trim()
-        .take(MAX_SIGNAL_PACK_TITLE_CHARS).trim()
+        .take(MAX_PACK_TITLE_CHARS).trim()
     val link = relayCatalogPackLink(slug)
     return if (cleanTitle.isEmpty()) link else "$cleanTitle\n$link"
 }

@@ -12,9 +12,10 @@ import org.junit.jupiter.api.Test
 
 /**
  * Round A — pack-link classification in the install flow: the Signal
- * web + deep-link forms parse to id + key, a Telegram link is
- * recognised (convert-first guidance, never a download attempt),
- * and anything else is Unknown.
+ * web + deep-link forms parse to id + key, a Telegram link parses
+ * to its case-sensitive set name (proxy download, convert-first
+ * guidance only when that is unavailable), and anything else is
+ * Unknown.
  */
 class StickerPackLinkTest {
 
@@ -86,9 +87,99 @@ class StickerPackLinkTest {
     }
 
     @Test
-    fun `a Telegram addstickers link is recognised as Telegram`() {
-        val url = "https://t.me/addstickers/cats_by_example"
-        assertThat(classifyPackLink(url)).isEqualTo(PackLink.Telegram(url))
+    fun `a Telegram addstickers link parses to its set name`() {
+        val link = classifyPackLink("https://t.me/addstickers/cats_by_example")
+        assertThat(link).isEqualTo(PackLink.Telegram("cats_by_example"))
+        assertThat((link as PackLink.Telegram).url)
+            .isEqualTo("https://t.me/addstickers/cats_by_example")
+    }
+
+    @Test
+    fun `Telegram link forms parse and keep the set name case`() {
+        val expected = PackLink.Telegram("Cats_By_Example2")
+        assertThat(classifyPackLink("http://t.me/addstickers/Cats_By_Example2"))
+            .isEqualTo(expected)
+        assertThat(classifyPackLink("https://telegram.me/addstickers/Cats_By_Example2/"))
+            .isEqualTo(expected)
+        assertThat(classifyPackLink("t.me/addstickers/Cats_By_Example2"))
+            .isEqualTo(expected)
+        assertThat(classifyPackLink("tg://addstickers?set=Cats_By_Example2"))
+            .isEqualTo(expected)
+        assertThat(classifyPackLink("HTTPS://T.ME/addstickers/Cats_By_Example2"))
+            .isEqualTo(expected)
+        // The canonical URL always carries the exact case.
+        assertThat(expected.url)
+            .isEqualTo("https://t.me/addstickers/Cats_By_Example2")
+        assertThat(parseTelegramLink(telegramPackLink("Cats_By_Example2")))
+            .isEqualTo(expected)
+    }
+
+    @Test
+    fun `malformed Telegram links are unknown, never guessed`() {
+        assertThat(classifyPackLink("https://t.me/addstickers/")).isEqualTo(PackLink.Unknown)
+        assertThat(classifyPackLink("https://t.me/addstickers/cats/extra"))
+            .isEqualTo(PackLink.Unknown)
+        assertThat(classifyPackLink("https://t.me/addstickers/cats-by-example"))
+            .isEqualTo(PackLink.Unknown)
+        assertThat(classifyPackLink("https://t.me/addstickers/cats?x=1"))
+            .isEqualTo(PackLink.Unknown)
+        assertThat(classifyPackLink("https://t.me/addstickersXYZ/cats"))
+            .isEqualTo(PackLink.Unknown)
+        assertThat(classifyPackLink("https://example.com/addstickers/cats"))
+            .isEqualTo(PackLink.Unknown)
+        assertThat(classifyPackLink("tg://addstickers?set=")).isEqualTo(PackLink.Unknown)
+        assertThat(classifyPackLink("tg://addstickers?set=cats&x=1"))
+            .isEqualTo(PackLink.Unknown)
+        assertThat(classifyPackLink("https://t.me/addstickers/${"a".repeat(65)}"))
+            .isEqualTo(PackLink.Unknown)
+        // A link inside prose is not a pasted pack link.
+        assertThat(classifyPackLink("see https://t.me/addstickers/cats please"))
+            .isEqualTo(PackLink.Unknown)
+    }
+
+    @Test
+    fun `a Relay sent Telegram pack carries its name over the internal link`() {
+        val body = telegramPackMessage("  Cats\nand   Dogs  ", "Cats_By_Example")
+        assertThat(body).isEqualTo(
+            "Cats and Dogs\nhttps://t.me/addstickers/Cats_By_Example",
+        )
+        assertThat(parseTelegramPackMessage(body)).isEqualTo(
+            TelegramPackMessage("Cats and Dogs", PackLink.Telegram("Cats_By_Example")),
+        )
+        assertThat(telegramPackPreviewLabel(body))
+            .isEqualTo("🏷️ Sticker pack: Cats and Dogs")
+        assertThat(hideSignalPackLink(body))
+            .isEqualTo("🏷️ Sticker pack: Cats and Dogs")
+    }
+
+    @Test
+    fun `a link only Telegram pack message has a generic label`() {
+        val body = telegramPackLink("cats_by_example")
+        assertThat(parseTelegramPackMessage(body)).isEqualTo(
+            TelegramPackMessage(null, PackLink.Telegram("cats_by_example")),
+        )
+        assertThat(hideTelegramPackLink(body)).isEqualTo("🏷️ Sticker pack")
+        assertThat(hideSignalPackLink(body)).isEqualTo("🏷️ Sticker pack")
+    }
+
+    @Test
+    fun `a Telegram link embedded in prose is not a pack card message`() {
+        val body = "here is that pack ${telegramPackLink("cats")} enjoy"
+        assertThat(parseTelegramPackMessage(body)).isNull()
+        assertThat(hideSignalPackLink(body)).isEqualTo(body)
+        // …but the offer detection still finds it, like Signal.
+        assertThat(findTelegramPackLink(body)).isEqualTo(PackLink.Telegram("cats"))
+        assertThat(findTelegramPackLink("try tg://addstickers?set=Cats2."))
+            .isEqualTo(PackLink.Telegram("Cats2"))
+    }
+
+    @Test
+    fun `a search excerpt replaces the Telegram pack link and keeps its words`() {
+        val excerpt = "Cats and Dogs ${telegramPackLink("Cats_By_Example")}…"
+        assertThat(hideSignalPackLinksInText(excerpt))
+            .isEqualTo("Cats and Dogs 🏷️ Sticker pack…")
+        assertThat(hideSignalPackLinksInText("ordinary https://t.me/somechannel text"))
+            .isEqualTo("ordinary https://t.me/somechannel text")
     }
 
     @Test

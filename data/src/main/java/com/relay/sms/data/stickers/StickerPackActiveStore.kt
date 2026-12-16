@@ -10,6 +10,8 @@ package com.relay.sms.data.stickers
 import android.content.Context
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackAccessPolicy
+import com.relay.sms.domain.stickers.validRelayCatalogSlug
+import com.relay.sms.domain.stickers.validTelegramSetName
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
@@ -90,16 +92,29 @@ internal class StickerPackActiveStore(private val packsDir: () -> File) {
 internal const val ACTIVE_PACKS_FILE_NAME = "active-packs.txt"
 
 /**
- * The Signal pack key lives in the pack dir's `manifest.json`
- * (no Room column): packs installed from a link carry it there
- * so they can be sent on as that link. Read best-effort — a
- * missing or unreadable manifest just means "send as a file".
+ * The Signal pack key and the Telegram set name live in the
+ * pack dir's `manifest.json` (no Room column): packs installed
+ * from a link carry their source there so they can be sent on
+ * as that link. Read best-effort — a missing or unreadable
+ * manifest just means "send as a file", and a malformed set
+ * name is dropped, never surfaced.
  */
-internal fun withStoredSignalKey(context: Context, pack: StickerPack): StickerPack {
-    if (pack.signalPackKey != null) return pack
+internal fun withStoredPackLinkSources(context: Context, pack: StickerPack): StickerPack {
+    if (pack.signalPackKey != null &&
+        pack.telegramSetName != null &&
+        pack.relayCatalogSlug != null
+    ) {
+        return pack
+    }
     val manifest = runCatching {
         parseRelayManifest(StickerPackFiles.manifestFile(context, pack.id).readBytes())
     }.getOrNull() ?: return pack
-    val key = manifest.signalPackKey?.takeIf { it.isNotBlank() } ?: return pack
-    return pack.copy(signalPackKey = key)
+    return pack.copy(
+        signalPackKey = pack.signalPackKey
+            ?: manifest.signalPackKey?.takeIf { it.isNotBlank() },
+        telegramSetName = validTelegramSetName(pack.telegramSetName)
+            ?: validTelegramSetName(manifest.telegramSetName),
+        relayCatalogSlug = validRelayCatalogSlug(pack.relayCatalogSlug)
+            ?: validRelayCatalogSlug(manifest.relayCatalogSlug),
+    )
 }

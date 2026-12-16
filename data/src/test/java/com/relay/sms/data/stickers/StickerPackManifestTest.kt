@@ -104,6 +104,24 @@ class StickerPackManifestTest {
         assertThat(reparsed).isEqualTo(manifest)
     }
 
+    @Test
+    fun `a Telegram set name round-trips through the manifest`() {
+        val manifest = parseRelayManifest(
+            manifestJson()
+                .replace(
+                    "\"cover\":\"1.webp\"",
+                    "\"cover\":\"1.webp\",\"telegramSetName\":\"Cats_By_Example\"",
+                )
+                .toByteArray(),
+        )!!
+        assertThat(manifest.telegramSetName).isEqualTo("Cats_By_Example")
+        assertThat(parseRelayManifest(manifest.toJsonBytes()))
+            .isEqualTo(manifest)
+        // Absent in older manifests: null, never a guess.
+        assertThat(parseRelayManifest(manifestJson().toByteArray())!!.telegramSetName)
+            .isNull()
+    }
+
     private fun manifestJson(): String =
         """{"format":"relay-sticker-pack","version":1,""" +
             """"id":"123e4567-e89b-12d3-a456-426614174000","title":"Cats","author":"Kristin",""" +

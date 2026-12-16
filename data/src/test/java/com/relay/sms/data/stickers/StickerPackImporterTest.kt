@@ -77,24 +77,22 @@ class StickerPackImporterTest {
     }
 
     @Test
-    fun `201 images are rejected as too many`() {
-        val images = (0 until 201).associate { "img$it.webp" to webp512() }
-        val result = importer.assembleFromImages(images, "Big", null)
-        assertThat(result).isEqualTo(
-            StickerPackImporter.AssembleResult.Rejected(InstallRejection.TOO_MANY_STICKERS),
-        )
+    fun `201 images import the first 200 and report one skipped`() {
+        val images = (0 until 201).associate { "img%03d.webp".format(it) to webp512() }
+        val ready = importer.assembleFromImages(images, "Big", null)
+            as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.items).hasSize(200)
+        assertThat(ready.pack.importSummary.skippedCount).isEqualTo(1)
     }
 
     @Test
-    fun `an opaque image is rejected as not transparent`() {
-        val result = importer.assembleFromImages(
+    fun `an opaque image imports as a square sticker`() {
+        val ready = importer.assembleFromImages(
             images = mapOf("flat.png" to png512(colourType = 2)),
             title = "Flat",
             author = null,
-        )
-        assertThat(result).isEqualTo(
-            StickerPackImporter.AssembleResult.Rejected(InstallRejection.NOT_TRANSPARENT),
-        )
+        ) as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.items).hasSize(1)
     }
 
     @Test
@@ -297,7 +295,7 @@ class StickerPackImporterTest {
     }
 
     @Test
-    fun `a Signal manifest over 200 stickers is rejected from the count alone`() {
+    fun `a Signal manifest over 200 stickers with no bytes has no valid sticker`() {
         val manifest = SignalStickerCrypto.SignalManifest(
             title = "Huge",
             author = null,
@@ -307,7 +305,7 @@ class StickerPackImporterTest {
         )
         val result = importer.assembleFromSignal("b676ec334ee2f771cadff5d095971e8c", manifest, emptyMap())
         assertThat(result).isEqualTo(
-            StickerPackImporter.AssembleResult.Rejected(InstallRejection.TOO_MANY_STICKERS),
+            StickerPackImporter.AssembleResult.Rejected(InstallRejection.NO_VALID_STICKER),
         )
     }
 
@@ -320,10 +318,134 @@ class StickerPackImporterTest {
     }
 
     @Test
-    fun `a zip containing webm video stickers is refused clearly`() {
+    fun `a proxy Telegram zip keeps its manifest set name`() {
+        val manifest = """{"format":"relay-sticker-pack","version":1,""" +
+            """"title":"Cats","telegramSetName":"Cats_By_Example",""" +
+            """"stickers":[{"file":"0.webp","emoji":"😂"}]}"""
+        val zip = zipBytes(
+            "manifest.json" to manifest.toByteArray(Charsets.UTF_8),
+            "0.webp" to webp512(),
+        )
+        val ready = importer.importZip(zip, "Cats_By_Example.zip")
+            as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.telegramSetName).isEqualTo("Cats_By_Example")
+        assertThat(ready.pack.manifest.telegramSetName).isEqualTo("Cats_By_Example")
+    }
+
+    @Test
+    fun `a converted Telegram zip is stamped with the pending set name`() {
+        // Bare images, no manifest: the set name from the
+        // pasted link is the only source, and it lands on
+        // both the pack and its manifest.
+        val zip = zipBytes("cat.tgs" to tgs512())
+        val ready = importer.importZip(zip, "converted.zip", "Cats_By_Example")
+            as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.telegramSetName).isEqualTo("Cats_By_Example")
+        assertThat(ready.pack.manifest.telegramSetName).isEqualTo("Cats_By_Example")
+    }
+
+    @Test
+    fun `the pasted link set name wins over the zip manifest name`() {
+        val manifest = """{"format":"relay-sticker-pack","version":1,""" +
+            """"title":"Cats","telegramSetName":"Other_Set",""" +
+            """"stickers":[{"file":"0.webp","emoji":"😂"}]}"""
+        val zip = zipBytes(
+            "manifest.json" to manifest.toByteArray(Charsets.UTF_8),
+            "0.webp" to webp512(),
+        )
+        val ready = importer.importZip(zip, "cats.zip", "Cats_By_Example")
+            as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.telegramSetName).isEqualTo("Cats_By_Example")
+    }
+
+    @Test
+    fun `a malformed Telegram set name is dropped, never stored`() {
+        val manifest = """{"format":"relay-sticker-pack","version":1,""" +
+            """"title":"Cats","telegramSetName":"not a set name!",""" +
+            """"stickers":[{"file":"0.webp","emoji":"😂"}]}"""
+        val zip = zipBytes(
+            "manifest.json" to manifest.toByteArray(Charsets.UTF_8),
+            "0.webp" to webp512(),
+        )
+        val ready = importer.importZip(zip, "cats.zip")
+            as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.telegramSetName).isNull()
+        assertThat(ready.pack.manifest.telegramSetName).isNull()
+        // Same for a malformed caller-supplied name.
+        val stamped = importer.importZip(zip, "cats.zip", "bad-name")
+            as StickerPackImporter.AssembleResult.Ready
+        assertThat(stamped.pack.pack.telegramSetName).isNull()
+    }
+
+    @Test
+    fun `an exported pack zip carries the Telegram set name back in`() {
+        val zip = zipBytes("cat.tgs" to tgs512())
+        val ready = importer.importZip(zip, "converted.zip", "Cats_By_Example")
+            as StickerPackImporter.AssembleResult.Ready
+        val exported = StickerPackImporter.buildExportZip(
+            ready.pack.pack,
+            ready.pack.stickerBytes,
+        )
+        val reimported = importer.importZip(exported, "cats.zip")
+            as StickerPackImporter.AssembleResult.Ready
+        assertThat(reimported.pack.pack.telegramSetName)
+            .isEqualTo("Cats_By_Example")
+        assertThat(reimported.pack.pack.id).isEqualTo(ready.pack.pack.id)
+    }
+
+    @Test
+    fun `a zip containing webm skips it and imports the rest`() {
         val zip = zipBytes("cat.webp" to webp512(), "dog.webm" to byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()))
-        assertThat(importer.importZip(zip, "video.zip")).isEqualTo(
-            StickerPackImporter.AssembleResult.Rejected(InstallRejection.UNSUPPORTED_WEBM),
+        val ready = importer.importZip(zip, "video.zip") as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.items).hasSize(1)
+        assertThat(ready.pack.importSummary.skippedCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `nested duplicate basenames jpg gif and bad files partially import`() {
+        val zip = zipBytes(
+            "a/cat.webp" to webp512(),
+            "b/cat.webp" to webp512(),
+            "photo.jpg" to jpeg512(),
+            "wave.gif" to gif512(frames = 2),
+            "broken.png" to byteArrayOf(1, 2, 3),
+            "../escape.webp" to webp512(),
+        )
+        val ready = importer.importZip(zip, "mixed.zip") as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.items.map { it.file })
+            .containsExactly("0.webp", "1.webp", "3.webp", "4.jpg", "5.gif").inOrder()
+        assertThat(ready.pack.importSummary.skippedCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `manifest missing and duplicate files are skipped not fatal`() {
+        val manifest = """{"format":"relay-sticker-pack","version":1,"title":"Cats","cover":"missing.webp",""" +
+            """"stickers":[{"file":"0.webp","emoji":""},{"file":"0.webp","emoji":"x"},""" +
+            """{"file":"gone.webp","emoji":"y"}]}"""
+        val zip = zipBytes("manifest.json" to manifest.toByteArray(), "nested/0.webp" to webp512())
+        val ready = importer.importZip(zip, "cats.zip") as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.items).hasSize(1)
+        assertThat(ready.pack.pack.coverFile).isEqualTo("0.webp")
+        assertThat(ready.pack.importSummary.skippedCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `foreign manifest title and author are used`() {
+        val zip = zipBytes(
+            "manifest.json" to """{"name":"Foreign Cats","author":"Ada"}""".toByteArray(),
+            "cat.webp" to webp512(),
+        )
+        val ready = importer.importZip(zip, "x.zip") as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.title).isEqualTo("Foreign Cats")
+        assertThat(ready.pack.pack.author).isEqualTo("Ada")
+        assertThat(ready.pack.titleIsDerived).isFalse()
+    }
+
+    @Test
+    fun `zip entry over the safety cap is refused`() {
+        val zip = zipBytes("big.webp" to ByteArray(16 * 1024 * 1024 + 1))
+        assertThat(importer.importZip(zip, "bomb.zip")).isEqualTo(
+            StickerPackImporter.AssembleResult.Rejected(InstallRejection.IO_ERROR),
         )
     }
 
@@ -391,6 +513,24 @@ class StickerPackImporterTest {
         assertThat(ready.pack.pack.title).isEqualTo("Pets")
         assertThat(ready.pack.pack.items.map { it.file })
             .containsExactly("0.webp", "1.png").inOrder()
+    }
+
+    private fun jpeg512(): ByteArray = byteArrayOf(
+        0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xC0.toByte(),
+        0, 17, 8, 2, 0, 2, 0, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
+        0xFF.toByte(), 0xD9.toByte(),
+    )
+
+    private fun gif512(frames: Int): ByteArray {
+        val out = mutableListOf<Byte>()
+        out += "GIF89a".toByteArray().toList()
+        out += listOf(0, 2, 0, 2, 0, 0, 0).map { it.toByte() }
+        repeat(frames) {
+            out += listOf(0x2C, 0, 0, 0, 0, 0, 2, 0, 2, 0, 2, 2, 0x44, 1, 0)
+                .map { it.toByte() }
+        }
+        out += 0x3B.toByte()
+        return out.toByteArray()
     }
 
     private fun zipBytes(vararg entries: Pair<String, ByteArray>): ByteArray {

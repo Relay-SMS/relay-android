@@ -13,7 +13,10 @@ package com.relay.sms.data.stickers
  *
  * - A Signal-origin pack travels as its link (see [signalPackLink]);
  *   the recipient's install prompt downloads it from Signal's CDN
- *   through the existing import path.
+ *   through the existing import path. A Telegram-origin pack
+ *   travels as its link the same way ([telegramPackLink]); the
+ *   recipient's install downloads it through Relay's sticker
+ *   proxy. Neither ever falls back to chunk messages.
  * - A custom pack travels as its `.zip` file. One MMS is capped far
  *   below a pack's size, so the zip is split into numbered chunk
  *   attachments (`relay-sticker-pack-<transfer>-<i>-of-<n>.zippart`),
@@ -71,7 +74,7 @@ const val SINGLE_STICKER_MAX_CHUNKS = 16
 const val SINGLE_STICKER_SEND_MAX_CHUNKS = SINGLE_STICKER_MAX_CHUNKS
 
 private val SINGLE_CHUNK_NAME = Regex(
-    """relay-sticker-([0-9a-fA-F]{16,64})-(\d{1,3})-of-(\d{1,3})\.(webp|png|tgs)\.part""",
+    """relay-sticker-([0-9a-fA-F]{16,64})-(\d{1,3})-of-(\d{1,3})\.(webp|png|tgs|jpg|jpeg|gif)\.part""",
 )
 
 fun singleStickerChunkFileName(
@@ -260,6 +263,14 @@ sealed interface StickerPackOffer {
         override val offerId: String get() = "signal:${link.packId}"
     }
 
+    /** A Telegram pack link in a message body. */
+    data class TelegramLink(
+        val messageId: Long,
+        val link: PackLink.Telegram,
+    ) : StickerPackOffer {
+        override val offerId: String get() = "telegram:${link.setName}"
+    }
+
     /** A Relay-hosted catalog pack link in a message body. */
     data class RelayCatalogLink(
         val messageId: Long,
@@ -411,6 +422,9 @@ fun latestStickerPackOffer(messages: List<StickerPackOfferMessage>): StickerPack
         if (!message.incoming) continue
         findSignalPackLink(message.body)?.let { link ->
             latest = StickerPackOffer.SignalLink(message.messageId, link)
+        }
+        findTelegramPackLink(message.body)?.let { link ->
+            latest = StickerPackOffer.TelegramLink(message.messageId, link)
         }
         findRelayCatalogLink(message.body)?.let { link ->
             latest = StickerPackOffer.RelayCatalogLink(message.messageId, link.slug)
