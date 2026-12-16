@@ -68,11 +68,12 @@ internal suspend fun resendRetainedChunks(
         .apply { mkdirs() }
     var ok = true
     var sent = 0
+    var stopped = false
     try {
         // Cancelled (or carrier-blocked) mid-resend: remaining
         // indices never go out.
         for (index in indices.takeWhile {
-            ok && !isCancelled(retained.transferId) && !isCarrierBlocked()
+            ok && !stopped && !isCancelled(retained.transferId) && !isCarrierBlocked()
         }) {
             // Cumulative chunk pacing, like the original
             // dispatch: one process-wide rate window. Pack
@@ -88,32 +89,32 @@ internal suspend fun resendRetainedChunks(
             // cancel during it stops this chunk too.
             if (isCancelled(retained.transferId) || isCarrierBlocked()) {
                 chunkPermit.release()
-                break
-            }
-            sent++
-            val name = retainedChunkFileName(retained, index)
-            val file = File(dir, name)
-            file.outputStream().use { it.write(chunks[index - 1]) }
-            val outcome = envoyer.invoke(
-                recipients = retained.addresses.map { PhoneAddress.of(it) },
-                body = "",
-                attachments = listOf(
-                    SendMediaMmsUseCase.AttachmentPayload(
-                        file = file,
-                        mimeType = "application/octet-stream",
-                        displayName = name,
+                stopped = true
+            } else {
+                sent++
+                val name = retainedChunkFileName(retained, index)
+                val file = File(dir, name)
+                file.outputStream().use { it.write(chunks[index - 1]) }
+                val outcome = envoyer.invoke(
+                    recipients = retained.addresses.map { PhoneAddress.of(it) },
+                    body = "",
+                    attachments = listOf(
+                        SendMediaMmsUseCase.AttachmentPayload(
+                            file = file,
+                            mimeType = "application/octet-stream",
+                            displayName = name,
+                        ),
                     ),
-                ),
-                subId = subId,
-                conversationId = conversationId,
-            )
-            when (outcome) {
-                is Outcome.Success -> chunkPermit.bind(outcome.value.dispatched)
-                is Outcome.Failure -> chunkPermit.release()
-            }
-            if (outcome is Outcome.Failure) {
-                ok = false
-                break
+                    subId = subId,
+                    conversationId = conversationId,
+                )
+                when (outcome) {
+                    is Outcome.Success -> chunkPermit.bind(outcome.value.dispatched)
+                    is Outcome.Failure -> chunkPermit.release()
+                }
+                if (outcome is Outcome.Failure) {
+                    ok = false
+                }
             }
         }
         // Stopped early by a carrier block: an honest failure,
@@ -460,8 +461,10 @@ class E2eChunkResender internal constructor(
                     ?.let { bytes -> index to bytes }
             }
             var sent = 0
+            var stopped = false
             for ((index, bytes) in available.takeWhile {
-                cancelStore?.isCancelled(retained.transferId) != true &&
+                !stopped &&
+                    cancelStore?.isCancelled(retained.transferId) != true &&
                     carrierBlockStore?.anyBlocked(retained.addresses) != true
             }) {
                 // Cumulative chunk pacing, like every chunk
@@ -477,30 +480,31 @@ class E2eChunkResender internal constructor(
                     carrierBlockStore?.anyBlocked(retained.addresses) == true
                 ) {
                     chunkPermit.release()
-                    break
-                }
-                sent++
-                val name = retainedChunkFileName(retained, index)
-                val file = File(dir, name)
-                file.outputStream().use { it.write(bytes) }
-                val outcome = envoyer.invoke(
-                    recipients = retained.addresses.map { PhoneAddress.of(it) },
-                    body = "",
-                    attachments = listOf(
-                        SendMediaMmsUseCase.AttachmentPayload(
-                            file = file,
-                            mimeType = "application/octet-stream",
-                            displayName = name,
+                    stopped = true
+                } else {
+                    sent++
+                    val name = retainedChunkFileName(retained, index)
+                    val file = File(dir, name)
+                    file.outputStream().use { it.write(bytes) }
+                    val outcome = envoyer.invoke(
+                        recipients = retained.addresses.map { PhoneAddress.of(it) },
+                        body = "",
+                        attachments = listOf(
+                            SendMediaMmsUseCase.AttachmentPayload(
+                                file = file,
+                                mimeType = "application/octet-stream",
+                                displayName = name,
+                            ),
                         ),
-                    ),
-                    subId = subId,
-                    conversationId = conversationId,
-                )
-                when (outcome) {
-                    is Outcome.Success -> chunkPermit.bind(outcome.value.dispatched)
-                    is Outcome.Failure -> chunkPermit.release()
+                        subId = subId,
+                        conversationId = conversationId,
+                    )
+                    when (outcome) {
+                        is Outcome.Success -> chunkPermit.bind(outcome.value.dispatched)
+                        is Outcome.Failure -> chunkPermit.release()
+                    }
+                    if (outcome is Outcome.Failure) stopped = true
                 }
-                if (outcome is Outcome.Failure) break
             }
         } finally {
             runCatching { dir.deleteRecursively() }
@@ -559,7 +563,6 @@ class E2eChunkResender internal constructor(
                 }
             }
         }
-
 
     /**
      * On-the-spot retry of ONE chunk whose MMS dispatch

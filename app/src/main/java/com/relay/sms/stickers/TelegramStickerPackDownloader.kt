@@ -121,18 +121,49 @@ class TelegramStickerPackDownloader internal constructor(
         name: String,
         onProgress: (downloaded: Int, total: Int) -> Unit,
     ): DownloadResult {
-        val metaResponse = fetchWithRetry(
+        val meta = when (val fetched = fetchMeta(name)) {
+            is MetaResult.Failed -> return fetched.result
+            is MetaResult.Ok -> fetched.meta
+        }
+        onProgress(0, meta.count)
+        val entries = when (val fetched = fetchAllBatches(name, meta, onProgress)) {
+            is BatchesResult.Failed -> return fetched.result
+            is BatchesResult.Ok -> fetched.entries
+        }
+        val zip = buildPackZip(name, meta, entries)
+            ?: return DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED)
+        return DownloadResult.Ready(zip)
+    }
+
+    /** The meta request, parsed and validated, or the honest failure. */
+    private suspend fun fetchMeta(name: String): MetaResult {
+        val response = fetchWithRetry(
             "$BASE_URL/api/stickers/telegram/$name/meta",
             headers = emptyMap(),
             maxBytes = MAX_META_BYTES,
         )
-        val metaBody = metaResponse.body
-            ?: return telegramFailureFor(metaResponse.status)
-        val meta = parseTelegramMeta(metaBody)
-            ?: return DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED)
-        validateMeta(meta)?.let { return it }
+        val body = response.body
+            ?: return MetaResult.Failed(telegramFailureFor(response.status))
+        val meta = parseTelegramMeta(body)
+            ?: return MetaResult.Failed(
+                DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED),
+            )
+        validateMeta(meta)?.let { return MetaResult.Failed(it) }
+        return MetaResult.Ok(meta)
+    }
 
-        onProgress(0, meta.count)
+    /**
+     * Every batch in order, merged into one entry map. Each
+     * batch must contribute exactly its range (checked in
+     * [mergeBatch]), so a complete loop is the whole pack;
+     * the running total refuses past [MAX_PACK_BYTES] before
+     * fetching more.
+     */
+    private suspend fun fetchAllBatches(
+        name: String,
+        meta: TelegramMeta,
+        onProgress: (downloaded: Int, total: Int) -> Unit,
+    ): BatchesResult {
         val entries = sortedMapOf<Int, Pair<String, ByteArray>>()
         var totalBytes = 0L
         var start = 0
@@ -143,23 +174,31 @@ class TelegramStickerPackDownloader internal constructor(
                 headers = mapOf(SESSION_HEADER to meta.session),
                 maxBytes = telegramBatchCapBytes(batchCount),
             )
-            val body = response.body ?: return telegramFailureFor(response.status)
+            val body = response.body
+                ?: return BatchesResult.Failed(telegramFailureFor(response.status))
             when (val merged = mergeBatch(body, start, batchCount, entries)) {
-                is MergeResult.Failed -> return merged.result
+                is MergeResult.Failed -> return BatchesResult.Failed(merged.result)
                 is MergeResult.Ok -> totalBytes += merged.addedBytes
             }
             if (totalBytes > MAX_PACK_BYTES) {
-                return DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED)
+                return BatchesResult.Failed(
+                    DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED),
+                )
             }
             start += batchCount
             onProgress(entries.size, meta.count)
         }
-        if (entries.size != meta.count) {
-            return DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED)
-        }
-        val zip = buildPackZip(name, meta, entries)
-            ?: return DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED)
-        return DownloadResult.Ready(zip)
+        return BatchesResult.Ok(entries)
+    }
+
+    private sealed interface MetaResult {
+        data class Ok(val meta: TelegramMeta) : MetaResult
+        data class Failed(val result: DownloadResult) : MetaResult
+    }
+
+    private sealed interface BatchesResult {
+        data class Ok(val entries: Map<Int, Pair<String, ByteArray>>) : BatchesResult
+        data class Failed(val result: DownloadResult) : BatchesResult
     }
 
     /** The meta checks that refuse before any batch is fetched. */
@@ -231,38 +270,13 @@ class TelegramStickerPackDownloader internal constructor(
                 var entry = zip.nextEntry
                 while (entry != null) {
                     if (!entry.isDirectory) {
-                        val parsed = parseTelegramEntryName(entry.name)
-                        if (parsed == null) {
-                            // A non-sticker entry is ignored, but
-                            // drained under a cap so a zip bomb
-                            // hidden in one cannot balloon.
-                            if (readEntryCapped(zip, MAX_IGNORED_ENTRY_BYTES) == null) {
-                                return MergeResult.Failed(
-                                    DownloadResult.Rejected(
-                                        InstallRejection.DOWNLOAD_FAILED,
-                                    ),
-                                )
+                        when (val merged = mergeEntry(zip, entry.name, start, batchCount, entries)) {
+                            is EntryResult.Failed -> return MergeResult.Failed(merged.result)
+                            is EntryResult.Merged -> {
+                                addedBytes += merged.addedBytes
+                                seenInBatch++
                             }
-                        } else {
-                            val (index, ext) = parsed
-                            val failure = entryFailure(index, ext, start, batchCount, entries)
-                            if (failure != null) return MergeResult.Failed(failure)
-                            val bytes = readEntryCapped(zip)
-                                ?: return MergeResult.Failed(
-                                    DownloadResult.Rejected(
-                                        InstallRejection.DOWNLOAD_FAILED,
-                                    ),
-                                )
-                            if (bytes.isEmpty()) {
-                                return MergeResult.Failed(
-                                    DownloadResult.Rejected(
-                                        InstallRejection.DOWNLOAD_FAILED,
-                                    ),
-                                )
-                            }
-                            entries[index] = "$index.$ext" to bytes
-                            addedBytes += bytes.size
-                            seenInBatch++
+                            EntryResult.Ignored -> Unit
                         }
                     }
                     entry = zip.nextEntry
@@ -279,6 +293,60 @@ class TelegramStickerPackDownloader internal constructor(
             )
         }
         return MergeResult.Ok(addedBytes)
+    }
+
+    /**
+     * One batch entry: a sticker merges, a non-sticker entry
+     * is ignored but drained under a cap so a zip bomb hidden
+     * in one cannot balloon.
+     */
+    private fun mergeEntry(
+        zip: ZipInputStream,
+        entryName: String,
+        start: Int,
+        batchCount: Int,
+        entries: MutableMap<Int, Pair<String, ByteArray>>,
+    ): EntryResult {
+        val parsed = parseTelegramEntryName(entryName)
+        return if (parsed == null) {
+            if (readEntryCapped(zip, MAX_IGNORED_ENTRY_BYTES) == null) {
+                EntryResult.Failed(
+                    DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED),
+                )
+            } else {
+                EntryResult.Ignored
+            }
+        } else {
+            mergeStickerEntry(zip, parsed, start, batchCount, entries)
+        }
+    }
+
+    /** One `<index>.<ext>` entry, validated then merged. */
+    private fun mergeStickerEntry(
+        zip: ZipInputStream,
+        parsed: Pair<Int, String>,
+        start: Int,
+        batchCount: Int,
+        entries: MutableMap<Int, Pair<String, ByteArray>>,
+    ): EntryResult {
+        val (index, ext) = parsed
+        entryFailure(index, ext, start, batchCount, entries)?.let {
+            return EntryResult.Failed(it)
+        }
+        val bytes = readEntryCapped(zip)
+        if (bytes == null || bytes.isEmpty()) {
+            return EntryResult.Failed(
+                DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED),
+            )
+        }
+        entries[index] = "$index.$ext" to bytes
+        return EntryResult.Merged(bytes.size.toLong())
+    }
+
+    private sealed interface EntryResult {
+        data class Merged(val addedBytes: Long) : EntryResult
+        data object Ignored : EntryResult
+        data class Failed(val result: DownloadResult.Rejected) : EntryResult
     }
 
     /** Why one batch entry refuses the pack, or null when it may merge. */
@@ -327,8 +395,10 @@ class TelegramStickerPackDownloader internal constructor(
         entries: Map<Int, Pair<String, ByteArray>>,
     ): ByteArray? {
         val emojiByIndex = meta.stickers
-            .filter { it.index in entries && it.emoji.isNotBlank() &&
-                it.emoji.length <= MAX_EMOJI_LENGTH }
+            .filter {
+                it.index in entries && it.emoji.isNotBlank() &&
+                    it.emoji.length <= MAX_EMOJI_LENGTH
+            }
             .associate { it.index to it.emoji }
         val ordered = entries.toSortedMap()
         val manifest = RelayPackManifest(
@@ -408,7 +478,6 @@ private val metaJson = Json { ignoreUnknownKeys = true }
 internal fun parseTelegramMeta(bytes: ByteArray): TelegramMeta? =
     runCatching { metaJson.decodeFromString<TelegramMeta>(bytes.decodeToString()) }
         .getOrNull()
-
 
 /** One transport answer: [status] null = no answer at all (network). */
 internal data class TelegramFetchResponse(

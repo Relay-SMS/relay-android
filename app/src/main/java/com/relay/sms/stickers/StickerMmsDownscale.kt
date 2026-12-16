@@ -134,32 +134,37 @@ private fun encodeUnderTarget(
         targetBytes,
     )
     for (side in sides) {
-        val dims = stickerScaledDimensions(bitmap.width, bitmap.height, side)
-            ?: continue
-        val scaled = if (dims.first == bitmap.width && dims.second == bitmap.height) {
-            bitmap
-        } else {
-            runCatching {
-                Bitmap.createScaledBitmap(bitmap, dims.first, dims.second, true)
-            }.getOrNull() ?: continue
-        }
-        try {
-            scaled.setHasAlpha(true)
-            val png = runCatching {
-                val out = ByteArrayOutputStream()
-                check(scaled.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                    "PNG compress failed"
-                }
-                out.toByteArray()
-            }.getOrNull()
-            if (png != null && png.size.toLong() <= targetBytes) {
-                return png
-            }
-        } finally {
-            if (scaled !== bitmap) scaled.recycle()
+        val png = encodeAtSide(bitmap, side)
+        if (png != null && png.size.toLong() <= targetBytes) {
+            return png
         }
     }
     return null
+}
+
+/** Transparent PNG of [bitmap] scaled to longest side [side]; null on failure. */
+private fun encodeAtSide(bitmap: Bitmap, side: Int): ByteArray? {
+    val dims = stickerScaledDimensions(bitmap.width, bitmap.height, side)
+        ?: return null
+    val scaled = if (dims.first == bitmap.width && dims.second == bitmap.height) {
+        bitmap
+    } else {
+        runCatching {
+            Bitmap.createScaledBitmap(bitmap, dims.first, dims.second, true)
+        }.getOrNull() ?: return null
+    }
+    try {
+        scaled.setHasAlpha(true)
+        return runCatching {
+            val out = ByteArrayOutputStream()
+            check(scaled.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                "PNG compress failed"
+            }
+            out.toByteArray()
+        }.getOrNull()
+    } finally {
+        if (scaled !== bitmap) scaled.recycle()
+    }
 }
 
 /** Writes via a temp sibling + rename; the cached file, or null. */

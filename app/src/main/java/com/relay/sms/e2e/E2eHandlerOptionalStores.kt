@@ -8,9 +8,9 @@
 package com.relay.sms.e2e
 
 import com.relay.sms.data.local.datastore.GroupNameStore
-import com.relay.sms.system.carrier.CarrierSafeRecovery
 import com.relay.sms.data.local.datastore.GroupReadReceiptStore
 import com.relay.sms.data.local.datastore.PeerProfileStore
+import com.relay.sms.system.carrier.CarrierSafeRecovery
 import javax.inject.Inject
 
 /**

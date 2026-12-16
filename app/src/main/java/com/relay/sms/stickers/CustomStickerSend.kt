@@ -12,12 +12,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.relay.sms.data.mms.CarrierMmsLimit
 import com.relay.sms.data.stickers.StickerImageFormat
 import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.data.stickers.StickerSendPlan
 import com.relay.sms.data.stickers.decideStickerSend
 import com.relay.sms.data.stickers.detectStickerFormat
-import com.relay.sms.data.mms.CarrierMmsLimit
 import com.relay.sms.data.stickers.isApng
 import com.relay.sms.data.stickers.stickerMmsTargetBytes
 import com.relay.sms.data.stickers.stickerSendFileName
@@ -80,8 +80,13 @@ suspend fun customStickerSendUri(
         com.relay.sms.core.mms.MmsConstants.CARRIER_PAYLOAD_CAP_BYTES
     }
     val staged = customStickerSendFile(
-        sourceBytes, item.file, encrypted, targetDir, enforceMmsCap,
-        downscaleCache, payloadBudgetBytes,
+        sourceBytes,
+        item.file,
+        encrypted,
+        targetDir,
+        enforceMmsCap,
+        downscaleCache,
+        payloadBudgetBytes,
     )
     when (val result = staged) {
         is CustomStickerSendFileResult.Ready -> CustomStickerSendResult.Ready(
@@ -137,7 +142,11 @@ suspend fun customStickerSendFile(
     val keepOriginal = encrypted || !enforceMmsCap
     when (
         decideStickerSend(
-            format, keepOriginal, sizeForCap, fileName, payloadBudgetBytes,
+            format,
+            keepOriginal,
+            sizeForCap,
+            fileName,
+            payloadBudgetBytes,
         )
     ) {
         StickerSendPlan.RefusedTooLarge -> CustomStickerSendFileResult.TooLarge
@@ -172,7 +181,8 @@ suspend fun customStickerSendFile(
                     stickerMmsTargetBytes(payloadBudgetBytes),
                 ) ?: return@withContext CustomStickerSendFileResult.Failed
                 return@withContext CustomStickerSendFileResult.Ready(
-                    file = derived, mimeType = "image/png",
+                    file = derived,
+                    mimeType = "image/png",
                 )
             }
             CustomStickerSendFileResult.Ready(file = target, mimeType = "image/png")

@@ -180,11 +180,7 @@ class E2eSendManager @Inject constructor(
         }
         recorder.insertSentSmsBatch(address, dispatched, date, subId)
         Timber.i("E2E: encrypted send dispatched (%d fragment(s))", plan.fragments.size)
-        if (payloadType == E2ePayloadType.TEXT ||
-            payloadType == E2ePayloadType.TEXT_REPLY ||
-            payloadType == E2ePayloadType.IDENTIFIED_TEXT ||
-            payloadType == E2ePayloadType.GROUP_IDENTIFIED_TEXT
-        ) {
+        if (payloadType in COUNTED_TEXT_TYPES) {
             smsCounter?.recordEncryptedMessage()
         }
         return Outcome.Success(Unit)
@@ -724,6 +720,14 @@ class E2eSendManager @Inject constructor(
     }
 
     companion object {
+        /** Payload types counted as encrypted messages in diagnostics. */
+        private val COUNTED_TEXT_TYPES = setOf(
+            E2ePayloadType.TEXT,
+            E2ePayloadType.TEXT_REPLY,
+            E2ePayloadType.IDENTIFIED_TEXT,
+            E2ePayloadType.GROUP_IDENTIFIED_TEXT,
+        )
+
         /**
          * The fragment-set id for a message: the first 6 hex chars of
          * SHA-256 over a domain tag + the Room id + the attempt number.

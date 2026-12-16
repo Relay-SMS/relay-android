@@ -184,7 +184,6 @@ interface VaultPinSyncSource {
     fun observeVaultPin(): Flow<SyncProtocol.VaultPin>
 }
 
-
 /**
  * Messaging diagnostics — the diagnostics half of the
  * [E2eSyncSource] contract: the hub counts snapshot and its
@@ -222,10 +221,12 @@ interface MessagingDiagnosticsSyncSource {
      * counter is wired.
      */
     suspend fun resetMessagingDiagnostics(): SyncProtocol.MessagingDiagnostics?
-
 }
 
-interface E2eSyncSource : DisplaySettingsSyncSource, ProfileSyncSource, VaultPinSyncSource,
+interface E2eSyncSource :
+    DisplaySettingsSyncSource,
+    ProfileSyncSource,
+    VaultPinSyncSource,
     MessagingDiagnosticsSyncSource {
 
     /**

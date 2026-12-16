@@ -51,12 +51,13 @@ internal fun loadedGifSizeOrNull(
     width: Float,
     height: Float,
 ): Pair<Int, Int>? =
-    if (width.isFinite() && height.isFinite() && width > 0f && height > 0f) {
+    if (width.isPositiveFinite() && height.isPositiveFinite()) {
         width.roundToInt() to height.roundToInt()
     } else {
         null
     }
 
+private fun Float.isPositiveFinite(): Boolean = isFinite() && this > 0f
 
 /**
  * Whether [ImagePreview] crossfades its photo in. Grouped

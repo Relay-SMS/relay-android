@@ -1778,7 +1778,10 @@ class RepositorySyncMessageSource @Inject constructor(
         val downscaleCache = File(context.cacheDir, "mms_outgoing/sticker_downscale")
         return when (
             val result = customStickerSendFile(
-                sourceBytes, sourceFileName, encrypted, targetDir,
+                sourceBytes,
+                sourceFileName,
+                encrypted,
+                targetDir,
                 downscaleCacheDir = downscaleCache,
                 payloadBudgetBytes = CarrierMmsLimit.payloadBudgetBytes(context),
             )

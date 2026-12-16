@@ -15,8 +15,8 @@ import androidx.lifecycle.viewModelScope
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.db.entity.E2ePeerState
-import com.relay.sms.data.stickers.StickerImportSummary
 import com.relay.sms.data.stickers.PackLink
+import com.relay.sms.data.stickers.StickerImportSummary
 import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.data.stickers.StickerPackImporter
 import com.relay.sms.data.stickers.classifyPackLink

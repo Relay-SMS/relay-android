@@ -25,8 +25,7 @@ class RepositoryMessagingDiagnostics(
     private val counter: EncryptedSmsCounter?,
 ) : MessagingDiagnosticsSyncSource {
 
-    override suspend fun messagingDiagnostics():
-        SyncProtocol.MessagingDiagnostics? =
+    override suspend fun messagingDiagnostics(): SyncProtocol.MessagingDiagnostics? =
         counter?.snapshot()?.toSynced()
 
     override suspend fun setDiagnosticsResetDay(
@@ -37,8 +36,7 @@ class RepositoryMessagingDiagnostics(
         return wired.snapshot().toSynced()
     }
 
-    override suspend fun resetMessagingDiagnostics():
-        SyncProtocol.MessagingDiagnostics? {
+    override suspend fun resetMessagingDiagnostics(): SyncProtocol.MessagingDiagnostics? {
         val wired = counter ?: return null
         wired.reset()
         return wired.snapshot().toSynced()
@@ -46,8 +44,7 @@ class RepositoryMessagingDiagnostics(
 }
 
 /** Messaging diagnostics — the hub counter snapshot → its wire DTO. */
-private fun EncryptedSmsSnapshot.toSynced():
-    SyncProtocol.MessagingDiagnostics =
+private fun EncryptedSmsSnapshot.toSynced(): SyncProtocol.MessagingDiagnostics =
     SyncProtocol.MessagingDiagnostics(
         month = month,
         userMessageSegments = userMessageSegments,

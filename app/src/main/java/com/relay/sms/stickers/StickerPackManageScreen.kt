@@ -81,8 +81,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.relay.sms.R
-import com.relay.sms.data.stickers.StickerImportSummary
 import com.relay.sms.data.stickers.SUGGESTED_STICKER_SOURCES
+import com.relay.sms.data.stickers.StickerImportSummary
 import com.relay.sms.data.stickers.StickerPackImporter
 import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.repository.StickerPackRepository
@@ -364,13 +364,13 @@ internal fun StickerPackManageScreen(
                                     onEmoji = { emojiTarget = it },
                                     onAdd = {
                                         viewModel.installImages(
-                                            images = pickedImages.mapIndexed { i, it ->
-                                                "$i-${it.name}" to it.bytes
+                                            images = pickedImages.mapIndexed { i, image ->
+                                                "$i-${image.name}" to image.bytes
                                             }.toMap(),
                                             title = packTitle,
                                             author = null,
-                                            emojis = pickedImages.mapIndexed { i, it ->
-                                                "$i-${it.name}" to it.emoji
+                                            emojis = pickedImages.mapIndexed { i, image ->
+                                                "$i-${image.name}" to image.emoji
                                             }.toMap(),
                                         )
                                     },
@@ -687,7 +687,8 @@ private fun InstallStateSection(
                     if (downloaded != null && total != null && total > 0) {
                         stringResource(
                             R.string.sticker_pack_downloading_progress,
-                            downloaded, total,
+                            downloaded,
+                            total,
                         )
                     } else {
                         stringResource(R.string.sticker_pack_installing)
@@ -1454,7 +1455,9 @@ private fun NamePackDialog(
                 Text(
                     text = stringResource(
                         R.string.sticker_pack_import_summary,
-                        summary.kept, summary.converted, summary.skippedCount,
+                        summary.kept,
+                        summary.converted,
+                        summary.skippedCount,
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
