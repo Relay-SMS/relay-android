@@ -16,6 +16,8 @@ import com.relay.sms.domain.model.SendReport
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.usecase.EnvoyerMessageUseCase
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
+import com.relay.sms.system.carrier.CarrierBlockStore
+import com.relay.sms.system.carrier.ChunkMmsGate
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -65,6 +67,11 @@ class E2eChunkResenderTest {
         val sentRecipients = mutableListOf<List<PhoneAddress>>()
 
         init {
+            // The chunk gate is process-wide: reset it, and the
+            // fake dispatch below reports finished like Android's
+            // sent callback, or bound permits leak across tests
+            // and later batches wait out the completion timeout.
+            CarrierBlockStore.resetChunkPacingForTest()
             store.retain(
                 transferId = TID,
                 kind = E2eChunkRequest.KIND_MEDIA,
@@ -81,6 +88,7 @@ class E2eChunkResenderTest {
                 sentRecipients += firstArg<List<PhoneAddress>>()
                 sentNames += thirdArg<List<SendMediaMmsUseCase.AttachmentPayload>>()
                     .single().displayName!!
+                ChunkMmsGate.noteDispatchFinished(1L)
                 Outcome.Success(SendReport(listOf(1L), emptyList(), emptyList()))
             }
             coEvery { repo.findOneToOneConversationId(any()) } returns 42L

@@ -75,11 +75,11 @@ class StickerImageValidationTest {
     }
 
     @Test
-    fun `a JPEG is rejected as unsupported`() {
+    fun `a JPEG header with unreadable dimensions is rejected as unreadable`() {
         val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) +
             ByteArray(40)
         assertThat(validateStickerImage(jpeg))
-            .isEqualTo(Result.failure(StickerImageError.UnsupportedFormat))
+            .isEqualTo(Result.failure(StickerImageError.Unreadable))
     }
 
     @Test
