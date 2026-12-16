@@ -51,9 +51,10 @@ import kotlinx.coroutines.launch
  * search bar directly with the close button — so it is unaffected.
  *
  * Custom-sticker taps resolve through [customStickerSendUri] here:
- * plain MMS converts WebP → PNG, E2E sends the original, an
- * over-cap sticker reports [onCustomStickerTooLarge] and the panel
- * stays open. A successful tap stages the URI via
+ * plain MMS converts WebP → PNG (downscaling automatically when
+ * over the carrier cap), E2E sends the original, and only an
+ * encrypted over-cap sticker reports [onCustomStickerTooLarge]
+ * (the chunked route). A successful tap stages the URI via
  * [onCustomStickerReady] and closes the panel, like the built-in
  * sticker flow.
  */
@@ -67,15 +68,15 @@ fun StickerPackPickerHost(
     onGifSelected: (String) -> Unit,
     onCustomStickerReady: (Uri) -> Unit,
     /**
-     * Over-cap refusal. True when the sticker is over even the
-     * chunked-parts cap in a Relay thread (too big, period);
-     * false for plain MMS (the invite pitch applies there).
+     * Over-cap refusal, encrypted threads only (plain stickers
+     * downscale instead). True when the sticker is over even the
+     * chunked-parts cap (too big, period).
      */
     onCustomStickerTooLarge: (Boolean) -> Unit,
     /**
      * An oversize sticker in an encrypted (Relay-to-Relay) thread:
-     * send it chunked across MMS instead of refusing. Null (notes,
-     * plain threads) keeps the refusal.
+     * send it chunked across MMS instead of refusing. Null in
+     * notes/plain threads, where no chunking applies.
      */
     onChunkedSticker: ((StickerPack, StickerPackItem) -> Unit)? = null,
     onCustomStickerFailed: () -> Unit,

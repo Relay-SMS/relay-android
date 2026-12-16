@@ -1367,6 +1367,10 @@ class SyncEngine(
         // the presence snapshot, so a fresh connection learns
         // the phone's toggles without waiting for a change.
         sendEncryptionSettingsSnapshot()
+        // Messaging diagnostics — the hub's counts ride
+        // after the Encryption settings, so a fresh
+        // connection's diagnostics screen is current.
+        sendMessagingDiagnosticsSnapshot()
         // Display-settings sync — the display settings ride
         // right after the Encryption settings, so a fresh
         // connection learns the phone's display choices without
@@ -1495,6 +1499,85 @@ class SyncEngine(
             throw e
         } catch (t: Throwable) {
             Timber.w(t, "SyncEngine: encryption settings unreadable, skipping")
+        }
+    }
+
+    /**
+     * Messaging diagnostics — sends the hub's counts after
+     * the Encryption settings. A null read (no counter
+     * wired) skips the frame — zeroes would wrongly
+     * overwrite a linked device's real numbers. A failure
+     * here must never fail the message sync.
+     */
+    private suspend fun sendMessagingDiagnosticsSnapshot() {
+        val e2e = e2eSource ?: return
+        try {
+            val diagnostics = e2e.messagingDiagnostics() ?: return
+            send(SyncProtocol.encodeMessagingDiagnostics(diagnostics))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "SyncEngine: messaging diagnostics unreadable, skipping")
+        }
+    }
+
+    /** Messaging diagnostics — a linked device asked for fresh counts. */
+    fun onRequestMessagingDiagnostics() {
+        scope.launch { sendMessagingDiagnosticsSnapshot() }
+    }
+
+    /**
+     * Messaging diagnostics — a linked device set the
+     * reset day on the hub. Answered with `action_result`
+     * plus the fresh frame on success; no counter wired
+     * answers `ok: false` with code `internal`.
+     */
+    fun onSetDiagnosticsResetDay(request: SyncProtocol.SetDiagnosticsResetDay) {
+        scope.launch {
+            val updated = runCatching {
+                e2eSource?.setDiagnosticsResetDay(request.resetDay)
+            }.getOrNull()
+            if (updated != null) {
+                send(SyncProtocol.encodeMessagingDiagnostics(updated))
+            }
+            runAction("set_diagnostics_reset_day", null, null) {
+                if (updated != null) {
+                    ActionResult(ok = true)
+                } else {
+                    ActionResult(
+                        ok = false,
+                        code = SyncProtocol.MessageFailed.INTERNAL,
+                        message = "Diagnostics sync isn't available on this phone.",
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Messaging diagnostics — a linked device reset the
+     * hub's counts now. Answered like
+     * [onSetDiagnosticsResetDay].
+     */
+    fun onResetMessagingDiagnostics() {
+        scope.launch {
+            val updated = runCatching {
+                e2eSource?.resetMessagingDiagnostics()
+            }.getOrNull()
+            if (updated != null) {
+                send(SyncProtocol.encodeMessagingDiagnostics(updated))
+            }
+            runAction("reset_messaging_diagnostics", null, null) {
+                if (updated != null) {
+                    ActionResult(ok = true)
+                } else {
+                    ActionResult(
+                        ok = false,
+                        code = SyncProtocol.MessageFailed.INTERNAL,
+                        message = "Diagnostics sync isn't available on this phone.",
+                    )
+                }
+            }
         }
     }
 

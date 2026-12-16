@@ -14,6 +14,8 @@ import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.domain.stickers.StickerPackSource
 import com.relay.sms.domain.stickers.SyncedStickerPack
 import com.relay.sms.domain.stickers.SyncedStickerPackItem
+import com.relay.sms.domain.stickers.validRelayCatalogSlug
+import com.relay.sms.domain.stickers.validTelegramSetName
 import com.relay.sms.sync.SyncProtocol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -339,6 +341,9 @@ class ClientStickerPackMirror @Inject constructor(
             coverFile = stickers.firstOrNull { it.file == coverFile }?.file
                 ?: stickers.first().file,
             createdAt = createdAt,
+            signalPackKey = signalPackKey,
+            telegramSetName = validTelegramSetName(telegramSetName),
+            relayCatalogSlug = validRelayCatalogSlug(relayCatalogSlug),
             stickers = stickers,
         )
     }
@@ -547,6 +552,11 @@ class ClientStickerPackMirror @Inject constructor(
         author = author,
         coverFile = coverFile,
         createdAt = createdAt,
+        signalPackKey = signalPackKey,
+        // Malformed carried name dropped; omission (older
+        // hub) leaves the stored name alone downstream.
+        telegramSetName = validTelegramSetName(),
+        relayCatalogSlug = validRelayCatalogSlug(),
         items = stickers.map { item ->
             SyncedStickerPackItem(
                 file = item.file,

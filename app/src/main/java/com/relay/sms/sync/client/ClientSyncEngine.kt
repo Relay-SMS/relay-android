@@ -1396,6 +1396,10 @@ class ClientSyncEngine @Inject constructor(
             is ServerFrame.EncryptionSettings,
             -> onSettingsFrame(frame)
 
+            // Messaging diagnostics — hub counts, parsed and
+            // ignored on the tablet (see ServerFrameParser).
+            is ServerFrame.MessagingDiagnostics -> Unit
+
             // Vault-PIN sync — the hub's Vault PIN gate state,
             // from the snapshot and live: the tablet stores the
             // verifier (or clears it), so its Vault gate checks
@@ -2455,7 +2459,15 @@ class ClientSyncEngine @Inject constructor(
         val settings = displaySeams.settingsSource ?: return
         runCatching {
             settings.update {
-                it.copy(sending = it.sending.copy(carrierSafeMode = value.carrierSafeMode))
+                it.copy(
+                    sending = it.sending.copy(
+                        carrierSafeMode = value.carrierSafeMode,
+                        chunkedHdSending = value.hdPhotosVideos,
+                    ),
+                    encryption = it.encryption.copy(
+                        avatarSmsFallback = value.avatarSmsFallback,
+                    ),
+                )
             }
         }
     }

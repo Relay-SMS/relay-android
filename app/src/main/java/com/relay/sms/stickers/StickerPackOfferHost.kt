@@ -26,20 +26,22 @@ import com.relay.sms.data.stickers.StickerPackOfferAttachment
 import com.relay.sms.data.stickers.StickerPackOfferMessage
 import com.relay.sms.data.stickers.latestStickerPackOffer
 import com.relay.sms.data.stickers.parseSignalPackMessage
+import com.relay.sms.data.stickers.parseTelegramPackMessage
 import com.relay.sms.domain.model.Message
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
 import kotlinx.coroutines.launch
 
 /**
- * The receiving side of pack sending, embedded Signal-link arm:
- * when the latest incoming message carries a Signal pack link in
- * ordinary prose, the recipient is offered the install here. An
- * exact Relay pack message renders as its own card with the Add
- * Stickers button, so it never also prompts here. Installing
- * reuses the existing import path and is never gated (a received
- * pack is free). "Not now" is remembered per offer, and an
- * already-installed pack never prompts.
+ * The receiving side of pack sending, embedded link arm: when
+ * the latest incoming message carries a Signal or Telegram
+ * pack link in ordinary prose, the recipient is offered the
+ * install here. An exact Relay pack message renders as its
+ * own card with the Add Stickers button, so it never also
+ * prompts here. Installing reuses the existing import paths
+ * (Signal's CDN, Relay's Telegram proxy) and is never gated
+ * (a received pack is free). "Not now" is remembered per
+ * offer, and an already-installed pack never prompts.
  *
  * A custom pack FILE no longer prompts here: its chunk messages
  * collapse into the pack bubble ([StickerPackBubble]), whose
@@ -63,7 +65,14 @@ fun StickerPackOfferHost(
                 StickerPackOfferMessage(
                     messageId = message.id,
                     incoming = message.isIncoming,
-                    body = if (parseSignalPackMessage(message.body) != null) "" else message.body,
+                    body = if (
+                        parseSignalPackMessage(message.body) != null ||
+                        parseTelegramPackMessage(message.body) != null
+                    ) {
+                        ""
+                    } else {
+                        message.body
+                    },
                     attachments = message.attachments.map { attachment ->
                         StickerPackOfferAttachment(attachment.id, attachment.fileName)
                     },
@@ -72,6 +81,7 @@ fun StickerPackOfferHost(
             },
         )?.takeIf {
             it is StickerPackOffer.SignalLink ||
+                it is StickerPackOffer.TelegramLink ||
                 it is StickerPackOffer.RelayCatalogLink
         }
     }
@@ -83,6 +93,11 @@ fun StickerPackOfferHost(
     if (offer == null || offer.offerId in dismissed) return
     if (offer is StickerPackOffer.SignalLink &&
         packs.any { it.id == offer.link.packId }
+    ) {
+        return
+    }
+    if (offer is StickerPackOffer.TelegramLink &&
+        packs.any { it.telegramSetName == offer.link.setName }
     ) {
         return
     }
@@ -129,6 +144,8 @@ fun StickerPackOfferHost(
                             val ok = when (offer) {
                                 is StickerPackOffer.SignalLink ->
                                     viewModel.installReceivedSignalLink(offer.link)
+                                is StickerPackOffer.TelegramLink ->
+                                    viewModel.installReceivedTelegramLink(offer.link)
                                 is StickerPackOffer.RelayCatalogLink ->
                                     viewModel.installReceivedCatalogPack(offer.slug)
                                 is StickerPackOffer.PackFile -> false

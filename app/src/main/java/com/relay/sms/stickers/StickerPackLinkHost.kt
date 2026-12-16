@@ -25,7 +25,8 @@ import com.relay.sms.ui.components.RelayTextButton
 
 /**
  * A sticker-pack link opened into Relay (the `signal.art/addstickers`
- * deep link): the packs screen as a standalone overlay, importing
+ * or `t.me/addstickers` deep link): the packs screen as a
+ * standalone overlay, importing
  * [link] on open, with the same pack detail / send / remove dialogs
  * the picker host wires. There is no composer here, so tapping a
  * sticker in the detail view does nothing beyond viewing.

@@ -184,7 +184,49 @@ interface VaultPinSyncSource {
     fun observeVaultPin(): Flow<SyncProtocol.VaultPin>
 }
 
-interface E2eSyncSource : DisplaySettingsSyncSource, ProfileSyncSource, VaultPinSyncSource {
+
+/**
+ * Messaging diagnostics — the diagnostics half of the
+ * [E2eSyncSource] contract: the hub counts snapshot and its
+ * reset write-backs. A separate interface so [E2eSyncSource]
+ * stays under the Detekt TooManyFunctions ceiling, like
+ * [DisplaySettingsSyncSource].
+ */
+interface MessagingDiagnosticsSyncSource {
+
+    /**
+     * Messaging diagnostics — the hub's current counts, the
+     * snapshot source for `messaging_diagnostics`. Null when
+     * no counter is wired (tests): the caller skips the
+     * frame instead of sending zeroes that would overwrite
+     * a linked device's real numbers.
+     */
+    suspend fun messagingDiagnostics(): SyncProtocol.MessagingDiagnostics?
+
+    /**
+     * Messaging diagnostics — applies
+     * `set_diagnostics_reset_day` on the hub counter (the
+     * same choice the phone's Diagnostics screen offers).
+     * Answers the fresh snapshot on success, null when no
+     * counter is wired.
+     */
+    suspend fun setDiagnosticsResetDay(
+        resetDay: Int,
+    ): SyncProtocol.MessagingDiagnostics?
+
+    /**
+     * Messaging diagnostics — applies
+     * `reset_messaging_diagnostics` on the hub counter
+     * (zero the counts, re-anchor the cycle to today).
+     * Answers the fresh snapshot on success, null when no
+     * counter is wired.
+     */
+    suspend fun resetMessagingDiagnostics(): SyncProtocol.MessagingDiagnostics?
+
+}
+
+interface E2eSyncSource : DisplaySettingsSyncSource, ProfileSyncSource, VaultPinSyncSource,
+    MessagingDiagnosticsSyncSource {
 
     /**
      * Every peer with a row, address order — the snapshot source

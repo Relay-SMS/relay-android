@@ -377,7 +377,13 @@ object SyncProtocol {
     const val MAX_SYNCED_STICKER_PACK_BYTES = 64L * 1024 * 1024
 
     /** Sticker Round B — the sticker file extensions a synced pack may carry (the import set). */
-    val STICKER_FILE_EXTENSIONS: Set<String> = setOf("webp", "png", "tgs")
+    val STICKER_FILE_EXTENSIONS: Set<String> = setOf("webp", "png", "tgs", "jpg", "jpeg", "gif")
+
+    /** A Telegram sticker-set name's exact shape (case-sensitive). */
+    private val TELEGRAM_SET_NAME = Regex("[A-Za-z0-9_]{1,64}")
+
+    /** A Relay catalog slug's exact shape (see [SyncedStickerPack.validRelayCatalogSlug]). */
+    private val RELAY_CATALOG_SLUG = Regex("[a-z0-9][a-z0-9-]{0,63}")
 
     /** Sticker Round B — one 64 KiB chunk as unpadded base64url, in chars (with slack). */
     const val MAX_CHUNK_BASE64URL_CHARS = 90_000
@@ -1480,6 +1486,34 @@ object SyncProtocol {
         @SerialName("cover_file") val coverFile: String,
         @SerialName("created_at") val createdAt: Long,
         @SerialName("stickers") val stickers: List<SyncedStickerPackItem> = emptyList(),
+        /**
+         * A Signal-imported pack's hex pack key, so linked
+         * devices can send it on as its source link instead
+         * of a pack file. Optional: an older peer omits it
+         * (the pack then sends as a file from that device)
+         * and ignores it when present.
+         */
+        @SerialName("signal_pack_key") val signalPackKey: String? = null,
+        /**
+         * A Telegram-imported pack's case-sensitive
+         * sticker-set name (`[A-Za-z0-9_]{1,64}`), so linked
+         * devices can send it on as its
+         * `https://t.me/addstickers/<name>` source link
+         * instead of a pack file. Optional: an older peer
+         * omits it (an omission never erases a stored name)
+         * and ignores it when present.
+         */
+        @SerialName("telegram_set_name") val telegramSetName: String? = null,
+        /**
+         * A Relay-hosted catalog pack's slug
+         * (`[a-z0-9][a-z0-9-]{0,63}`), so linked devices can
+         * send the pack on as its one
+         * `https://getrelaysms.com/stickers/<slug>` link
+         * instead of a pack file. Optional: an older peer
+         * omits it (an omission never erases a stored slug)
+         * and ignores it when present.
+         */
+        @SerialName("relay_catalog_slug") val relayCatalogSlug: String? = null,
     ) {
         /**
          * Whether this pack entry is well-formed: a safe id, a
@@ -1496,7 +1530,45 @@ object SyncProtocol {
                 stickers.isNotEmpty() &&
                 stickers.size <= MAX_SYNCED_STICKERS_PER_PACK &&
                 stickers.all { it.isValid() } &&
-                stickers.distinctBy { it.file }.size == stickers.size
+                stickers.distinctBy { it.file }.size == stickers.size &&
+                signalPackKeyValid()
+
+        /**
+         * A carried Signal key is only meaningful with the
+         * Signal pack id it belongs to (32 hex chars) and is
+         * itself 64 hex chars; anything else is malformed
+         * rather than a link a receiver could install from.
+         */
+        private fun signalPackKeyValid(): Boolean {
+            val key = signalPackKey ?: return true
+            return id.length == 32 && id.all { it.isHexDigit() } &&
+                key.length == 64 && key.all { it.isHexDigit() }
+        }
+
+        private fun Char.isHexDigit(): Boolean =
+            this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
+
+        /**
+         * The carried Telegram set name, only when it is
+         * exactly the link shape. A malformed name is
+         * dropped by the receiver's mapping, never stored —
+         * it does not make the pack (or the whole snapshot
+         * frame) malformed: the pack still syncs and simply
+         * sends as a file from that device.
+         */
+        fun validTelegramSetName(): String? =
+            telegramSetName?.takeIf { TELEGRAM_SET_NAME.matches(it) }
+
+        /**
+         * The carried Relay catalog slug, only when it is
+         * exactly the catalog shape. A malformed slug is
+         * dropped by the receiver's mapping, never stored —
+         * it does not make the pack (or the whole snapshot
+         * frame) malformed: the pack still syncs and simply
+         * sends as a file from that device.
+         */
+        fun validRelayCatalogSlug(): String? =
+            relayCatalogSlug?.takeIf { RELAY_CATALOG_SLUG.matches(it) }
     }
 
     /**
@@ -3071,7 +3143,81 @@ object SyncProtocol {
         @SerialName("presence_indicators") val presenceIndicators: Boolean,
         @SerialName("read_receipts") val readReceipts: Boolean,
         @SerialName("carrier_safe_mode") val carrierSafeMode: Boolean = false,
+        @SerialName("avatar_sms_fallback") val avatarSmsFallback: Boolean = false,
+        /**
+         * HD photos & videos (chunked HD sending), default
+         * ON — the Sending → Relay only toggle. Defaulted so
+         * a hub predating the field still parses: absent =
+         * HD on (the historical behaviour). Carrier-safe
+         * never changes this value.
+         */
+        @SerialName("hd_photos_videos") val hdPhotosVideos: Boolean = true,
     )
+
+    /**
+     * Messaging diagnostics — server → client: the hub
+     * phone's encrypted-communication counts for the current
+     * carrier cycle (Settings → Sending → Diagnostics on the
+     * phone), so a linked desktop shows the same numbers the
+     * phone shows. The hub is authoritative: counts, cycle
+     * start, next reset and reset day all come from the
+     * phone's local counter; nothing is uploaded anywhere —
+     * the frame rides only the authenticated device link.
+     * Sent after every snapshot and in answer to
+     * [RequestMessagingDiagnostics] / a reset write-back.
+     * Dates are ISO `yyyy-MM-dd` (the hub's local dates).
+     */
+    @Serializable
+    data class MessagingDiagnostics(
+        @SerialName("month") val month: String,
+        @SerialName("user_message_segments") val userMessageSegments: Long,
+        @SerialName("internal_segments") val internalSegments: Long,
+        @SerialName("media_key_segments") val mediaKeySegments: Long,
+        @SerialName("mms_dispatched") val mmsDispatched: Long,
+        @SerialName("encrypted_messages_sent") val encryptedMessagesSent: Long,
+        @SerialName("cycle_start") val cycleStart: String,
+        @SerialName("next_reset") val nextReset: String,
+        @SerialName("reset_day") val resetDay: Int,
+    ) {
+        /** Well-formed: non-negative counts, reset day 1..31. */
+        fun isValid(): Boolean =
+            userMessageSegments >= 0 && internalSegments >= 0 &&
+                mediaKeySegments >= 0 && mmsDispatched >= 0 &&
+                encryptedMessagesSent >= 0 && resetDay in 1..31
+    }
+
+    /**
+     * Messaging diagnostics — client → server: a linked
+     * device asks for a fresh [MessagingDiagnostics] frame
+     * (its diagnostics screen opened). Answered with the
+     * frame itself; no `action_result`.
+     */
+    @Serializable
+    class RequestMessagingDiagnostics
+
+    /**
+     * Messaging diagnostics — client → server: set the
+     * carrier-cycle reset day (1..31) on the hub, the same
+     * choice the phone's Diagnostics screen offers. Counts
+     * are not zeroed. Answered with `action_result` plus a
+     * fresh [MessagingDiagnostics] frame on success.
+     */
+    @Serializable
+    data class SetDiagnosticsResetDay(
+        @SerialName("reset_day") val resetDay: Int,
+    ) {
+        fun isValid(): Boolean = resetDay in 1..31
+    }
+
+    /**
+     * Messaging diagnostics — client → server: reset the
+     * hub's counts now and re-anchor the cycle to today,
+     * the phone's "Reset now". Answered with
+     * `action_result` plus a fresh [MessagingDiagnostics]
+     * frame on success.
+     */
+    @Serializable
+    class ResetMessagingDiagnostics
 
     /**
      * Display-settings sync — server → client: the phone's
@@ -3337,6 +3483,12 @@ object SyncProtocol {
 
             /** Carrier-safe mode (HD off + reduced automatic signals). */
             const val SETTING_CARRIER_SAFE_MODE = "carrier_safe_mode"
+
+            /** Avatar SMS fallback toggle (off by default). */
+            const val SETTING_AVATAR_SMS_FALLBACK = "avatar_sms_fallback"
+
+            /** HD photos & videos toggle (on by default). */
+            const val SETTING_HD_PHOTOS_VIDEOS = "hd_photos_videos"
         }
     }
 
@@ -3814,6 +3966,15 @@ object SyncProtocol {
         data class SetEncryptionSetting(val value: SyncProtocol.SetEncryptionSetting) : E2eCommand
         data class SetDisplaySetting(val value: SyncProtocol.SetDisplaySetting) : E2eCommand
         data class SetProfile(val value: SyncProtocol.SetProfile) : E2eCommand
+        data class RequestMessagingDiagnostics(
+            val value: SyncProtocol.RequestMessagingDiagnostics,
+        ) : E2eCommand
+        data class SetDiagnosticsResetDay(
+            val value: SyncProtocol.SetDiagnosticsResetDay,
+        ) : E2eCommand
+        data class ResetMessagingDiagnostics(
+            val value: SyncProtocol.ResetMessagingDiagnostics,
+        ) : E2eCommand
 
         /**
          * Message-mutation commands (E2E edit/delete slice):
@@ -4000,6 +4161,15 @@ object SyncProtocol {
             ?.let(Parsed::SetDisplaySetting) ?: Parsed.Malformed
         "set_profile" -> decode<SetProfile>(obj)?.takeIf { it.isValid() }
             ?.let(Parsed::SetProfile) ?: Parsed.Malformed
+        "request_messaging_diagnostics" ->
+            decode<RequestMessagingDiagnostics>(obj)
+                ?.let(Parsed::RequestMessagingDiagnostics) ?: Parsed.Malformed
+        "set_diagnostics_reset_day" -> decode<SetDiagnosticsResetDay>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(Parsed::SetDiagnosticsResetDay) ?: Parsed.Malformed
+        "reset_messaging_diagnostics" ->
+            decode<ResetMessagingDiagnostics>(obj)
+                ?.let(Parsed::ResetMessagingDiagnostics) ?: Parsed.Malformed
         else -> parseMessageFrames(type, obj)
     }
 
@@ -4254,6 +4424,10 @@ object SyncProtocol {
     /** Round 73 — encodes an `encryption_settings` frame (hub → client). */
     fun encodeEncryptionSettings(value: EncryptionSettings): String =
         withType(value, "encryption_settings").toString()
+
+    /** Messaging diagnostics — encodes a `messaging_diagnostics` frame (hub → client). */
+    fun encodeMessagingDiagnostics(value: MessagingDiagnostics): String =
+        withType(value, "messaging_diagnostics").toString()
 
     /** Display-settings sync — encodes a `display_settings` frame (hub → client). */
     fun encodeDisplaySettings(value: DisplaySettings): String =

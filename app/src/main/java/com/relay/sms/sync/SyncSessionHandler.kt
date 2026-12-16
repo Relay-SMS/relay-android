@@ -182,6 +182,12 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SetEncryptionSetting -> onSetEncryptionSetting(parsed.value)
             is SyncProtocol.Parsed.SetDisplaySetting -> onSetDisplaySetting(parsed.value)
             is SyncProtocol.Parsed.SetProfile -> onSetProfile(parsed.value)
+            is SyncProtocol.Parsed.RequestMessagingDiagnostics ->
+                onRequestMessagingDiagnostics()
+            is SyncProtocol.Parsed.SetDiagnosticsResetDay ->
+                onSetDiagnosticsResetDay(parsed.value)
+            is SyncProtocol.Parsed.ResetMessagingDiagnostics ->
+                onResetMessagingDiagnostics()
         }
     }
 
@@ -808,6 +814,23 @@ class SyncSessionHandler(
      */
     private suspend fun onSetEncryptionSetting(request: SyncProtocol.SetEncryptionSetting) {
         withEngine { it.onSetEncryptionSetting(request) }
+    }
+
+    /** Messaging diagnostics — fresh-counts request (see [SyncEngine.onRequestMessagingDiagnostics]). */
+    private suspend fun onRequestMessagingDiagnostics() {
+        withEngine { it.onRequestMessagingDiagnostics() }
+    }
+
+    /** Messaging diagnostics — reset-day write-back (see [SyncEngine.onSetDiagnosticsResetDay]). */
+    private suspend fun onSetDiagnosticsResetDay(
+        request: SyncProtocol.SetDiagnosticsResetDay,
+    ) {
+        withEngine { it.onSetDiagnosticsResetDay(request) }
+    }
+
+    /** Messaging diagnostics — reset-now write-back (see [SyncEngine.onResetMessagingDiagnostics]). */
+    private suspend fun onResetMessagingDiagnostics() {
+        withEngine { it.onResetMessagingDiagnostics() }
     }
 
     /**

@@ -64,11 +64,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +81,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.relay.sms.R
+import com.relay.sms.data.stickers.StickerImportSummary
 import com.relay.sms.data.stickers.SUGGESTED_STICKER_SOURCES
 import com.relay.sms.data.stickers.StickerPackImporter
 import com.relay.sms.domain.licensing.ProFeature
@@ -104,6 +108,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.max
 
 /** One image picked for an assembled pack, with its emoji slot. */
 private data class PickedStickerImage(
@@ -174,7 +179,7 @@ internal fun StickerPackManageScreen(
     val builtinRelayMixPosition by viewModel.builtinRelayMixPosition
         .collectAsStateWithLifecycle()
     val isPro = rememberIsPro()
-    val working = installState == InstallUiState.Working
+    val working = installState is InstallUiState.Working
 
     // Deep-linked pack: start the import once, like tapping + on a
     // pasted link. Keyed on the link so recomposition never re-runs it.
@@ -359,10 +364,14 @@ internal fun StickerPackManageScreen(
                                     onEmoji = { emojiTarget = it },
                                     onAdd = {
                                         viewModel.installImages(
-                                            images = pickedImages.associate { it.name to it.bytes },
+                                            images = pickedImages.mapIndexed { i, it ->
+                                                "$i-${it.name}" to it.bytes
+                                            }.toMap(),
                                             title = packTitle,
                                             author = null,
-                                            emojis = pickedImages.associate { it.name to it.emoji },
+                                            emojis = pickedImages.mapIndexed { i, it ->
+                                                "$i-${it.name}" to it.emoji
+                                            }.toMap(),
                                         )
                                     },
                                 )
@@ -475,6 +484,7 @@ internal fun StickerPackManageScreen(
     (installState as? InstallUiState.NeedsName)?.let { needsName ->
         NamePackDialog(
             suggestedName = needsName.suggestedName,
+            summary = needsName.summary,
             onConfirm = { viewModel.confirmPackName(it) },
             onCancel = { viewModel.cancelPackName() },
         )
@@ -664,18 +674,36 @@ private fun InstallStateSection(
     when (val state = installState) {
         InstallUiState.Idle -> Unit
         is InstallUiState.NeedsName -> Unit
-        InstallUiState.Working -> {
+        is InstallUiState.Working -> {
             Row(
                 modifier = Modifier.padding(top = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(12.dp))
-                Text(stringResource(R.string.sticker_pack_installing))
+                val downloaded = state.downloaded
+                val total = state.total
+                Text(
+                    if (downloaded != null && total != null && total > 0) {
+                        stringResource(
+                            R.string.sticker_pack_downloading_progress,
+                            downloaded, total,
+                        )
+                    } else {
+                        stringResource(R.string.sticker_pack_installing)
+                    },
+                )
             }
         }
         is InstallUiState.Installed -> InstallResultRow(
-            text = stringResource(R.string.sticker_pack_installed),
+            text = if (state.summary.converted > 0 || state.summary.skippedCount > 0) {
+                stringResource(R.string.sticker_pack_installed) + "\n" + stringResource(
+                    R.string.sticker_pack_import_summary,
+                    state.summary.kept, state.summary.converted, state.summary.skippedCount,
+                )
+            } else {
+                stringResource(R.string.sticker_pack_installed)
+            },
             pack = state.pack,
             onViewPack = onViewPack,
             onDismiss = onDismiss,
@@ -1406,6 +1434,7 @@ private const val ROW_GAP_DP = 10
 @Composable
 private fun NamePackDialog(
     suggestedName: String,
+    summary: StickerImportSummary,
     onConfirm: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -1420,6 +1449,17 @@ private fun NamePackDialog(
                 text = stringResource(R.string.sticker_pack_name_body),
                 style = MaterialTheme.typography.bodyLarge,
             )
+            if (summary.converted > 0 || summary.skippedCount > 0) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(
+                        R.string.sticker_pack_import_summary,
+                        summary.kept, summary.converted, summary.skippedCount,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(modifier = Modifier.height(16.dp))
             RelayTextField(
                 value = draft,
@@ -1755,6 +1795,30 @@ private fun DiscoverPackRow(
     onInstall: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val installText = stringResource(R.string.sticker_pack_catalog_install)
+    val installedText = stringResource(R.string.sticker_pack_catalog_installed)
+    val installedStyle = MaterialTheme.typography.labelLarge
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    // Install and Installed share one measured action slot:
+    // the wider word plus the pill's 24dp side padding.
+    // Centering both in that slot keeps "Installed" centered
+    // under the Install buttons above/below in every locale
+    // and font size, instead of drifting left because the
+    // word itself is wider (Kristin 2026-12-15).
+    val actionWidth = remember(
+        installText,
+        installedText,
+        installedStyle,
+        textMeasurer,
+        density,
+    ) {
+        val widestWordPx = max(
+            textMeasurer.measure(installText, RelayText.ButtonText).size.width,
+            textMeasurer.measure(installedText, installedStyle).size.width,
+        )
+        with(density) { widestWordPx.toDp() + 48.dp }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1796,23 +1860,25 @@ private fun DiscoverPackRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
         if (installed) {
-            // Same 24dp side padding as the Install pill's
-            // content, so "Installed" lines up with the
-            // "Install" word above/below instead of sitting
-            // flush against the row's right edge
-            // (Kristin 2026-12-15).
             Text(
-                text = stringResource(R.string.sticker_pack_catalog_installed),
-                style = MaterialTheme.typography.labelLarge,
+                text = installedText,
+                style = installedStyle,
                 color = cs.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(actionWidth),
             )
         } else if (installing) {
-            CircularProgressIndicator(modifier = Modifier.size(20.dp))
+            Box(
+                modifier = Modifier.width(actionWidth),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+            }
         } else {
             RelayPillButton(
-                text = stringResource(R.string.sticker_pack_catalog_install),
+                text = installText,
                 onClick = onInstall,
+                modifier = Modifier.width(actionWidth),
             )
         }
     }

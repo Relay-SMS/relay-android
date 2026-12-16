@@ -59,7 +59,12 @@ import java.io.File
  */
 object MediaBudget {
 
-    /** The phone's carrier payload cap: 280 KB, shared by text + attachments. */
+    /**
+     * Client-mode payload cap: the conservative 280 KiB fallback,
+     * shared by text + attachments. The hub phone's dynamic
+     * carrier budget is not synced to clients yet, and a linked
+     * tablet must not size by its own SIM.
+     */
     const val MMS_PAYLOAD_CAP_BYTES: Long = MmsConstants.CARRIER_PAYLOAD_CAP_BYTES
 
     /** A per-image budget share below this is a refusal, not a send. */

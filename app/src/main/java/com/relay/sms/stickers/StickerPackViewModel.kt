@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.db.entity.E2ePeerState
+import com.relay.sms.data.stickers.StickerImportSummary
 import com.relay.sms.data.stickers.PackLink
 import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.data.stickers.StickerPackImporter
@@ -23,6 +24,7 @@ import com.relay.sms.data.stickers.relayCatalogPackMessage
 import com.relay.sms.data.stickers.signalPackMessage
 import com.relay.sms.data.stickers.splitStickerPackZip
 import com.relay.sms.data.stickers.stickerPackChunkFileName
+import com.relay.sms.data.stickers.telegramPackMessage
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.model.PhoneAddress
@@ -34,6 +36,8 @@ import com.relay.sms.domain.stickers.StickerPackAccessPolicy
 import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.domain.stickers.StickerPackInstallSource
 import com.relay.sms.domain.stickers.disambiguatedStickerPackTitle
+import com.relay.sms.domain.stickers.validRelayCatalogSlug
+import com.relay.sms.domain.stickers.validTelegramSetName
 import com.relay.sms.domain.usecase.EnvoyerMessageUseCase
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.e2e.E2eChunkRequest
@@ -59,14 +63,17 @@ import javax.inject.Inject
  * Round A — backs the sticker picker + install flow.
  *
  * The install state machine ([InstallUiState]) covers all the
- * import paths (zip, signal.art link, loose images) plus the
- * Telegram guidance: a `t.me/addstickers` link is accepted and
- * answered with conversion guidance, never with a failed download.
- * Only custom creation is gated (Kristin 2026-12-14): a ZIP or
- * picked images assembled into the user's own pack needs Pro,
- * refused here before any work and again at the repository.
- * Signal links, the Telegram flow's converted ZIP, and packs
- * received from Relay users install on Free.
+ * import paths (zip, signal.art link, loose images) plus
+ * Telegram links: a `t.me/addstickers` link first downloads
+ * through Relay's sticker proxy, and only when that is
+ * unavailable does the conversion guidance answer — with the
+ * set name retained, so the converted ZIP still installs as
+ * that Telegram pack. Only custom creation is gated (Kristin
+ * 2026-12-14): a ZIP or picked images assembled into the
+ * user's own pack needs Pro, refused here before any work
+ * and again at the repository. Signal links, Telegram links
+ * (proxy or converted ZIP), and packs received from Relay
+ * users install on Free.
  */
 @HiltViewModel
 class StickerPackViewModel @Inject constructor(
@@ -77,6 +84,8 @@ class StickerPackViewModel @Inject constructor(
     private val peerRepository: E2ePeerRepository,
     private val envoyer: EnvoyerMessageUseCase,
     private val signalDownloader: SignalStickerPackDownloader = SignalStickerPackDownloader(),
+    private val telegramDownloader: TelegramStickerPackDownloader =
+        TelegramStickerPackDownloader(),
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : ViewModel() {
 
@@ -184,6 +193,16 @@ class StickerPackViewModel @Inject constructor(
         null
 
     /**
+     * The Telegram set name whose proxy download was
+     * unavailable, retained while the convert-first guidance
+     * is up ([InstallUiState.TelegramLink]) so the converted
+     * ZIP chosen there installs with its Telegram source —
+     * and can be sent on as its link — instead of landing as
+     * an anonymous pack that only sends as a file.
+     */
+    private var pendingTelegramSetName: String? = null
+
+    /**
      * The built-in Relay Mix pack's installed state (default
      * installed): removing it frees a Free pack slot, and
      * Discover's Relay Mix Install restores it locally.
@@ -252,7 +271,7 @@ class StickerPackViewModel @Inject constructor(
                     state
                 }
             }
-            _installState.update { InstallUiState.Working }
+            _installState.update { InstallUiState.Working() }
             val bytes = RelayStickerCatalog.downloadPack(pack)
             if (bytes == null) {
                 _installState.update {
@@ -262,7 +281,11 @@ class StickerPackViewModel @Inject constructor(
                 }
             } else {
                 val assembled = withContext(io) {
-                    importer.importZip(bytes, "${pack.slug}.zip")
+                    importer.importZip(
+                        bytes,
+                        "${pack.slug}.zip",
+                        relayCatalogSlug = pack.slug,
+                    )
                 }
                 when (assembled) {
                     is StickerPackImporter.AssembleResult.Ready ->
@@ -283,6 +306,7 @@ class StickerPackViewModel @Inject constructor(
 
     fun resetInstallState() {
         pendingNamePack = null
+        pendingTelegramSetName = null
         _installState.update { InstallUiState.Idle }
     }
 
@@ -291,7 +315,7 @@ class StickerPackViewModel @Inject constructor(
         val (assembled, source) = pendingNamePack ?: return
         pendingNamePack = null
         viewModelScope.launch {
-            _installState.update { InstallUiState.Working }
+            _installState.update { InstallUiState.Working() }
             installReady(
                 StickerPackImporter.AssembleResult.Ready(assembled.pack.withTitle(name)),
                 source,
@@ -320,26 +344,31 @@ class StickerPackViewModel @Inject constructor(
 
     /**
      * Installs the converted ZIP chosen from the Telegram
-     * link flow: an existing Telegram pack, Free. Only the
-     * Telegram guidance's own choose button calls this; the
-     * generic Add-pack ZIP card is [installZip] (Pro).
+     * link flow: an existing Telegram pack, Free, stamped
+     * with the pending set name from the pasted link. Only
+     * the Telegram guidance's own choose button calls this;
+     * the generic Add-pack ZIP card is [installZip] (Pro).
      */
     fun installTelegramPackZip(zipBytes: ByteArray, zipFileName: String) {
+        val setName = pendingTelegramSetName
         installFromAssembled(
-            assemble = { importer.importZip(zipBytes, zipFileName) },
+            assemble = { importer.importZip(zipBytes, zipFileName, setName) },
             source = StickerPackInstallSource.TELEGRAM_LINK,
         )
     }
 
     /**
-     * Installs a pack from a pasted link. Signal links download from
-     * Signal's CDN; Telegram links yield [InstallUiState.TelegramLink]
-     * (convert first, then import the ZIP); anything else yields
-     * [InstallUiState.Rejected] with INVALID_MANIFEST.
+     * Installs a pack from a pasted link. Signal links download
+     * from Signal's CDN; Telegram links download through
+     * Relay's sticker proxy and yield
+     * [InstallUiState.TelegramLink] (convert first, then import
+     * the ZIP) only when the proxy is unavailable; anything
+     * else yields [InstallUiState.Rejected] with
+     * INVALID_MANIFEST.
      */
     fun installFromLink(rawText: String) {
         viewModelScope.launch {
-            _installState.update { InstallUiState.Working }
+            _installState.update { InstallUiState.Working() }
             when (val link = classifyPackLink(rawText)) {
                 is PackLink.Signal -> {
                     when (val downloaded = signalDownloader.download(link.packId, link.packKeyHex)) {
@@ -361,8 +390,39 @@ class StickerPackViewModel @Inject constructor(
                         }
                     }
                 }
-                is PackLink.Telegram ->
-                    _installState.update { InstallUiState.TelegramLink(link.url) }
+                is PackLink.Telegram -> {
+                    val downloaded = telegramDownloader.download(link.setName) { done, total ->
+                        _installState.update { InstallUiState.Working(done, total) }
+                    }
+                    when (downloaded) {
+                        is TelegramStickerPackDownloader.DownloadResult.Ready -> {
+                            val assembled = withContext(io) {
+                                importer.importZip(
+                                    downloaded.zipBytes,
+                                    "${link.setName}.zip",
+                                    link.setName,
+                                )
+                            }
+                            when (assembled) {
+                                is StickerPackImporter.AssembleResult.Ready ->
+                                    installOrPromptName(
+                                        assembled,
+                                        StickerPackInstallSource.TELEGRAM_LINK,
+                                    )
+                                is StickerPackImporter.AssembleResult.Rejected ->
+                                    _installState.update { InstallUiState.Rejected(assembled.reason) }
+                            }
+                        }
+                        TelegramStickerPackDownloader.DownloadResult.Unavailable -> {
+                            pendingTelegramSetName = link.setName
+                            _installState.update {
+                                InstallUiState.TelegramLink(link.setName, link.url)
+                            }
+                        }
+                        is TelegramStickerPackDownloader.DownloadResult.Rejected ->
+                            _installState.update { InstallUiState.Rejected(downloaded.reason) }
+                    }
+                }
                 PackLink.Unknown ->
                     _installState.update {
                         InstallUiState.Rejected(StickerPackRepository.InstallRejection.INVALID_MANIFEST)
@@ -418,7 +478,7 @@ class StickerPackViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            _installState.update { InstallUiState.Working }
+            _installState.update { InstallUiState.Working() }
             val assembled = withContext(io) { assemble() }
             when (assembled) {
                 is StickerPackImporter.AssembleResult.Ready ->
@@ -445,7 +505,7 @@ class StickerPackViewModel @Inject constructor(
     ) {
         if (assembled.pack.titleIsDerived) {
             pendingNamePack = assembled to source
-            _installState.update { InstallUiState.NeedsName(assembled.pack.pack.title) }
+            _installState.update { InstallUiState.NeedsName(assembled.pack.pack.title, assembled.pack.importSummary) }
         } else {
             installReady(assembled, source)
         }
@@ -459,7 +519,7 @@ class StickerPackViewModel @Inject constructor(
         _installState.update {
             when (result) {
                 is StickerPackRepository.InstallResult.Installed ->
-                    InstallUiState.Installed(result.pack)
+                    InstallUiState.Installed(result.pack, assembled.pack.importSummary)
                 is StickerPackRepository.InstallResult.AlreadyInstalled ->
                     InstallUiState.AlreadyInstalled(result.pack)
                 is StickerPackRepository.InstallResult.Rejected ->
@@ -517,6 +577,42 @@ class StickerPackViewModel @Inject constructor(
         }
 
     /**
+     * Installs a Telegram pack from a link received from a
+     * Relay contact (the pack card / install prompt in the
+     * thread): proxy download, then the received-pack path.
+     * Ungated. True when installed or already installed;
+     * false — honestly, with no chunk request — when the
+     * proxy is unavailable or refuses the pack.
+     */
+    suspend fun installReceivedTelegramLink(link: PackLink.Telegram): Boolean =
+        when (val downloaded = telegramDownloader.download(link.setName)) {
+            is TelegramStickerPackDownloader.DownloadResult.Ready -> {
+                val assembled = withContext(io) {
+                    importer.importZip(
+                        downloaded.zipBytes,
+                        "${link.setName}.zip",
+                        link.setName,
+                    )
+                }
+                when (assembled) {
+                    is StickerPackImporter.AssembleResult.Ready -> when (
+                        installReadyResult(
+                            assembled,
+                            StickerPackInstallSource.RECEIVED_PACK,
+                        )
+                    ) {
+                        is StickerPackRepository.InstallResult.Installed,
+                        is StickerPackRepository.InstallResult.AlreadyInstalled,
+                        -> true
+                        else -> false
+                    }
+                    is StickerPackImporter.AssembleResult.Rejected -> false
+                }
+            }
+            else -> false
+        }
+
+    /**
      * Installs a Relay-hosted catalog pack a contact sent as
      * its one-message URL: fetch the catalog (forced — the
      * pack may be newer than the 24 h cache), download the
@@ -530,10 +626,16 @@ class StickerPackViewModel @Inject constructor(
             return true
         }
         val catalogPack = RelayStickerCatalog.fetchCatalog(context, force = true)
-            ?.firstOrNull { it.slug == slug } ?: return false
+            ?.firstOrNull { it.slug == slug }
+            ?: RelayStickerCatalog.fetchPack(slug)
+            ?: return false
         val bytes = RelayStickerCatalog.downloadPack(catalogPack) ?: return false
         val assembled = withContext(io) {
-            importer.importZip(bytes, "${catalogPack.slug}.zip")
+            importer.importZip(
+                bytes,
+                "${catalogPack.slug}.zip",
+                relayCatalogSlug = catalogPack.slug,
+            )
         }
         return when (assembled) {
             is StickerPackImporter.AssembleResult.Ready -> when (
@@ -550,13 +652,16 @@ class StickerPackViewModel @Inject constructor(
 
     /**
      * The catalog slug for [pack] when it is a Relay-hosted
-     * pack, matched by unique title (the identity Discover's
-     * Installed state already uses — installed packs store no
-     * slug yet), or null for a custom pack. Relay Mix is the
-     * built-in catalog pack. A stale catalog revalidates;
-     * offline reads the cache; no match keeps the file send.
+     * pack: the slug stored at install time first, then —
+     * for packs installed before slugs were stored — a
+     * unique-title catalog match (the identity Discover's
+     * Installed state already uses), or null for a custom
+     * pack. Relay Mix is the built-in catalog pack. A stale
+     * catalog revalidates; offline reads the cache; no match
+     * keeps the file send.
      */
     private suspend fun catalogSlugFor(pack: StickerPack): String? {
+        validRelayCatalogSlug(pack.relayCatalogSlug)?.let { return it }
         if (pack.title.equals(RELAY_MIX_TITLE, ignoreCase = true)) {
             return RELAY_MIX_SLUG
         }
@@ -608,12 +713,18 @@ class StickerPackViewModel @Inject constructor(
     }
 
     /**
-     * How many messages sending [pack] takes: 1 for a Signal link,
-     * the chunk count for a custom pack file, null when the pack
-     * file is too large to send at all.
+     * How many messages sending [pack] takes: 1 for a catalog,
+     * Signal or Telegram link, the chunk count for a custom
+     * pack file, null when the pack file is too large to send
+     * at all.
      */
     suspend fun packSendMessageCount(pack: StickerPack): Int? {
-        if (pack.signalPackKey != null || catalogSlugFor(pack) != null) return 1
+        if (pack.signalPackKey != null ||
+            validTelegramSetName(pack.telegramSetName) != null ||
+            catalogSlugFor(pack) != null
+        ) {
+            return 1
+        }
         return withContext(io) {
             repository.exportPackZip(pack.id)?.let { splitStickerPackZip(it)?.size }
         }
@@ -629,10 +740,12 @@ class StickerPackViewModel @Inject constructor(
     fun packSendCarrierRisk(): Boolean = carrierBlockStore.hadRecentNotice()
 
     /**
-     * Sends [pack] to a Relay contact: a Signal-origin pack as its
-     * name plus internal install link (rendered as a pack card,
-     * never as a visible URL), a custom pack as its zip file in
-     * numbered chunk messages (see StickerPackOffer).
+     * Sends [pack] to a Relay contact: a catalog, Signal-origin
+     * or Telegram-origin pack as its name plus internal install
+     * link in ONE message (rendered as a pack card, never as a
+     * visible URL), a custom pack as its zip file in numbered
+     * chunk messages (see StickerPackOffer). Only a pack with
+     * no link source at all travels as a file.
      */
     suspend fun sendPackTo(pack: StickerPack, choice: RelayContactChoice): PackSendResult {
         if (!choice.isRelay) return PackSendResult.Failed
@@ -651,9 +764,11 @@ class StickerPackViewModel @Inject constructor(
         // her carrier block).
         val catalogSlug = catalogSlugFor(pack)
         val signalKey = pack.signalPackKey
+        val telegramSetName = validTelegramSetName(pack.telegramSetName)
         val oneMessageText = when {
             catalogSlug != null -> relayCatalogPackMessage(pack.title, catalogSlug)
             signalKey != null -> signalPackMessage(pack.title, pack.id, signalKey)
+            telegramSetName != null -> telegramPackMessage(pack.title, telegramSetName)
             else -> null
         }
         return if (oneMessageText != null) {
@@ -713,11 +828,15 @@ class StickerPackViewModel @Inject constructor(
                 }
                 // Pack chunks pace far slower than HD chunks:
                 // pure bulk, no urgency (see PACK_CHUNK_PACING_MS).
-                com.relay.sms.system.carrier.CarrierBlockStore
-                    .paceChunkSend(
+                val chunkPermit = com.relay.sms.system.carrier
+                    .CarrierBlockStore.paceChunkSend(
                         com.relay.sms.system.carrier.CarrierBlockStore
                             .PACK_CHUNK_PACING_MS,
                     )
+                if (hdCancelStore.isCancelled(transferId)) {
+                    chunkPermit.release()
+                    return@withContext PackSendResult.Failed
+                }
                 val name = stickerPackChunkFileName(transferId, index + 1, chunks.size)
                 val file = File(dir, name)
                 file.outputStream().use { it.write(chunk) }
@@ -733,6 +852,10 @@ class StickerPackViewModel @Inject constructor(
                     ),
                     conversationId = conversationId,
                 )
+                when (outcome) {
+                    is Outcome.Success -> chunkPermit.bind(outcome.value.dispatched)
+                    is Outcome.Failure -> chunkPermit.release()
+                }
                 if (outcome is Outcome.Failure) return@withContext PackSendResult.Failed
             }
             PackSendResult.Sent
@@ -803,7 +926,16 @@ data class StickerPackConflictUi(
 /** The install flow's UI state, observed by the install sheet. */
 sealed interface InstallUiState {
     data object Idle : InstallUiState
-    data object Working : InstallUiState
+
+    /**
+     * Installing. A batched Telegram download reports
+     * [downloaded] of [total] stickers as batches land;
+     * every other path leaves both null (plain spinner).
+     */
+    data class Working(
+        val downloaded: Int? = null,
+        val total: Int? = null,
+    ) : InstallUiState
 
     /**
      * The pack has no name of its own: show the name field
@@ -811,16 +943,26 @@ sealed interface InstallUiState {
      * for [StickerPackViewModel.confirmPackName] /
      * [StickerPackViewModel.cancelPackName]. Nothing is installed yet.
      */
-    data class NeedsName(val suggestedName: String) : InstallUiState
-    data class Installed(val pack: StickerPack) : InstallUiState
+    data class NeedsName(
+        val suggestedName: String,
+        val summary: StickerImportSummary = StickerImportSummary(),
+    ) : InstallUiState
+    data class Installed(
+        val pack: StickerPack,
+        val summary: StickerImportSummary = StickerImportSummary(),
+    ) : InstallUiState
     data class AlreadyInstalled(val pack: StickerPack) : InstallUiState
     data class Rejected(val reason: StickerPackRepository.InstallRejection) : InstallUiState
 
     /** Custom-pack creation refused on Free: Pro only. */
     data object GateRefused : InstallUiState
 
-    /** A Telegram link: convertible elsewhere, not importable here. */
-    data class TelegramLink(val url: String) : InstallUiState
+    /**
+     * A Telegram link whose proxy download is unavailable:
+     * convert-first guidance, with [setName] retained so the
+     * converted ZIP installs as that Telegram pack.
+     */
+    data class TelegramLink(val setName: String, val url: String) : InstallUiState
 }
 
 /** The Discover tab's catalog state. */
