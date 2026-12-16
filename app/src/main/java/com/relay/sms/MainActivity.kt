@@ -910,24 +910,10 @@ class MainActivity : FragmentActivity() {
                 // résout via [ConversationRepository.findOrCreate] → navigation directe sur
                 // le ThreadScreen (conv existante OU nouvelle).
                 val data = intent.data
-                // Sticker-pack deep link (signal.art / sgnl://): validated
-                // by the same parser the paste flow uses, then handed to
-                // AppRoot, which opens the packs screen and imports.
-                val stickerLink = data?.toString()?.let {
-                    com.relay.sms.data.stickers.parseSignalLink(it)
-                }
-                if (stickerLink != null) {
-                    incomingShare.clear()
-                    pendingNav.set(
-                        PendingNavHolder.Pending(
-                            stickerPackLink = com.relay.sms.data.stickers.signalPackLink(
-                                stickerLink.packId,
-                                stickerLink.packKeyHex,
-                            ),
-                        ),
-                    )
-                    return
-                }
+                // Sticker-pack deep link (signal.art / sgnl://,
+                // t.me / tg://, Relay catalog): routed to the
+                // packs screen import, never to a conversation.
+                if (routeStickerPackLink(data)) return
                 val scheme = data?.scheme?.lowercase()
                 if (scheme == "sms" || scheme == "smsto" || scheme == "mms" || scheme == "mmsto") {
                     // schemeSpecificPart contient le(s) numéro(s) URL-encodés.
@@ -1118,6 +1104,26 @@ class MainActivity : FragmentActivity() {
         return (0 until clip.itemCount)
             .mapNotNull { clip.getItemAt(it)?.uri }
             .filter { it.isSafeSharedUri() }
+    }
+
+    /**
+     * A sticker-pack deep link (Signal, Telegram, Relay
+     * catalog): validated by the same parsers the paste flow
+     * uses, then handed to AppRoot, which opens the packs
+     * screen and imports. True when [data] was one.
+     */
+    private fun routeStickerPackLink(data: Uri?): Boolean {
+        val text = data?.toString() ?: return false
+        val link = com.relay.sms.data.stickers.parseSignalLink(text)?.let {
+            com.relay.sms.data.stickers.signalPackLink(it.packId, it.packKeyHex)
+        } ?: com.relay.sms.data.stickers.parseTelegramLink(text)?.url
+            ?: com.relay.sms.data.stickers.parseRelayCatalogLink(text)?.let {
+                com.relay.sms.data.stickers.relayCatalogPackLink(it.slug)
+            }
+            ?: return false
+        incomingShare.clear()
+        pendingNav.set(PendingNavHolder.Pending(stickerPackLink = link))
+        return true
     }
 
     private companion object {

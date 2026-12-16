@@ -290,6 +290,17 @@ internal class E2eHandshakeSignalHandler(
                 runCatching {
                     messageDao.markOutgoingReadUpTo(conversationId, readUpToMs)
                 }
+                // Carrier recovery proof: the peer read an
+                // outgoing message dated after the carrier
+                // notice, so the line demonstrably works —
+                // end the cooldown and its banner now instead
+                // of waiting out the 24-hour expiry. A receipt
+                // covering only pre-notice messages proves
+                // nothing (recoveryDue checks the watermark).
+                runCatching {
+                    optionalStores.carrierRecovery
+                        ?.check(deliveredMessageAt = readUpToMs)
+                }
             } else {
                 Timber.i("E2E: read receipt from %s has no 1:1 conversation", address)
             }
@@ -341,6 +352,11 @@ internal class E2eHandshakeSignalHandler(
             }
             runCatching {
                 messageDao.markOutgoingReadUpTo(conversationId, readUpToMs)
+            }
+            // Same carrier recovery proof as the 1:1 receipt.
+            runCatching {
+                optionalStores.carrierRecovery
+                    ?.check(deliveredMessageAt = readUpToMs)
             }
         } else {
             Timber.i("E2E: group read receipt from %s has no group conversation", address)

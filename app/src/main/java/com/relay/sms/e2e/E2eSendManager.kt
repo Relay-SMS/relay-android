@@ -90,6 +90,10 @@ class E2eSendManager @Inject constructor(
     // Nullable with a null default so the hand-constructed manager
     // tests keep compiling; Hilt always provides the real store.
     private val markerStore: FirstTextMarkerStore? = null,
+    // Diagnostic counter (2026-12-15): counts dispatched
+    // encrypted messages for the diagnostics average. Nullable
+    // default for hand-constructed tests; Hilt provides it.
+    private val smsCounter: com.relay.sms.data.carrier.EncryptedSmsCounter? = null,
 ) : E2eSendGate {
 
     override suspend fun decideSend(address: String, body: String): E2eSendGate.Decision {
@@ -176,6 +180,13 @@ class E2eSendManager @Inject constructor(
         }
         recorder.insertSentSmsBatch(address, dispatched, date, subId)
         Timber.i("E2E: encrypted send dispatched (%d fragment(s))", plan.fragments.size)
+        if (payloadType == E2ePayloadType.TEXT ||
+            payloadType == E2ePayloadType.TEXT_REPLY ||
+            payloadType == E2ePayloadType.IDENTIFIED_TEXT ||
+            payloadType == E2ePayloadType.GROUP_IDENTIFIED_TEXT
+        ) {
+            smsCounter?.recordEncryptedMessage()
+        }
         return Outcome.Success(Unit)
     }
 

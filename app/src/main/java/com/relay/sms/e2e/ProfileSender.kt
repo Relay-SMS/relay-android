@@ -507,12 +507,19 @@ class ProfileSender @Inject constructor(
         force: Boolean = false,
     ) {
         if (tryAvatarMms(address, subId, snapshot)) {
-            // Repeat the profile packet: it likely lands
-            // before the MMS, so the record is held when the
-            // part arrives (else the pending buffer holds it).
-            sendPacket(address, subId, packet)
+            // No repeat profile packet (Kristin, 2026-12-15):
+            // 1 SMS + 1 MMS. The first packet normally lands
+            // before the MMS; if it is lost, the receiver's
+            // pending-avatar buffer holds the thumbnail for
+            // 10 minutes and the 5-minute ack retry re-sends
+            // the packet alone, well inside that window.
             return
         }
+        // Avatar SMS fallback off (default, Kristin
+        // 2026-12-15): no SMS chunk burst. The profile packet
+        // already went out; the peer keeps its old avatar
+        // until an MMS lands or the user opts in.
+        if (!avatarSmsFallbackEnabled()) return
         sendChunksAndRepeat(address, subId, snapshot, packet, force)
     }
 
@@ -601,7 +608,13 @@ class ProfileSender @Inject constructor(
             // either (2026-12-11): this path sends the packet
             // directly, bypassing [sendProfile]'s gates, so the
             // same two checks filter the target list here.
-            val unblocked = addresses.filter { !isBlocked(it) && !carrierPaused() }
+            // One send per peer, however many groups or
+            // conversations contain them and however their
+            // number is formatted (Kristin, 2026-12-15):
+            // canonical dedupe before any fan-out.
+            val unblocked = addresses
+                .distinctBy { it.canonicalPhone() }
+                .filter { !isBlocked(it) && !carrierPaused() }
             val targets = if (recent == null) {
                 unblocked
             } else {
@@ -670,7 +683,8 @@ class ProfileSender @Inject constructor(
     ): Boolean {
         if (memberAddresses.isEmpty()) return false
         var anySent = false
-        for (address in memberAddresses) {
+        // One send per peer even if listed in several groups.
+        for (address in memberAddresses.distinctBy { it.canonicalPhone() }) {
             val state = runCatching { peerRepository.state(address) }.getOrNull()
             if (state != E2ePeerState.ENCRYPTED) continue
             if (sendProfile(address, subId, snapshot)) anySent = true
@@ -861,6 +875,8 @@ class ProfileSender @Inject constructor(
         // senders; this is the same gate at the send funnel,
         // folded into the state read (a blocked sender reads
         // as not-encrypted and refuses below).
+        // Avatar SMS fallback off: no SMS repair parts either.
+        if (!avatarSmsFallbackEnabled()) return false
         val senderBlocked = isBlocked(address) || carrierPaused()
         val state = if (senderBlocked) null else runCatching { peerRepository.state(address) }.getOrNull()
         val snapshot = if (state == E2ePeerState.ENCRYPTED) {
@@ -905,14 +921,7 @@ class ProfileSender @Inject constructor(
         val canonical = address.canonicalPhone()
         val now = nowMs()
         val lastRepair = synchronized(lastRepairByPeer) { lastRepairByPeer[canonical] }
-        if (lastRepair != null && now - lastRepair < REPAIR_MIN_INTERVAL_MS) {
-            recorder?.recordEvent(
-                "avatar-repair-refused",
-                "Avatar repair refused; reason=rate-limited; " +
-                    "missingChunks=${request.missingIndices.size}.",
-            )
-            return false
-        }
+        val rateLimited = lastRepair != null && now - lastRepair < REPAIR_MIN_INTERVAL_MS
         // Plain-SMS repair parts take minutes to pace out; the
         // receiver re-asks every 65 s meanwhile. An identical
         // request inside the dedupe window is the same repair
@@ -927,11 +936,12 @@ class ProfileSender @Inject constructor(
             lastRequest.second == request.missingIndices
         val withinDedupe = lastRequest != null &&
             now - lastRequest.third < REPAIR_DEDUPE_MS
-        if (sameRequest && withinDedupe) {
+        if (rateLimited || (sameRequest && withinDedupe)) {
             recorder?.recordEvent(
                 "avatar-repair-refused",
-                "Avatar repair refused; reason=duplicate-request; " +
-                    "missingChunks=${request.missingIndices.size}.",
+                "Avatar repair refused; reason=" +
+                    (if (rateLimited) "rate-limited" else "duplicate-request") +
+                    "; missingChunks=${request.missingIndices.size}.",
             )
             return false
         }
@@ -1073,6 +1083,15 @@ class ProfileSender @Inject constructor(
     private suspend fun carrierPaused(): Boolean =
         carrierBlockStore?.isAutomaticBlocked() == true ||
             settings?.hydratedOrNull()?.sending?.carrierSafeMode == true
+
+    /**
+     * Whether avatar SMS chunks/repair parts may be sent
+     * (Encryption settings, off by default). No settings
+     * source (hand-built tests) reads as enabled, preserving
+     * the pre-toggle test behavior; Hilt provides settings.
+     */
+    private suspend fun avatarSmsFallbackEnabled(): Boolean =
+        settings?.hydratedOrNull()?.encryption?.avatarSmsFallback ?: true
 
     /** Non-suspend twin for the synchronous request senders. */
     private fun carrierPausedSync(): Boolean =

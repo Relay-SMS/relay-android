@@ -89,7 +89,10 @@ import com.relay.sms.ui.util.rememberChatFormatters
  * not a contact, so it never shows initials or a photo.
  */
 @Composable
-internal fun RelayAnnouncementAvatar(size: androidx.compose.ui.unit.Dp = 48.dp) {
+internal fun RelayAnnouncementAvatar(
+    size: androidx.compose.ui.unit.Dp = 48.dp,
+    markScale: Float = 1.5f,
+) {
     Box(
         modifier = Modifier
             .size(size)
@@ -102,7 +105,7 @@ internal fun RelayAnnouncementAvatar(size: androidx.compose.ui.unit.Dp = 48.dp) 
             contentDescription = null,
             modifier = Modifier
                 .fillMaxSize()
-                .scale(1.5f),
+                .scale(markScale),
         )
     }
 }

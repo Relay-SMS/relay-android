@@ -29,9 +29,8 @@ import kotlinx.coroutines.flow.StateFlow
  * The raw key text is stored so the license screen can show that a key
  * is installed (masked) and remove it; the claims are re-derived from it
  * on load, so a tampered preferences file cannot grant Pro — the
- * signature is checked again every launch. While no backend public key
- * is embedded (see [LicenseKey]) no key verifies, so nothing here can
- * grant Pro except the trial or a synced grant from the phone.
+ * signature is checked again every launch against the embedded kid-1
+ * backend public key (see [LicenseKey]).
  *
  * Trial identity (Kristin 2026-12-12): the hub phone is the
  * main identity. Desktop/tablet inherit the hub trial over

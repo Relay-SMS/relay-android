@@ -23,7 +23,11 @@ central Relay messaging server and no account: encrypted texts, captions, reacti
 typing indicators, read receipts, and names travel by SMS and need no Wi-Fi, mobile data, or
 internet. Photos, videos, GIFs and stickers travel by MMS (carrier data); HD media split across
 several MMS does not fall back to data SMS. Avatar updates use MMS as the fast path with SMS
-fallback. A caption on an encrypted photo or video is encrypted inside the media-key message —
+fallback. Plain-MMS sizing uses the sending carrier's MMS maximum only when Android
+carrier config reports a factual value, capped conservatively at 600 KiB because the
+recipient's carrier limit is unknown; Android's built-in default, missing config, or an
+implausible value falls back to 280 KiB. Relay does not infer carrier limits from carrier
+name, number prefix, or network guesses. A caption on an encrypted photo or video is encrypted inside the media-key message —
 1:1, encrypted groups, and chunked HD sends — and a caption too long to encrypt that way is
 refused rather than sent plain. (Captions sent by older Relay versions were plain.)
 

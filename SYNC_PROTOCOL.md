@@ -117,6 +117,10 @@ Slice 2 — no bytes cross the channel yet.
 | Client → server | `rename_conversation` | `{"type":"rename_conversation","conversation_id":"123","custom_name":"Family"}` |
 | Server → client | `encryption_settings` | `{"type":"encryption_settings","auto_discover_relay_contacts":false,"typing_indicators":true,"presence_indicators":true,"read_receipts":true}` |
 | Client → server | `set_encryption_setting` | `{"type":"set_encryption_setting","setting":"read_receipts","value":false}` |
+| Server → client | `messaging_diagnostics` | `{"type":"messaging_diagnostics","month":"2026-12","user_message_segments":120,"internal_segments":45,"media_key_segments":6,"mms_dispatched":9,"encrypted_messages_sent":80,"cycle_start":"2026-12-01","next_reset":"2027-01-01","reset_day":1}` |
+| Client → server | `request_messaging_diagnostics` | `{"type":"request_messaging_diagnostics"}` |
+| Client → server | `set_diagnostics_reset_day` | `{"type":"set_diagnostics_reset_day","reset_day":15}` |
+| Client → server | `reset_messaging_diagnostics` | `{"type":"reset_messaging_diagnostics"}` |
 | Server → client | `display_settings` | `{"type":"display_settings","show_avatars":true,"show_categories":true,"preview_lines":2}` |
 | Client → server | `set_display_setting` | `{"type":"set_display_setting","setting":"preview_lines","value":1}` |
 | Server → client | `vault_pin` | `{"type":"vault_pin","vault_pin_enabled":true,"vault_pin_verifier":{"algorithm":"PBKDF2-HMAC-SHA512","salt_base64":"AAECAwQFBgcICQoLDA0ODw==","hash_base64":"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=","iterations":210000}}` |
@@ -359,14 +363,22 @@ phone answers NOTHING either way. A 1:1 id on this frame is
 dropped, like a group id on `send_read_receipt`.
 
 `encryption_settings` (round 73) is the Encryption-settings
-snapshot, hub → client only: the phone's four Encryption toggles
-after every `sync_request` (right after `presence_snapshot`) and
-whenever any toggle changes on the phone. The phone is the source
-of truth: the receiver replaces its copy wholesale. Fields, all
-booleans, all required: `auto_discover_relay_contacts` (automatic
-Relay discovery, outbound probing only — default `false`),
-`typing_indicators` (default `true`), `presence_indicators`
-(default `true`), `read_receipts` (default `true`). All four are
+snapshot, hub → client only: the phone's Encryption and
+Sending → Relay only toggles after every `sync_request` (right
+after `presence_snapshot`) and whenever any toggle changes on
+the phone. The phone is the source of truth: the receiver
+replaces its copy wholesale. Fields, all booleans: the four
+original toggles are required — `auto_discover_relay_contacts`
+(automatic Relay discovery, outbound probing only — default
+`false`), `typing_indicators` (default `true`),
+`presence_indicators` (default `true`), `read_receipts`
+(default `true`) — and three later fields are optional for
+older peers (absent = the phone default): `carrier_safe_mode`
+(default `false`), `avatar_sms_fallback` (send profile photos
+by SMS if MMS is unavailable — default `false`), and
+`hd_photos_videos` (HD photos & videos / chunked HD sending —
+default `true`; Carrier-safe never changes it). The four
+original toggles are
 SEND-ONLY toggles: turning one OFF stops the phone (and, through
 the hub, the linked device) SENDING that signal — incoming
 signals still show. In particular turning `read_receipts` off
@@ -378,9 +390,10 @@ devices apply. A null read on the phone skips the frame (the
 defaults would wrongly overwrite a linked device's newer state).
 
 `set_encryption_setting` (round 73) is the Encryption-settings
-write-back, client → server only: `setting` is one of the four
+write-back, client → server only: `setting` is one of the
 snapshot field names (`auto_discover_relay_contacts`,
-`typing_indicators`, `presence_indicators`, `read_receipts`),
+`typing_indicators`, `presence_indicators`, `read_receipts`,
+`carrier_safe_mode`, `avatar_sms_fallback`, `hd_photos_videos`),
 `value` is the new state (REQUIRED — a missing flag is
 malformed). The phone applies it to its own settings (the same
 DataStore the mobile Encryption screen writes) and answers
@@ -388,6 +401,27 @@ DataStore the mobile Encryption screen writes) and answers
 `unknown_setting` for a key it does not know — the sender reverts
 its optimistic toggle on refusal. One setting, one in-flight
 write at most.
+
+`messaging_diagnostics` is the hub phone's
+encrypted-communication counts for the current carrier cycle
+(Settings → Sending → Diagnostics on the phone), hub → client
+only, after every `sync_request` (right after
+`encryption_settings`) and in answer to the write-backs below.
+The hub is authoritative: `month` (`yyyy-MM`),
+`user_message_segments`, `internal_segments` (automatic
+signals), `media_key_segments`, `mms_dispatched` (shown
+separately, never in the SMS total), `encrypted_messages_sent`,
+`cycle_start` / `next_reset` (the hub's local ISO dates), and
+`reset_day` (1–31). The counts never leave the authenticated
+device link — nothing is uploaded. A hub with no counter wired
+skips the frame (zeroes would overwrite a receiver's real
+numbers). `request_messaging_diagnostics` (client → server)
+asks for a fresh frame, answered with the frame itself.
+`set_diagnostics_reset_day` (`reset_day` 1–31; counts are not
+zeroed) and `reset_messaging_diagnostics` (zero the counts,
+re-anchor the cycle to today) write to the hub counter and are
+answered with `action_result` (`action` echoes the frame type)
+plus a fresh `messaging_diagnostics` frame on success.
 
 `display_settings` (display-settings sync) is the
 Display-settings snapshot, hub → client only — the mirror of
@@ -2503,7 +2537,23 @@ current one without fetching it. A sticker whose file no longer
 reads on the phone is left out of its pack (the cover falls back
 to the first readable sticker, and a pack left with none is left
 out entirely) — advertising a file the hub cannot serve would
-make the receiver re-request it on every snapshot. An empty
+make the receiver re-request it on every snapshot. A pack
+installed from a source link also carries that source, so any
+linked device can send it on as one link message instead of a
+pack file: `signal_pack_key` (the hex pack key; the pack `id`
+is the Signal pack id) for a Signal pack, and
+`telegram_set_name` (the case-sensitive sticker-set name,
+`[A-Za-z0-9_]{1,64}`) for a Telegram pack, and
+`relay_catalog_slug` (`[a-z0-9][a-z0-9-]{0,63}`) for a
+Relay-hosted catalog pack, which sends on as one
+`https://getrelaysms.com/stickers/<slug>` link. All three are
+optional and additive — an older peer omits them and ignores
+them when present, and an omission never erases a receiver's
+stored source. A malformed `telegram_set_name` or
+`relay_catalog_slug` is dropped by the receiver, never stored;
+the pack still syncs and simply sends as a file from that
+device (or by the unique-title catalog match). The same fields ride
+`sticker_pack_upload`'s pack in the other direction. An empty
 `packs` list is a real state (no custom packs on the phone), so
 the frame always goes out; a failed read skips the frame instead
 (an empty set would wrongly clear the receiver's packs) and the

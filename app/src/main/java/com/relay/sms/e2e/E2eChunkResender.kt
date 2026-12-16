@@ -27,6 +27,7 @@ import com.relay.sms.domain.usecase.EnvoyerMessageUseCase
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.system.carrier.CarrierBlockStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.delay
 import timber.log.Timber
 import java.io.File
 import javax.inject.Inject
@@ -76,13 +77,19 @@ internal suspend fun resendRetainedChunks(
             // Cumulative chunk pacing, like the original
             // dispatch: one process-wide rate window. Pack
             // resends keep the slow bulk pacing.
-            CarrierBlockStore.paceChunkSend(
+            val chunkPermit = CarrierBlockStore.paceChunkSend(
                 if (retained.kind == E2eChunkRequest.KIND_PACK) {
                     CarrierBlockStore.PACK_CHUNK_PACING_MS
                 } else {
                     CarrierBlockStore.CHUNK_PACING_MS
                 },
             )
+            // Recheck after the pacing wait (2026-12-15): a
+            // cancel during it stops this chunk too.
+            if (isCancelled(retained.transferId) || isCarrierBlocked()) {
+                chunkPermit.release()
+                break
+            }
             sent++
             val name = retainedChunkFileName(retained, index)
             val file = File(dir, name)
@@ -100,6 +107,10 @@ internal suspend fun resendRetainedChunks(
                 subId = subId,
                 conversationId = conversationId,
             )
+            when (outcome) {
+                is Outcome.Success -> chunkPermit.bind(outcome.value.dispatched)
+                is Outcome.Failure -> chunkPermit.release()
+            }
             if (outcome is Outcome.Failure) {
                 ok = false
                 break
@@ -244,6 +255,13 @@ class E2eChunkResender internal constructor(
         val missing: List<Int>,
         val keyIds: List<String>,
     )
+
+    // (transfer id, index) -> immediate-retry attempts.
+    // In memory like the re-send clocks: a restart re-arms
+    // the budget, and the receiver's per-index latest-copy
+    // reassembly makes an extra copy harmless.
+    private val dispatchRetryAttempts =
+        mutableMapOf<Pair<String, Int>, Int>()
 
     // (canonical requester, transfer id) -> re-send clock.
     // Bounded by the retained set: only validated requests
@@ -448,13 +466,19 @@ class E2eChunkResender internal constructor(
             }) {
                 // Cumulative chunk pacing, like every chunk
                 // loop; pack parts keep the slow bulk pacing.
-                CarrierBlockStore.paceChunkSend(
+                val chunkPermit = CarrierBlockStore.paceChunkSend(
                     if (retained.kind == E2eChunkRequest.KIND_PACK) {
                         CarrierBlockStore.PACK_CHUNK_PACING_MS
                     } else {
                         CarrierBlockStore.CHUNK_PACING_MS
                     },
                 )
+                if (cancelStore?.isCancelled(retained.transferId) == true ||
+                    carrierBlockStore?.anyBlocked(retained.addresses) == true
+                ) {
+                    chunkPermit.release()
+                    break
+                }
                 sent++
                 val name = retainedChunkFileName(retained, index)
                 val file = File(dir, name)
@@ -472,6 +496,10 @@ class E2eChunkResender internal constructor(
                     subId = subId,
                     conversationId = conversationId,
                 )
+                when (outcome) {
+                    is Outcome.Success -> chunkPermit.bind(outcome.value.dispatched)
+                    is Outcome.Failure -> chunkPermit.release()
+                }
                 if (outcome is Outcome.Failure) break
             }
         } finally {
@@ -532,7 +560,131 @@ class E2eChunkResender internal constructor(
             }
         }
 
+
+    /**
+     * On-the-spot retry of ONE chunk whose MMS dispatch
+     * Android/carrier just reported failed (Kristin,
+     * 2026-12-16): instead of leaving a hole for the
+     * receiver's stall recovery minutes later, re-send
+     * exactly that index from the retained source after a
+     * short backoff. Bounded ([MAX_DISPATCH_RETRIES] per
+     * index, growing backoff) and gated like every
+     * automatic re-send: never for a cancelled transfer,
+     * never while Carrier-safe is on, never to a
+     * carrier-blocked or user-blocked address — a failure
+     * caused by carrier blocking must not earn an instant
+     * second burst. Gates recheck after the backoff.
+     *
+     * Duplicate safety: an ambiguous failure may mean the
+     * MMSC accepted the chunk anyway; the retry is the
+     * same transfer id + index + bytes, and receiver
+     * reassembly keeps the latest copy per index, so the
+     * worst case is one redundant chunk MMS (counted in
+     * diagnostics like every dispatched MMS), never a
+     * confused or doubled transfer. The failed row stays
+     * FAILED in the thread; the retry is a new row under
+     * the same wire name, like a peer-requested re-send.
+     * Never throws.
+     */
+    suspend fun onChunkDispatchFailed(
+        chunkWireName: String?,
+        now: Long = System.currentTimeMillis(),
+    ) {
+        runCatching {
+            val ref = parseChunkTransfer(chunkWireName)
+                ?: return@runCatching
+            if (cancelStore?.isCancelled(ref.transferId) == true) {
+                return@runCatching
+            }
+            val retained = retainedStore.getMeta(ref.transferId, now)
+                ?: return@runCatching
+            if (retained.total != ref.total) return@runCatching
+            val attempt = synchronized(clocks) {
+                if (dispatchRetryAttempts.size > 512) {
+                    dispatchRetryAttempts.clear()
+                }
+                val key = ref.transferId to ref.index
+                val next = (dispatchRetryAttempts[key] ?: 0) + 1
+                if (next > MAX_DISPATCH_RETRIES) {
+                    null
+                } else {
+                    dispatchRetryAttempts[key] = next
+                    next
+                }
+            } ?: return@runCatching
+            // Backoff before the retry: a transient MMSC
+            // refusal often clears in seconds; a carrier
+            // block notice arriving meanwhile is caught by
+            // the gate recheck below.
+            delay(DISPATCH_RETRY_BACKOFF_MS * attempt)
+            if (cancelStore?.isCancelled(ref.transferId) == true) {
+                return@runCatching
+            }
+            if (settings?.hydratedOrNull()?.sending
+                    ?.carrierSafeMode == true
+            ) {
+                return@runCatching
+            }
+            if (carrierBlockStore?.anyBlocked(retained.addresses)
+                == true
+            ) {
+                return@runCatching
+            }
+            val userBlocked = blockedRepo?.let { repo ->
+                retained.addresses.any { address ->
+                    runCatching { repo.isBlocked(address) }
+                        .getOrDefault(true)
+                }
+            } == true
+            if (userBlocked) return@runCatching
+            Timber.i(
+                "E2E: immediate retry %d of chunk %d/%d",
+                attempt,
+                ref.index,
+                ref.total,
+            )
+            val conversationId = retained.conversationId
+                ?: retained.addresses.firstOrNull()?.let {
+                    repo.findOneToOneConversationId(
+                        it.canonicalPhone(),
+                    )
+                }
+            if (retained.file.isFile) {
+                resendRetainedChunks(
+                    envoyer = envoyer,
+                    cacheDir = cacheDir,
+                    retained = retained,
+                    indices = listOf(ref.index),
+                    conversationId = conversationId,
+                    isCancelled = {
+                        cancelStore?.isCancelled(it) == true
+                    },
+                    isCarrierBlocked = {
+                        carrierBlockStore?.anyBlocked(
+                            retained.addresses,
+                        ) == true
+                    },
+                )
+            } else {
+                resendRetainedParts(
+                    retained,
+                    listOf(ref.index),
+                    conversationId,
+                    null,
+                )
+            }
+        }.onFailure {
+            Timber.w(it, "E2E: chunk dispatch retry failed")
+        }
+    }
+
     companion object {
+        /** Immediate retries per chunk index on dispatch failure. */
+        const val MAX_DISPATCH_RETRIES: Int = 2
+
+        /** First immediate-retry backoff; multiplied per attempt. */
+        const val DISPATCH_RETRY_BACKOFF_MS: Long = 5_000L
+
         /** Minimum spacing between re-send batches per (peer, transfer). */
         const val RESEND_INTERVAL_MS: Long = 10L * 60 * 1000
 

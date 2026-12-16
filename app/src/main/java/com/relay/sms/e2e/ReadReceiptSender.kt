@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -54,13 +55,56 @@ class ReadReceiptSender @Inject constructor(
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
 ) {
     /**
+     * Clock seam for the dedupe window's tests. A var, not a
+     * constructor parameter: Hilt cannot bind `() -> Long`
+     * (same shape as [PresenceSender.nowMs]).
+     */
+    internal var nowMs: () -> Long = System::currentTimeMillis
+
+    // Duplicate-receipt dedupe (2026-12-15 SMS-cap audit): the
+    // ViewModel watermark resets with every fresh thread
+    // ViewModel, so reopening a thread re-sent the same receipt
+    // (one data SMS per member in a group) every time, and the
+    // phone + desktop + tablet could each send it. This sender
+    // is the one path every caller shares (thread, hub sync,
+    // boot answer), so the last accepted watermark per
+    // (signal, address) lives here: a repeat at or below it
+    // inside [DEDUPE_WINDOW_MS] is answered `true` without
+    // spending a segment. The window (not forever) keeps the
+    // boot-answer re-send working after a peer restart, and a
+    // genuinely newer watermark always goes out at once.
+    private val lastSentAtMs = mutableMapOf<String, Pair<Long, Long>>()
+
+    /** True when [readUpToMs] was already receipted to [key] inside the window. */
+    private fun isDuplicate(key: String, readUpToMs: Long): Boolean {
+        val (watermark, sentAt) = synchronized(lastSentAtMs) { lastSentAtMs[key] }
+            ?: return false
+        return readUpToMs <= watermark && nowMs() - sentAt < DEDUPE_WINDOW_MS
+    }
+
+    /** Records an accepted receipt for [key]. */
+    private fun recordSent(key: String, readUpToMs: Long) {
+        synchronized(lastSentAtMs) {
+            val previous = lastSentAtMs[key]
+            if (previous == null || readUpToMs >= previous.first) {
+                lastSentAtMs[key] = readUpToMs to nowMs()
+            }
+        }
+    }
+
+    /**
      * Sends one read receipt to [address] — "everything dated
      * at or before [readUpToMs] has been read" — from the
      * subscription [subId] (`null` = the system default).
      * Returns `true` when the radio accepted the send.
      */
-    fun sendReadReceipt(address: String, subId: Int?, readUpToMs: Long): Boolean =
-        sendData(address, subId, ReadReceiptPacket.encode(readUpToMs))
+    fun sendReadReceipt(address: String, subId: Int?, readUpToMs: Long): Boolean {
+        val key = "peer:${address.canonicalPhone()}"
+        if (isDuplicate(key, readUpToMs)) return true
+        val sent = sendData(address, subId, ReadReceiptPacket.encode(readUpToMs))
+        if (sent) recordSent(key, readUpToMs)
+        return sent
+    }
 
     /**
      * Round 69 — sends one group read receipt to every member
@@ -84,11 +128,23 @@ class ReadReceiptSender @Inject constructor(
         val packet = runCatching {
             GroupReadReceiptPacket.encode(E2eGroupWireFormat.deriveGroupIdHex(full), readUpToMs)
         }.getOrNull() ?: return false
+        val groupId = E2eGroupWireFormat.deriveGroupIdHex(full)
         var anySent = false
         for (address in memberAddresses) {
-            if (sendData(address, subId, packet)) anySent = true
+            val key = "group:$groupId:${address.canonicalPhone()}"
+            if (isDuplicate(key, readUpToMs)) {
+                anySent = true
+            } else if (sendData(address, subId, packet)) {
+                recordSent(key, readUpToMs)
+                anySent = true
+            }
         }
         return anySent
+    }
+
+    companion object {
+        /** How long an identical receipt is a duplicate (see the dedupe note above). */
+        const val DEDUPE_WINDOW_MS: Long = 10 * 60_000L
     }
 
     /** One data SMS on the handshake port, under the read-receipt kind; `true` when accepted. */

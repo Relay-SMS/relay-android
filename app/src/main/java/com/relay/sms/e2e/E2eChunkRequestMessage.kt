@@ -83,7 +83,7 @@ object E2eChunkRequestMessage {
     )
 
     /** Extensions a sticker chunk wire name may carry (`zip` = a pack). */
-    val STICKER_EXTENSIONS: Set<String> = setOf("webp", "png", "tgs", "zip")
+    val STICKER_EXTENSIONS: Set<String> = setOf("webp", "png", "tgs", "jpg", "jpeg", "gif", "zip")
 
     // A maximal request (64 missing indices) is well under this;
     // anything longer is not a request, whatever it parses as.

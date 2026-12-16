@@ -11,6 +11,7 @@ package com.relay.sms.di
 import com.relay.sms.data.backup.BackupService
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.location.LocationResolver
+import com.relay.sms.data.mms.CarrierMmsLimitProvider
 import com.relay.sms.data.mms.MmsSender
 import com.relay.sms.data.mms.OutgoingAttachmentStoreImpl
 import com.relay.sms.data.repository.BlockedNumberRepositoryImpl
@@ -30,6 +31,7 @@ import com.relay.sms.domain.clipboard.ClipboardCleaner
 import com.relay.sms.domain.emergency.IAmOkMessageProvider
 import com.relay.sms.domain.location.LocationProvider
 import com.relay.sms.domain.mms.MmsDispatcher
+import com.relay.sms.domain.mms.MmsPayloadBudgetProvider
 import com.relay.sms.domain.mms.OutgoingAttachmentStore
 import com.relay.sms.domain.notification.AllNotificationsCanceller
 import com.relay.sms.domain.notification.ConversationNotificationCanceller
@@ -167,6 +169,11 @@ abstract class RepositoryModule {
 
     @Binds @Singleton
     abstract fun bindMmsDispatcher(impl: MmsSender): MmsDispatcher
+
+    @Binds @Singleton
+    abstract fun bindMmsPayloadBudgetProvider(
+        impl: CarrierMmsLimitProvider,
+    ): MmsPayloadBudgetProvider
 
     @Binds @Singleton
     abstract fun bindOutgoingMessageMirror(impl: ConversationMirror): OutgoingMessageMirror

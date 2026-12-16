@@ -108,6 +108,9 @@ class MainApplication : Application(), Configuration.Provider {
     /** Call-history pills — hub-only recorder, resolved off the main thread. */
     @Inject lateinit var callNoticeRecorderLazy: dagger.Lazy<CallNoticeRecorder>
 
+    /** Carrier-blocked banner/pill notices, cleared on recovery. Lazy: DAO-backed. */
+    @Inject lateinit var noticeStoreLazy: dagger.Lazy<com.relay.sms.e2e.E2eNoticeStore>
+
     /**
      * Contact-name live refresh — the mirror that owns the
      * stored display names. `dagger.Lazy` (the established
@@ -280,12 +283,16 @@ class MainApplication : Application(), Configuration.Provider {
         // turn Carrier-safe off by itself. No test text.
         appScope.launch(ioDispatcher) {
             runCatching {
-                com.relay.sms.system.carrier.CarrierSafeRecovery(
+                val recovery = com.relay.sms.system.carrier.CarrierSafeRecovery(
                     settingsRepository,
                     com.relay.sms.system.carrier.CarrierBlockStore(
                         this@MainApplication,
                     ),
-                ).check()
+                    noticeStoreLazy.get(),
+                )
+                // Recovery evidence first; then the stale-banner
+                // self-heal (toggle already off, notices left).
+                if (!recovery.check()) recovery.reconcileCarrierSafeOff()
             }.onFailure { Timber.w(it, "Carrier-safe recovery check failed") }
         }
         // Audit P-P0-5: the historical R6 fix used `runBlocking(IO) { appLock.resolveInitialState() }`
@@ -314,6 +321,12 @@ class MainApplication : Application(), Configuration.Provider {
                 .map { it.mode }
                 .distinctUntilChanged()
                 .collect { mode ->
+                    // Dynamic chunk-MMS window counts only where
+                    // MMS actually dispatch: the hub. A linked
+                    // device paces by spacing alone (see
+                    // ChunkMmsGate).
+                    com.relay.sms.system.carrier.ChunkMmsGate.windowed =
+                        mode == DeviceMode.HUB
                     if (mode == DeviceMode.HUB) {
                         runCatching { telephonySyncManagerLazy.get().start() }
                             .onFailure { Timber.w(it, "TelephonySyncManager.start failed") }

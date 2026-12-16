@@ -8,6 +8,7 @@
 package com.relay.sms.e2e
 
 import com.relay.sms.data.local.datastore.GroupNameStore
+import com.relay.sms.system.carrier.CarrierSafeRecovery
 import com.relay.sms.data.local.datastore.GroupReadReceiptStore
 import com.relay.sms.data.local.datastore.PeerProfileStore
 import javax.inject.Inject
@@ -42,4 +43,8 @@ class E2eHandlerOptionalStores @Inject constructor(
     val groupNameStore: GroupNameStore?,
     val peerProfileStore: PeerProfileStore? = null,
     val profileSender: ProfileSender? = null,
+    // Carrier-safe recovery: a peer read receipt covering an
+    // outgoing message sent after a carrier notice proves
+    // texting works again and ends the cooldown/banner.
+    val carrierRecovery: CarrierSafeRecovery? = null,
 )

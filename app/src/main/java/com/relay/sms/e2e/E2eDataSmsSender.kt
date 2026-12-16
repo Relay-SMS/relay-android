@@ -268,6 +268,11 @@ class E2eDataSmsSenderImpl @Inject constructor(
     private val wireFormatter: PhoneNumberWireFormatter,
     private val recorder: E2eFailureRecorder,
     private val sentIntentFactory: E2eSentIntentFactory,
+    // Diagnostic segment counter (2026-12-15): every packet
+    // through here is one encrypted-communication SMS segment.
+    // Nullable default for hand-constructed tests; Hilt
+    // provides the real counter.
+    private val smsCounter: com.relay.sms.data.carrier.EncryptedSmsCounter? = null,
 ) : E2eDataSmsSender {
 
     /**
@@ -437,6 +442,16 @@ class E2eDataSmsSenderImpl @Inject constructor(
             // foreign SIM texting a national number must still route.
             val wireDestination = wireFormatter.toWireFormat(address, subId)
             radioSend(manager, wireDestination, sentIntentFactory.sentIntent(kind, address))
+            // Radio accepted the segment: count it (see
+            // EncryptedSmsCounter for the exact semantics).
+            smsCounter?.recordSegment(
+                if (kind == DataSmsKind.MEDIA_KEY || kind == DataSmsKind.GROUP_MEDIA_KEY) {
+                    com.relay.sms.data.carrier.EncryptedSmsCategory.MEDIA_KEY
+                } else {
+                    com.relay.sms.data.carrier.EncryptedSmsCategory.INTERNAL
+                },
+                address,
+            )
             recorder.recordEvent(
                 ACCEPTED_TAG,
                 acceptanceMessage(kind, channel, length, port, address),

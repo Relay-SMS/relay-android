@@ -17,7 +17,9 @@ import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.data.stickers.StickerSendPlan
 import com.relay.sms.data.stickers.decideStickerSend
 import com.relay.sms.data.stickers.detectStickerFormat
+import com.relay.sms.data.mms.CarrierMmsLimit
 import com.relay.sms.data.stickers.isApng
+import com.relay.sms.data.stickers.stickerMmsTargetBytes
 import com.relay.sms.data.stickers.stickerSendFileName
 import com.relay.sms.domain.stickers.StickerPackItem
 import kotlinx.coroutines.Dispatchers
@@ -49,8 +51,11 @@ import java.io.File
  *   WebP, PNG/APNG or .tgs — and the existing E2E media path
  *   encrypts it per-file (AES-256-GCM, format-agnostic). Notes
  *   keep the original too (no MMS cap there).
- * - A sticker over the 280 KB MMS cap is refused ([TooLarge]):
- *   never JPEG-compressed, never silently shrunk.
+ * - A plain-MMS sticker over the dynamic MMS budget is automatically
+ *   downscaled to a transparent PNG under the cap
+ *   ([downscaleStickerForMms]) — no can't-send friction. An
+ *   encrypted sticker over the cap still reports [TooLarge] so
+ *   the picker routes it to the chunked Relay-to-Relay path.
  * - No pack offer rides on a single send in v1.
  */
 suspend fun customStickerSendUri(
@@ -66,7 +71,19 @@ suspend fun customStickerSendUri(
     val sourceBytes = runCatching { source.readBytes() }.getOrNull()
         ?: return@withContext CustomStickerSendResult.Failed
     val targetDir = File(context.cacheDir, "mms_outgoing").apply { mkdirs() }
-    when (val result = customStickerSendFile(sourceBytes, item.file, encrypted, targetDir, enforceMmsCap)) {
+    val downscaleCache = File(targetDir, "sticker_downscale")
+    // Dynamic budget from the sending carrier's Android carrier
+    // config (280 KiB fallback, 600 KiB intercarrier ceiling).
+    val payloadBudgetBytes = if (enforceMmsCap) {
+        CarrierMmsLimit.payloadBudgetBytes(context)
+    } else {
+        com.relay.sms.core.mms.MmsConstants.CARRIER_PAYLOAD_CAP_BYTES
+    }
+    val staged = customStickerSendFile(
+        sourceBytes, item.file, encrypted, targetDir, enforceMmsCap,
+        downscaleCache, payloadBudgetBytes,
+    )
+    when (val result = staged) {
         is CustomStickerSendFileResult.Ready -> CustomStickerSendResult.Ready(
             uri = fileProviderUri(context, result.file),
             mimeType = result.mimeType,
@@ -83,8 +100,9 @@ suspend fun customStickerSendUri(
  * Telegram `.tgs` included — a still PNG goes as-is), an
  * encrypted thread sends the ORIGINAL bytes untouched (WebP,
  * PNG/APNG or `.tgs` with `application/x-tgsticker`), and a
- * sticker over the 280 KB MMS cap is refused, never
- * JPEG-compressed. [fileName] is the pack file name (or the
+ * plain sticker over the dynamic MMS budget is automatically
+ * downscaled to a transparent PNG under the cap, never
+ * JPEG-compressed and never refused. [fileName] is the pack file name (or the
  * `sticker-` send name a linked device uploaded under); the
  * staged file always carries the `sticker-` prefix.
  *
@@ -102,6 +120,11 @@ suspend fun customStickerSendFile(
     targetDir: File,
     /** Notes save stickers into the note, never as MMS: no MMS cap there. */
     enforceMmsCap: Boolean = true,
+    /** Cache for derived downscaled PNGs; defaults inside [targetDir]. */
+    downscaleCacheDir: File = File(targetDir, "sticker_downscale"),
+    /** Dynamic plain-MMS payload budget; fallback when unknown. */
+    payloadBudgetBytes: Long =
+        com.relay.sms.core.mms.MmsConstants.CARRIER_PAYLOAD_CAP_BYTES,
 ): CustomStickerSendFileResult = withContext(Dispatchers.IO) {
     if (sourceBytes.isEmpty()) return@withContext CustomStickerSendFileResult.Failed
     // Only WebP/PNG/.tgs ever land in a pack dir (import validation);
@@ -112,23 +135,45 @@ suspend fun customStickerSendFile(
     // Notes keep the original bytes (animation included): no MMS
     // conversion and no cap on that path.
     val keepOriginal = encrypted || !enforceMmsCap
-    when (decideStickerSend(format, keepOriginal, sizeForCap, fileName)) {
+    when (
+        decideStickerSend(
+            format, keepOriginal, sizeForCap, fileName, payloadBudgetBytes,
+        )
+    ) {
         StickerSendPlan.RefusedTooLarge -> CustomStickerSendFileResult.TooLarge
+        is StickerSendPlan.DownscaleAsPng -> {
+            // Plain MMS over the cap: shrink automatically,
+            // transparency kept, first frame for animated.
+            val derived = downscaleStickerForMms(
+                sourceBytes, format, fileName, downscaleCacheDir,
+                stickerMmsTargetBytes(payloadBudgetBytes),
+            ) ?: return@withContext CustomStickerSendFileResult.Failed
+            CustomStickerSendFileResult.Ready(file = derived, mimeType = "image/png")
+        }
         is StickerSendPlan.SendAsPng -> {
             targetDir.mkdirs()
             val target = File(targetDir, stickerSendFileName(fileName, forcePng = true))
             val ok = when {
-                format == StickerImageFormat.WEBP -> convertWebpBytesToPng(sourceBytes, target)
+                format == StickerImageFormat.WEBP || format == StickerImageFormat.JPEG ||
+                    format == StickerImageFormat.GIF -> convertWebpBytesToPng(sourceBytes, target)
                 format == StickerImageFormat.TGS -> writeBytes(tgsFirstFramePng(sourceBytes), target)
                 isApng(sourceBytes) -> writeBytes(apngFirstFramePng(sourceBytes), target)
                 else -> writeBytes(sourceBytes, target)
             }
             if (!ok) return@withContext CustomStickerSendFileResult.Failed
             // The first-frame PNG can be larger than the animated
-            // original: the MMS cap applies to what actually sends.
-            if (enforceMmsCap && target.length() > com.relay.sms.core.mms.MmsConstants.CARRIER_PAYLOAD_CAP_BYTES) {
+            // original: the MMS cap applies to what actually
+            // sends, so an over-cap conversion downscales the
+            // same way instead of refusing.
+            if (enforceMmsCap && target.length() > payloadBudgetBytes) {
                 runCatching { target.delete() }
-                return@withContext CustomStickerSendFileResult.TooLarge
+                val derived = downscaleStickerForMms(
+                    sourceBytes, format, fileName, downscaleCacheDir,
+                    stickerMmsTargetBytes(payloadBudgetBytes),
+                ) ?: return@withContext CustomStickerSendFileResult.Failed
+                return@withContext CustomStickerSendFileResult.Ready(
+                    file = derived, mimeType = "image/png",
+                )
             }
             CustomStickerSendFileResult.Ready(file = target, mimeType = "image/png")
         }

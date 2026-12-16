@@ -249,33 +249,54 @@ object RelayStickerCatalog {
         }
     }
 
+    /**
+     * One published pack by slug, including a store-only pack that
+     * Discover deliberately does not list. Used by pack-page and
+     * received-link installs; null when unpublished or unreachable.
+     */
+    suspend fun fetchPack(slug: String): RelayCatalogPack? =
+        withContext(Dispatchers.IO) {
+            if (!slug.matches(Regex("[a-z0-9][a-z0-9-]{0,63}"))) {
+                return@withContext null
+            }
+            val bytes = fetchBytes(
+                "$BASE_URL/api/stickers/packs/$slug",
+                MAX_CATALOG_BYTES,
+            ) ?: return@withContext null
+            runCatching {
+                val pack = JSONObject(String(bytes, Charsets.UTF_8))
+                    .optJSONObject("pack") ?: return@runCatching null
+                parsePack(pack)
+            }.getOrNull()
+        }
+
+    private fun parsePack(p: JSONObject): RelayCatalogPack? {
+        val slug = p.optString("slug")
+        val title = p.optString("title")
+        val download = p.optString("download_url")
+        if (slug.isBlank() || title.isBlank() || download.isBlank()) return null
+        return RelayCatalogPack(
+            slug = slug,
+            title = title,
+            author = p.optString("author", "Relay"),
+            description = p.optString("description"),
+            category = p.optString("category"),
+            stickerCount = p.optInt("sticker_count"),
+            featured = p.optBoolean("featured"),
+            coverUrl = p.optString("cover_url")
+                .takeIf { it.isNotBlank() && it != "null" }
+                ?.let { absolute(it) },
+            downloadUrl = absolute(download),
+            sha256 = p.optString("sha256"),
+        )
+    }
+
     private fun parseCatalog(body: String): List<RelayCatalogPack>? =
         runCatching {
             val packs = JSONObject(body).optJSONArray("packs")
                 ?: return@runCatching emptyList()
             (0 until packs.length()).mapNotNull { i ->
-                val p = packs.optJSONObject(i) ?: return@mapNotNull null
-                val slug = p.optString("slug")
-                val title = p.optString("title")
-                val download = p.optString("download_url")
-                if (slug.isBlank() || title.isBlank() || download.isBlank()) {
-                    null
-                } else {
-                    RelayCatalogPack(
-                        slug = slug,
-                        title = title,
-                        author = p.optString("author", "Relay"),
-                        description = p.optString("description"),
-                        category = p.optString("category"),
-                        stickerCount = p.optInt("sticker_count"),
-                        featured = p.optBoolean("featured"),
-                        coverUrl = p.optString("cover_url")
-                            .takeIf { it.isNotBlank() && it != "null" }
-                            ?.let { absolute(it) },
-                        downloadUrl = absolute(download),
-                        sha256 = p.optString("sha256"),
-                    )
-                }
+                packs.optJSONObject(i)?.let { parsePack(it) }
             }
         }.getOrNull()
 

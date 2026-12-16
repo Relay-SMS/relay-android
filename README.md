@@ -48,7 +48,14 @@ Releases: [GitHub Releases](https://github.com/relay-sms/relay-android/releases/
 - **HD photos, videos and stickers** between Relay users: media too large for one MMS is split
   across several MMS and reassembled on the other phone (large photos compress to HD at
   1920 px, about 500 KB; photo/GIF limit about 7 MB, sticker about 3.5 MB, video about
-  14 MB). Requires MMS/carrier data.
+  14 MB). HD video stays watchable instead of being squeezed down by ordinary carrier MMS.
+  Requires MMS/carrier data.
+- **Carrier-aware MMS sizing** (free): when Android reports the sending carrier's MMS size
+  limit, Relay sizes everyday photos and stickers to use that room, within a conservative
+  600 KiB cap, so media to people without Relay can stay crisper and medium sends may need
+  fewer pieces. Relay never guesses a carrier limit: Android's built-in default, missing
+  config, or an implausible value falls back to a conservative 280 KiB budget. The
+  recipient's carrier can still resize MMS, so final quality is not guaranteed.
 - **Sticker packs**: add packs from a link or a file, tap a sticker to send it.
 - **Categories and Vault**: organize conversations into categories; move sensitive ones into the
   Vault. Scheduled messages send later automatically.

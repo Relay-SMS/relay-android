@@ -347,6 +347,49 @@
                 <data android:scheme="sgnl" />
                 <data android:host="addstickers" />
             </intent-filter>
+            <!-- Telegram sticker-pack links, same unverified shape:
+                 t.me / telegram.me addstickers pages and the tg://
+                 deep-link form route to sticker import when Android
+                 offers Relay (a verified Telegram handler wins
+                 without a chooser, as with signal.art above). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="t.me" />
+                <data android:host="telegram.me" />
+                <data android:pathPrefix="/addstickers/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tg" />
+                <data android:host="addstickers" />
+            </intent-filter>
+            <!-- Relay sticker-store pack links. Unverified until the
+                 release signing certificate is associated with the
+                 domain in assetlinks.json; the website Add button
+                 targets this package explicitly, and Android may
+                 still offer a chooser for ordinary tapped links. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="getrelaysms.com" />
+                <data android:pathPrefix="/stickers/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="www.getrelaysms.com" />
+                <data android:pathPrefix="/stickers/" />
+            </intent-filter>
 
             <!-- v1.3.3 bug #4 — apparaît dans le chooser système "Partager" depuis la
                  Galerie, le navigateur, les apps de fichiers, etc. Le user peut envoyer

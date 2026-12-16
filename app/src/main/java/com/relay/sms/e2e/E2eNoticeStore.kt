@@ -226,6 +226,29 @@ class E2eNoticeStore @Inject constructor(
     }
 
     /**
+     * Deletes every carrier-blocked pill/banner notice now,
+     * regardless of the expiry stamped in its subject. Called
+     * when the carrier episode ends early — manual Carrier-safe
+     * off, delivery/read proof, or the quiet-grace recovery —
+     * because the thread banner and desktop/tablet pill key
+     * off these rows, not the live [com.relay.sms.system
+     * .carrier.CarrierBlockStore] pause. Without this, signals
+     * could be flowing again while the banner still claimed
+     * they were paused until the original 24-hour expiry
+     * (Kristin, 2026-12-15). The deletion syncs to linked
+     * devices through the full-set notice sync. A fresh
+     * carrier notice records a new pill and re-enters cooldown
+     * normally. Returns rows deleted.
+     */
+    suspend fun clearCarrierBlocked(): Int {
+        val ids = noticeDao.allNotices()
+            .filter { it.kind == E2eNoticeKind.CARRIER_BLOCKED }
+            .map { it.id }
+        if (ids.isEmpty()) return 0
+        return noticeDao.deleteByIds(ids)
+    }
+
+    /**
      * E2E sync (round 42) — the live version of [allNotices]:
      * re-emits whenever any `e2e_notices` row changes, so a
      * notice recorded while a desktop is linked re-sends the full

@@ -67,7 +67,7 @@ the library publishes — not from memory.
 | `javax.inject`, `jakarta.inject-api` | 1 / 2.0.1 | JSR-330 / Eclipse Foundation | Apache 2.0 |
 | Coil (image loading) | 2.7.0 | Coil contributors | Apache 2.0 |
 | Coil SVG (`io.coil-kt:coil-svg`, pulls in AndroidSVG) | 2.7.0 | Coil contributors | Apache 2.0 |
-| Twemoji graphics (emoji / sticker artwork) | Unicode 17, jdecked/twemoji fork | Twitter, Inc. and contributors | **CC-BY 4.0** — attribution below |
+| Twemoji graphics (Relay Mix sticker artwork) | Unicode 17, jdecked/twemoji fork | Twitter, Inc. and contributors | **CC-BY 4.0** — attribution below |
 | Ionicons icons (including the schedule, trash, block, and contact icons) | — | Ionic | **MIT** — attribution below |
 | OkHttp, Okio (pulled in by Coil) | 4.12.0 / 3.9.1 | Square | Apache 2.0 |
 | Timber | 5.0.1 | Jake Wharton | Apache 2.0 |
@@ -91,8 +91,9 @@ are contacted only when you tap "Load map preview" on a message containing an ad
 attribution on the card itself.
 
 Twemoji graphics are bundled as SVG/PNG assets under `app/src/main/assets/twemoji/` and rendered
-by Coil; the Twemoji code is not used, only the graphics. The bundled set is a curated subset
-(241 emojis as SVG, 38 of them also as 72x72 PNG for sending stickers as MMS attachments).
+by Coil; the Twemoji code is not used, only the graphics. The bundled set is only the 38-emoji
+Relay Mix sticker subset (SVG plus 72x72 PNG for sending stickers as MMS attachments). The emoji
+drawer/search/reaction picker use the device's system emoji font; no emoji font is bundled.
 
 Several icons in this app (including the schedule, trash, block, and contact icons) are from
 Ionicons, used under the MIT License. The icons are bundled as vector drawables under
@@ -202,7 +203,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### Twemoji graphics — Creative Commons Attribution 4.0 International (CC-BY 4.0)
 
-Emoji and sticker artwork: Twemoji (jdecked/twemoji fork, Unicode 17),
+Sticker artwork: Twemoji (jdecked/twemoji fork, Unicode 17),
 Copyright Twitter, Inc. and contributors, licensed under CC-BY 4.0.
 Source: https://github.com/jdecked/twemoji — licence text:
 https://creativecommons.org/licenses/by/4.0/legalcode

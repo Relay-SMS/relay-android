@@ -11,10 +11,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +31,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,7 +51,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -64,8 +69,13 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.domain.announcements.RelayAnnouncement
+import com.relay.sms.ui.components.GlassBarBackground
+import com.relay.sms.ui.components.GlassBarEdge
+import com.relay.sms.ui.components.SmartActionPill
 import com.relay.sms.ui.screens.about.HELP_URL
+import com.relay.sms.ui.theme.ConversationBackground
 import com.relay.sms.ui.theme.FixedTypeSize
+import com.relay.sms.ui.theme.LocalGlassBarsEnabled
 import com.relay.sms.ui.theme.LocalMessageTextFactor
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.scaledBy
@@ -94,35 +104,39 @@ fun RelayAnnouncementsScreen(
     LaunchedEffect(Unit) { viewModel.markAllRead() }
 
     val dark = isDarkSurface(MaterialTheme.colorScheme.surface)
+    val ground = if (dark) OfficialDarkBackground else OfficialLightBackground
+    val glassEnabled = LocalGlassBarsEnabled.current
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableStateOf(0) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(announcements.size) {
+        if (announcements.isNotEmpty()) {
+            // The intro card is item 0, so the newest
+            // announcement sits at index == announcements.size.
+            listState.scrollToItem(announcements.size)
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (dark) OfficialDarkBackground else OfficialLightBackground),
+            .background(ground),
     ) {
         RelayOfficialPattern(dark = dark)
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-        ) {
-            RelayAnnouncementsHeader(
-                onBack = onBack,
-                onOpenDetails = { detailsOpen = true },
-            )
-            val listState = rememberLazyListState()
-            LaunchedEffect(announcements.size) {
-                if (announcements.isNotEmpty()) {
-                    // The intro card is item 0, so the newest
-                    // announcement sits at index == announcements.size.
-                    listState.scrollToItem(announcements.size)
-                }
-            }
+        if (glassEnabled) {
+            // Same floating treatment as a normal thread: the
+            // list runs full-screen under the transparent header
+            // and footer, and GlassBarBackground feathers the
+            // pattern/cards out at both edges. Content padding
+            // keeps the first/last card clear at rest; scrolling
+            // carries them under the subtle gradients.
+            val headerHeight = with(density) { headerHeightPx.toDp() }
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = headerHeight,
+                    bottom = 56.dp,
+                ),
             ) {
                 item(key = "official-intro") {
                     RelayOfficialIntroCard()
@@ -132,6 +146,70 @@ fun RelayAnnouncementsScreen(
                 }
                 item(key = "bottom-space") {
                     Spacer(Modifier.height(28.dp))
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { headerHeightPx = it.height },
+            ) {
+                GlassBarBackground(
+                    background = ConversationBackground(colorArgb = ground.toArgb()),
+                    edge = GlassBarEdge.TOP,
+                    modifier = Modifier.matchParentSize(),
+                )
+                Box(modifier = Modifier.statusBarsPadding()) {
+                    RelayAnnouncementsHeader(
+                        onBack = onBack,
+                        onOpenDetails = { detailsOpen = true },
+                    )
+                }
+            }
+            // No composer here, but the footer gets the same
+            // super-subtle bottom feather as a thread: cards
+            // dissolve into the pattern instead of cutting off
+            // at the navigation bar.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(56.dp),
+            ) {
+                GlassBarBackground(
+                    background = ConversationBackground(colorArgb = ground.toArgb()),
+                    edge = GlassBarEdge.BOTTOM,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+        } else {
+            // Glass bars off: keep the previous solid cut-off —
+            // header above the list, list clipped at both edges.
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
+                RelayAnnouncementsHeader(
+                    onBack = onBack,
+                    onOpenDetails = { detailsOpen = true },
+                )
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    item(key = "official-intro") {
+                        RelayOfficialIntroCard()
+                    }
+                    items(announcements, key = { it.id }) { announcement ->
+                        AnnouncementBubble(announcement)
+                    }
+                    item(key = "bottom-space") {
+                        Spacer(Modifier.height(28.dp))
+                    }
                 }
             }
         }
@@ -269,13 +347,13 @@ private fun RelayOfficialIntroCard() {
     ) {
         Column(
             modifier = Modifier
-                .padding(top = 22.dp)
+                .padding(top = 26.dp)
                 .fillMaxWidth(0.73f)
                 .widthIn(max = 520.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(officialCardColor())
                 .padding(horizontal = 26.dp)
-                .padding(top = 32.dp, bottom = 24.dp),
+                .padding(top = 38.dp, bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -310,7 +388,7 @@ private fun RelayOfficialIntroCard() {
                 textAlign = TextAlign.Center,
             )
         }
-        RelayAnnouncementAvatar(size = 44.dp)
+        RelayAnnouncementAvatar(size = 52.dp, markScale = 1.35f)
     }
 }
 
@@ -363,40 +441,40 @@ private fun AnnouncementBubble(announcement: RelayAnnouncement) {
                 style = RelayText.MessageBody.copy(lineHeight = 23.sp).scaledBy(textFactor),
                 color = cs.onSurface,
             )
-            Row(
+            if (isWelcome) {
+                // Exactly a smart-action pill, sitting where one
+                // sits in a normal bubble: under the text, left
+                // aligned, 12dp below the body.
+                SmartActionPill(
+                    icon = Icons.AutoMirrored.Outlined.HelpOutline,
+                    labelRes = R.string.about_help_center,
+                    contentColor = cs.onSurface,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(HELP_URL)),
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .align(Alignment.Start),
+                )
+            }
+            // A line below the pill, bottom-right, in the exact
+            // normal bubble-timestamp treatment: BubbleMeta at
+            // full body colour inside FixedTypeSize, 12dp above.
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(top = 12.dp),
+                contentAlignment = Alignment.CenterEnd,
             ) {
-                if (isWelcome) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .border(1.dp, cs.onSurface.copy(alpha = 0.65f), CircleShape)
-                            .clickable {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(HELP_URL)),
-                                    )
-                                }
-                            }
-                            .semantics { role = Role.Button }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.about_help_center),
-                            style = RelayText.Preview.copy(fontSize = 14.sp, lineHeight = 17.sp),
-                            color = cs.onSurface,
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
                 FixedTypeSize {
                     Text(
                         text = dateLabel,
                         style = RelayText.BubbleMeta,
-                        color = cs.onSurface.copy(alpha = 0.75f),
+                        color = cs.onSurface,
                     )
                 }
             }
