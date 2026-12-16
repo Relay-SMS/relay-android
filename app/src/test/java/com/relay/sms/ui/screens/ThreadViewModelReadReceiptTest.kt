@@ -136,6 +136,7 @@ class ThreadViewModelReadReceiptTest {
     @Test fun `leaving sends a receipt covering a message that arrived while viewing`() =
         runTest(dispatcher) {
             val h = harness()
+            h.seedReadableIncoming()
             h.vm.onVisibilityChanged(true)
             // The open receipt goes out after the 600 ms deferred
             // mark-read.
@@ -163,6 +164,7 @@ class ThreadViewModelReadReceiptTest {
 
     @Test fun `leaving with nothing new sends no second receipt`() = runTest(dispatcher) {
         val h = harness()
+        h.seedReadableIncoming()
         h.vm.onVisibilityChanged(true)
         advanceTimeBy(601L)
         runCurrent()
@@ -203,6 +205,7 @@ class ThreadViewModelReadReceiptTest {
                 groupState = GroupEncryptionState.Encrypted,
                 clientSender = clientSender,
             )
+            h.seedReadableIncoming()
             runCurrent()
             h.vm.onVisibilityChanged(true)
             advanceTimeBy(601L)
@@ -276,6 +279,7 @@ class ThreadViewModelReadReceiptTest {
                 settings = AppSettings(mode = DeviceMode.CLIENT),
                 groupState = GroupEncryptionState.Encrypted,
             )
+            h.seedReadableIncoming()
             runCurrent()
             h.vm.onVisibilityChanged(true)
             advanceTimeBy(601L)
@@ -296,6 +300,10 @@ class ThreadViewModelReadReceiptTest {
                 conversation = groupConversation(),
                 groupState = GroupEncryptionState.Encrypted,
             )
+            // Honest watermark: a receipt needs a readable
+            // incoming message to cover — an empty window (or
+            // only decrypt-failed rows) sends nothing.
+            h.seedReadableIncoming()
             runCurrent()
             h.vm.onVisibilityChanged(true)
             advanceTimeBy(601L)
@@ -305,6 +313,30 @@ class ThreadViewModelReadReceiptTest {
             // runTest's terminal advanceUntilIdle would spin the
             // 1 s ticker forever (the window is empty, so leaving
             // sends no second receipt).
+            h.vm.onVisibilityChanged(false)
+            runCurrent()
+        }
+
+    @Test fun `hub mode group with only a decrypt-failed incoming sends no receipt`() =
+        runTest(dispatcher) {
+            val h = harness(
+                conversation = groupConversation(),
+                groupState = GroupEncryptionState.Encrypted,
+            )
+            h.windowFlow.value = MessageWindow(
+                messages = listOf(
+                    incomingMessage(
+                        date = System.currentTimeMillis(),
+                        decryptFailed = true,
+                    ),
+                ),
+                totalCount = 1,
+            )
+            runCurrent()
+            h.vm.onVisibilityChanged(true)
+            advanceTimeBy(601L)
+            runCurrent()
+            coVerify(exactly = 0) { h.receiptSender.sendGroupReadReceipt(any(), any(), any()) }
             h.vm.onVisibilityChanged(false)
             runCurrent()
         }
@@ -361,7 +393,7 @@ class ThreadViewModelReadReceiptTest {
         draft = null,
     )
 
-    private fun incomingMessage(date: Long): Message = Message(
+    private fun incomingMessage(date: Long, decryptFailed: Boolean = false): Message = Message(
         id = 11L,
         conversationId = CONV_ID,
         address = "+33612345678",
@@ -378,7 +410,16 @@ class ThreadViewModelReadReceiptTest {
         subId = null,
         scheduledAt = null,
         encrypted = true,
+        decryptFailed = decryptFailed,
     )
+
+    /** Seed one readable incoming message for the honest watermark to cover. */
+    private fun Harness.seedReadableIncoming() {
+        windowFlow.value = MessageWindow(
+            messages = listOf(incomingMessage(date = System.currentTimeMillis())),
+            totalCount = 1,
+        )
+    }
 
     private class Harness(
         val vm: ThreadViewModel,

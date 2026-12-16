@@ -51,14 +51,26 @@ allprojects {
     // Unit-test executors do not inherit the Gradle daemon heap. Leaving them on Gradle's
     // small default eventually killed a CI executor with `Java heap space` while running the
     // several-thousand-test app suite (Robolectric + MockK retain substantial classloader and
-    // mock state). Give every module's test JVM a bounded 2 GB heap and recycle it after 100
-    // test classes so retained state cannot accumulate for the whole suite. One fork per task
-    // keeps parallel module tasks from multiplying that memory unexpectedly.
+    // mock state). A 2 GB heap recycled every 100 test classes still OOMed on the GitHub
+    // runner (2026-12-15, executor 9, ~4,375 tests in), so: 3 GB heap, recycle every 25
+    // classes so retained state has far less room to accumulate, and a metaspace bound with
+    // headroom for the Robolectric sandboxes. `maxParallelForks = 1` only limits forks
+    // WITHIN one task — with `org.gradle.parallel=true` the four modules' test tasks could
+    // still run four 3 GB JVMs at once next to the daemon and Kotlin daemon, so the debug
+    // unit-test tasks are also ordered core -> domain -> data -> app. The smaller modules
+    // finish quickly; the app suite dominates either way.
+    val orderedTestProjects = listOf(":core", ":domain", ":data", ":app")
     tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-        maxHeapSize = "2g"
-        forkEvery = 100
+        minHeapSize = "512m"
+        maxHeapSize = "3g"
+        forkEvery = 25
         maxParallelForks = 1
-        jvmArgs("-XX:MaxMetaspaceSize=512m")
+        jvmArgs("-XX:MaxMetaspaceSize=768m", "-XX:+UseG1GC")
+        if (name == "testDebugUnitTest") {
+            orderedTestProjects
+                .takeWhile { it != project.path }
+                .forEach { mustRunAfter("$it:testDebugUnitTest") }
+        }
     }
 }
 
