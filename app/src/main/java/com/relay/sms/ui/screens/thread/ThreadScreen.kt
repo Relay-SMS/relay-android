@@ -177,11 +177,11 @@ import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.smartactions.SmartActionIntents
 import com.relay.sms.stickers.SignalStickerPackBubble
-import com.relay.sms.stickers.TelegramStickerPackBubble
 import com.relay.sms.stickers.StickerPackBubble
 import com.relay.sms.stickers.StickerPackOfferHost
 import com.relay.sms.stickers.StickerPackPickerHost
 import com.relay.sms.stickers.StickerPackTransferUi
+import com.relay.sms.stickers.TelegramStickerPackBubble
 import com.relay.sms.stickers.chunkedDisplayFile
 import com.relay.sms.stickers.rememberStickerPackTransferState
 import com.relay.sms.sync.client.ClientCallState

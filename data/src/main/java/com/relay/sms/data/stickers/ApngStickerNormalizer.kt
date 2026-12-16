@@ -192,7 +192,9 @@ object ApngStickerNormalizer {
                 Bitmap.CompressFormat.WEBP_LOSSLESS
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
                 Bitmap.CompressFormat.WEBP_LOSSY
-            else -> @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
+            else ->
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
         }
         return runCatching {
             val out = ByteArrayOutputStream()

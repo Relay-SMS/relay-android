@@ -150,8 +150,9 @@ class SyncProtocolStickerPacksTest {
         val malformed = samplePack().copy(telegramSetName = "not a set name!")
         assertThat(malformed.isValid()).isTrue()
         assertThat(malformed.validTelegramSetName()).isNull()
-        assertThat(samplePack().copy(telegramSetName = "a".repeat(65))
-            .validTelegramSetName()).isNull()
+        assertThat(
+            samplePack().copy(telegramSetName = "a".repeat(65)).validTelegramSetName(),
+        ).isNull()
     }
 
     @Test fun `a Relay catalog slug rides the snapshot, malformed is dropped not fatal`() {
@@ -182,10 +183,12 @@ class SyncProtocolStickerPacksTest {
         val malformed = samplePack().copy(relayCatalogSlug = "Bad Slug!")
         assertThat(malformed.isValid()).isTrue()
         assertThat(malformed.validRelayCatalogSlug()).isNull()
-        assertThat(samplePack().copy(relayCatalogSlug = "-kitty")
-            .validRelayCatalogSlug()).isNull()
-        assertThat(samplePack().copy(relayCatalogSlug = "a".repeat(65))
-            .validRelayCatalogSlug()).isNull()
+        assertThat(
+            samplePack().copy(relayCatalogSlug = "-kitty").validRelayCatalogSlug(),
+        ).isNull()
+        assertThat(
+            samplePack().copy(relayCatalogSlug = "a".repeat(65)).validRelayCatalogSlug(),
+        ).isNull()
     }
 
     @Test fun `sticker_pack_file_request parses`() {

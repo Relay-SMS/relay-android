@@ -112,7 +112,9 @@ fun gifFrameCount(bytes: ByteArray): Int {
             while (ok && !ended && i < bytes.size) {
                 val n = bytes[i].toInt() and 0xFF
                 i++
-                if (n == 0) ended = true else {
+                if (n == 0) {
+                    ended = true
+                } else {
                     i += n
                     ok = i <= bytes.size
                 }
@@ -134,7 +136,9 @@ fun gifFrameCount(bytes: ByteArray): Int {
                         val ip = bytes[i + 9].toInt() and 0xFF
                         i += 10
                         if ((ip and 0x80) != 0) i += 3 * (1 shl ((ip and 0x07) + 1))
-                        if (i >= bytes.size) done = true else {
+                        if (i >= bytes.size) {
+                            done = true
+                        } else {
                             i++
                             done = !skipSubBlocks()
                         }

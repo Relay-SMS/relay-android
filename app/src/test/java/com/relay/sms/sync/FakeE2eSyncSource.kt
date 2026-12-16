@@ -217,8 +217,8 @@ internal class FakeE2eSyncSource : E2eSyncSource {
     val diagnosticsResetDays = mutableListOf<Int>()
     var diagnosticsResets = 0
 
-    override suspend fun messagingDiagnostics():
-        SyncProtocol.MessagingDiagnostics? = messagingDiagnosticsSnapshot
+    override suspend fun messagingDiagnostics(): SyncProtocol.MessagingDiagnostics? =
+        messagingDiagnosticsSnapshot
 
     override suspend fun setDiagnosticsResetDay(
         resetDay: Int,
@@ -229,8 +229,7 @@ internal class FakeE2eSyncSource : E2eSyncSource {
         return messagingDiagnosticsSnapshot
     }
 
-    override suspend fun resetMessagingDiagnostics():
-        SyncProtocol.MessagingDiagnostics? {
+    override suspend fun resetMessagingDiagnostics(): SyncProtocol.MessagingDiagnostics? {
         diagnosticsResets += 1
         messagingDiagnosticsSnapshot = messagingDiagnosticsSnapshot?.copy(
             userMessageSegments = 0,

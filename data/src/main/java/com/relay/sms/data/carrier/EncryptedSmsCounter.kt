@@ -262,11 +262,14 @@ class EncryptedSmsCounter internal constructor(
             val parts = line.split('\t')
             when (parts.firstOrNull()) {
                 "month" -> month = parts.getOrNull(1) ?: month
-                "resetDay" -> resetDay =
-                    (parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, 31)
-                "cycleStart" -> cycleStart =
-                    parts.getOrNull(1)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                        ?: cycleStart
+                "resetDay" -> {
+                    resetDay = (parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, 31)
+                }
+                "cycleStart" -> {
+                    cycleStart =
+                        parts.getOrNull(1)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                            ?: cycleStart
+                }
                 "user" -> userMessageSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "internal" -> internalSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "mediaKey" -> mediaKeySegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L

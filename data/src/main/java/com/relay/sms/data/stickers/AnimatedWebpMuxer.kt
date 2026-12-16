@@ -5,6 +5,8 @@
  * Apache License 2.0. See LICENSE-RELAY for the terms.
  */
 
+@file:Suppress("MatchingDeclarationName")
+
 package com.relay.sms.data.stickers
 
 /**

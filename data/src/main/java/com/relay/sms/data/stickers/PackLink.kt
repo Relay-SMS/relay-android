@@ -153,12 +153,10 @@ fun parseSignalPackMessage(body: String): SignalPackMessage? {
         2 -> {
             val title = lines[0]
             val link = parseSignalLink(lines[1])
-            if (
-                link == null ||
-                title.length > MAX_PACK_TITLE_CHARS ||
+            val titleInvalid = title.length > MAX_PACK_TITLE_CHARS ||
                 findSignalPackLink(title) != null ||
                 findTelegramPackLink(title) != null
-            ) {
+            if (link == null || titleInvalid) {
                 null
             } else {
                 SignalPackMessage(title, link)
@@ -333,12 +331,10 @@ fun parseTelegramPackMessage(body: String): TelegramPackMessage? {
         2 -> {
             val title = lines[0]
             val link = parseTelegramLink(lines[1])
-            if (
-                link == null ||
-                title.length > MAX_PACK_TITLE_CHARS ||
+            val titleInvalid = title.length > MAX_PACK_TITLE_CHARS ||
                 findTelegramPackLink(title) != null ||
                 findSignalPackLink(title) != null
-            ) {
+            if (link == null || titleInvalid) {
                 null
             } else {
                 TelegramPackMessage(title, link)

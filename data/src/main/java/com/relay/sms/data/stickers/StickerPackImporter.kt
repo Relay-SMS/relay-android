@@ -140,34 +140,37 @@ class StickerPackImporter(
         val stickers = mutableListOf<RelayPackSticker>()
         val stickerBytes = mutableMapOf<String, ByteArray>()
         for ((index, sticker) in manifest.stickers.withIndex()) {
-            if (stickers.size >= StickerPackLimits.MAX_STICKERS_PER_PACK) {
-                skipped += StickerImportSummary.SkippedSticker(sticker.file, "over the 200-sticker pack limit")
-                continue
-            }
             val resolved = resolveEntry(sticker.file, entries)
-            if (resolved == null) {
-                skipped += StickerImportSummary.SkippedSticker(sticker.file, "file missing from the ZIP")
-                continue
+            val skipReason = when {
+                stickers.size >= StickerPackLimits.MAX_STICKERS_PER_PACK ->
+                    "over the 200-sticker pack limit"
+                resolved == null -> "file missing from the ZIP"
+                !seen.add(resolved.first) -> "duplicate file"
+                else -> null
             }
-            if (!seen.add(resolved.first)) {
-                skipped += StickerImportSummary.SkippedSticker(sticker.file, "duplicate file")
-                continue
+            if (skipReason != null) {
+                skipped += StickerImportSummary.SkippedSticker(sticker.file, skipReason)
+            } else if (resolved != null) {
+                // Stored names are generated, never paths from the ZIP.
+                val ext = detectStickerFormat(resolved.second)?.extension
+                    ?: resolved.first.substringAfterLast('.', "webp").lowercase()
+                val stored = "$index.$ext"
+                stickers += RelayPackSticker(
+                    file = stored,
+                    emoji = sticker.emoji.trim().ifEmpty { DEFAULT_EMOJI },
+                )
+                stickerBytes[stored] = resolved.second
             }
-            // Stored names are generated, never paths from the ZIP.
-            val ext = detectStickerFormat(resolved.second)?.extension
-                ?: resolved.first.substringAfterLast('.', "webp").lowercase()
-            val stored = "$index.$ext"
-            stickers += RelayPackSticker(
-                file = stored,
-                emoji = sticker.emoji.trim().ifEmpty { DEFAULT_EMOJI },
-            )
-            stickerBytes[stored] = resolved.second
         }
         if (stickers.isEmpty()) return AssembleResult.Rejected(InstallRejection.NO_VALID_STICKER)
         val coverStored = manifest.cover?.let { resolveEntry(it, entries)?.first }
-            ?.let { resolved -> stickers.getOrNull(manifest.stickers.indexOfFirst {
-                resolveEntry(it.file, entries)?.first == resolved
-            })?.file }
+            ?.let { resolved ->
+                stickers.getOrNull(
+                    manifest.stickers.indexOfFirst {
+                        resolveEntry(it.file, entries)?.first == resolved
+                    },
+                )?.file
+            }
         val named = manifest.copy(
             title = if (titleIsDerived) derivedZipTitle(zipFileName) else manifest.title,
             cover = coverStored ?: stickers.first().file,
@@ -305,7 +308,6 @@ class StickerPackImporter(
         return validateAndAssemble(
             relayManifest,
             stickerBytes,
-            allowOpaque = true,
             titleIsDerived = titleIsDerived,
         )
     }
@@ -314,7 +316,6 @@ class StickerPackImporter(
     private fun validateAndAssemble(
         manifest: RelayPackManifest,
         stickerBytes: Map<String, ByteArray>,
-        allowOpaque: Boolean = true,
         titleIsDerived: Boolean = false,
         initialSkipped: List<StickerImportSummary.SkippedSticker> = emptyList(),
     ): AssembleResult {
@@ -384,37 +385,38 @@ class StickerPackImporter(
         val taken = mutableSetOf<String>()
         var converted = 0
         for (file in orderedFiles) {
-            val bytes = stickerBytes[file] ?: continue
-            val ext = file.substringAfterLast('.', "").lowercase()
-            if (ext == "webm") {
-                skipped += StickerImportSummary.SkippedSticker(file, "video stickers aren't supported yet")
-                continue
-            }
-            val format = detectStickerFormat(bytes)
-            if (format == null) {
-                skipped += StickerImportSummary.SkippedSticker(file, "unsupported or unreadable image")
-                continue
-            }
-            val dims = stickerDimensions(bytes, format)
-            if (dims == null || dims.first <= 0 || dims.second <= 0) {
-                skipped += StickerImportSummary.SkippedSticker(file, "unreadable image")
-                continue
-            }
-            // Opaque art is accepted as a square sticker; Relay does
-            // not claim to remove backgrounds. JPG/static GIF and
-            // out-of-spec statics convert to WebP on device.
-            val normalized = normalizeStaticIfOutOfSpec(bytes) ?: normalizeApngIfOutOfSpec(bytes)
-            val usable = normalized != null &&
-                validateStickerImage(normalized.bytes, allowOpaque = true) is Result.Success
-            if (normalized != null && usable) {
-                val newFile = renamedFile(file, normalized.format, taken)
-                renames[file] = newFile
-                out[newFile] = normalized.bytes
-                converted++
-            } else {
-                val kept = uniqueName(file, taken)
-                renames[file] = kept
-                out[kept] = bytes
+            val bytes = stickerBytes[file]
+            if (bytes != null) {
+                val ext = file.substringAfterLast('.', "").lowercase()
+                val format = detectStickerFormat(bytes)
+                val dims = format?.let { stickerDimensions(bytes, it) }
+                val skipReason = when {
+                    ext == "webm" -> "video stickers aren't supported yet"
+                    format == null -> "unsupported or unreadable image"
+                    dims == null || dims.first <= 0 || dims.second <= 0 -> "unreadable image"
+                    else -> null
+                }
+                if (skipReason != null) {
+                    skipped += StickerImportSummary.SkippedSticker(file, skipReason)
+                } else {
+                    // Opaque art is accepted as a square sticker; Relay does
+                    // not claim to remove backgrounds. JPG/static GIF and
+                    // out-of-spec statics convert to WebP on device.
+                    val normalized = normalizeStaticIfOutOfSpec(bytes)
+                        ?: normalizeApngIfOutOfSpec(bytes)
+                    val usable = normalized != null &&
+                        validateStickerImage(normalized.bytes, allowOpaque = true) is Result.Success
+                    if (normalized != null && usable) {
+                        val newFile = renamedFile(file, normalized.format, taken)
+                        renames[file] = newFile
+                        out[newFile] = normalized.bytes
+                        converted++
+                    } else {
+                        val kept = uniqueName(file, taken)
+                        renames[file] = kept
+                        out[kept] = bytes
+                    }
+                }
             }
         }
         return NormalizeOutcome(out, renames, skipped, converted)
@@ -457,7 +459,6 @@ class StickerPackImporter(
         return if (outOfSpec) ApngStickerNormalizer.normalize(bytes) else null
     }
 
-
     /**
      * The file name for normalized bytes: the normalized format's
      * extension (a PNG re-encoded as WebP becomes `.webp`). Falls back
@@ -495,7 +496,9 @@ class StickerPackImporter(
                 val clean = entry.name.replace('\\', '/').trimStart('/')
                     .split('/').filter { it.isNotEmpty() && it != "." && it != ".." }
                     .joinToString("/")
-                if (!entry.isDirectory && clean.isNotEmpty() && isStickerZipEntry(clean) && clean !in entries) {
+                val keepEntry = !entry.isDirectory && clean.isNotEmpty() &&
+                    isStickerZipEntry(clean) && clean !in entries
+                if (keepEntry) {
                     val out = ByteArrayOutputStream()
                     val buffer = ByteArray(64 * 1024)
                     var entryTotal = 0L
@@ -506,7 +509,9 @@ class StickerPackImporter(
                         total += read
                         if (entryTotal > StickerPackLimits.MAX_ZIP_ENTRY_BYTES ||
                             total > StickerPackLimits.MAX_ZIP_TOTAL_BYTES
-                        ) return null
+                        ) {
+                            return null
+                        }
                         out.write(buffer, 0, read)
                     }
                     entries[clean] = out.toByteArray()
@@ -540,12 +545,6 @@ class StickerPackImporter(
         /** The emoji slot default for an assembled pack. */
         const val DEFAULT_EMOJI = "😀"
 
-        /** Raster formats recognised by content alone (see [assembleFromImages]). */
-        private val RASTER_FORMATS = setOf(
-            StickerImageFormat.WEBP, StickerImageFormat.PNG,
-            StickerImageFormat.JPEG, StickerImageFormat.GIF,
-        )
-
         /** Builds a Relay `.zip` (manifest + sticker files) for export/share. */
         fun buildExportZip(pack: StickerPack, stickerBytes: Map<String, ByteArray>): ByteArray {
             val manifest = RelayPackManifest(
@@ -574,4 +573,3 @@ class StickerPackImporter(
         }
     }
 }
-

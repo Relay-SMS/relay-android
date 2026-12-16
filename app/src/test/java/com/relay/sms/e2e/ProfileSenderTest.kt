@@ -208,7 +208,6 @@ class ProfileSenderTest {
         assertThat(ProfilePacket.decode(recording.sent.single())).isNotNull()
     }
 
-
     @Test
     fun `avatar sms fallback off sends packet only when mms unavailable`() = runTest {
         val recording = RecordingSender()

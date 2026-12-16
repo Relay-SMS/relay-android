@@ -118,22 +118,33 @@ private fun gifDimensions(bytes: ByteArray): Pair<Int, Int>? {
 
 private fun jpegDimensions(bytes: ByteArray): Pair<Int, Int>? {
     var i = 2
-    while (i + 9 < bytes.size) {
-        if (bytes[i] != 0xFF.toByte()) { i++; continue }
+    var result: Pair<Int, Int>? = null
+    var done = false
+    while (!done && i + 9 < bytes.size) {
         val marker = bytes[i + 1].toInt() and 0xFF
-        if (marker == 0xD9 || marker == 0xDA) break
-        if (marker in 0xD0..0xD7 || marker == 0x01) { i += 2; continue }
         val len = ((bytes[i + 2].toInt() and 0xFF) shl 8) or (bytes[i + 3].toInt() and 0xFF)
-        if (len < 2 || i + 2 + len > bytes.size) return null
-        if (marker in setOf(0xC0,0xC1,0xC2,0xC3,0xC5,0xC6,0xC7,0xC9,0xCA,0xCB,0xCD,0xCE,0xCF)) {
-            val h = ((bytes[i + 5].toInt() and 0xFF) shl 8) or (bytes[i + 6].toInt() and 0xFF)
-            val w = ((bytes[i + 7].toInt() and 0xFF) shl 8) or (bytes[i + 8].toInt() and 0xFF)
-            return if (w > 0 && h > 0) w to h else null
+        when {
+            bytes[i] != 0xFF.toByte() -> i++
+            marker == 0xD9 || marker == 0xDA -> done = true
+            marker in 0xD0..0xD7 || marker == 0x01 -> i += 2
+            len < 2 || i + 2 + len > bytes.size -> done = true
+            marker in SOF_MARKERS -> {
+                val h = ((bytes[i + 5].toInt() and 0xFF) shl 8) or (bytes[i + 6].toInt() and 0xFF)
+                val w = ((bytes[i + 7].toInt() and 0xFF) shl 8) or (bytes[i + 8].toInt() and 0xFF)
+                result = if (w > 0 && h > 0) w to h else null
+                done = true
+            }
+            else -> i += 2 + len
         }
-        i += 2 + len
     }
-    return null
+    return result
 }
+
+/** JPEG start-of-frame markers carrying the image dimensions. */
+private val SOF_MARKERS = setOf(
+    0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+    0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
+)
 
 /** Detects WebP vs PNG vs .tgs (gzip) from magic bytes; `null` for anything else. */
 fun detectStickerFormat(bytes: ByteArray): StickerImageFormat? = when {
