@@ -231,6 +231,9 @@ internal class E2eReceiveManagerHarness(
         // Round 70 — repair-fed: the manager mints no placeholder
         // on a decrypt failure (the set is old, not a new message).
         fromRepair: Boolean = false,
+        // Message date; defaults to now (fresh). A stale date
+        // exercises the rescue freshness gate (2026-12-17).
+        dateMs: Long = RECV_NOW,
     ) {
         for (text in fragments) {
             val fragment = E2eWireFormat.parseFragment(text)
@@ -239,7 +242,7 @@ internal class E2eReceiveManagerHarness(
                 RECV_BOB,
                 fragment,
                 "content://sms/1",
-                RECV_NOW,
+                dateMs,
                 subId,
                 RECV_NOW,
                 fromRepair,

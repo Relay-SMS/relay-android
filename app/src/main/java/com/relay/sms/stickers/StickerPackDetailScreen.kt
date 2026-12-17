@@ -59,12 +59,19 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackItem
+import com.relay.sms.domain.stickers.StickerPackSource
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RoundedSquareActionButton
 import com.relay.sms.ui.components.RoundedSquareActionRow
+import com.relay.sms.ui.components.STICKER_EMOJIS
+import com.relay.sms.ui.components.rememberTwemojiImageLoader
+import com.relay.sms.ui.components.twemojiSvgAssetUri
 import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.launch
 
@@ -238,6 +245,228 @@ fun StickerPackDetailScreen(
         )
     }
 }
+
+/**
+ * The built-in Relay Mix pack view (Kristin 2026-12-17):
+ * tapping its Installed row used to do nothing because the
+ * built-in pack has no files and no [StickerPack] row. Same
+ * full-screen geometry as [StickerPackDetailScreen] — cover,
+ * title, count, Send / Share / Remove, then all 38 stickers
+ * in the same grid, view-only like every pack view. Send
+ * goes through the Relay-only contact picker as the pack's
+ * one catalog link (a synthetic pack carrying the slug);
+ * Share sends the catalog link to the OS chooser (there is
+ * no zip to export); Remove is the same immediate built-in
+ * removal as the row menu, freeing a Free pack slot.
+ */
+@Composable
+internal fun BuiltinRelayMixDetailScreen(
+    viewModel: StickerPackViewModel,
+    onDismiss: () -> Unit,
+    onRemoveBuiltin: () -> Unit,
+) {
+    var sendPickerOpen by remember { mutableStateOf(false) }
+    var sendResult by remember { mutableStateOf<PackSendResult?>(null) }
+    val context = LocalContext.current
+    val title = stringResource(R.string.sticker_pack_relay_title)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        PackDialogWindowBars()
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxSize(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(twemojiSvgAssetUri(STICKER_EMOJIS.first()))
+                                .size(336)
+                                .build(),
+                            imageLoader = rememberTwemojiImageLoader(),
+                            contentDescription = title,
+                            modifier = Modifier.size(112.dp),
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = title,
+                            style = RelayText.ThreadTitle,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.sticker_pack_count,
+                                STICKER_EMOJIS.size,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        RoundedSquareActionRow(actionCount = 3) {
+                            RoundedSquareActionButton(
+                                icon = Icons.AutoMirrored.Outlined.Send,
+                                label = stringResource(R.string.action_send),
+                                onClick = { sendPickerOpen = true },
+                            )
+                            RoundedSquareActionButton(
+                                icon = Icons.Outlined.Share,
+                                label = stringResource(R.string.sticker_pack_share),
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "https://getrelaysms.com/stickers/" +
+                                                RELAY_MIX_SLUG,
+                                        )
+                                    }
+                                    context.startActivity(
+                                        Intent.createChooser(intent, title),
+                                    )
+                                },
+                            )
+                            RoundedSquareActionButton(
+                                icon = Icons.Outlined.Delete,
+                                label = stringResource(
+                                    R.string.sticker_pack_remove_short,
+                                ),
+                                onClick = onRemoveBuiltin,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        val columns = when {
+                            maxWidth < 600.dp -> 3
+                            maxWidth < 840.dp -> 5
+                            else -> 6
+                        }
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
+                        ) {
+                            items(STICKER_EMOJIS, key = { it }) { emoji ->
+                                Box(
+                                    modifier = Modifier
+                                        .aspectRatio(1f)
+                                        .padding(8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(twemojiSvgAssetUri(emoji))
+                                            .size(336)
+                                            .build(),
+                                        imageLoader = rememberTwemojiImageLoader(),
+                                        contentDescription = emoji,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (sendPickerOpen) {
+        StickerPackSendPicker(
+            pack = builtinRelayMixPack(title),
+            viewModel = viewModel,
+            onDismiss = { sendPickerOpen = false },
+            onResult = { result ->
+                sendPickerOpen = false
+                sendResult = result
+            },
+        )
+    }
+    sendResult?.let { result ->
+        RelayDialog(
+            onDismissRequest = { sendResult = null },
+            title = stringResource(R.string.sticker_pack_send_title),
+            content = {
+                Text(
+                    text = stringResource(
+                        when (result) {
+                            PackSendResult.Sent ->
+                                R.string.sticker_pack_send_sent
+                            PackSendResult.TooLarge ->
+                                R.string.sticker_pack_send_too_large
+                            PackSendResult.Failed ->
+                                R.string.sticker_pack_send_failed
+                            PackSendResult.CarrierPaused ->
+                                R.string.sticker_pack_send_carrier_paused
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            },
+            confirmButton = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_close),
+                    onClick = { sendResult = null },
+                )
+            },
+        )
+    }
+}
+
+/** The built-in pack as a synthetic [StickerPack] for the send picker. */
+private fun builtinRelayMixPack(title: String): StickerPack = StickerPack(
+    id = RELAY_MIX_SLUG,
+    title = title,
+    author = "Relay",
+    coverFile = "",
+    source = StickerPackSource.BUILTIN,
+    createdAt = 0,
+    stickerCount = STICKER_EMOJIS.size,
+    items = STICKER_EMOJIS.mapIndexed { index, emoji ->
+        StickerPackItem(file = emoji, emoji = emoji, sortOrder = index)
+    },
+    relayCatalogSlug = RELAY_MIX_SLUG,
+)
 
 /**
  * The Details-panel bar treatment: the dialog owns its window, so

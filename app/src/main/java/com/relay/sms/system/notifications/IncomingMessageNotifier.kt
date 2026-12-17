@@ -32,12 +32,9 @@ import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.di.IoDispatcher
-import com.relay.sms.domain.categories.MessageClassifier
-import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.notification.ConversationNotificationCanceller
 import com.relay.sms.domain.otp.OtpCodeDetector
 import com.relay.sms.domain.repository.ContactRepository
-import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.settings.MapsProvider
 import com.relay.sms.domain.settings.NotificationSettings
 import com.relay.sms.domain.settings.NotificationStyle
@@ -71,7 +68,7 @@ class IncomingMessageNotifier @Inject constructor(
     // pouvait forger `ACTION_OPEN_CONVERSATION` et forcer l'affichage d'un fil arbitraire.
     private val intentToken: NotificationIntentToken,
     @IoDispatcher private val io: CoroutineDispatcher,
-    private val customCategoryRepo: CustomCategoryRepository? = null,
+    private val categoryMuteGate: CategoryMuteGate,
 ) : ConversationNotificationCanceller {
 
     suspend fun notifyIncoming(
@@ -173,71 +170,21 @@ class IncomingMessageNotifier @Inject constructor(
         // les réglages de notification — pour ne payer la lecture qu'une fois.
         val appSettings = settings.hydratedOrNull()
 
-        // Round 11 — category mute: a message whose category the user muted
-        // (long-press on a tab, or Settings → Notifications) does not ring.
-        // A group reply's sender is a real person, so it lands in Personal —
-        // muting Promotional never silences a person. Pure string matching
-        // on the fresh body, plus the stored sticky category (round 35) —
-        // no extra query: `conv` was already loaded above.
-        //
-        // Fail OPEN, unlike the vault guard above: if settings cannot be
-        // read (`hydratedOrNull()` returns null), `mutedCategories` is empty
-        // and the message notifies as normal. A missed notification is worse
-        // than a muted one misfiring once — and unlike the vault, nothing
-        // private leaks by notifying: the sender name and preview still
-        // follow the user's preview settings either way.
-        val mutedCustomIds = appSettings?.conversations?.mutedCustomCategoryIds.orEmpty()
-        val mutedCategories = appSettings?.conversations?.mutedCategories.orEmpty()
-        if (mutedCustomIds.isNotEmpty() || mutedCategories.isNotEmpty()) {
-            val freshCategory = MessageClassifier.classify(
+        // Category mute: effective membership governs (explicit
+        // built-in/custom assignment, then filter rule, then fresh
+        // classifier/sticky category). Shared with failure and
+        // activation notifications so no path can ring through a
+        // muted Promotions tab. Fail open inside the gate.
+        if (
+            categoryMuteGate.isMuted(
+                conversation = conv,
+                address = address,
                 body = displayBody,
-                sender = PhoneAddress.of(address),
-                isContact = contact != null,
-                isGroup = false,
-            )
-            // Round 35 — the sticky category wins for a stranger 1:1: the
-            // mirror already filed this message from its FULL body before
-            // the notifier ran, so a muted Promotional follow-up ("Touching
-            // base again…") stays silent even though its own text is plain.
-            // A `;` in the CSV is what marks a group (the DAO's own
-            // convention). For an MMS the notifier's `body` is only the
-            // preview label, so the sticky value is what carries the
-            // caption's signal here.
-            val isGroupConversation = conv?.addressesCsv?.contains(';') == true
-            val category = MessageClassifier.effectiveCategory(
-                stickyCategory = conv?.stickyCategory,
-                fresh = freshCategory,
-                isContact = contact != null,
-                isGroup = isGroupConversation,
-            )
-            // Relay Pro — a filter rule that files this
-            // conversation decides the mute by its TARGET
-            // category (see FilterRuleMute): into a muted
-            // category silences, out of one rings, and the
-            // classifier mute below does not also apply. Null
-            // (no rule, or a manual assignment) keeps the
-            // existing checks exactly as they were.
-            val ruleMute = filterRuleMuteDecision(
-                repo = customCategoryRepo,
-                conversationId = conversationId,
-                senderAddress = address,
                 senderName = senderName,
-                body = displayBody,
-                classifierCategory = category,
-                mutedBuiltins = mutedCategories,
-                mutedCustomIds = mutedCustomIds,
+                isContact = contact != null,
             )
-            if (ruleMute == true) return@withContext
-            if (ruleMute == null) {
-                if (mutedCustomIds.isNotEmpty()) {
-                    val assigned = runCatching {
-                        customCategoryRepo
-                            ?.observeCategoryIdsForConversation(conversationId)?.first()
-                    }.getOrNull().orEmpty()
-                    if (assigned.any { it in mutedCustomIds }) return@withContext
-                }
-                if (category in mutedCategories) return@withContext
-            }
+        ) {
+            return@withContext
         }
 
         val notifSettings = appSettings?.notifications ?: FALLBACK_NOTIFICATIONS

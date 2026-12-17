@@ -347,11 +347,13 @@ class E2eReceiveManagerTest {
     // (feed() defaults fromRepair to false). The repair re-feeds OLD
     // sets on every cold start until its once-flag is set, so a
     // repair-fed failure must not mint a bubble for a message that
-    // never arrived — but the re-probe still fires, so a stale
-    // session still re-establishes.
+    // never arrived — and since 2026-12-17 it must not re-probe
+    // either: the repair re-feeds unmirrored old sets on every
+    // resume, and one rescue probe per peer per pass was
+    // hundreds of automatic SMS a day.
 
     @Test
-    fun `a repair-fed undecryptable message creates no placeholder but still re-probes`() = runTest {
+    fun `a repair-fed undecryptable message creates no placeholder and does not re-probe`() = runTest {
         val harness = E2eReceiveManagerHarness()
         // Same setup as the live placeholder test above: a NORMAL
         // message for a session alice never saw.
@@ -373,15 +375,16 @@ class E2eReceiveManagerTest {
         }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
-        // But the re-probe still goes out (the peer probably reinstalled).
-        verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(RECV_BOB, 3) }
+        // And no rescue re-probe: background repair of old sets
+        // never emits automatic traffic.
+        verify(exactly = 0) { harness.probeManager.reprobeAfterDecryptFailure(any(), any()) }
         // And it does not count as recovered.
         assertThat(harness.manager.isSetProcessed(RECV_BOB, RECV_MSG_ID)).isFalse()
         assertThat(harness.fragmentDao.fragments).isEmpty()
     }
 
     @Test
-    fun `a repair-fed malformed payload creates no placeholder but still re-probes`() = runTest {
+    fun `a repair-fed malformed payload creates no placeholder and does not re-probe`() = runTest {
         val harness = E2eReceiveManagerHarness()
         val garbage = Base64.getEncoder().encodeToString("garbage, not a payload".toByteArray())
         val fragmentText = "RLY1:$RECV_MSG_ID:01/01:$garbage"
@@ -393,7 +396,26 @@ class E2eReceiveManagerTest {
         }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
-        verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(RECV_BOB, 3) }
+        verify(exactly = 0) { harness.probeManager.reprobeAfterDecryptFailure(any(), any()) }
+    }
+
+    @Test
+    fun `a stale live undecryptable message shows a placeholder but does not re-probe`() = runTest {
+        val harness = E2eReceiveManagerHarness()
+        val garbage = Base64.getEncoder().encodeToString("garbage, not a payload".toByteArray())
+        val fragmentText = "RLY1:$RECV_MSG_ID:01/01:$garbage"
+
+        // Sent two days ago, surfacing only now (carrier
+        // redelivery / restored inbox): the placeholder still
+        // shows, but no rescue probe emits on app open — the
+        // thread-open rescue heals it instead (2026-12-17).
+        harness.feed(
+            listOf(fragmentText),
+            dateMs = RECV_NOW - 2 * 24 * 60 * 60 * 1000L,
+        )
+
+        coVerify(exactly = 1) { harness.messageDao.markDecryptFailed(any(), any()) }
+        verify(exactly = 0) { harness.probeManager.reprobeAfterDecryptFailure(any(), any()) }
     }
 
     @Test

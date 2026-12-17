@@ -1874,7 +1874,7 @@
     <string name="pro_plan_annual">Annuel</string>
     <string name="pro_plan_monthly">Mensuel</string>
     <string name="pro_plan_subscription">Abonnement</string>
-    <string name="pro_key_installed_phone">Clé de licence installée sur votre téléphone</string>
+    <string name="pro_key_installed_phone">Clé de licence sur votre téléphone</string>
     <string name="pro_status_trial_until">Votre essai gratuit Pro court jusqu\'au %1$s</string>
     <string name="pro_status_trial_ended">Votre essai gratuit Pro est terminé.</string>
     <string name="pro_status_synced">Pro est actif depuis votre téléphone.</string>
@@ -1898,10 +1898,9 @@
     <string name="pro_key_hint">Entrez votre clé</string>
     <string name="pro_key_activate">Activer</string>
     <string name="pro_key_remove">Retirer la clé de licence</string>
-    <string name="pro_key_installed">Clé de licence installée : %1$s</string>
+    <string name="pro_key_installed">Clé de licence : %1$s</string>
     <string name="pro_key_invalid">Cette clé n\'est pas valide. Vérifiez-la et réessayez.</string>
     <string name="pro_key_unavailable">L\'activation de licence n\'est pas encore disponible. L\'achat de Pro arrive bientôt — l\'essai gratuit fonctionne déjà.</string>
-    <string name="pro_key_activated">Relay Pro est maintenant actif.</string>
     <string name="pro_key_scan_invalid">Ce code QR n\'est pas une clé de licence Relay.</string>
     <string name="pro_key_scan_hint">Pointez la caméra sur le code QR de votre clé de licence.</string>
     <string name="pro_key_scan_title">Scannez votre clé de licence</string>

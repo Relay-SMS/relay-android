@@ -79,6 +79,15 @@ class ClientNotificationRelay @Inject constructor(
         val localConversationId: Long,
     )
 
+    /**
+     * The hub says this conversation is read (viewed on the phone
+     * or desktop): clear this tablet's shade entry too. Without
+     * this, unread synced to zero but the popup stayed behind.
+     */
+    fun onConversationRead(localConversationId: Long) {
+        notifier.cancelAllForConversation(localConversationId)
+    }
+
     /** Notifies for one live `message_new` — or suppresses it, by the rules above. */
     suspend fun onLiveMessage(wire: SyncedMessage, result: SyncedMessageResult) {
         runCatching { relay(wire, result) }

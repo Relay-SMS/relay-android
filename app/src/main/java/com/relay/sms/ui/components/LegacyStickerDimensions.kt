@@ -95,26 +95,47 @@ internal fun stickerTileHeight(widthPx: Int?, heightPx: Int?): Dp {
 }
 
 /**
- * Process-wide probe results (null = probed, nothing readable), so
- * a tile remounting on scroll neither re-reads the header nor
- * flashes the photo tile before the sticker shape is known again.
- * Keyed by attachment identity + source, like the tile cache keys.
+ * Process-wide probe results, so a tile remounting on scroll
+ * neither re-reads the header nor flashes the photo tile before
+ * the sticker shape is known again. Keyed by attachment identity
+ * + source, like the tile cache keys.
+ *
+ * Readable dimensions live in [probedDimensionCache]; a separate
+ * attempted set records misses. ConcurrentHashMap rejects null
+ * values, and caching a null miss crashed scrolling an old
+ * thread at the first unreadable legacy image (2026-12-17).
  */
 private val probedDimensionCache =
-    ConcurrentHashMap<String, ProbedImageDimensions?>()
+    ConcurrentHashMap<String, ProbedImageDimensions>()
+private val probedDimensionAttempts =
+    ConcurrentHashMap.newKeySet<String>()
 
 private fun probeCacheKey(attachment: Attachment): String =
     "${attachment.id}:${attachment.localUri}:${attachment.sizeBytes}:" +
         "${attachment.mmsSystemId}"
 
-/** The cached probe for [attachment], or null when it has not run yet. */
+/** The cached probe for [attachment], or null when unreadable/not run. */
 internal fun cachedProbedDimensions(
     attachment: Attachment,
 ): ProbedImageDimensions? = probedDimensionCache[probeCacheKey(attachment)]
 
 /** Whether the probe already ran for [attachment] (hit or miss). */
 internal fun hasProbedDimensions(attachment: Attachment): Boolean =
-    probedDimensionCache.containsKey(probeCacheKey(attachment))
+    probedDimensionAttempts.contains(probeCacheKey(attachment))
+
+/** Records a probe outcome, including an unreadable-image miss. */
+internal fun cacheProbedDimensions(
+    attachment: Attachment,
+    probed: ProbedImageDimensions?,
+) {
+    val key = probeCacheKey(attachment)
+    if (probed == null) {
+        probedDimensionCache.remove(key)
+    } else {
+        probedDimensionCache[key] = probed
+    }
+    probedDimensionAttempts.add(key)
+}
 
 /**
  * Probes [attachment]'s header dimensions, consulting and filling
@@ -133,9 +154,8 @@ internal fun probeStickerDimensions(
     modelOverride: Any?,
     hasOverride: Boolean,
 ): ProbedImageDimensions? {
-    val key = probeCacheKey(attachment)
-    if (probedDimensionCache.containsKey(key)) {
-        return probedDimensionCache[key]
+    if (hasProbedDimensions(attachment)) {
+        return cachedProbedDimensions(attachment)
     }
     val probed = runCatching {
         when {
@@ -144,7 +164,7 @@ internal fun probeStickerDimensions(
                 ?: probeSystemStoreBytes(context, attachment)
         }
     }.getOrNull()
-    probedDimensionCache[key] = probed
+    cacheProbedDimensions(attachment, probed)
     return probed
 }
 

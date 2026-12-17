@@ -98,6 +98,16 @@ data class Entitlement(
     /** True while the free trial is the thing granting Pro. */
     val onTrial: Boolean get() = pro && source == EntitlementSource.TRIAL
 
+    /**
+     * True when an activated license (rather than Free or the trial)
+     * grants Pro. A trial synced from the hub arrives as a synced
+     * grant whose plan is [PLAN_TRIAL], so the plan is checked too.
+     * Beta licenses count as activated here; the entitlement does
+     * not distinguish them from paid licenses.
+     */
+    val hasActivatedLicense: Boolean
+        get() = pro && !onTrial && plan != PLAN_TRIAL
+
     /** Whether [feature] may be used. Every [ProFeature] needs Pro. */
     fun canUse(feature: ProFeature): Boolean = when (feature) {
         ProFeature.LINKED_DEVICES, ProFeature.VAULT,

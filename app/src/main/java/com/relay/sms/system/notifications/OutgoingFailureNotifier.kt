@@ -56,6 +56,7 @@ import javax.inject.Singleton
 class OutgoingFailureNotifier @Inject constructor(
     @ApplicationContext private val context: Context,
     private val visibilite: CorrespondentVisibilityPolicy,
+    private val categoryMuteGate: CategoryMuteGate,
 ) {
 
     /**
@@ -65,6 +66,17 @@ class OutgoingFailureNotifier @Inject constructor(
      *   elle fait foi avant l'adresse (audit global A-01).
      */
     suspend fun notifierEchec(messageId: Long, destinataire: String?, conversationId: Long? = null) {
+        if (
+            categoryMuteGate.isMuted(
+                conversationId = conversationId,
+                address = destinataire,
+                body = null,
+                senderName = null,
+                isContact = false,
+            )
+        ) {
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     context,

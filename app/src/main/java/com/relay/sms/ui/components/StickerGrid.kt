@@ -9,6 +9,7 @@ package com.relay.sms.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,9 +26,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +115,17 @@ import java.io.File
  * a flat list across packs (titles hidden), the same as the emoji
  * tab, keeping the pack order. An empty result shows
  * the shared "No results" line.
+ *
+ * Opening the drawer shows Recently used first when recents
+ * exist, else the first pack (Kristin 2026-12-17): the panel
+ * keys this grid on one key per drawer open, so a reopen never
+ * restores a pack position from a previous open, while
+ * switching tabs inside the same open drawer keeps the user's
+ * place. Recents also load
+ * asynchronously, after the grid first anchors on the first
+ * pack, so the first recents emission re-anchors to the top —
+ * unless the user has already scrolled or tapped a pack in
+ * this session, whose choice is never yanked away.
  */
 @Composable
 fun StickerGrid(
@@ -244,7 +257,40 @@ fun StickerGrid(
             }
         }
     }
-    val gridState = rememberLazyGridState()
+    // The panel keys this grid per drawer open: a fresh open
+    // starts at the top (Recently used, or the first pack with
+    // no recents); leaving and returning to this tab inside
+    // the same open drawer restores the user's pack position.
+    val gridState = rememberSaveable(saver = LazyGridState.Saver) {
+        LazyGridState()
+    }
+    // The user scrolled or tapped a pack this session: their
+    // position wins over the recents re-anchor below. Saved
+    // like the grid state, so a tab switch inside the drawer
+    // cannot re-arm the re-anchor.
+    var userPositionedGrid by rememberSaveable { mutableStateOf(false) }
+    var recentsPositioned by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(gridState) {
+        gridState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                userPositionedGrid = true
+            }
+        }
+    }
+    // Recents arrive asynchronously (DataStore), after the grid
+    // has anchored on the first pack; without this the recents
+    // insert above the viewport and the drawer opens on the
+    // first pack with Recently used hidden (Kristin
+    // 2026-12-17). Only the first emission in a session
+    // re-anchors, and never over a user-chosen position.
+    LaunchedEffect(showRecents) {
+        if (showRecents && !recentsPositioned) {
+            recentsPositioned = true
+            if (!userPositionedGrid) {
+                gridState.scrollToItem(0)
+            }
+        }
+    }
     val activeSection by remember(sectionStarts) {
         derivedStateOf {
             val firstVisible = gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
@@ -538,6 +584,7 @@ fun StickerGrid(
             containerHeight = maxHeight,
             onAddPackClick = onAddPackClick,
             onPackTap = { index ->
+                userPositionedGrid = true
                 val target = sectionStarts.getOrElse(index) { -1 }
                 if (target >= 0) {
                     scope.launch { gridState.animateScrollToItem(target) }
@@ -809,10 +856,14 @@ private fun PackBarIcon(
 /**
  * Which section is active for the grid's first visible item:
  * the last section whose start index is at or above it.
- * Sections that emit nothing (-1) never win. Pure, unit-tested.
+ * Sections that emit nothing (-1) never win, and while the
+ * Recently used header/row (above every section) is at the
+ * top no pack is active (-1), so the bottom bar does not
+ * highlight the first pack over the recents (Kristin
+ * 2026-12-17). Pure, unit-tested.
  */
 internal fun activeStickerSection(sectionStarts: List<Int>, firstVisibleIndex: Int): Int {
-    var active = 0
+    var active = -1
     sectionStarts.forEachIndexed { index, start ->
         if (start in 0..firstVisibleIndex) active = index
     }

@@ -40,6 +40,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -128,7 +130,7 @@ private data class PickedStickerImage(
  * each row drag-reorderable by its drag bar (manual order
  * overrides alphabetical everywhere), with the same 3-dot menu
  * as the drawer (View / Send / Rename / Remove); the built-in
- * Relay Mix sits among them with a Remove-only menu, so Free
+ * Relay Mix sits among them and opens its pack view on tap, so Free
  * users can free one of their three slots. Discover is Relay's
  * hosted catalog, Free to browse and install (cached, see
  * [RelayStickerCatalog]). Add holds the "Sticker pack URL…"
@@ -168,6 +170,7 @@ internal fun StickerPackManageScreen(
     var renameTarget by remember { mutableStateOf<Int?>(null) }
     var removeTarget by remember { mutableStateOf<Int?>(null) }
     var proExplainOpen by remember { mutableStateOf(false) }
+    var builtinDetailOpen by remember { mutableStateOf(false) }
     // A deep-linked pack is an add flow: land on Add.
     var tab by remember(initialLink) {
         mutableStateOf(
@@ -299,14 +302,23 @@ internal fun StickerPackManageScreen(
                             builtinRelayMixPosition = builtinRelayMixPosition,
                             viewModel = viewModel,
                             onViewPack = onViewPack,
+                            onViewBuiltin = { builtinDetailOpen = true },
                             onSendPack = onSendPack,
                             onRemovePack = onRemovePack,
                         )
                         ManageTab.Discover -> {
                             InstallStateSection(
+                                // The 20dp spacer below the tabs is
+                                // already the section gap; the result
+                                // card must not add its own top gap
+                                // (36dp total read as a void, Kristin
+                                // 2026-12-17), and it needs 16dp
+                                // below before Featured.
+                                topSpacingDp = 0,
+                                bottomSpacingDp = 16,
                                 installState = installState,
                                 onViewPack = onViewPack,
-                                onViewBuiltin = { tab = ManageTab.Installed },
+                                onViewBuiltin = { builtinDetailOpen = true },
                                 onDismiss = onDismiss,
                                 onChooseTelegramZip = {
                                     telegramZipLauncher.launch(
@@ -382,7 +394,7 @@ internal fun StickerPackManageScreen(
                             InstallStateSection(
                                 installState = installState,
                                 onViewPack = onViewPack,
-                                onViewBuiltin = { tab = ManageTab.Installed },
+                                onViewBuiltin = { builtinDetailOpen = true },
                                 onDismiss = onDismiss,
                                 onChooseTelegramZip = {
                                     telegramZipLauncher.launch(
@@ -406,6 +418,17 @@ internal fun StickerPackManageScreen(
         ProExplainDialog(
             feature = ProFeature.STICKER_COLLECTIONS,
             onDismiss = { proExplainOpen = false },
+        )
+    }
+
+    if (builtinDetailOpen) {
+        BuiltinRelayMixDetailScreen(
+            viewModel = viewModel,
+            onDismiss = { builtinDetailOpen = false },
+            onRemoveBuiltin = {
+                viewModel.removeBuiltinRelayMix()
+                builtinDetailOpen = false
+            },
         )
     }
 
@@ -669,6 +692,8 @@ private fun UrlAndCards(
 @Composable
 private fun InstallStateSection(
     installState: InstallUiState,
+    topSpacingDp: Int = 16,
+    bottomSpacingDp: Int = 16,
     onViewPack: (StickerPack) -> Unit,
     onViewBuiltin: () -> Unit,
     onDismiss: () -> Unit,
@@ -680,7 +705,7 @@ private fun InstallStateSection(
         is InstallUiState.NeedsName -> Unit
         is InstallUiState.Working -> {
             Row(
-                modifier = Modifier.padding(top = 16.dp),
+                modifier = Modifier.padding(top = topSpacingDp.dp, bottom = bottomSpacingDp.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CircularProgressIndicator(
@@ -713,16 +738,22 @@ private fun InstallStateSection(
                 stringResource(R.string.sticker_pack_installed)
             },
             pack = state.pack,
+            topSpacingDp = topSpacingDp,
+            bottomSpacingDp = bottomSpacingDp,
             onViewPack = onViewPack,
             onDismiss = onDismiss,
         )
         is InstallUiState.AlreadyInstalled -> InstallResultRow(
             text = stringResource(R.string.sticker_pack_already_installed),
             pack = state.pack,
+            topSpacingDp = topSpacingDp,
+            bottomSpacingDp = bottomSpacingDp,
             onViewPack = onViewPack,
             onDismiss = onDismiss,
         )
         is InstallUiState.InstalledBuiltin -> BuiltinInstallResultRow(
+            topSpacingDp = topSpacingDp,
+            bottomSpacingDp = bottomSpacingDp,
             alreadyInstalled = state.alreadyInstalled,
             onViewPack = onViewBuiltin,
             onDismiss = onDismiss,
@@ -730,9 +761,11 @@ private fun InstallStateSection(
         is InstallUiState.Rejected -> Text(
             text = rejectionMessage(state.reason),
             color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(top = 16.dp),
+            modifier = Modifier.padding(top = topSpacingDp.dp, bottom = bottomSpacingDp.dp),
         )
-        InstallUiState.GateRefused -> Column(modifier = Modifier.padding(top = 16.dp)) {
+        InstallUiState.GateRefused -> Column(
+            modifier = Modifier.padding(top = topSpacingDp.dp, bottom = bottomSpacingDp.dp),
+        ) {
             ProPill()
             Text(
                 text = stringResource(R.string.sticker_pack_gate_refused),
@@ -760,7 +793,7 @@ private fun InstallStateSection(
             Text(
                 text = stringResource(R.string.sticker_pack_install_telegram_title),
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 16.dp),
+                modifier = Modifier.padding(top = topSpacingDp.dp),
             )
             Text(
                 text = stringResource(R.string.sticker_pack_install_telegram_body),
@@ -1164,6 +1197,7 @@ private fun InstalledPackRows(
     rows: List<InstalledRow>,
     onReorder: (List<InstalledRow>) -> Unit,
     onViewPack: (StickerPack) -> Unit,
+    onViewBuiltin: () -> Unit,
     onSendPack: (StickerPack) -> Unit,
     onRenamePack: (StickerPack, String) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
@@ -1197,6 +1231,7 @@ private fun InstalledPackRows(
             InstalledRow.BuiltinRelayMix -> BuiltinRelayMixRow(
                 dragging = dragging,
                 handle = handle,
+                onView = onViewBuiltin,
                 onRemove = onRemoveBuiltin,
             )
         }
@@ -1208,15 +1243,18 @@ private fun InstalledPackRows(
  * (76dp, 24dp radius, group grey, 52dp cover — the first
  * built-in sticker's artwork — 15sp title, sticker count),
  * with the same drag handle and 3-dot menu as every other
- * pack (Kristin 2026-12-14). The menu holds the one honest
- * action, Remove: no fake view / send / rename for a pack
- * with no files. Removing frees a Free pack slot; Discover
- * reinstalls it locally.
+ * pack (Kristin 2026-12-14). Tapping the row (or View pack
+ * in the menu) opens the built-in pack view showing all 38
+ * stickers (Kristin 2026-12-17 — the row used to do
+ * nothing); the menu also holds Remove. No rename for a
+ * pack with no files. Removing frees a Free pack slot;
+ * Discover reinstalls it locally.
  */
 @Composable
 private fun BuiltinRelayMixRow(
     dragging: Boolean,
     handle: Modifier,
+    onView: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1229,6 +1267,7 @@ private fun BuiltinRelayMixRow(
             .alpha(if (dragging) 0.9f else 1f)
             .clip(RoundedCornerShape(24.dp))
             .background(groupColor())
+            .clickable { onView() }
             // Match the Categories rows exactly (Kristin
             // 2026-12-15): 6dp end padding around the 40dp
             // 3-dot button; the drag side stays 8dp.
@@ -1288,6 +1327,20 @@ private fun BuiltinRelayMixRow(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.padding(horizontal = 10.dp),
             ) {
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    },
+                    text = { Text(stringResource(R.string.sticker_pack_view)) },
+                    onClick = {
+                        menuOpen = false
+                        onView()
+                    },
+                )
                 DropdownMenuItem(
                     leadingIcon = {
                         Icon(
@@ -1512,6 +1565,8 @@ private fun NamePackDialog(
 private fun InstallResultRow(
     text: String,
     pack: StickerPack,
+    topSpacingDp: Int = 16,
+    bottomSpacingDp: Int = 16,
     onViewPack: (StickerPack) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1520,6 +1575,8 @@ private fun InstallResultRow(
         text = text,
         title = pack.title,
         stickerCount = pack.stickerCount,
+        topSpacingDp = topSpacingDp,
+        bottomSpacingDp = bottomSpacingDp,
         cover = {
             StickerImage(
                 model = File(
@@ -1537,12 +1594,14 @@ private fun InstallResultRow(
 
 /**
  * The built-in Relay Mix completion box: same card, with the
- * built-in cover/title/count; View lands on the Installed
- * tab, where its row lives.
+ * built-in cover/title/count; View opens the built-in pack
+ * view, like every other pack's View.
  */
 @Composable
 private fun BuiltinInstallResultRow(
     alreadyInstalled: Boolean,
+    topSpacingDp: Int = 16,
+    bottomSpacingDp: Int = 16,
     onViewPack: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1557,6 +1616,8 @@ private fun BuiltinInstallResultRow(
         ),
         title = stringResource(R.string.sticker_pack_relay_title),
         stickerCount = STICKER_EMOJIS.size,
+        topSpacingDp = topSpacingDp,
+        bottomSpacingDp = bottomSpacingDp,
         cover = {
             AsyncImage(
                 model = ImageRequest.Builder(context)
@@ -1580,13 +1641,15 @@ private fun InstallResultCard(
     text: String,
     title: String,
     stickerCount: Int,
+    topSpacingDp: Int = 16,
+    bottomSpacingDp: Int = 16,
     cover: @Composable () -> Unit,
     onViewPack: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     Column(
         modifier = Modifier
-            .padding(top = 16.dp)
+            .padding(top = topSpacingDp.dp, bottom = bottomSpacingDp.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(groupColor())
@@ -1682,6 +1745,7 @@ private fun InstalledPacksSection(
     builtinRelayMixPosition: String?,
     viewModel: StickerPackViewModel,
     onViewPack: (StickerPack) -> Unit,
+    onViewBuiltin: () -> Unit,
     onSendPack: (StickerPack) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
 ) {
@@ -1721,6 +1785,7 @@ private fun InstalledPacksSection(
             }
         },
         onViewPack = onViewPack,
+        onViewBuiltin = onViewBuiltin,
         onSendPack = onSendPack,
         onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
         onRemovePack = onRemovePack,

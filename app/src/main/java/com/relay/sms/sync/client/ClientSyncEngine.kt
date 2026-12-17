@@ -2963,6 +2963,9 @@ class ClientSyncEngine @Inject constructor(
         wire: SyncedConversation,
     ): SyncedConversationResult? {
         val result = mirror.upsertSyncedConversation(wire) ?: return null
+        if (wire.unread == 0) {
+            notificationRelay.onConversationRead(result.localId)
+        }
         val unresolvedPin = result.unresolvedPinnedHubMessageId
         if (unresolvedPin != null) {
             val hubConvId = parseHubId(wire.id)

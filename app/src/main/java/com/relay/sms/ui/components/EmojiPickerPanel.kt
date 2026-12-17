@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -301,6 +302,13 @@ fun EmojiPickerPanel(
     // The field never takes focus on its own — opening the panel never summons
     // the keyboard; only an explicit tap on the field does, to type a GIF search.
     var searchQuery by remember { mutableStateOf("") }
+    // One key per drawer open (Kristin 2026-12-17): the sticker
+    // grid keys its saved scroll position on this, so reopening
+    // the drawer starts at Recently used (or the first pack when
+    // there are no recents) instead of restoring wherever the
+    // grid was left last time, while switching tabs inside this
+    // same open drawer keeps the user's pack position.
+    val drawerSessionKey = remember { System.nanoTime() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
     fun submitSearch() {
@@ -442,6 +450,7 @@ fun EmojiPickerPanel(
         Box(modifier = Modifier.weight(1f)) {
             PickerContent(
                 selectedTab = selectedTab,
+                drawerSessionKey = drawerSessionKey,
                 query = searchQuery,
                 packs = packs,
                 onEmojiSelected = onEmojiSelected,
@@ -902,6 +911,7 @@ private fun PickerTabButton(
 @Composable
 private fun PickerContent(
     selectedTab: EmojiPickerTab,
+    drawerSessionKey: Long,
     query: String,
     packs: List<StickerPack>,
     onEmojiSelected: (String) -> Unit,
@@ -934,23 +944,28 @@ private fun PickerContent(
                 onGifSelected = onGifSelected,
                 keepOversizeGif = keepOversizeGif,
             )
-            EmojiPickerTab.STICKER -> StickerGrid(
-                modifier = Modifier.fillMaxSize(),
-                query = query,
-                packs = packs,
-                onStickerSelected = onStickerSelected,
-                onCustomStickerSelected = onCustomStickerSelected,
-                onViewPack = onViewPack,
-                onSharePack = onSharePack,
-                onRemovePack = onRemovePack,
-                onRenamePack = onRenamePack,
-                onInactivePack = onInactivePack,
-                onAddPackClick = if (pickerShowsStickerPackBar(selectedTab)) {
-                    onAddPackClick
-                } else {
-                    null
-                },
-            )
+            // Keyed per drawer open: reopening starts the grid
+            // at Recently used / the first pack, while tab
+            // switches inside this open keep the pack position.
+            EmojiPickerTab.STICKER -> key(drawerSessionKey) {
+                StickerGrid(
+                    modifier = Modifier.fillMaxSize(),
+                    query = query,
+                    packs = packs,
+                    onStickerSelected = onStickerSelected,
+                    onCustomStickerSelected = onCustomStickerSelected,
+                    onViewPack = onViewPack,
+                    onSharePack = onSharePack,
+                    onRemovePack = onRemovePack,
+                    onRenamePack = onRenamePack,
+                    onInactivePack = onInactivePack,
+                    onAddPackClick = if (pickerShowsStickerPackBar(selectedTab)) {
+                        onAddPackClick
+                    } else {
+                        null
+                    },
+                )
+            }
         }
     }
 }

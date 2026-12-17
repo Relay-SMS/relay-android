@@ -472,6 +472,25 @@ class E2eProbeManagerTest {
     }
 
     @Test
+    fun `a burst of decrypt failures coalesces to one rescue probe`() = runTest {
+        val harness = Harness(scope = this)
+        harness.seedPeer(state = E2ePeerState.ENCRYPTED)
+
+        // Dozens of undecryptable sets in one pass (the
+        // 2026-12-17 repair flood): one rescue probe total,
+        // and no error-log entry per refused repeat.
+        repeat(20) { harness.manager.reprobeAfterDecryptFailure(ALICE, null) }
+        testScheduler.advanceUntilIdle()
+        repeat(20) { harness.manager.reprobeAfterDecryptFailure(ALICE, null) }
+        testScheduler.advanceUntilIdle()
+
+        assertThat(harness.sender.sent).hasSize(1)
+        verify(exactly = 0) {
+            harness.recorder.recordEvent("e2e-probe-gated", any())
+        }
+    }
+
+    @Test
     fun `the decrypt-failure re-probe still respects the budget`() = runTest {
         val harness = Harness(scope = this)
         harness.seedPeer(
@@ -1154,7 +1173,7 @@ class E2eProbeManagerTest {
     }
 
     @Test
-    fun `an automatic probe gate records the too-soon reason`() = runTest {
+    fun `an automatic probe too-soon gate records nothing`() = runTest {
         val harness = Harness(scope = this)
         coEvery { harness.conversationDao.findById(11L) } returns
             harness.conversationWith(ALICE)
@@ -1169,12 +1188,9 @@ class E2eProbeManagerTest {
         testScheduler.advanceUntilIdle()
 
         assertThat(harness.sender.sent).isEmpty()
-        verify(exactly = 1) {
-            harness.recorder.recordEvent(
-                "e2e-probe-gated",
-                "Automatic probe refused for $ALICE: probe sent too recently (trigger=thread-open).",
-            )
-        }
+        // Too-soon refusals are expected steady-state, not errors: recording
+        // them flooded the error log dozens of times a second (2026-12-17).
+        verify(exactly = 0) { harness.recorder.recordEvent(any(), any()) }
         verify(exactly = 0) { harness.recorder.record(any(), any()) }
     }
 

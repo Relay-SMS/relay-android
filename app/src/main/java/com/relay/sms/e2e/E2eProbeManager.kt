@@ -384,9 +384,16 @@ class E2eProbeManager @Inject constructor(
          * Minimum spacing between decrypt-failure rescue probes to
          * one peer: a burst of undecryptable messages fires one
          * rescue, and a lost bundle is retried by the next failure
-         * after this interval.
+         * after this interval. The spacing reads the persisted
+         * peer row's last-probe time, so it survives restarts.
+         * One hour, not one minute (2026-12-17): at 60 seconds a
+         * repeating failure source re-probed every peer on every
+         * app resume — hundreds of automatic SMS a day. The
+         * first rescue still fires immediately; only repeats
+         * wait, and the thread-open rescue covers a lost bundle
+         * after the hour.
          */
-        const val RESCUE_MIN_INTERVAL_MS: Long = 60_000L
+        const val RESCUE_MIN_INTERVAL_MS: Long = 60 * 60 * 1000L
 
         /**
          * Minimum spacing between evidence probes to one peer: an
@@ -587,7 +594,7 @@ class E2eProbeManager @Inject constructor(
      *    than the last probe, or one retry a day for a lost
      *    bundle. Every existing gate still applies inside
      *    [probeAddress] (carrier block, blocked, invalid
-     *    address, the 60-second rescue throttle), so this
+     *    address, the one-hour rescue throttle), so this
      *    never probes into a carrier block.
      *
      * Only an ENCRYPTED peer: a non-ENCRYPTED peer is already
@@ -752,16 +759,46 @@ class E2eProbeManager @Inject constructor(
      * probe budget do not gate it (see the class KDoc), only the
      * rescue throttle does.
      */
+    /**
+     * In-process rescue coalescing (2026-12-17): canonical peer
+     * to the last rescue attempt that sent or was refused as
+     * too soon. A burst of undecryptable sets — dozens in one
+     * repair pass — used to launch one coroutine and one
+     * error-log entry per set; now repeats inside
+     * [RESCUE_MIN_INTERVAL_MS] return silently before any
+     * work. The persisted gate in [gateFor] (the peer row's
+     * last-probe time) is the bound that survives restarts;
+     * this map only stops the in-process flood. A carrier
+     * block does NOT stamp the map, so the rescue can still
+     * fire once the block lifts.
+     */
+    private val lastRescueAttemptAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     fun reprobeAfterDecryptFailure(address: String, subId: Int?) {
+        val key = address.canonicalPhone()
+        val last = lastRescueAttemptAt[key]
+        if (last != null &&
+            System.currentTimeMillis() - last < RESCUE_MIN_INTERVAL_MS
+        ) {
+            return
+        }
         scope.launch {
             runCatching {
-                probeAddress(
+                val result = probeAddressDetailed(
                     address,
                     subId,
                     allowEncrypted = true,
                     rescue = true,
                     trigger = ProbeTrigger.DECRYPT_FAILURE,
                 )
+                val coalesce = result is ProbeResult.Sent ||
+                    (
+                        result is ProbeResult.Gated &&
+                            result.reason == ProbeGate.ProbeTooSoon
+                        )
+                if (coalesce) {
+                    lastRescueAttemptAt[key] = System.currentTimeMillis()
+                }
             }.onFailure { Timber.w(it, "E2E: re-probe after decrypt failure failed") }
         }
     }
@@ -936,6 +973,12 @@ class E2eProbeManager @Inject constructor(
                 recorder.recordEvent(AUTO_SENT_TAG, "Automatic probe sent$to ($detail).")
             }
             is ProbeResult.Gated -> {
+                // 2026-12-17 — a too-soon refusal is the throttle
+                // working, not a failure: recording every one
+                // flooded the error log with dozens of identical
+                // entries per repair pass and buried real
+                // failures. The sent probe is already logged.
+                if (result.reason == ProbeGate.ProbeTooSoon) return
                 val triggerText = trigger?.let { " (trigger=${it.label})" } ?: ""
                 val forAddress = address?.let { " for $it" } ?: ""
                 recorder.recordEvent(

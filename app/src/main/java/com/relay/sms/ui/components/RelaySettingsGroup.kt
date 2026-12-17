@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.relay.sms.R
 import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.theme.onBrandBlue
 
 /**
  * Grouped settings primitives in the M3 Expressive grouped-list format:
@@ -76,6 +77,7 @@ fun RelayGroupItem(
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    containerColor: Color? = null,
     content: @Composable () -> Unit,
 ) {
     // Round 11 — the group grey is one step lighter in dark mode
@@ -91,7 +93,7 @@ fun RelayGroupItem(
             .padding(horizontal = 16.dp)
             .padding(bottom = if (index < count - 1) 2.dp else 0.dp)
             .clip(relaySegmentShape(index, count))
-            .background(groupColor)
+            .background(containerColor ?: groupColor)
             .then(
                 when {
                     onClick == null -> Modifier
@@ -117,6 +119,7 @@ fun relaySegmentShape(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 6.d
 
 internal data class RelayGroupEntry(
     val onClick: (() -> Unit)?,
+    val containerColor: Color?,
     val content: @Composable () -> Unit,
 )
 
@@ -128,8 +131,12 @@ internal data class RelayGroupEntry(
 class RelayGroupScope {
     internal val items = mutableListOf<RelayGroupEntry>()
 
-    fun item(onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-        items.add(RelayGroupEntry(onClick, content))
+    fun item(
+        onClick: (() -> Unit)? = null,
+        containerColor: Color? = null,
+        content: @Composable () -> Unit,
+    ) {
+        items.add(RelayGroupEntry(onClick, containerColor, content))
     }
 }
 
@@ -165,7 +172,12 @@ fun RelaySettingsGroup(
     Column(modifier = modifier) {
         val count = scope.items.size
         scope.items.forEachIndexed { index, entry ->
-            RelayGroupItem(index = index, count = count, onClick = entry.onClick) {
+            RelayGroupItem(
+                index = index,
+                count = count,
+                onClick = entry.onClick,
+                containerColor = entry.containerColor,
+            ) {
                 entry.content()
             }
         }
@@ -196,12 +208,17 @@ fun RelaySettingRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     titleColor: Color? = null,
+    // Brand-blue segment (the caller paints the group segment
+    // brand blue): title, subtitle, badge and chevron switch to
+    // the on-brand pair so they stay readable in light and dark.
+    highlighted: Boolean = false,
     chevron: Boolean = false,
     onClick: (() -> Unit)? = null,
     textOnClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
+    val onHighlight = onBrandBlue()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -222,20 +239,27 @@ fun RelaySettingRow(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(cs.secondaryContainer),
+                        .background(
+                            if (highlighted) {
+                                onHighlight.copy(alpha = 0.18f)
+                            } else {
+                                cs.secondaryContainer
+                            },
+                        ),
                 ) {
+                    val iconTint = if (highlighted) onHighlight else cs.onSecondaryContainer
                     if (iconPainter != null) {
                         Icon(
                             iconPainter,
                             contentDescription = null,
-                            tint = cs.onSecondaryContainer,
+                            tint = iconTint,
                             modifier = Modifier.size(22.dp),
                         )
                     } else if (icon != null) {
                         Icon(
                             icon,
                             contentDescription = null,
-                            tint = cs.onSecondaryContainer,
+                            tint = iconTint,
                             modifier = Modifier.size(22.dp),
                         )
                     }
@@ -259,10 +283,18 @@ fun RelaySettingRow(
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
-                    color = titleColor ?: cs.onSurface,
+                    color = titleColor ?: if (highlighted) onHighlight else cs.onSurface,
                 )
                 subtitle?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (highlighted) {
+                            onHighlight.copy(alpha = 0.85f)
+                        } else {
+                            cs.onSurfaceVariant
+                        },
+                    )
                 }
             }
         }
@@ -270,7 +302,7 @@ fun RelaySettingRow(
             Icon(
                 Icons.Outlined.ChevronRight,
                 contentDescription = null,
-                tint = cs.onSurfaceVariant,
+                tint = if (highlighted) onHighlight else cs.onSurfaceVariant,
                 modifier = Modifier.size(24.dp),
             )
         }

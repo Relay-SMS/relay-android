@@ -45,6 +45,7 @@ class MmsFailureNotifier @Inject constructor(
     // qu'un troisieme notificateur allait en demander une troisieme. Cf.
     // [CorrespondentVisibilityPolicy].
     private val visibilite: CorrespondentVisibilityPolicy,
+    private val categoryMuteGate: CategoryMuteGate,
 ) {
 
     enum class Reason { TOO_LARGE, DOWNLOAD_FAILED }
@@ -73,6 +74,16 @@ class MmsFailureNotifier @Inject constructor(
      *    l'information utile, et elle ne designe personne.
      */
     suspend fun notifyFailure(reason: Reason, senderAddress: String?, sizeBytes: Long? = null) {
+        if (
+            categoryMuteGate.isMuted(
+                address = senderAddress,
+                body = null,
+                senderName = null,
+                isContact = false,
+            )
+        ) {
+            return
+        }
         // Gateway decoration ("/TYPE=PLMN") is never part of the sender's
         // address: strip it before visibility checks, display, and IDs.
         val cleanSenderAddress = senderAddress?.stripMmsAddressSuffix()

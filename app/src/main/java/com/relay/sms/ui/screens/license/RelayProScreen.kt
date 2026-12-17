@@ -79,11 +79,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.relay.sms.R
 import com.relay.sms.domain.licensing.Entitlement
 import com.relay.sms.domain.licensing.EntitlementSource
+import com.relay.sms.domain.licensing.PLAN_TRIAL
 import com.relay.sms.domain.licensing.TRIAL_LENGTH_MS
 import com.relay.sms.licensing.ActivationOutcome
 import com.relay.sms.licensing.LicenseActivationSync
@@ -132,7 +134,6 @@ fun RelayProScreen(onBack: () -> Unit) {
     // new payload is acted on, so an invalid code shows its error
     // once and pointing at a different code still works.
     var lastScannedText by remember { mutableStateOf<String?>(null) }
-    val activatedText = stringResource(R.string.pro_key_activated)
     val invalidText = stringResource(R.string.pro_key_invalid)
     val unavailableText = stringResource(R.string.pro_key_unavailable)
     val scanInvalidText = stringResource(R.string.pro_key_scan_invalid)
@@ -149,9 +150,12 @@ fun RelayProScreen(onBack: () -> Unit) {
     // The server's verdict on a claim, as the message line.
     // Offline (Unavailable) keeps the local message: a signed
     // key already works, a legacy key is saved for later.
-    val claimMessage = { outcome: ActivationOutcome?, offlineText: String ->
+    // Successful activation needs no message line under the entry:
+    // the activated card itself is the confirmation (Kristin,
+    // 2026-12-17). Errors and the saved-offline note still show.
+    val claimMessage = { outcome: ActivationOutcome?, offlineText: String? ->
         when (outcome) {
-            is ActivationOutcome.Claimed -> activatedText
+            is ActivationOutcome.Claimed -> null
             is ActivationOutcome.Blocked -> when {
                 outcome.reason in OTHER_PHONE_REASONS -> otherPhoneText
                 outcome.reason == "expired" -> expiredText
@@ -171,12 +175,12 @@ fun RelayProScreen(onBack: () -> Unit) {
         } else {
             when (LicenseStore.activate(key)) {
                 is LicenseKey.Result.Valid -> {
-                    message = activatedText
+                    message = null
                     keyText = ""
                     scope.launch {
                         message = claimMessage(
                             LicenseActivationSync.activateNow(),
-                            activatedText,
+                            null,
                         )
                     }
                 }
@@ -479,7 +483,12 @@ private fun ProCard(
 ) {
     val nowMs = System.currentTimeMillis()
     val onCard = onBrandBlue()
-    val activated = entitlement.pro && !entitlement.onTrial
+    // A hub trial synced to a linked tablet arrives as a synced
+    // grant (plan = trial), not source TRIAL — it must keep the
+    // trial card, never the activated-license card.
+    val trial = entitlement.onTrial ||
+        (entitlement.pro && entitlement.plan == PLAN_TRIAL)
+    val activated = entitlement.pro && !trial
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -495,14 +504,14 @@ private fun ProCard(
         ) {
             Text(
                 text = stringResource(
-                    if (entitlement.onTrial) R.string.pro_free_trial else R.string.pro_title,
+                    if (trial) R.string.pro_free_trial else R.string.pro_title,
                 ),
                 color = onCard,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
             )
             when {
-                entitlement.onTrial -> Text(
+                trial -> Text(
                     text = stringResource(
                         R.string.pro_trial_days_left,
                         trialDaysLeft(entitlement.trialEndsAtMs, nowMs),
@@ -527,7 +536,7 @@ private fun ProCard(
             )
             return@Column
         }
-        if (entitlement.onTrial) {
+        if (trial) {
             Spacer(Modifier.height(12.dp))
             Box(
                 modifier = Modifier
@@ -683,7 +692,7 @@ private fun ProCard(
             }
         }
         val buttonText = when {
-            entitlement.onTrial -> R.string.pro_upgrade_now
+            trial -> R.string.pro_upgrade_now
             !entitlement.pro && !entitlement.trialUsed -> R.string.pro_try_free
             !entitlement.pro -> R.string.pro_go_pro
             else -> null
@@ -782,7 +791,14 @@ private fun ActivatedCardBody(
             // Kristin's exact pill text: white at 75%.
             color = onCard.copy(alpha = 0.75f),
             fontSize = 15.sp,
-            modifier = Modifier.padding(start = 12.dp),
+            // One line inside the 48dp pill: the shortened
+            // "License key:" wording fits beside the masked key;
+            // ellipsis is only the large-font/narrow fallback.
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp),
         )
     }
     if (localKey) {

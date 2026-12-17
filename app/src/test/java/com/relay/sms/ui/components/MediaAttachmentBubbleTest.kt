@@ -295,6 +295,32 @@ class MediaAttachmentBubbleTest {
     }
 
     /**
+     * Scrolling an old thread crashed at the first unreadable
+     * legacy image: the probe cache stored its null miss in a
+     * ConcurrentHashMap, which rejects null values. A miss must
+     * be remembered as attempted without storing null, so the
+     * tile keeps photo rendering and does not re-probe.
+     */
+    @Test
+    fun `unreadable legacy image probe miss is cached safely`() {
+        val unreadable = Attachment(
+            id = 9_876_543_210L,
+            messageId = 1L,
+            mimeType = "image/png",
+            fileName = "in-unreadable.png",
+            sizeBytes = 123L,
+            localUri = "missing-unreadable-file",
+            width = null,
+            height = null,
+            durationMs = null,
+        )
+        assertThat(hasProbedDimensions(unreadable)).isFalse()
+        cacheProbedDimensions(unreadable, null)
+        assertThat(hasProbedDimensions(unreadable)).isTrue()
+        assertThat(cachedProbedDimensions(unreadable)).isNull()
+    }
+
+    /**
      * Kristin's smallest-image rule: the most constrained
      * visible layer sets the stack tile height, clamped to
      * 200–325dp; unknown dimensions keep the uniform tile.

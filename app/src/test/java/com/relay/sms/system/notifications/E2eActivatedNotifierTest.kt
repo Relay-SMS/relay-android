@@ -56,6 +56,8 @@ class E2eActivatedNotifierTest {
         every { peerProfiles.flow } returns flowOf(emptyMap())
         val policy = mockk<CorrespondentVisibilityPolicy>()
         val token = mockk<NotificationIntentToken>()
+        val categoryMuteGate = mockk<CategoryMuteGate>()
+        coEvery { categoryMuteGate.isMuted(any(), any(), any(), any(), any(), any()) } returns false
         val notifier = E2eActivatedNotifier(
             context = mockk<Context>(relaxed = true),
             settings = settings,
@@ -63,6 +65,7 @@ class E2eActivatedNotifierTest {
             peerProfileStore = peerProfiles,
             visibilite = policy,
             intentToken = token,
+            categoryMuteGate = categoryMuteGate,
             io = dispatcher,
         )
         return Harness(notifier, settings, contacts, policy, token)

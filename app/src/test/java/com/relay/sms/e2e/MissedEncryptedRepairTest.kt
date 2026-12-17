@@ -35,12 +35,18 @@ class MissedEncryptedRepairTest {
     private val receiveManager = mockk<E2eReceiveManager>()
     private val sessions = mockk<E2eSessionStore>()
 
+    // Shared across repair() instances in one test, like the
+    // persisted singleton on device: a failed set's attempt
+    // stamp must survive into the next pass.
+    private val clock = AutomaticSignalClock(null as java.io.File?)
+
     private fun repair() = MissedEncryptedRepair(
         telephonyReader = reader,
         messageDao = messageDao,
         receiveManager = receiveManager,
         sessions = sessions,
         io = Dispatchers.Unconfined,
+        signalClock = clock,
     )
 
     private fun row(
@@ -247,6 +253,28 @@ class MissedEncryptedRepairTest {
         val result = repair().repair()
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = true))
+        coVerify(exactly = 1) {
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test fun `a failed set is not re-fed on the next pass within a day`() = runTest {
+        coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns emptyList()
+        stubReader(listOf(row(11L, fragmentBody("abcdef", 1, 1))))
+        coEvery { sessions.sessionsCount(any()) } returns 1
+        coEvery {
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
+        } just Runs
+        every { receiveManager.isSetProcessed(any(), any()) } returns false
+
+        // First pass feeds the set and it fails (no placeholder,
+        // never mirrored). The second pass — the next resume
+        // while a keyless pending row exists — must not re-feed
+        // it (2026-12-17 automatic-SMS flood).
+        repair().repair()
+        val second = repair().repair()
+
+        assertThat(second).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = true))
         coVerify(exactly = 1) {
             receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
         }

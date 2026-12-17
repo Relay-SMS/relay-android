@@ -90,6 +90,7 @@ class E2eActivatedNotifier @Inject constructor(
     private val peerProfileStore: PeerProfileStore,
     private val visibilite: CorrespondentVisibilityPolicy,
     private val intentToken: NotificationIntentToken,
+    private val categoryMuteGate: CategoryMuteGate,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) {
 
@@ -105,6 +106,17 @@ class E2eActivatedNotifier @Inject constructor(
     }
 
     private suspend fun notifyActivatedOrThrow(address: String, conversationId: Long) = withContext(io) {
+        if (
+            categoryMuteGate.isMuted(
+                conversationId = conversationId,
+                address = address,
+                body = null,
+                senderName = null,
+                isContact = false,
+            )
+        ) {
+            return@withContext
+        }
         val appSettings = settings.hydratedOrNull()
         val notifSettings = appSettings?.notifications
         // Unreadable settings fail OPEN (same repli as the message

@@ -253,11 +253,21 @@ class E2eReceiveManager @Inject constructor(
      * fragment sets on every cold start until its once-flag is
      * set, and a stale session (or an already-delivered
      * ratchet) makes those sets undecryptable — a bubble for a
-     * message that never arrived. The re-probe still fires, so
-     * a genuinely stale session still re-establishes; only the
-     * row is skipped. The live receiver passes `false`
-     * (unchanged: a genuinely new undecryptable message still
-     * gets its placeholder).
+     * message that never arrived. The live receiver passes
+     * `false` (unchanged: a genuinely new undecryptable
+     * message still gets its placeholder).
+     *
+     * 2026-12-17 — a repair-fed failure also fires NO rescue
+     * re-probe, mirroring the group key-request rule below.
+     * The repair re-runs on every resume while a keyless
+     * pending media row exists, and a failed set mints no
+     * placeholder, so it is never mirrored and re-fed on
+     * every pass: each pass sent one rescue probe per peer
+     * (the 60-second throttle was the only bound), hundreds
+     * of automatic SMS a day with no thread open. A stale
+     * session still heals on the next genuinely new
+     * undecryptable message or the thread-open rescue; old
+     * sets surfacing in the background never emit traffic.
      */
     suspend fun handleFragment(
         address: String,
@@ -320,11 +330,13 @@ class E2eReceiveManager @Inject constructor(
         if (payload == null) {
             Timber.i("E2E: fragment set %s is not a valid payload", fragment.messageId)
             // Round 70 — repair-fed: no placeholder (see
-            // [handleFragment]). The re-probe still fires.
+            // [handleFragment]). 2026-12-17 — and no rescue
+            // re-probe either: repair-fed old sets must never
+            // emit automatic traffic on app open/resume.
             if (!fromRepair) {
                 insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
+                reprobeIfFresh(address, subId, dateMs, now)
             }
-            probeManager.reprobeAfterDecryptFailure(address, subId)
             return
         }
         // Round 49 — a group message is sender-key encrypted, not
@@ -525,7 +537,7 @@ class E2eReceiveManager @Inject constructor(
             E2eSessionDecryptor.Outcome.Failed -> {
                 Timber.i("E2E: fragment set %s could not be decrypted", fragment.messageId)
                 // Round 70 — repair-fed: no placeholder (see
-                // [handleFragment]). The re-probe still fires.
+                // [handleFragment]), and no rescue re-probe.
                 // 2026-12-15 — internal payloads (reaction, media
                 // key, sender key, requests, mutations) mint no
                 // placeholder either: they have no bubble of
@@ -538,8 +550,34 @@ class E2eReceiveManager @Inject constructor(
                 ) {
                     insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
                 }
-                probeManager.reprobeAfterDecryptFailure(address, subId)
+                // 2026-12-17 — repair-fed failures never
+                // re-probe (see [handleFragment]): the repair
+                // re-feeds the same unmirrored old sets on
+                // every resume, and one rescue probe per peer
+                // per pass was hundreds of automatic SMS a
+                // day. Live failures rescue only when fresh.
+                if (!fromRepair) {
+                    reprobeIfFresh(address, subId, dateMs, now)
+                }
             }
+        }
+    }
+
+    /**
+     * Rescue re-probe for a LIVE decrypt failure, freshness
+     * gated like the group key request (2026-12-13 app-open
+     * pings): only a genuinely new message (sent within a
+     * day) may emit a rescue probe. An old undecryptable set
+     * surfacing late — carrier redelivery, a restored inbox —
+     * must not emit traffic on app open; its placeholder
+     * still shows, and the thread-open rescue
+     * ([E2eProbeManager.recoverDecryptFailedOnThreadOpen])
+     * heals the session when the user actually opens the
+     * thread. Repair-fed failures never reach here.
+     */
+    private fun reprobeIfFresh(address: String, subId: Int?, dateMs: Long, now: Long) {
+        if (dateMs > 0 && now - dateMs in -3_600_000L..86_400_000L) {
+            probeManager.reprobeAfterDecryptFailure(address, subId)
         }
     }
 
@@ -1434,8 +1472,7 @@ class E2eReceiveManager @Inject constructor(
      * couldn't be decrypted." — the ciphertext is never shown.
      *
      * Round 67 — the placeholder is silent: no notification on any
-     * path (live or repair-fed). The re-probe still fires at the
-     * call sites.
+     * path (live or repair-fed).
      *
      * Round 68 — the placeholder is also read on insert, with no
      * unread bump: it is content the user cannot read, so it must

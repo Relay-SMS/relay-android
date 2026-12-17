@@ -117,8 +117,9 @@ import javax.inject.Singleton
  * Round 70 — two changes:
  *   - REPAIR-FED FAILURES MINT NO PLACEHOLDER: the sets are fed
  *     with `fromRepair = true` (see [E2eReceiveManager
- *     .handleFragment]), so a decrypt failure re-probes but
- *     creates no row — the old sets are re-fed on every cold
+ *     .handleFragment]), so a decrypt failure creates no row
+ *     (and, since 2026-12-17, fires no rescue re-probe either:
+ *     background repair never emits automatic traffic) — the old sets are re-fed on every cold
  *     start until the once-flag is set, and a stale session
  *     made each re-feed mint another bubble for a message that
  *     never arrived.
@@ -141,7 +142,17 @@ class MissedEncryptedRepair @Inject constructor(
     private val receiveManager: E2eReceiveManager,
     private val sessions: E2eSessionStore,
     @IoDispatcher private val io: CoroutineDispatcher,
+    // Persisted per-set repair-attempt clocks (2026-12-17):
+    // a set whose repair feed failed mints no placeholder, so
+    // it is never mirrored and was re-fed on every pass —
+    // every resume while a keyless pending media row existed.
+    // Nullable for hand-built tests (in-memory clock); Hilt
+    // provides the shared persisted instance.
+    signalClock: AutomaticSignalClock? = null,
 ) {
+
+    private val clock: AutomaticSignalClock =
+        signalClock ?: AutomaticSignalClock(null as java.io.File?)
 
     /** Outcome of one [repair] run. */
     data class Result(
@@ -206,6 +217,7 @@ class MissedEncryptedRepair @Inject constructor(
                 FeedDecision.ALREADY_HANDLED -> Unit
                 FeedDecision.SKIP_NO_SESSION -> skippedNoSession++
                 FeedDecision.SKIP_LOOKUP_FAILED -> skippedLookupFailed++
+                FeedDecision.SKIP_RECENTLY_ATTEMPTED -> Unit
                 FeedDecision.FEED -> {
                     val first = sorted.first()
                     sorted.forEach { row ->
@@ -217,13 +229,23 @@ class MissedEncryptedRepair @Inject constructor(
                             subId = row.subId,
                             // Round 70 — a repair-fed decrypt failure
                             // mints no placeholder (the set is old,
-                            // not a new message); the re-probe still
-                            // fires inside the manager.
+                            // not a new message). 2026-12-17 — and
+                            // fires no rescue re-probe: background
+                            // repair of old sets never emits
+                            // automatic traffic.
                             fromRepair = true,
                         )
                     }
                     if (receiveManager.isSetProcessed(first.address, first.fragment.messageId)) {
                         repaired++
+                    } else {
+                        // Stamp the failed attempt so the next
+                        // pass does not re-feed this set for a
+                        // day (see [decideFeed]).
+                        clock.put(
+                            repairAttemptKey(first),
+                            AutomaticSignalClock.Entry(System.currentTimeMillis()),
+                        )
                     }
                 }
             }
@@ -268,6 +290,20 @@ class MissedEncryptedRepair @Inject constructor(
 
         /** Feed the set through [E2eReceiveManager.handleFragment]. */
         FEED,
+
+        /**
+         * The set's repair feed failed within the day: skip
+         * until [REPAIR_RETRY_INTERVAL_MS] elapses (2026-12-17).
+         */
+        SKIP_RECENTLY_ATTEMPTED,
+    }
+
+    private fun repairAttemptKey(first: Candidate): String =
+        "repair-set:${first.address}:${first.fragment.messageId}"
+
+    private companion object {
+        /** One repair re-feed per failed set per day at most. */
+        const val REPAIR_RETRY_INTERVAL_MS: Long = 24 * 60 * 60 * 1000L
     }
 
     private suspend fun decideFeed(
@@ -279,6 +315,21 @@ class MissedEncryptedRepair @Inject constructor(
         // the completing fragment's URI is mirrored.
         if (sorted.any { it.telephonyUri in mirroredSet }) return FeedDecision.ALREADY_HANDLED
         val first = sorted.first()
+        // 2026-12-17 — a set whose repair feed already failed
+        // within the day is not re-fed: it mints no placeholder,
+        // so it is never mirrored, and re-feeding it on every
+        // pass (every resume while a keyless pending media row
+        // exists) re-ran the decrypt — and, before the
+        // repair-fed re-probe was removed, sent a rescue probe
+        // per peer per pass. A session that heals later is
+        // picked up by the next day's pass or the thread-open
+        // kept-ciphertext retry.
+        val lastAttempt = clock.get(repairAttemptKey(first))?.atMs
+        if (lastAttempt != null &&
+            System.currentTimeMillis() - lastAttempt < REPAIR_RETRY_INTERVAL_MS
+        ) {
+            return FeedDecision.SKIP_RECENTLY_ATTEMPTED
+        }
         // Session lookup, cached per sender for the run (see the
         // cache comment in [repair]).
         var hasSession = sessionByAddress[first.address]

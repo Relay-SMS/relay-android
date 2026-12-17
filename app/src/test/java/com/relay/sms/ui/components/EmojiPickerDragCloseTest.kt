@@ -75,6 +75,19 @@ class EmojiPickerDragCloseTest {
     }
 
     @Test
+    fun `no pack is active while recently used is at the top`() {
+        // Recents header + row occupy items 0-1, so the first
+        // pack section starts at 2 (Kristin 2026-12-17: opening
+        // the drawer shows Recently used first, with no pack
+        // highlighted in the bottom bar).
+        val starts = listOf(2, 27)
+        assertThat(activeStickerSection(starts, 0)).isEqualTo(-1)
+        assertThat(activeStickerSection(starts, 1)).isEqualTo(-1)
+        assertThat(activeStickerSection(starts, 2)).isEqualTo(0)
+        assertThat(activeStickerSection(starts, 27)).isEqualTo(1)
+    }
+
+    @Test
     fun `a section that emits nothing never becomes active`() {
         // Built-in section hidden while searching: start -1.
         val starts = listOf(-1, 0, 12)

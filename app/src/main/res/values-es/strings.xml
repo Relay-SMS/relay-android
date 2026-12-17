@@ -1899,7 +1899,7 @@
     <string name="pro_plan_annual">Anual</string>
     <string name="pro_plan_monthly">Mensual</string>
     <string name="pro_plan_subscription">Suscripción</string>
-    <string name="pro_key_installed_phone">Clave de licencia instalada en tu teléfono</string>
+    <string name="pro_key_installed_phone">Clave de licencia en tu teléfono</string>
     <string name="pro_status_trial_until">Tu prueba gratuita de Pro dura hasta el %1$s</string>
     <string name="pro_status_trial_ended">Tu prueba gratuita de Pro ha terminado.</string>
     <string name="pro_status_synced">Pro está activo desde tu teléfono.</string>
@@ -1923,10 +1923,9 @@
     <string name="pro_key_hint">Introduce tu clave</string>
     <string name="pro_key_activate">Activar</string>
     <string name="pro_key_remove">Quitar clave de licencia</string>
-    <string name="pro_key_installed">Clave de licencia instalada: %1$s</string>
+    <string name="pro_key_installed">Clave de licencia: %1$s</string>
     <string name="pro_key_invalid">Esa clave no es válida. Revísala e inténtalo de nuevo.</string>
     <string name="pro_key_unavailable">La activación de licencias aún no está disponible. Comprar Pro llegará pronto — la prueba gratuita ya funciona.</string>
-    <string name="pro_key_activated">Relay Pro ya está activo.</string>
     <string name="pro_key_scan_invalid">Ese código QR no es una clave de licencia de Relay.</string>
     <string name="pro_key_scan_hint">Apunte la cámara al código QR de su clave de licencia.</string>
     <string name="pro_key_scan_title">Escanee su clave de licencia</string>

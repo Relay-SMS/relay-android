@@ -59,6 +59,37 @@ class LicenseEntitlementTest {
     }
 
     @Test
+    fun `only an activated license counts as activated, not free or trial`() {
+        assertThat(Entitlement.FREE.hasActivatedLicense).isFalse()
+        val trial = evaluateEntitlement(
+            LicenseFacts(trialStartedAtMs = now),
+            now,
+        )
+        assertThat(trial.hasActivatedLicense).isFalse()
+        // A hub trial synced to a linked device is a synced grant
+        // with the trial plan, not an activated license.
+        val syncedTrial = evaluateEntitlement(
+            LicenseFacts(
+                syncedPro = true,
+                syncedExpiresAtMs = now + TRIAL_LENGTH_MS,
+                syncedPlan = PLAN_TRIAL,
+            ),
+            now,
+        )
+        assertThat(syncedTrial.hasActivatedLicense).isFalse()
+        val key = evaluateEntitlement(
+            LicenseFacts(keyTier = TIER_PRO, keyPlan = "lifetime"),
+            now,
+        )
+        assertThat(key.hasActivatedLicense).isTrue()
+        val syncedPaid = evaluateEntitlement(
+            LicenseFacts(syncedPro = true, syncedPlan = "annual"),
+            now,
+        )
+        assertThat(syncedPaid.hasActivatedLicense).isTrue()
+    }
+
+    @Test
     fun `winding the clock back cannot stretch the trial`() {
         val facts = LicenseFacts(
             trialStartedAtMs = now,

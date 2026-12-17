@@ -1891,7 +1891,7 @@
     <string name="pro_plan_annual">Annual</string>
     <string name="pro_plan_monthly">Monthly</string>
     <string name="pro_plan_subscription">Subscription</string>
-    <string name="pro_key_installed_phone">License key installed on your phone</string>
+    <string name="pro_key_installed_phone">License key on your phone</string>
     <string name="pro_status_trial_until">Your free Pro trial runs until %1$s</string>
     <string name="pro_status_trial_ended">Your free Pro trial has ended.</string>
     <string name="pro_status_synced">Pro is active from your phone.</string>
@@ -1915,10 +1915,9 @@
     <string name="pro_key_hint">Enter your key</string>
     <string name="pro_key_activate">Activate</string>
     <string name="pro_key_remove">Remove license key</string>
-    <string name="pro_key_installed">License key installed: %1$s</string>
+    <string name="pro_key_installed">License key: %1$s</string>
     <string name="pro_key_invalid">That key is not valid. Check it and try again.</string>
     <string name="pro_key_unavailable">License activation is not available yet. Buying Pro is coming soon — the free trial works now.</string>
-    <string name="pro_key_activated">Relay Pro is now active.</string>
     <string name="pro_key_scan_invalid">That QR code isn\'t a Relay license key.</string>
     <string name="pro_key_scan_hint">Point the camera at the QR code for your license key.</string>
     <string name="pro_key_scan_title">Scan your license key</string>

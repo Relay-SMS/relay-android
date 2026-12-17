@@ -36,11 +36,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
+import com.relay.sms.domain.licensing.PLAN_TRIAL
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.screens.license.rememberEntitlement
+import com.relay.sms.ui.theme.brandBlue
 
 // ============================================================================
 // Round 24 — the Settings landing. It shows ONLY the ten [SettingsSection]
@@ -113,6 +115,13 @@ internal fun SettingsLandingContent(
     onInviteFriends: () -> Unit,
 ) {
     val sdkInt = android.os.Build.VERSION.SDK_INT
+    val entitlement = rememberEntitlement()
+    // Kristin 2026-12-17 — until a license is activated, the top
+    // Relay Pro row alone is brand blue so it stands out; Linked
+    // devices and Encryption below it stay normal. Free and trial
+    // (not paid) are blue; an activated license turns the blue off.
+    val highlightProRow = !entitlement.hasActivatedLicense
+    val proRowColor = brandBlue()
     val onTap: (SettingsSection) -> Unit = { section ->
         when (section.destination) {
             SettingsDestination.SUB_SCREEN -> onOpenSection(section)
@@ -140,8 +149,11 @@ internal fun SettingsLandingContent(
             modifier = Modifier.padding(bottom = 16.dp),
         ) {
             for (section in sections) {
-                item(onClick = { onTap(section) }) {
-                    val entitlement = rememberEntitlement()
+                val highlighted = section == SettingsSection.PRO_LICENSE && highlightProRow
+                item(
+                    onClick = { onTap(section) },
+                    containerColor = if (highlighted) proRowColor else null,
+                ) {
                     // Barebones licensing — Linked devices is Pro: dimmed
                     // with the PRO pill for free users. The tap still
                     // opens the screen (an already-linked device must
@@ -155,7 +167,8 @@ internal fun SettingsLandingContent(
                         subtitle = if (section == SettingsSection.PRO_LICENSE) {
                             stringResource(
                                 when {
-                                    entitlement.onTrial ->
+                                    entitlement.onTrial ||
+                                        entitlement.plan == PLAN_TRIAL ->
                                         R.string.pro_row_subtitle_trial
                                     entitlement.pro ->
                                         R.string.pro_row_subtitle_active
@@ -165,6 +178,7 @@ internal fun SettingsLandingContent(
                         } else {
                             null
                         },
+                        highlighted = highlighted,
                         chevron = true,
                         modifier = Modifier.proDim(!gatedRow),
                         trailing = if (gatedRow) {
