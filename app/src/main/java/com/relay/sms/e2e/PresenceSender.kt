@@ -53,7 +53,17 @@ class PresenceSender @Inject constructor(
     // provides the real store.
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
+    // Persisted automatic-signal clocks (2026-12-17): the
+    // VIEWING coalesce must survive a process restart, or
+    // the first thread entry after an unlock re-sends a
+    // VIEWING the peer already holds. Nullable for
+    // hand-built tests (in-memory clock).
+    signalClock: AutomaticSignalClock? = null,
 ) {
+
+    private val clock: AutomaticSignalClock =
+        signalClock ?: AutomaticSignalClock(null as java.io.File?)
+
     /**
      * Clock seam for the coalescing gate's tests. A var, not a
      * constructor parameter: Hilt cannot bind `() -> Long`
@@ -64,19 +74,18 @@ class PresenceSender @Inject constructor(
     // VIEWING coalescing (2026-12-12): last accepted VIEWING per
     // signal key (1:1 peer, or group + member — a group VIEWING
     // must never coalesce away the 1:1 signal to the same
-    // person, or the reverse). Thread open/close flapping
-    // across screens (each with its own ViewModel) previously
-    // emitted a VIEWING per flap; the peer already holds the
-    // signal inside [PresencePolicy.VIEWING_COALESCE_MS], so a
-    // repeat is dropped here, at the one sender every path
-    // shares. A STOP clears the entry, so leaving and
-    // genuinely returning re-sends at once. The window sits
-    // below the 20 s heartbeat, so heartbeats always go out
-    // (see [PresencePolicy.VIEWING_COALESCE_MS]). Only a send
-    // the radio accepted is recorded (2026-12-15): recording
-    // before the send let one refused/dropped packet coalesce
-    // away its own retries.
-    private val lastViewingAtMs = mutableMapOf<String, Long>()
+    // person, or the reverse), persisted in [clock] since
+    // 2026-12-17 ("presence-viewing:<key>"). Thread open/close
+    // flapping across screens (each with its own ViewModel)
+    // previously emitted a VIEWING per flap; the peer already
+    // holds the signal inside
+    // [PresencePolicy.VIEWING_COALESCE_MS], so a repeat is
+    // dropped here, at the one sender every path shares. A
+    // STOP clears the entry, so leaving and genuinely
+    // returning re-sends at once. Only a send the radio
+    // accepted is recorded (2026-12-15): recording before the
+    // send let one refused/dropped packet coalesce away its
+    // own retries.
 
     /**
      * True when this VIEWING is a coalesced duplicate. A
@@ -91,16 +100,16 @@ class PresenceSender @Inject constructor(
         } else {
             PresencePolicy.VIEWING_COALESCE_MS
         }
-        val now = nowMs()
-        return synchronized(lastViewingAtMs) {
-            val last = lastViewingAtMs[key]
-            last != null && now - last < windowMs
-        }
+        val last = clock.get("presence-viewing:$key")?.atMs ?: return false
+        return nowMs() - last < windowMs
     }
 
     /** Records an accepted VIEWING for [key] (see the coalescing note above). */
     private fun recordViewing(key: String) {
-        synchronized(lastViewingAtMs) { lastViewingAtMs[key] = nowMs() }
+        clock.put(
+            "presence-viewing:$key",
+            AutomaticSignalClock.Entry(nowMs()),
+        )
     }
 
     /** Explicit Carrier-safe-off override for signals only. */
@@ -110,7 +119,7 @@ class PresenceSender @Inject constructor(
 
     /** A STOP ends the episode: the next VIEWING is never coalesced. */
     private fun clearViewing(key: String) {
-        synchronized(lastViewingAtMs) { lastViewingAtMs.remove(key) }
+        clock.remove("presence-viewing:$key")
     }
 
     /**

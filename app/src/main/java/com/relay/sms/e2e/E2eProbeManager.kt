@@ -359,8 +359,16 @@ class E2eProbeManager @Inject constructor(
     private val messageDao:
     com.relay.sms.data.local.db.dao.MessageDao? = null,
     private val handshakeHandler: dagger.Lazy<E2eHandshakeHandler>? = null,
+    // Persisted automatic-signal clocks (2026-12-17 unlock
+    // +8): the profile-request backoff must survive a
+    // process restart, or every unlock re-asks. Nullable
+    // for hand-built tests (in-memory clock).
+    signalClock: AutomaticSignalClock? = null,
 ) {
     private val probeMutex = Mutex()
+
+    private val clock: AutomaticSignalClock =
+        signalClock ?: AutomaticSignalClock(null as java.io.File?)
 
     private companion object {
         /** Error-log tag for manual-retry failures (round 42). */
@@ -387,44 +395,25 @@ class E2eProbeManager @Inject constructor(
          * fountain — one evidence probe per peer per day.
          */
         const val EVIDENCE_MIN_INTERVAL_MS: Long = 24 * 60 * 60 * 1000L
-
-        /** Minimum spacing between profile-refresh requests to one peer. */
-        const val PROFILE_REQUEST_MIN_INTERVAL_MS: Long = 5 * 60 * 1000L
-
-        /**
-         * No-response backoff for profile-refresh requests
-         * (2026-12-12): a peer who never answers (Relay off /
-         * not the default SMS app) must not be re-asked every
-         * five minutes on every thread open. Spacing doubles
-         * per consecutive accepted-but-unanswered ask, capped
-         * at twelve hours; a changed profile record (the peer
-         * answered / pushed) resets the streak.
-         */
-        val PROFILE_REQUEST_BACKOFF_MS: List<Long> = listOf(
-            5 * 60 * 1000L,
-            30 * 60 * 1000L,
-            2 * 60 * 60 * 1000L,
-            12 * 60 * 60 * 1000L,
-        )
     }
 
-    // canonical -> (last accepted ask, consecutive unanswered
-    // asks, profile stamp held at that ask). See
-    // PROFILE_REQUEST_BACKOFF_MS.
-    private val profileRequestedAtMs =
-        mutableMapOf<String, Triple<Long, Int, Long>>()
+    // Last accepted profile ask per canonical peer lives in
+    // the persisted [clock] ("profile-req:<peer>", count =
+    // consecutive unanswered asks, stamp = profile stamp
+    // held at that ask). See [ProfileRequestPolicy].
 
     /**
      * Profile self-heal on thread open: an ENCRYPTED peer is
-     * asked to re-send its profile when it differs from what
-     * we hold ([ProfileRequestPacket] carries the known
-     * timestamp/hash, so an unchanged profile earns silence,
-     * never a packet back), throttled per peer.
-     * Covers a profile that never arrived AND a lost
-     * profile-change burst — the stored record looked
-     * healthy in that case, so the old avatar showed forever
-     * with no repair trigger. No record at all keeps the
-     * boot-status request an older peer understands.
+     * asked to re-send its profile when what we hold is
+     * missing or incomplete ([ProfileRequestPacket] carries
+     * the known timestamp/hash, so an unchanged profile
+     * earns silence, never a packet back), throttled per
+     * peer. A complete stored profile is NOT re-asked on
+     * entry — it seeds the clock and the lost-change-burst
+     * safety net re-asks at most weekly ([ProfileRequestPolicy],
+     * 2026-12-17: no handshake for a profile held whole).
+     * No record at all keeps the boot-status request an
+     * older peer understands.
      */
     private suspend fun requestMissingProfile(conversationId: Long, address: String) {
         // Carrier blocking (2026-12-11): no profile-repair
@@ -441,22 +430,23 @@ class E2eProbeManager @Inject constructor(
                 store.avatarFile(canonical, hash) != null
             val now = System.currentTimeMillis()
             val knownStamp = record?.updatedAtMs ?: 0L
-            val due = synchronized(profileRequestedAtMs) {
-                val previous = profileRequestedAtMs[canonical]
-                when {
-                    previous == null -> true
-                    // The record changed since the last ask: the
-                    // peer answered or pushed — reset the streak.
-                    previous.third != knownStamp -> true
-                    else -> {
-                        val spacing = PROFILE_REQUEST_BACKOFF_MS[
-                            minOf(previous.second, PROFILE_REQUEST_BACKOFF_MS.lastIndex)
-                        ]
-                        now - previous.first >= spacing
-                    }
-                }
+            val previous = clock.get("profile-req:$canonical")
+            val complete = record != null && (hash == null || hasAvatarFile)
+            val decision = ProfileRequestPolicy.decide(
+                complete = complete,
+                knownStamp = knownStamp,
+                previous = previous,
+                now = now,
+            )
+            if (decision == ProfileRequestPolicy.Decision.SEED) {
+                // Held whole: record the stamp, send nothing.
+                // The weekly safety net runs from here.
+                clock.put(
+                    "profile-req:$canonical",
+                    AutomaticSignalClock.Entry(now, count = 0, stamp = knownStamp),
+                )
             }
-            if (due) {
+            if (decision == ProfileRequestPolicy.Decision.SEND) {
                 // Stamp the throttle ONLY on an accepted send:
                 // a refused request (radio off, no service)
                 // previously still consumed the 5-minute
@@ -482,16 +472,15 @@ class E2eProbeManager @Inject constructor(
                     hasAvatarFile,
                 )
                 if (accepted) {
-                    synchronized(profileRequestedAtMs) {
-                        val previous = profileRequestedAtMs[canonical]
-                        val streak = if (previous?.third == knownStamp) {
-                            previous.second + 1
-                        } else {
-                            0
-                        }
-                        profileRequestedAtMs[canonical] =
-                            Triple(now, streak, knownStamp)
+                    val streak = if (previous?.stamp == knownStamp) {
+                        previous.count + 1
+                    } else {
+                        0
                     }
+                    clock.put(
+                        "profile-req:$canonical",
+                        AutomaticSignalClock.Entry(now, streak, knownStamp),
+                    )
                 }
             }
         }

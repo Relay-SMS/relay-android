@@ -64,6 +64,15 @@ object LicenseKey {
 
         /** Signature fine, but the tier claim is not one we sell. */
         data object UnknownTier : Result
+
+        /**
+         * A website-issued `RLY-…` key: genuine shape, but only
+         * the server can verify it (it answers with a signed
+         * `refreshed_key`). Grants nothing until that claim
+         * succeeds — unlike a signed key, it cannot activate
+         * offline.
+         */
+        data object NeedsServer : Result
     }
 
     /**
@@ -77,6 +86,14 @@ object LicenseKey {
      */
     fun extractFromQrText(text: String): String? =
         QR_KEY_REGEX.find(text)?.value
+
+    /** True for a website-issued `RLY-XXXX-…` key (see [Result.NeedsServer]). */
+    fun isServerKey(key: String): Boolean =
+        SERVER_KEY_REGEX.matches(key.trim())
+
+    private val SERVER_KEY_REGEX = Regex(
+        "RLY-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}",
+    )
 
     private val QR_KEY_REGEX = Regex(
         "RELAY1\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+" +

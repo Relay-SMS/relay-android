@@ -15,6 +15,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -83,8 +85,11 @@ import com.relay.sms.R
 import com.relay.sms.domain.licensing.Entitlement
 import com.relay.sms.domain.licensing.EntitlementSource
 import com.relay.sms.domain.licensing.TRIAL_LENGTH_MS
+import com.relay.sms.licensing.ActivationOutcome
+import com.relay.sms.licensing.LicenseActivationSync
 import com.relay.sms.licensing.LicenseKey
 import com.relay.sms.licensing.LicenseStore
+import com.relay.sms.licensing.OTHER_PHONE_REASONS
 import com.relay.sms.ui.components.QrScannerScreen
 import com.relay.sms.ui.components.RelayHint
 import com.relay.sms.ui.components.RelaySectionLabel
@@ -106,9 +111,14 @@ import kotlin.math.ceil
  * not exist yet (launch-safe: nothing here can be bought or enabled).
  *
  * Key activation verifies a signed offline key (see [LicenseKey])
- * against the embedded kid-1 backend public key. There is no
- * onboarding and no purchase
- * flow in this barebones version.
+ * against the embedded kid-1 backend public key, installs it
+ * locally at once, and claims it on the server immediately
+ * when online (see [LicenseActivationSync]); offline, the
+ * claim is retried opportunistically. A key the server says
+ * lives on another phone, or is revoked, explains itself
+ * here and grants nothing until re-activated on this phone.
+ * There is no onboarding and no purchase flow in this
+ * barebones version.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,19 +136,74 @@ fun RelayProScreen(onBack: () -> Unit) {
     val invalidText = stringResource(R.string.pro_key_invalid)
     val unavailableText = stringResource(R.string.pro_key_unavailable)
     val scanInvalidText = stringResource(R.string.pro_key_scan_invalid)
-    // Shared by the arrow button and the QR scanner: a scanned key
-    // activates immediately, no extra tap.
-    val activate = { key: String ->
-        message = when (LicenseStore.activate(key)) {
-            is LicenseKey.Result.Valid -> activatedText
-            LicenseKey.Result.VerificationUnavailable -> unavailableText
-            else -> invalidText
-        }
-        if (message == activatedText) keyText = ""
-    }
-    LaunchedEffect(Unit) { LicenseStore.refresh() }
-    val scrollState = rememberScrollState()
+    val savedOfflineText = stringResource(R.string.pro_key_saved_offline)
+    val otherPhoneText = stringResource(R.string.pro_key_other_phone)
+    val revokedText = stringResource(R.string.pro_key_revoked)
+    val expiredText = stringResource(R.string.pro_status_expired)
+    val clientModeText = stringResource(R.string.pro_key_client_mode)
     val scope = rememberCoroutineScope()
+    // A linked device inherits Pro from the hub phone and
+    // never activates a key of its own. Unknown until read;
+    // activation waits for the answer rather than guessing.
+    var isClient by remember { mutableStateOf<Boolean?>(null) }
+    // The server's verdict on a claim, as the message line.
+    // Offline (Unavailable) keeps the local message: a signed
+    // key already works, a legacy key is saved for later.
+    val claimMessage = { outcome: ActivationOutcome?, offlineText: String ->
+        when (outcome) {
+            is ActivationOutcome.Claimed -> activatedText
+            is ActivationOutcome.Blocked -> when {
+                outcome.reason in OTHER_PHONE_REASONS -> otherPhoneText
+                outcome.reason == "expired" -> expiredText
+                else -> revokedText
+            }
+            is ActivationOutcome.Rejected -> invalidText
+            ActivationOutcome.Unavailable, null -> offlineText
+        }
+    }
+    // Shared by the arrow button and the QR scanner: a scanned key
+    // activates immediately, no extra tap. The key installs
+    // locally first (a signed key works offline at once), then
+    // the claim goes to the server immediately when online.
+    val activate = { key: String ->
+        if (isClient == true) {
+            message = clientModeText
+        } else {
+            when (LicenseStore.activate(key)) {
+                is LicenseKey.Result.Valid -> {
+                    message = activatedText
+                    keyText = ""
+                    scope.launch {
+                        message = claimMessage(
+                            LicenseActivationSync.activateNow(),
+                            activatedText,
+                        )
+                    }
+                }
+                LicenseKey.Result.NeedsServer -> {
+                    message = savedOfflineText
+                    keyText = ""
+                    scope.launch {
+                        message = claimMessage(
+                            LicenseActivationSync.activateNow(),
+                            savedOfflineText,
+                        )
+                    }
+                }
+                LicenseKey.Result.VerificationUnavailable ->
+                    message = unavailableText
+                else -> message = invalidText
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        LicenseStore.refresh()
+        // Opening the Pro screen re-checks the claim now
+        // (floored inside so repeat opens cannot hammer).
+        LicenseActivationSync.onForeground(force = true)
+        isClient = !LicenseActivationSync.isHubDevice()
+    }
+    val scrollState = rememberScrollState()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -171,6 +236,13 @@ fun RelayProScreen(onBack: () -> Unit) {
         ) {
             ProCard(
                 entitlement = entitlement,
+                maskedKey = LicenseStore.maskedKey(),
+                onRemoveKey = {
+                    // Local removal is immediate; the server
+                    // release is best-effort behind it.
+                    LicenseActivationSync.removeKey()
+                    message = null
+                },
                 onStartTrial = { LicenseStore.startTrial() },
                 onUpgrade = {
                     scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
@@ -192,6 +264,10 @@ fun RelayProScreen(onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = 28.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
             )
+            if (isClient == true) {
+                RelayHint(clientModeText)
+                Spacer(Modifier.height(8.dp))
+            }
             RelaySettingsGroup {
                 item(
                     onClick = {
@@ -260,12 +336,49 @@ fun RelayProScreen(onBack: () -> Unit) {
                 RelayHint(it)
             }
             val masked = LicenseStore.maskedKey()
-            if (masked != null) {
+            // The activated card already shows the installed key
+            // and its Remove button (Kristin mockup); the rows
+            // below remain for a key that is NOT the active grant
+            // (blocked / expired), where they explain themselves.
+            if (masked != null &&
+                entitlement.source != EntitlementSource.LICENSE_KEY
+            ) {
                 RelayHint(stringResource(R.string.pro_key_installed, masked))
+                val blockedReason = entitlement.keyBlockedReason
+                if (blockedReason != null) {
+                    RelayHint(
+                        when {
+                            blockedReason in OTHER_PHONE_REASONS -> otherPhoneText
+                            blockedReason == "expired" -> expiredText
+                            else -> revokedText
+                        },
+                    )
+                }
+                if (blockedReason in OTHER_PHONE_REASONS && isClient != true) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                message = claimMessage(
+                                    LicenseActivationSync.activateNow(),
+                                    savedOfflineText,
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(48.dp),
+                    ) {
+                        Text(stringResource(R.string.pro_key_use_this_phone))
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(
                     onClick = {
-                        LicenseStore.removeKey()
+                        // Local removal is immediate; the server
+                        // release is best-effort behind it.
+                        LicenseActivationSync.removeKey()
                         message = null
                     },
                     modifier = Modifier
@@ -345,15 +458,28 @@ fun RelayProScreen(onBack: () -> Unit) {
  * (13dp solid-check glyphs on 20dp rows) open above the Upgrade
  * button; it starts collapsed every time this screen is entered.
  * Other states keep the same shell so the page never changes shape.
+ *
+ * Activated paid state (Kristin mockup, 2026-12-17): the same blue
+ * card, "Relay Pro" left and the plan right (Lifetime / Annual /
+ * Monthly), the installed-key pill (check glyph, #1A3BA6 at 50%
+ * fill, white text at 75%), the outlined Remove license key pill,
+ * and the active / expiry line centered below. No progress bar
+ * for subscriptions — Kristin wants auto-renew to be forgettable,
+ * not a countdown. A linked tablet inherits the grant, so its
+ * pill says the key is installed on the phone and there is no
+ * Remove button (removing is the hub phone's action).
  */
 @Composable
 private fun ProCard(
     entitlement: Entitlement,
+    maskedKey: String?,
+    onRemoveKey: () -> Unit,
     onStartTrial: () -> Unit,
     onUpgrade: () -> Unit,
 ) {
     val nowMs = System.currentTimeMillis()
     val onCard = onBrandBlue()
+    val activated = entitlement.pro && !entitlement.onTrial
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -385,8 +511,21 @@ private fun ProCard(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                entitlement.pro -> ProPill()
+                activated -> Text(
+                    text = planLabel(entitlement),
+                    color = onCard,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
             }
+        }
+        if (activated) {
+            ActivatedCardBody(
+                entitlement = entitlement,
+                maskedKey = maskedKey,
+                onRemoveKey = onRemoveKey,
+            )
+            return@Column
         }
         if (entitlement.onTrial) {
             Spacer(Modifier.height(12.dp))
@@ -582,6 +721,100 @@ private fun ProCard(
     }
 }
 
+/** Plans that read as Lifetime in the card header. */
+private val LIFETIME_PLANS = setOf("lifetime", "lifetime_cloud", "beta")
+
+/**
+ * The activated card's top-right plan label. The server names the
+ * plan at activation; before that verdict lands (offline signed
+ * key) a key with no expiry is lifetime and a key with one is a
+ * subscription whose interval is not known yet — never guessed.
+ */
+@Composable
+private fun planLabel(entitlement: Entitlement): String =
+    stringResource(
+        when {
+            entitlement.plan == "annual" -> R.string.pro_plan_annual
+            entitlement.plan == "monthly" -> R.string.pro_plan_monthly
+            entitlement.plan in LIFETIME_PLANS -> R.string.pro_plan_lifetime
+            entitlement.expiresAtMs == null -> R.string.pro_plan_lifetime
+            else -> R.string.pro_plan_subscription
+        },
+    )
+
+/**
+ * The activated paid card body (Kristin mockup, 2026-12-17):
+ * installed-key pill, outlined Remove pill, active line. No
+ * subscription progress bar, by design.
+ */
+@Composable
+private fun ActivatedCardBody(
+    entitlement: Entitlement,
+    maskedKey: String?,
+    onRemoveKey: () -> Unit,
+) {
+    val onCard = onBrandBlue()
+    val localKey = entitlement.source == EntitlementSource.LICENSE_KEY &&
+        maskedKey != null
+    Spacer(Modifier.height(20.dp))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            // Kristin's exact pill fill: #1A3BA6 at 50%.
+            .background(Color(0xFF1A3BA6).copy(alpha = 0.5f))
+            .padding(horizontal = 18.dp),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_check_circle),
+            contentDescription = null,
+            tint = onCard,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = if (localKey) {
+                stringResource(R.string.pro_key_installed, maskedKey)
+            } else {
+                stringResource(R.string.pro_key_installed_phone)
+            },
+            // Kristin's exact pill text: white at 75%.
+            color = onCard.copy(alpha = 0.75f),
+            fontSize = 15.sp,
+            modifier = Modifier.padding(start = 12.dp),
+        )
+    }
+    if (localKey) {
+        Spacer(Modifier.height(16.dp))
+        OutlinedButton(
+            onClick = onRemoveKey,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(1.dp, onCard),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = onCard,
+            ),
+        ) {
+            Text(
+                text = stringResource(R.string.pro_key_remove),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    Text(
+        text = statusText(entitlement),
+        modifier = Modifier.fillMaxWidth(),
+        color = onCard.copy(alpha = 0.65f),
+        fontSize = 13.sp,
+        textAlign = TextAlign.Center,
+    )
+}
+
 /** Whole days of trial remaining, rounded up; 0 once it has ended. */
 internal fun trialDaysLeft(trialEndsAtMs: Long?, nowMs: Long): Int {
     val remaining = (trialEndsAtMs ?: return 0) - nowMs
@@ -605,13 +838,20 @@ private fun statusText(entitlement: Entitlement): String {
     return when {
         entitlement.onTrial && date != null ->
             stringResource(R.string.pro_status_trial_until, date)
-        entitlement.pro && entitlement.source == EntitlementSource.SYNCED_FROM_PHONE ->
-            stringResource(R.string.pro_status_synced)
         entitlement.pro && date != null ->
             stringResource(R.string.pro_status_active_until, date)
+        entitlement.pro && entitlement.plan in LIFETIME_PLANS ->
+            stringResource(R.string.pro_status_lifetime)
+        entitlement.pro && entitlement.source == EntitlementSource.SYNCED_FROM_PHONE ->
+            stringResource(R.string.pro_status_synced)
         entitlement.pro && entitlement.source == EntitlementSource.LICENSE_KEY ->
             stringResource(R.string.pro_status_lifetime)
         entitlement.pro -> stringResource(R.string.pro_status_active)
+        entitlement.keyBlockedReason in OTHER_PHONE_REASONS ->
+            stringResource(R.string.pro_status_other_phone)
+        entitlement.keyBlockedReason == "revoked" ||
+            entitlement.keyBlockedReason == "refunded" ->
+            stringResource(R.string.pro_status_revoked)
         LicenseStore.maskedKey() != null -> stringResource(R.string.pro_status_expired)
         entitlement.trialUsed -> stringResource(R.string.pro_status_trial_ended)
         else -> stringResource(R.string.pro_status_free)

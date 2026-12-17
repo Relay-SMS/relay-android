@@ -152,7 +152,19 @@ class BootStatusResponder @Inject constructor(
     // carrier message-blocking flood).
     private val profileSender: ProfileSender? = null,
     private val ownProfileRepository: com.relay.sms.profile.OwnProfileRepository? = null,
+    // Persisted automatic-signal clocks (2026-12-17 unlock
+    // +8): responder-side caps. The requester throttles its
+    // asks, but its clock was in memory, so a peer restart
+    // could re-ask and draw a full answer (STOP + last
+    // viewed + receipt, group fan-out) every time. One
+    // answer per requester per interval, persisted.
+    // Nullable for hand-built tests (in-memory clock).
+    signalClock: AutomaticSignalClock? = null,
 ) {
+
+    private val clock: AutomaticSignalClock =
+        signalClock ?: AutomaticSignalClock(null as java.io.File?)
+
     /**
      * Answers one status request from [address]: a STOP presence
      * packet and/or a fresh read receipt, per the request's flags
@@ -226,6 +238,21 @@ class BootStatusResponder @Inject constructor(
             (snapshot.avatarHashHex != null && !request.hasAvatarFile)
         // Match + file held: silence (see the KDoc above).
         if (unchanged && !chunksNeeded) return@runCatching false
+        // Responder cap (2026-12-17): at most one profile
+        // answer per requester per interval, persisted — a
+        // requester whose throttle reset on restart must not
+        // draw packet + avatar chunks on every unlock.
+        // Claimed only when an answer will actually go out:
+        // an unchanged-match ask above earns silence and
+        // must not burn the cap a real mismatch needs.
+        if (!clock.tryAcquire(
+                "profile-answer:${address.canonicalPhone()}",
+                System.currentTimeMillis(),
+                PROFILE_ANSWER_INTERVAL_MS,
+            )
+        ) {
+            return@runCatching false
+        }
         val subId = (settings.hydratedOrNull() ?: AppSettings()).sending.defaultSubId
         // Async: a paced chunk burst must not hold the
         // data-SMS receiver's goAsync broadcast open. Force
@@ -257,6 +284,31 @@ class BootStatusResponder @Inject constructor(
             conversationRepo.findOneToOneConversationId(address)
         }.getOrNull() ?: return false
         val current = settings.hydratedOrNull() ?: AppSettings()
+        // Nothing requested-and-enabled: silence, and no cap
+        // burned on an answer that sends nothing.
+        val presenceWanted = request.presenceRequested &&
+            current.encryption.presenceIndicators
+        val readWanted = request.readRequested && current.encryption.readReceipts
+        val profileWanted = request.profileRequested && profileSender != null &&
+            ownProfileRepository != null
+        val willAnswer = presenceWanted || readWanted || profileWanted
+        // Responder cap (2026-12-17): one boot answer per
+        // requester per interval, persisted. A profile-flag
+        // request (thread-open self-heal) has its own key so
+        // a recent plain boot answer cannot starve it.
+        val capKey = if (request.profileRequested) {
+            "boot-profile-answer:${address.canonicalPhone()}"
+        } else {
+            "boot-answer:${address.canonicalPhone()}"
+        }
+        val capClaimed = willAnswer && clock.tryAcquire(
+            capKey,
+            System.currentTimeMillis(),
+            BOOT_ANSWER_INTERVAL_MS,
+        )
+        if (!capClaimed) {
+            return false
+        }
         val subId = current.sending.defaultSubId
         var answered = false
         if (request.presenceRequested && current.encryption.presenceIndicators) {
@@ -335,6 +387,23 @@ class BootStatusResponder @Inject constructor(
     ): Boolean {
         val target = groupTarget(address, request.groupIdHex) ?: return false
         val current = settings.hydratedOrNull() ?: AppSettings()
+        val presenceWanted = request.presenceRequested &&
+            current.encryption.presenceIndicators
+        val readWanted = request.readRequested && current.encryption.readReceipts
+        val willAnswer = presenceWanted || readWanted
+        if (!willAnswer) return false
+        // Responder cap (2026-12-17): the group answer fans
+        // out to every member, so it is capped hardest — one
+        // per (requester, group) per interval, persisted.
+        // Claimed only when an answer will actually go out.
+        val groupCapClaimed = clock.tryAcquire(
+            "boot-group-answer:${address.canonicalPhone()}:${request.groupIdHex}",
+            System.currentTimeMillis(),
+            BOOT_ANSWER_INTERVAL_MS,
+        )
+        if (!groupCapClaimed) {
+            return false
+        }
         val subId = current.sending.defaultSubId
         var answered = false
         if (request.presenceRequested && current.encryption.presenceIndicators) {
@@ -424,6 +493,12 @@ class BootStatusResponder @Inject constructor(
     )
 
     internal companion object {
+        /** One boot/group answer per requester per hour (2026-12-17). */
+        const val BOOT_ANSWER_INTERVAL_MS: Long = 60 * 60 * 1000L
+
+        /** One profile answer per requester per five minutes (2026-12-17). */
+        const val PROFILE_ANSWER_INTERVAL_MS: Long = 5 * 60 * 1000L
+
         /** Furthest future a peer stamp may pull our own stamp: one week. */
         const val MAX_RESTAMP_FUTURE_MS: Long = 7L * 24 * 60 * 60 * 1000
 

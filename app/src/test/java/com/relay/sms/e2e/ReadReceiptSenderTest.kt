@@ -160,6 +160,29 @@ class ReadReceiptSenderTest {
     }
 
     @Test
+    fun `duplicate receipt dedupe survives a restart`() {
+        val file = java.io.File(
+            java.nio.file.Files.createTempDirectory("receipt-clock").toFile(),
+            "clock.txt",
+        )
+        val sender = RecordingDataSmsSender()
+        val now = 1_000_000L
+        val first = ReadReceiptSender(
+            sender,
+            mockk(relaxed = true),
+            signalClock = AutomaticSignalClock(file),
+        ).apply { nowMs = { now } }
+        assertThat(first.sendReadReceipt(address, subId = null, readUpToMs)).isTrue()
+        val restarted = ReadReceiptSender(
+            sender,
+            mockk(relaxed = true),
+            signalClock = AutomaticSignalClock(file),
+        ).apply { nowMs = { now } }
+        assertThat(restarted.sendReadReceipt(address, subId = null, readUpToMs)).isTrue()
+        assertThat(sender.sent).hasSize(1)
+    }
+
+    @Test
     fun `a duplicate group receipt spends no segment per member`() = runTest {
         val sender = RecordingDataSmsSender()
         val members = listOf("+33612345678", "+33687654321")

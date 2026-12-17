@@ -1887,6 +1887,11 @@
     <string name="pro_status_active">Relay Pro is active.</string>
     <string name="pro_status_active_until">Relay Pro is active until %1$s.</string>
     <string name="pro_status_lifetime">Relay Pro is active — lifetime license.</string>
+    <string name="pro_plan_lifetime">Lifetime</string>
+    <string name="pro_plan_annual">Annual</string>
+    <string name="pro_plan_monthly">Monthly</string>
+    <string name="pro_plan_subscription">Subscription</string>
+    <string name="pro_key_installed_phone">License key installed on your phone</string>
     <string name="pro_status_trial_until">Your free Pro trial runs until %1$s</string>
     <string name="pro_status_trial_ended">Your free Pro trial has ended.</string>
     <string name="pro_status_synced">Pro is active from your phone.</string>
@@ -1919,6 +1924,13 @@
     <string name="pro_key_scan_title">Scan your license key</string>
     <string name="pro_key_scan">Scan QR code</string>
     <string name="pro_key_scan_subtitle">In your account on getrelaysms.com</string>
+    <string name="pro_status_other_phone">Pro is active on another phone.</string>
+    <string name="pro_status_revoked">This Pro license is no longer valid.</string>
+    <string name="pro_key_saved_offline">Key saved. It will activate as soon as this phone is online.</string>
+    <string name="pro_key_other_phone">This license is active on another phone. Use Pro on this phone to move it here.</string>
+    <string name="pro_key_revoked">This license is no longer valid. It may have been revoked or refunded.</string>
+    <string name="pro_key_use_this_phone">Use Pro on this phone</string>
+    <string name="pro_key_client_mode">Pro is activated on your phone and shared with this device. Enter the key on your phone.</string>
     <string name="pro_cloud_title">Relay Cloud</string>
     <string name="pro_cloud_body">Cloud sync between your devices over the internet.</string>
     <string name="pro_cloud_button">Coming soon</string>

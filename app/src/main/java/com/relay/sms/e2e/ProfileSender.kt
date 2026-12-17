@@ -108,7 +108,15 @@ class ProfileSender @Inject constructor(
     // Manual Carrier-safe (no carrier episode) pauses profile
     // traffic too. Nullable for hand-built tests.
     private val settings: com.relay.sms.domain.settings.AppSettingsSource? = null,
+    // Persisted automatic-signal clocks (2026-12-17 unlock
+    // +8): announce/burst/repair dedupe must survive a
+    // process restart, or every unlock re-sends them.
+    // Nullable for hand-built tests (in-memory clock).
+    signalClock: AutomaticSignalClock? = null,
 ) {
+
+    private val clock: AutomaticSignalClock =
+        signalClock ?: AutomaticSignalClock(null as java.io.File?)
 
     /**
      * Serializes avatar chunk bursts across every trigger
@@ -119,8 +127,9 @@ class ProfileSender @Inject constructor(
      */
     private val burstMutex = Mutex()
 
-    /** Last chunk burst per canonical peer: hash + profile stamp + when it ran. */
-    private val lastBurstByPeer = mutableMapOf<String, Triple<String, Long, Long>>()
+    // Last chunk burst per canonical peer + avatar hash lives
+    // in the persisted [clock] ("profile-burst:<peer>:<hash>",
+    // stamp = profile stamp) — see [sendChunksAndRepeat].
 
     /** The bounded avatar-MMS fast path (see [AvatarMmsAttempt]). */
     private val avatarMmsAttempt = AvatarMmsAttempt(
@@ -129,14 +138,15 @@ class ProfileSender @Inject constructor(
         recorder = recorder,
         dedupeWindowMs = BURST_DEDUPE_MS,
         nowMs = { nowMs() },
+        clock = clock,
     )
 
-    /** Last missing-chunk repair send per canonical peer (rate limit). */
-    private val lastRepairByPeer = mutableMapOf<String, Long>()
-
-    /** Last plain-SMS repair request answered per peer: hash + indices + when. */
-    private val lastRepairRequestByPeer =
-        mutableMapOf<String, Triple<String, List<Int>, Long>>()
+    // Last missing-chunk repair send per canonical peer lives
+    // in the persisted [clock] ("profile-repair:<peer>"), and
+    // the last identical repair request answered beside it
+    // ("profile-repair-req:<peer>:<hash>:<indices>") — in
+    // memory both re-armed on restart, so a repeated ask
+    // after an unlock drew a second repair burst.
 
     /**
      * Spacing between plain-SMS repair parts. Slow on purpose
@@ -147,8 +157,9 @@ class ProfileSender @Inject constructor(
      */
     internal var repairPacingMs: Long = REPAIR_PACING_MS
 
-    /** Last profile stamp announced (packet + chunks) per canonical peer, this process. */
-    private val lastAnnouncedByPeer = mutableMapOf<String, Long>()
+    // Last profile stamp announced per canonical peer lives
+    // in the persisted [clock] ("profile-announce:<peer>",
+    // stamp = profile stamp) — see [announceIfChanged].
 
     /** Profiles sent but not yet acknowledged, per canonical peer. */
     private val pendingAckByPeer = mutableMapOf<String, PendingAck>()
@@ -209,7 +220,39 @@ class ProfileSender @Inject constructor(
         } else {
             snapshot
         }
-        return sendProfile(address, subId, sendable)
+        val sent = sendProfile(address, subId, sendable)
+        if (sent && snapshot.updatedAtMs == 0L) {
+            // The now-stamp above is a wire-only clear stamp,
+            // never persisted — [sendProfile] recorded it as
+            // the announced stamp, but the stored profile
+            // still reads 0, so thread entry would compare
+            // now != 0 and re-announce the same empty profile
+            // forever. Record the stored stamp (0) instead:
+            // announced-once, silent until a real edit stamps
+            // the profile past 0.
+            recordAnnounced(address, 0L)
+        }
+        return sent
+    }
+
+    /**
+     * Records [stamp] as the profile stamp last sent to
+     * [address] (persisted clock), so [announceIfChanged]
+     * stays silent until the profile actually changes —
+     * however the profile reached the peer (thread-entry
+     * announce, session establishment/rescue, explicit
+     * request answer, edit fan-out). Kristin 2026-12-17: no
+     * announcing unless a recent change; before this, only
+     * the thread-entry announce recorded the stamp, so every
+     * other send earned one duplicate re-announce on the
+     * next thread entry.
+     */
+    private fun recordAnnounced(address: String, stamp: Long) {
+        clock.put(
+            AutomaticSignalClock.PROFILE_ANNOUNCE_PREFIX +
+                address.canonicalPhone(),
+            AutomaticSignalClock.Entry(nowMs(), stamp = stamp),
+        )
     }
 
     /**
@@ -243,6 +286,12 @@ class ProfileSender @Inject constructor(
         // block, and the avatar chunks multiply that by ~30.
         return withContext(Dispatchers.IO) {
             if (!sendPacket(address, subId, packet)) return@withContext false
+            // The packet landed: this peer now holds this
+            // stamp, so no later thread entry re-announces it
+            // unchanged. Recorded before the chunk burst — a
+            // lost burst is repaired by the peer's explicit
+            // request, never by a duplicate announce.
+            recordAnnounced(address, snapshot.updatedAtMs)
             if (shouldSendAvatarChunks(includeChunks, snapshot)) {
                 sendAvatarAndRepeat(address, subId, snapshot, packet, forceChunks)
             }
@@ -426,6 +475,17 @@ class ProfileSender @Inject constructor(
             val known = ackedStampByPeer[canonical] ?: 0L
             if (ack.updatedAtMs > known) ackedStampByPeer[canonical] = ack.updatedAtMs
         }
+        // Persisted too (2026-12-17): in memory alone, a
+        // restart forgot the ack and a repeated repair ask
+        // paced out parts for an avatar the peer already
+        // holds whole. State, not a clock — exempt from the
+        // clock file's retention pruning.
+        if (ack.updatedAtMs > persistedAckedStamp(canonical)) {
+            clock.put(
+                "profile-acked:$canonical",
+                AutomaticSignalClock.Entry(nowMs(), stamp = ack.updatedAtMs),
+            )
+        }
         synchronized(repairJobs) {
             val repair = repairJobs[canonical]
             if (repair != null && ack.updatedAtMs >= repair.second) {
@@ -439,7 +499,31 @@ class ProfileSender @Inject constructor(
         )
     }
 
-    /** Sends one profile ack to [address] (the receiver half). */
+    /** The persisted acked stamp for [canonical], 0 when none. */
+    private fun persistedAckedStamp(canonical: String): Long =
+        clock.get("profile-acked:$canonical")?.stamp ?: 0L
+
+    /**
+     * Newest stamp [canonical] has acked holding, memory and
+     * persisted record together — the repair paths stop at
+     * it, including after a restart forgot the ack.
+     */
+    private fun ackedStamp(canonical: String): Long = maxOf(
+        synchronized(ackedStampByPeer) { ackedStampByPeer[canonical] ?: 0L },
+        persistedAckedStamp(canonical),
+    )
+
+    /**
+     * Sends one profile ack to [address] (the receiver half).
+     * Deduped per peer + stamp + hash inside
+     * [ACK_DEDUPE_MS], persisted: every complete profile
+     * packet used to earn an ack, so a peer re-announcing an
+     * unchanged profile on thread entry / app switch drew
+     * one Profile segment back each time (2026-12-17 +2).
+     * The window sits under the sender's first ack-retry
+     * interval (5 minutes), so a genuinely lost ack is
+     * still answered on the retry packet.
+     */
     fun sendProfileAck(
         address: String,
         subId: Int?,
@@ -449,6 +533,9 @@ class ProfileSender @Inject constructor(
         val packet = runCatching {
             ProfileAckPacket.encode(updatedAtMs, avatarHashHex)
         }.getOrNull() ?: return false
+        val ackKey = "profile-ack:${address.canonicalPhone()}:" +
+            "$updatedAtMs:${avatarHashHex ?: "none"}"
+        if (!clock.tryAcquire(ackKey, nowMs(), ACK_DEDUPE_MS)) return false
         return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
@@ -557,13 +644,16 @@ class ProfileSender @Inject constructor(
             // throttle outlasts this window).
             val canonical = address.canonicalPhone()
             val now = System.currentTimeMillis()
-            val last = synchronized(lastBurstByPeer) { lastBurstByPeer[canonical] }
+            val burstKey = "profile-burst:$canonical:$hash"
+            val last = clock.get(burstKey)
+                ?.let { Triple(hash, it.stamp, it.atMs) }
             if (!force && isDuplicateBurst(last, hash, now)) {
                 return
             }
-            synchronized(lastBurstByPeer) {
-                lastBurstByPeer[canonical] = Triple(hash, snapshot.updatedAtMs, now)
-            }
+            clock.put(
+                burstKey,
+                AutomaticSignalClock.Entry(now, stamp = snapshot.updatedAtMs),
+            )
             sendThumbnailChunks(address, subId, snapshot.updatedAtMs, thumbnail, null)
             sendPacket(address, subId, packet)
         }
@@ -631,7 +721,14 @@ class ProfileSender @Inject constructor(
                     }
                 }
             }
-            announced.forEach { registerPendingAck(it, subId, snapshot) }
+            // This path bypasses [sendProfile] for the packet,
+            // so record the announced stamp here too — else
+            // the next thread entry re-announces the edit the
+            // peer just received.
+            announced.forEach {
+                recordAnnounced(it, snapshot.updatedAtMs)
+                registerPendingAck(it, subId, snapshot)
+            }
             announced.isNotEmpty()
         }
     }
@@ -739,7 +836,8 @@ class ProfileSender @Inject constructor(
      * Announce-on-enter (Kristin's proposal): entering a
      * Relay conversation sends our current profile — packet
      * plus avatar chunks — when it changed since the last
-     * announce to this peer in this process. Unchanged
+     * announce to this peer (persisted clock, so a
+     * restart does not re-announce). Unchanged
      * announces nothing: the peer's own profile request
      * (fired on their thread/list open) covers a thumbnail
      * file they are missing. ENCRYPTED peers only, via
@@ -749,8 +847,16 @@ class ProfileSender @Inject constructor(
         val snapshot = runCatching { ownProfileRepository.snapshot() }.getOrNull()
             ?: return false
         val canonical = address.canonicalPhone()
-        val last = synchronized(lastAnnouncedByPeer) { lastAnnouncedByPeer[canonical] }
-        val sent = if (last == snapshot.updatedAtMs && snapshot.updatedAtMs != 0L) {
+        val last = clock.get(
+            AutomaticSignalClock.PROFILE_ANNOUNCE_PREFIX + canonical,
+        )
+        // Entry existence + equal stamp = already announced,
+        // including a never-edited profile at stamp 0: no
+        // entry means never announced, an entry stamped 0
+        // means the empty profile already went out. Excluding
+        // 0 here re-announced an empty profile on EVERY
+        // thread entry.
+        val sent = if (last != null && last.stamp == snapshot.updatedAtMs) {
             // Announce-once must not strand a lost burst: an
             // unacknowledged profile re-sends on re-enter once
             // the first retry interval has passed.
@@ -771,13 +877,9 @@ class ProfileSender @Inject constructor(
                 false
             }
         } else {
-            sendCurrentProfile(address, subId).also { announced ->
-                if (announced) {
-                    synchronized(lastAnnouncedByPeer) {
-                        lastAnnouncedByPeer[canonical] = snapshot.updatedAtMs
-                    }
-                }
-            }
+            // [sendCurrentProfile] records the announced
+            // stamp itself (the stored stamp, 0 included).
+            sendCurrentProfile(address, subId)
         }
         return sent
     }
@@ -808,6 +910,18 @@ class ProfileSender @Inject constructor(
                 missingIndices,
             )
         }.getOrNull() ?: return false
+        // Persisted ask dedupe (2026-12-17): the scheduler's
+        // spacing/budget are in memory, so a restart plus a
+        // repeat profile packet re-asked for the same missing
+        // indices at once. The window sits under the
+        // scheduler's 65 s retry spacing, so its bounded
+        // retry still goes out; a changed index set (progress)
+        // is a different key and asks immediately.
+        val askKey = "avatar-repair-ask:${address.canonicalPhone()}:" +
+            "$updatedAtMs:$avatarHashHex:${missingIndices.joinToString(",")}"
+        if (!clock.tryAcquire(askKey, nowMs(), REPAIR_ASK_DEDUPE_MS)) {
+            return false
+        }
         return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
@@ -825,7 +939,9 @@ class ProfileSender @Inject constructor(
      * repair from, or which lost last-writer-wins against a
      * future-stamped stored record: the sender answers with
      * packet + forced chunks (re-stamping past our record
-     * when needed). Caller throttles.
+     * when needed). Throttled here, persisted: the caller's
+     * throttle is in memory, so a restart plus a repeat
+     * stranded packet re-asked at once (2026-12-17).
      */
     fun sendProfileRequest(
         address: String,
@@ -844,6 +960,10 @@ class ProfileSender @Inject constructor(
                 hasAvatarFile,
             )
         }.getOrNull() ?: return false
+        val healKey = "profile-heal:${address.canonicalPhone()}"
+        if (!clock.tryAcquire(healKey, nowMs(), PROFILE_HEAL_MIN_INTERVAL_MS)) {
+            return false
+        }
         return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
@@ -920,23 +1040,23 @@ class ProfileSender @Inject constructor(
         // came from repeated FULL bursts, never from repair.
         val canonical = address.canonicalPhone()
         val now = nowMs()
-        val lastRepair = synchronized(lastRepairByPeer) { lastRepairByPeer[canonical] }
+        val lastRepair = clock.get("profile-repair:$canonical")?.atMs
         val rateLimited = lastRepair != null && now - lastRepair < REPAIR_MIN_INTERVAL_MS
         // Plain-SMS repair parts take minutes to pace out; the
         // receiver re-asks every 65 s meanwhile. An identical
         // request inside the dedupe window is the same repair
         // still landing, not a new one — answering it again
         // would double the plain-SMS count for nothing. A
-        // changed index set (progress) always answers.
-        val lastRequest = synchronized(lastRepairRequestByPeer) {
-            lastRepairRequestByPeer[canonical]
-        }
-        val sameRequest = lastRequest != null &&
-            lastRequest.first == request.avatarHashHex &&
-            lastRequest.second == request.missingIndices
-        val withinDedupe = lastRequest != null &&
-            now - lastRequest.third < REPAIR_DEDUPE_MS
-        if (rateLimited || (sameRequest && withinDedupe)) {
+        // changed index set (progress) always answers. The
+        // identical-request record is persisted (2026-12-17):
+        // in memory, a restart forgot it and the receiver's
+        // next re-ask drew a second repair burst.
+        val requestKey = "profile-repair-req:$canonical:" +
+            "${request.avatarHashHex}:${request.missingIndices.joinToString(",")}"
+        val lastIdentical = clock.get(requestKey)?.atMs
+        val duplicate = lastIdentical != null &&
+            now - lastIdentical < REPAIR_DEDUPE_MS
+        if (rateLimited || duplicate) {
             recorder?.recordEvent(
                 "avatar-repair-refused",
                 "Avatar repair refused; reason=" +
@@ -945,11 +1065,8 @@ class ProfileSender @Inject constructor(
             )
             return false
         }
-        synchronized(lastRepairByPeer) { lastRepairByPeer[canonical] = now }
-        synchronized(lastRepairRequestByPeer) {
-            lastRepairRequestByPeer[canonical] =
-                Triple(request.avatarHashHex, request.missingIndices, now)
-        }
+        clock.put("profile-repair:$canonical", AutomaticSignalClock.Entry(now))
+        clock.put(requestKey, AutomaticSignalClock.Entry(now))
         return withContext(Dispatchers.IO) {
             burstMutex.withLock {
                 sendRepairPartsPlainSms(
@@ -960,11 +1077,14 @@ class ProfileSender @Inject constructor(
                     request.missingIndices,
                 )
                 // Acked complete while pacing: no trailing packet.
-                val acked = synchronized(ackedStampByPeer) {
-                    ackedStampByPeer[canonical] ?: 0L
-                }
-                if (acked < request.updatedAtMs) {
+                val acked = ackedStamp(canonical)
+                if (acked < request.updatedAtMs &&
                     sendPacket(address, subId, packet)
+                ) {
+                    // Same rule as every profile packet send:
+                    // the peer holds this stamp now, so thread
+                    // entry must not re-announce it unchanged.
+                    snapshot?.let { recordAnnounced(address, it.updatedAtMs) }
                 }
             }
             recorder?.recordEvent(
@@ -1005,10 +1125,9 @@ class ProfileSender @Inject constructor(
             for (part in parts) {
                 // Acked complete mid-repair: stop. The job
                 // cancel in onProfileAck covers the async path;
-                // this check covers a synchronous caller.
-                val acked = synchronized(ackedStampByPeer) {
-                    ackedStampByPeer[address.canonicalPhone()] ?: 0L
-                }
+                // this check covers a synchronous caller (and
+                // the persisted ack covers a restart).
+                val acked = ackedStamp(address.canonicalPhone())
                 if (acked >= updatedAtMs) return
                 if (!first && repairPacingMs > 0) delay(repairPacingMs)
                 first = false
@@ -1031,6 +1150,19 @@ class ProfileSender @Inject constructor(
 
         /** Identical repair requests inside this window are duplicates. */
         const val REPAIR_DEDUPE_MS: Long = 4 * 60 * 1000L
+
+        /**
+         * One ack per peer + profile stamp + hash inside this
+         * window — under the first ack-retry interval (5 m),
+         * so a lost ack still earns one on the retry packet.
+         */
+        const val ACK_DEDUPE_MS: Long = 4 * 60 * 1000L
+
+        /** One stranded-profile heal ask per peer inside this window. */
+        const val PROFILE_HEAL_MIN_INTERVAL_MS: Long = 5 * 60 * 1000L
+
+        /** One missing-chunk repair ask per identical request inside this window. */
+        const val REPAIR_ASK_DEDUPE_MS: Long = 60_000L
 
         /** Duplicate-burst coalescing window per peer + avatar. */
         const val BURST_DEDUPE_MS: Long = 6 * 60 * 60 * 1000L

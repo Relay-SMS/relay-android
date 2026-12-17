@@ -1895,6 +1895,11 @@
     <string name="pro_status_active">Relay Pro está activo.</string>
     <string name="pro_status_active_until">Relay Pro está activo hasta el %1$s.</string>
     <string name="pro_status_lifetime">Relay Pro está activo — licencia de por vida.</string>
+    <string name="pro_plan_lifetime">De por vida</string>
+    <string name="pro_plan_annual">Anual</string>
+    <string name="pro_plan_monthly">Mensual</string>
+    <string name="pro_plan_subscription">Suscripción</string>
+    <string name="pro_key_installed_phone">Clave de licencia instalada en tu teléfono</string>
     <string name="pro_status_trial_until">Tu prueba gratuita de Pro dura hasta el %1$s</string>
     <string name="pro_status_trial_ended">Tu prueba gratuita de Pro ha terminado.</string>
     <string name="pro_status_synced">Pro está activo desde tu teléfono.</string>
@@ -1927,6 +1932,13 @@
     <string name="pro_key_scan_title">Escanee su clave de licencia</string>
     <string name="pro_key_scan">Escanear código QR</string>
     <string name="pro_key_scan_subtitle">En tu cuenta en getrelaysms.com</string>
+    <string name="pro_status_other_phone">Pro está activo en otro teléfono.</string>
+    <string name="pro_status_revoked">Esta licencia Pro ya no es válida.</string>
+    <string name="pro_key_saved_offline">Clave guardada. Se activará en cuanto este teléfono esté en línea.</string>
+    <string name="pro_key_other_phone">Esta licencia está activa en otro teléfono. Usa Pro en este teléfono para moverla aquí.</string>
+    <string name="pro_key_revoked">Esta licencia ya no es válida. Puede haber sido revocada o reembolsada.</string>
+    <string name="pro_key_use_this_phone">Usar Pro en este teléfono</string>
+    <string name="pro_key_client_mode">Pro se activa en tu teléfono y se comparte con este dispositivo. Introduce la clave en tu teléfono.</string>
     <string name="pro_cloud_title">Relay Cloud</string>
     <string name="pro_cloud_body">La sincronización en la nube entre tus dispositivos por internet.</string>
     <string name="pro_cloud_button">Próximamente</string>

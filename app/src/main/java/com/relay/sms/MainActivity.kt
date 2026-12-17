@@ -428,6 +428,11 @@ class MainActivity : FragmentActivity() {
      */
     override fun onResume() {
         super.onResume()
+        // License activation — claim owed from an offline
+        // install, or the daily re-check, on app start/resume.
+        // Throttled and hub-only inside; offline changes
+        // nothing. Covers the first resume after cold start.
+        com.relay.sms.licensing.LicenseActivationSync.onForeground()
         // v1.14.7 — safety net : re-déclenche un delta-sync à chaque retour
         // foreground. Idempotent (single-flight Mutex). Couvre Samsung Freecess
         // qui gèle le worker en background + le ContentObserver système qui peut

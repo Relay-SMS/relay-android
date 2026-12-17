@@ -72,6 +72,42 @@ class PresenceSenderTest {
     }
 
     @Test
+    fun `VIEWING coalescing survives a restart`() {
+        // 2026-12-17: an unlock/app-switch restart re-armed
+        // the coalesce and the first thread entry re-sent a
+        // VIEWING the peer already held.
+        val file = java.io.File(
+            java.nio.file.Files.createTempDirectory("presence-clock").toFile(),
+            "clock.txt",
+        )
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val first = PresenceSender(
+            sender,
+            mockk(),
+            signalClock = AutomaticSignalClock(file),
+        ).apply { nowMs = { now } }
+        assertThat(first.sendPresence(address, subId = null, viewing = true)).isTrue()
+        now += 10_000L
+        val restarted = PresenceSender(
+            sender,
+            mockk(),
+            signalClock = AutomaticSignalClock(file),
+        ).apply { nowMs = { now } }
+        assertThat(restarted.sendPresence(address, subId = null, viewing = true)).isTrue()
+        assertThat(sender.sent).hasSize(1)
+        // A STOP still clears it, persisted too.
+        restarted.sendPresence(address, subId = null, viewing = false)
+        val third = PresenceSender(
+            sender,
+            mockk(),
+            signalClock = AutomaticSignalClock(file),
+        ).apply { nowMs = { now } }
+        third.sendPresence(address, subId = null, viewing = true)
+        assertThat(sender.sent).hasSize(3)
+    }
+
+    @Test
     fun `a refused VIEWING does not coalesce away its retry`() {
         var now = 1_000_000L
         val sender = RecordingDataSmsSender(result = false)

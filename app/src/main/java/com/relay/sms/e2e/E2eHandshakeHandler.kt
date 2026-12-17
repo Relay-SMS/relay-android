@@ -412,6 +412,7 @@ class E2eHandshakeHandler @Inject constructor(
                     groupRejoinCapable = packet.groupRejoinCapable,
                     transferKeyCapable = packet.transferKeyCapable,
                     compactMediaKeyCapable = packet.compactMediaKeyCapable,
+                    channel = channel,
                 )
                 true
             }

@@ -216,8 +216,20 @@ class E2eMediaCapabilityManager @Inject constructor(
         groupRejoinCapable: Boolean = false,
         transferKeyCapable: Boolean = false,
         compactMediaKeyCapable: Boolean = false,
+        channel: HandshakeChannel? = null,
     ) {
         runCatching {
+            // The declaration's own channel is the channel
+            // this peer chose for handshake packets: record
+            // it when none is proven yet, so the announce-back
+            // below goes out once on that channel instead of
+            // on BOTH (2026-12-17 +6 handshake: two peers ×
+            // both-channel declarations). A recorded channel
+            // is never overwritten — a bundle-proven channel
+            // outranks a declaration's.
+            if (channel != null && peers.handshakeChannel(address) == null) {
+                peers.recordHandshakeChannel(address, channel, now)
+            }
             peers.setMediaCapable(address, mediaCapable, now)
             peers.setGroupCapable(address, groupCapable, now)
             peers.setLaterCapabilityFlags(

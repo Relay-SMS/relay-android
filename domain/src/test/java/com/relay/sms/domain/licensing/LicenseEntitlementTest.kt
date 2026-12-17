@@ -78,6 +78,28 @@ class LicenseEntitlementTest {
     }
 
     @Test
+    fun `the server plan label rides the entitlement for display`() {
+        val key = evaluateEntitlement(
+            LicenseFacts(
+                keyTier = TIER_CLOUD,
+                keyExpiresAtMs = now + 1000,
+                keyPlan = "annual",
+            ),
+            now,
+        )
+        assertThat(key.plan).isEqualTo("annual")
+        val synced = evaluateEntitlement(
+            LicenseFacts(
+                syncedPro = true,
+                syncedExpiresAtMs = now + 1000,
+                syncedPlan = "monthly",
+            ),
+            now,
+        )
+        assertThat(synced.plan).isEqualTo("monthly")
+    }
+
+    @Test
     fun `an expired key grants nothing`() {
         val facts = LicenseFacts(keyTier = TIER_PRO, keyExpiresAtMs = now - 1)
         assertThat(evaluateEntitlement(facts, now).pro).isFalse()
@@ -132,5 +154,64 @@ class LicenseEntitlementTest {
         assertThat(
             Entitlement(pro = true).canUse(ProFeature.STICKER_COLLECTIONS),
         ).isTrue()
+    }
+
+    @Test
+    fun `a server-blocked key grants nothing until the block clears`() {
+        for (reason in listOf("superseded", "replaced", "revoked", "refunded", "expired")) {
+            val blocked = evaluateEntitlement(
+                LicenseFacts(keyTier = TIER_PRO, keyBlockedReason = reason),
+                now,
+            )
+            assertThat(blocked.pro).isFalse()
+            assertThat(blocked.keyBlockedReason).isEqualTo(reason)
+        }
+        val cleared = evaluateEntitlement(LicenseFacts(keyTier = TIER_PRO), now)
+        assertThat(cleared.pro).isTrue()
+        assertThat(cleared.keyBlockedReason).isNull()
+    }
+
+    @Test
+    fun `a blocked key does not cancel a trial or a synced grant`() {
+        val trial = evaluateEntitlement(
+            LicenseFacts(
+                keyTier = TIER_PRO,
+                keyBlockedReason = "superseded",
+                trialStartedAtMs = now,
+            ),
+            now,
+        )
+        assertThat(trial.pro).isTrue()
+        assertThat(trial.source).isEqualTo(EntitlementSource.TRIAL)
+        assertThat(trial.keyBlockedReason).isEqualTo("superseded")
+        val synced = evaluateEntitlement(
+            LicenseFacts(
+                keyTier = TIER_PRO,
+                keyBlockedReason = "revoked",
+                syncedPro = true,
+            ),
+            now,
+        )
+        assertThat(synced.pro).isTrue()
+        assertThat(synced.source).isEqualTo(EntitlementSource.SYNCED_FROM_PHONE)
+    }
+
+    @Test
+    fun `server-confirmed validity extends a verified key but never grants alone`() {
+        val renewed = evaluateEntitlement(
+            LicenseFacts(
+                keyTier = TIER_PRO,
+                keyExpiresAtMs = now - 1000,
+                keyServerValidUntilMs = now + 1000,
+            ),
+            now,
+        )
+        assertThat(renewed.pro).isTrue()
+        assertThat(renewed.expiresAtMs).isEqualTo(now + 1000)
+        val noKey = evaluateEntitlement(
+            LicenseFacts(keyServerValidUntilMs = now + 1000),
+            now,
+        )
+        assertThat(noKey.pro).isFalse()
     }
 }

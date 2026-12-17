@@ -7,6 +7,7 @@
 
 package com.relay.sms.licensing
 
+import com.relay.sms.domain.licensing.EntitlementSource
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.sync.SyncProtocol
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -28,6 +29,7 @@ object LicenseSync {
     fun currentFrame(): String {
         val (pro, cloud, expiresAtMs) = LicenseStore.syncedGrant()
         val (trialUsed, trialEndsAtMs) = LicenseStore.trialIdentity()
+        val current = ProEntitlement.current
         return SyncProtocol.encodeLicenseEntitlement(
             SyncProtocol.LicenseEntitlement(
                 pro = pro,
@@ -35,6 +37,12 @@ object LicenseSync {
                 expiresAtMs = expiresAtMs,
                 trialUsed = trialUsed,
                 trialEndsAtMs = trialEndsAtMs,
+                plan = current.plan,
+                grantSource = when {
+                    !pro -> null
+                    current.source == EntitlementSource.TRIAL -> "trial"
+                    else -> "paid"
+                },
             ),
         )
     }
@@ -47,7 +55,15 @@ object LicenseSync {
     suspend fun collect(send: suspend (String) -> Unit) {
         ProEntitlement.state
             .map {
-                listOf<Any?>(it.pro, it.cloud, it.expiresAtMs, it.trialUsed, it.trialEndsAtMs)
+                listOf<Any?>(
+                    it.pro,
+                    it.cloud,
+                    it.expiresAtMs,
+                    it.trialUsed,
+                    it.trialEndsAtMs,
+                    it.plan,
+                    it.source,
+                )
             }
             .distinctUntilChanged()
             .drop(1)
@@ -62,6 +78,8 @@ object LicenseSync {
             expiresAtMs = frame.expiresAtMs,
             trialUsed = frame.trialUsed,
             trialEndsAtMs = frame.trialEndsAtMs,
+            plan = frame.plan,
+            grantSource = frame.grantSource,
         )
     }
 }

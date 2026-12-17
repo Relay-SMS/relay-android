@@ -1865,6 +1865,11 @@
     <string name="pro_status_active">Relay Pro ist aktiv.</string>
     <string name="pro_status_active_until">Relay Pro ist aktiv bis %1$s.</string>
     <string name="pro_status_lifetime">Relay Pro ist aktiv — lebenslange Lizenz.</string>
+    <string name="pro_plan_lifetime">Lebenslang</string>
+    <string name="pro_plan_annual">Jährlich</string>
+    <string name="pro_plan_monthly">Monatlich</string>
+    <string name="pro_plan_subscription">Abonnement</string>
+    <string name="pro_key_installed_phone">Lizenzschlüssel auf Ihrem Telefon installiert</string>
     <string name="pro_status_trial_until">Ihre kostenlose Pro-Testphase läuft bis %1$s</string>
     <string name="pro_status_trial_ended">Ihre kostenlose Pro-Testphase ist beendet.</string>
     <string name="pro_status_synced">Pro ist über Ihr Telefon aktiv.</string>
@@ -1897,6 +1902,13 @@
     <string name="pro_key_scan_title">Lizenzschlüssel scannen</string>
     <string name="pro_key_scan">QR-Code scannen</string>
     <string name="pro_key_scan_subtitle">In Ihrem Konto auf getrelaysms.com</string>
+    <string name="pro_status_other_phone">Pro ist auf einem anderen Telefon aktiv.</string>
+    <string name="pro_status_revoked">Diese Pro-Lizenz ist nicht mehr gültig.</string>
+    <string name="pro_key_saved_offline">Schlüssel gespeichert. Er wird aktiviert, sobald dieses Telefon online ist.</string>
+    <string name="pro_key_other_phone">Diese Lizenz ist auf einem anderen Telefon aktiv. Nutzen Sie Pro auf diesem Telefon, um sie hierher zu verschieben.</string>
+    <string name="pro_key_revoked">Diese Lizenz ist nicht mehr gültig. Sie wurde möglicherweise widerrufen oder erstattet.</string>
+    <string name="pro_key_use_this_phone">Pro auf diesem Telefon nutzen</string>
+    <string name="pro_key_client_mode">Pro wird auf Ihrem Telefon aktiviert und mit diesem Gerät geteilt. Geben Sie den Schlüssel auf Ihrem Telefon ein.</string>
     <string name="pro_cloud_title">Relay Cloud</string>
     <string name="pro_cloud_body">Cloud-Synchronisierung zwischen Ihren Geräten über das Internet.</string>
     <string name="pro_cloud_button">Demnächst</string>

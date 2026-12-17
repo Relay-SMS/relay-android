@@ -210,6 +210,91 @@ class MediaAttachmentBubbleTest {
     }
 
     /**
+     * Kristin 2026-12-16 — an old sticker (Nov 12, Michelle's
+     * thread) rendered boxed/cropped huge while fresh sends
+     * stayed bare: the old row carries neither the `sticker-`
+     * name marker (stripped before round 33) nor stored
+     * dimensions, so it fell through to the cover-crop photo
+     * tile. A lone PNG/WebP with unknown dimensions now probes
+     * its header; a sticker-shaped result renders bare. Photos
+     * (JPEG, or known large dimensions) never probe.
+     */
+    @Test
+    fun `legacy sticker row probes dimensions, photos do not`() {
+        fun attachment(
+            mime: String,
+            name: String?,
+            width: Int? = null,
+            height: Int? = null,
+        ) = Attachment(
+            id = 1L,
+            messageId = 1L,
+            mimeType = mime,
+            fileName = name,
+            sizeBytes = 0L,
+            localUri = "file",
+            width = width,
+            height = height,
+            durationMs = null,
+        )
+        // The legacy row: generated name, no dimensions.
+        val legacy = attachment("image/png", "in-1731400000000-abcd1234.png")
+        assertThat(legacy.needsStickerDimensionProbe()).isTrue()
+        assertThat(legacy.isAnimatedStickerCandidate()).isFalse()
+        // Probed 512×512: now a sticker, bare Fit path, no
+        // grouping/save disc.
+        val probed = legacy.withProbedDimensions(ProbedImageDimensions(512, 512))
+        assertThat(probed.isAnimatedStickerCandidate()).isTrue()
+        assertThat(probed.isStickerAttachment()).isTrue()
+        assertThat(probed.needsStickerDimensionProbe()).isFalse()
+        // Probed large: a real PNG photo, stays on the photo path.
+        val photo = legacy.withProbedDimensions(ProbedImageDimensions(2048, 1536))
+        assertThat(photo.isAnimatedStickerCandidate()).isFalse()
+        assertThat(photo.isStickerAttachment()).isFalse()
+        // WebP legacy rows probe too; JPEG photos and marked /
+        // dimensioned rows never do.
+        assertThat(
+            attachment("image/webp", "out-1731400000000-abcd1234.webp")
+                .needsStickerDimensionProbe(),
+        ).isTrue()
+        assertThat(
+            attachment("image/jpeg", "in-1731400000000-abcd1234.jpg")
+                .needsStickerDimensionProbe(),
+        ).isFalse()
+        assertThat(
+            attachment("image/png", "sticker-1f602-512.png")
+                .needsStickerDimensionProbe(),
+        ).isFalse()
+        assertThat(
+            attachment("image/png", "in-1.png", width = 512, height = 512)
+                .needsStickerDimensionProbe(),
+        ).isFalse()
+        // A marker mid-name (staging/promotion renames) is a
+        // sticker for grouping/save purposes too.
+        assertThat(
+            attachment("image/png", "out-sticker-1.png").isStickerAttachment(),
+        ).isTrue()
+    }
+
+    /**
+     * The lone sticker tile follows the sticker's real aspect at
+     * tile width, capped at the square box: square stickers are
+     * unchanged, a wide sticker loses its empty transparent
+     * bands, a portrait one cannot swallow the thread, and
+     * unknown dimensions keep the square box (stable height
+     * while the legacy probe runs).
+     */
+    @Test
+    fun `sticker tile height follows aspect capped at square`() {
+        assertThat(stickerTileHeight(512, 512)).isEqualTo(240.dp)
+        assertThat(stickerTileHeight(512, 384)).isEqualTo(180.dp)
+        assertThat(stickerTileHeight(384, 512)).isEqualTo(240.dp)
+        assertThat(stickerTileHeight(512, 128)).isEqualTo(80.dp)
+        assertThat(stickerTileHeight(null, null)).isEqualTo(240.dp)
+        assertThat(stickerTileHeight(0, 512)).isEqualTo(240.dp)
+    }
+
+    /**
      * Kristin's smallest-image rule: the most constrained
      * visible layer sets the stack tile height, clamped to
      * 200–325dp; unknown dimensions keep the uniform tile.

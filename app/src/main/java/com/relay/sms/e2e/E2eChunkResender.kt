@@ -184,11 +184,12 @@ private fun retainedChunkFileName(retained: RetainedChunkTransfer, index: Int): 
  * original file name). Anything else is ignored silently.
  *
  * Rate-limited per (peer, transfer): at most one re-send batch
- * per [RESEND_INTERVAL_MS] and [MAX_RESENDS] batches total, in
- * memory like the media-key responder — a restart re-arms the
- * clock, and one extra idempotent re-send is harmless. Only
- * validated requests claim a slot, so junk requests cannot burn
- * a real peer's budget. Never throws.
+ * per [RESEND_INTERVAL_MS] and [MAX_RESENDS] batches total,
+ * persisted ([AutomaticSignalClock], 2026-12-17) — in memory
+ * a restart re-armed the budget and a repeated request after
+ * an unlock drew another chunk burst. Only validated
+ * requests claim a slot, so junk requests cannot burn a
+ * real peer's budget. Never throws.
  */
 @Singleton
 class E2eChunkResender internal constructor(
@@ -218,6 +219,11 @@ class E2eChunkResender internal constructor(
     // Manual Carrier-safe pauses automatic re-sends too.
     private val settings:
     com.relay.sms.domain.settings.AppSettingsSource? = null,
+    // Persisted automatic-signal clocks (2026-12-17): the
+    // re-send budget and immediate-retry attempts must
+    // survive a process restart. Nullable for hand-built
+    // tests (in-memory clock).
+    signalClock: AutomaticSignalClock? = null,
 ) : E2eChunkRequestHandler {
 
     @Inject
@@ -234,6 +240,7 @@ class E2eChunkResender internal constructor(
         carrierBlockStore: CarrierBlockStore,
         blockedRepo: com.relay.sms.domain.repository.BlockedNumberRepository,
         settings: com.relay.sms.domain.settings.AppSettingsSource,
+        signalClock: AutomaticSignalClock,
     ) : this(
         context.cacheDir,
         retainedStore,
@@ -247,9 +254,11 @@ class E2eChunkResender internal constructor(
         carrierBlockStore,
         blockedRepo,
         settings,
+        signalClock,
     )
 
-    private data class ResendClock(val lastAt: Long, val count: Int)
+    private val clock: AutomaticSignalClock =
+        signalClock ?: AutomaticSignalClock(null as java.io.File?)
 
     private data class Validated(
         val retained: RetainedChunkTransfer,
@@ -257,17 +266,11 @@ class E2eChunkResender internal constructor(
         val keyIds: List<String>,
     )
 
-    // (transfer id, index) -> immediate-retry attempts.
-    // In memory like the re-send clocks: a restart re-arms
-    // the budget, and the receiver's per-index latest-copy
-    // reassembly makes an extra copy harmless.
-    private val dispatchRetryAttempts =
-        mutableMapOf<Pair<String, Int>, Int>()
-
-    // (canonical requester, transfer id) -> re-send clock.
-    // Bounded by the retained set: only validated requests
-    // (a retained transfer, from its peer) ever claim a slot.
-    private val clocks = mutableMapOf<Pair<String, String>, ResendClock>()
+    // Re-send clocks live in the persisted [clock]:
+    // "chunk-resend:<requester>:<transfer>" (count = batches)
+    // and "chunk-dispatch-retry:<transfer>:<index>" (count =
+    // immediate retries). Bounded by the retained set: only
+    // validated requests ever claim a slot.
 
     override suspend fun onChunkRequest(
         address: String,
@@ -547,22 +550,12 @@ class E2eChunkResender internal constructor(
     }
 
     private fun claimResendSlot(requester: String, tid: String, now: Long): Boolean =
-        synchronized(clocks) {
-            val clock = clocks[requester to tid]
-            when {
-                clock == null -> {
-                    clocks[requester to tid] = ResendClock(now, 1)
-                    true
-                }
-                clock.count >= MAX_RESENDS -> false
-                now - clock.lastAt < RESEND_INTERVAL_MS -> false
-                else -> {
-                    clocks[requester to tid] =
-                        ResendClock(now, clock.count + 1)
-                    true
-                }
-            }
-        }
+        clock.tryClaim(
+            "chunk-resend:$requester:$tid",
+            now,
+            RESEND_INTERVAL_MS,
+            MAX_RESENDS,
+        )
 
     /**
      * On-the-spot retry of ONE chunk whose MMS dispatch
@@ -602,19 +595,13 @@ class E2eChunkResender internal constructor(
             val retained = retainedStore.getMeta(ref.transferId, now)
                 ?: return@runCatching
             if (retained.total != ref.total) return@runCatching
-            val attempt = synchronized(clocks) {
-                if (dispatchRetryAttempts.size > 512) {
-                    dispatchRetryAttempts.clear()
-                }
-                val key = ref.transferId to ref.index
-                val next = (dispatchRetryAttempts[key] ?: 0) + 1
-                if (next > MAX_DISPATCH_RETRIES) {
-                    null
-                } else {
-                    dispatchRetryAttempts[key] = next
-                    next
-                }
-            } ?: return@runCatching
+            // Persisted attempt budget: a restart must not
+            // re-arm immediate retries for the same chunk.
+            val attemptKey = "chunk-dispatch-retry:${ref.transferId}:${ref.index}"
+            if (!clock.tryClaim(attemptKey, now, 0L, MAX_DISPATCH_RETRIES)) {
+                return@runCatching
+            }
+            val attempt = clock.get(attemptKey)?.count ?: 1
             // Backoff before the retry: a transient MMSC
             // refusal often clears in seconds; a carrier
             // block notice arriving meanwhile is caught by

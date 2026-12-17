@@ -86,24 +86,27 @@ class E2eMediaKeyRequester @Inject constructor(
     // Nullable for hand-built tests; Hilt provides it.
     private val defaultSmsAppChecker:
     com.relay.sms.domain.sender.DefaultSmsAppChecker? = null,
+    // Persisted automatic-signal clocks (2026-12-17 unlock
+    // +8): the hourly request/re-send limits must survive a
+    // process restart, or every unlock re-asks. Nullable
+    // for hand-built tests (in-memory clock).
+    signalClock: AutomaticSignalClock? = null,
 ) {
+
+    private val clock: AutomaticSignalClock =
+        signalClock ?: AutomaticSignalClock(null as java.io.File?)
 
     private suspend fun carrierPaused(): Boolean =
         carrierBlockStore?.isAutomaticBlocked() == true ||
             settings?.hydratedOrNull()?.sending?.carrierSafeMode == true
 
-    // In-memory request clocks: (canonical sender, file id) →
-    // last request time, and (canonical requester, file id) →
-    // last re-send time. Requester-side and responder-side
-    // limits, each one per hour — the group pair's shape (see
-    // GroupKeyRequestClock), kept
-    // in memory here: a restart re-arms the clock, and a single
-    // extra request after a restart is harmless (the responder
-    // re-sends an idempotent key). Guarded by their own monitors;
-    // the requester is a singleton and the receive path can run
-    // on several threads.
-    private val requests = mutableMapOf<Pair<String, String>, Long>()
-    private val resends = mutableMapOf<Pair<String, String>, Long>()
+    // Persisted request clocks in [clock]: "media-key-req:
+    // <sender>:<file>" and "media-key-resend:<requester>:
+    // <file>". Requester-side and responder-side limits, each
+    // one per hour — the group pair's shape (see
+    // GroupKeyRequestClock). Persisted since 2026-12-17: the
+    // in-memory version re-armed on every process restart, so
+    // each unlock could re-ask and draw a key re-send.
 
     /**
      * Asks [address] to re-send the media key for [fileId].
@@ -120,9 +123,9 @@ class E2eMediaKeyRequester @Inject constructor(
             // already recover the key from the provider.
             if (defaultSmsAppChecker?.isDefault() == false) return
             val sender = address.canonicalPhone()
-            if (isRateLimited(requests, sender, fileId, now)) return
+            if (isRateLimited("media-key-req", sender, fileId, now)) return
             if (mediaKeys.get(fileId) != null) return
-            markRequested(requests, sender, fileId, now)
+            markRequested("media-key-req", sender, fileId, now)
             sendManager.sendMediaKeyRequest(
                 sender,
                 E2eMediaKeyRequestMessage.encode(fileId),
@@ -149,9 +152,9 @@ class E2eMediaKeyRequester @Inject constructor(
             if (carrierPaused()) return
             val fileId = E2eMediaKeyRequestMessage.decode(plaintext) ?: return
             val requester = address.canonicalPhone()
-            if (isRateLimited(resends, requester, fileId, now)) return
+            if (isRateLimited("media-key-resend", requester, fileId, now)) return
             val key = mediaKeys.get(fileId) ?: return
-            markRequested(resends, requester, fileId, now)
+            markRequested("media-key-resend", requester, fileId, now)
             val compact = runCatching {
                 peers?.laterCapabilityFlags(requester)?.compactMediaKeyCapable
             }.getOrNull() == true
@@ -200,22 +203,22 @@ class E2eMediaKeyRequester @Inject constructor(
     }
 
     private fun isRateLimited(
-        clock: Map<Pair<String, String>, Long>,
+        prefix: String,
         address: String,
         fileId: String,
         now: Long,
-    ): Boolean = synchronized(clock) {
-        val last = clock[address to fileId] ?: return false
-        now - last < KEY_REQUEST_INTERVAL_MS
+    ): Boolean {
+        val last = clock.get("$prefix:$address:$fileId")?.atMs ?: return false
+        return now - last < KEY_REQUEST_INTERVAL_MS
     }
 
     private fun markRequested(
-        clock: MutableMap<Pair<String, String>, Long>,
+        prefix: String,
         address: String,
         fileId: String,
         now: Long,
     ) {
-        synchronized(clock) { clock[address to fileId] = now }
+        clock.put("$prefix:$address:$fileId", AutomaticSignalClock.Entry(now))
     }
 
     companion object {

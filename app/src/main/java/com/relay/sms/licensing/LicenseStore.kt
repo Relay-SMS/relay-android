@@ -14,6 +14,8 @@ import com.relay.sms.domain.licensing.LicenseFacts
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.licensing.evaluateEntitlement
 import kotlinx.coroutines.flow.StateFlow
+import java.security.MessageDigest
+import java.util.UUID
 
 /**
  * The device's license state: a verified key's claims, the trial start,
@@ -54,10 +56,29 @@ object LicenseStore {
     private const val KEY_MAX_SEEN = "max_seen_ms"
     private const val KEY_SYNCED_TRIAL_USED = "synced_trial_used"
     private const val KEY_SYNCED_TRIAL_ENDS = "synced_trial_ends_at_ms"
+    private const val KEY_ACTIVATION_ID = "activation_id"
+    private const val KEY_BLOCKED_REASON = "key_blocked_reason"
+    private const val KEY_BLOCKED_KEY_HASH = "key_blocked_key_hash"
+    private const val KEY_CLAIM_PENDING = "claim_pending"
+    private const val KEY_LAST_ATTEMPT = "activation_last_attempt_ms"
+    private const val KEY_LAST_CHECK = "activation_last_check_ms"
+    private const val KEY_SERVER_VALID_UNTIL = "key_server_valid_until_ms"
+    private const val KEY_PLAN = "key_plan"
+    private const val KEY_SYNCED_PLAN = "synced_plan"
 
     private var prefs: SharedPreferences? = null
     private var facts: LicenseFacts = LicenseFacts()
     private var installedKey: String? = null
+    private var activationId: String? = null
+    private var claimPending: Boolean = false
+    private var lastAttemptMs: Long = 0L
+    private var lastCheckMs: Long = 0L
+
+    // The persisted block, keyed to the refused key's hash so
+    // removing and re-adding the same key offline cannot
+    // unblock it; only a successful claim clears it.
+    private var blockedReasonStored: String? = null
+    private var blockedKeyHash: String? = null
 
     /** The effective entitlement (the same flow the gates read). */
     val entitlement: StateFlow<Entitlement> get() = ProEntitlement.state
@@ -68,20 +89,37 @@ object LicenseStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = store
         installedKey = store.getString(KEY_KEY, null)
+        activationId = store.getString(KEY_ACTIVATION_ID, null)
+        claimPending = store.getBoolean(KEY_CLAIM_PENDING, false)
+        lastAttemptMs = store.getLong(KEY_LAST_ATTEMPT, 0L)
+        lastCheckMs = store.getLong(KEY_LAST_CHECK, 0L)
+        blockedReasonStored = store.getString(KEY_BLOCKED_REASON, null)
+            ?.takeIf { it in BLOCKED_REASONS }
+        blockedKeyHash = store.getString(KEY_BLOCKED_KEY_HASH, null)
+            ?: installedKey?.takeIf { blockedReasonStored != null }
+                ?.let { keyHash(it) }
         val claims = installedKey
             ?.let { LicenseKey.verify(it) as? LicenseKey.Result.Valid }
             ?.claims
         facts = LicenseFacts(
             keyTier = claims?.tier,
             keyExpiresAtMs = claims?.expiresAtMs,
+            keyPlan = store.getString(KEY_PLAN, null)
+                ?.takeIf { installedKey != null },
             trialStartedAtMs = store.getLong(KEY_TRIAL_STARTED, 0L)
                 .takeIf { it > 0L },
             syncedPro = store.getBoolean(KEY_SYNCED_PRO, false),
             syncedCloud = store.getBoolean(KEY_SYNCED_CLOUD, false),
             syncedExpiresAtMs = store.getLong(KEY_SYNCED_EXPIRES, 0L)
                 .takeIf { it > 0L },
+            syncedPlan = store.getString(KEY_SYNCED_PLAN, null),
             syncedTrialUsed = store.getBoolean(KEY_SYNCED_TRIAL_USED, false),
             syncedTrialEndsAtMs = store.getLong(KEY_SYNCED_TRIAL_ENDS, 0L)
+                .takeIf { it > 0L },
+            // A block only ever applies to the key it refused.
+            keyBlockedReason = blockedReasonStored
+                ?.takeIf { installedKey != null && keyHash(installedKey!!) == blockedKeyHash },
+            keyServerValidUntilMs = store.getLong(KEY_SERVER_VALID_UNTIL, 0L)
                 .takeIf { it > 0L },
             maxSeenMs = store.getLong(KEY_MAX_SEEN, 0L),
         )
@@ -98,26 +136,210 @@ object LicenseStore {
      * result either way so the screen can explain a refusal. A genuine
      * but expired key is installed too — the entitlement simply grants
      * nothing and the status line says expired.
+     *
+     * Installing marks the server claim pending: the caller
+     * ([LicenseActivationSync]) claims immediately when online,
+     * and an offline install is claimed opportunistically
+     * later. Re-entering the SAME key the server blocked does
+     * not clear the block locally — only a successful claim
+     * does — so a superseded phone cannot unblock itself by
+     * staying offline. A different key starts unblocked.
+     * A legacy `RLY-…` key installs as [LicenseKey.Result.NeedsServer]:
+     * stored, granting nothing, until the claim exchanges it
+     * for a signed key.
      */
     fun activate(key: String): LicenseKey.Result {
-        val result = LicenseKey.verify(key)
-        if (result is LicenseKey.Result.Valid) {
-            installedKey = key.trim()
-            facts = facts.copy(
-                keyTier = result.claims.tier,
-                keyExpiresAtMs = result.claims.expiresAtMs,
-            )
-            prefs?.edit()?.putString(KEY_KEY, installedKey)?.apply()
-            publish()
+        val trimmed = key.trim()
+        val result = LicenseKey.verify(trimmed)
+        val claims = (result as? LicenseKey.Result.Valid)?.claims
+        if (claims == null && !LicenseKey.isServerKey(trimmed)) return result
+        val sameKey = trimmed == installedKey
+        installedKey = trimmed
+        claimPending = true
+        facts = facts.copy(
+            keyTier = claims?.tier,
+            keyExpiresAtMs = claims?.expiresAtMs,
+            // A different key's plan is unknown until its claim
+            // answers; the same key keeps the plan it had.
+            keyPlan = facts.keyPlan.takeIf { sameKey },
+            // The block survives removal + re-adding the same
+            // key; a different key starts unblocked (the stored
+            // block still waits if the refused key returns).
+            keyBlockedReason = blockedReasonStored
+                .takeIf { keyHash(trimmed) == blockedKeyHash },
+            keyServerValidUntilMs = facts.keyServerValidUntilMs.takeIf { sameKey },
+        )
+        val editor = prefs?.edit()
+            ?.putString(KEY_KEY, installedKey)
+            ?.putBoolean(KEY_CLAIM_PENDING, true)
+        if (!sameKey) {
+            editor?.remove(KEY_SERVER_VALID_UNTIL)
+            editor?.remove(KEY_PLAN)
         }
-        return result
+        editor?.apply()
+        publish()
+        return if (claims != null) result else LicenseKey.Result.NeedsServer
     }
 
-    /** Removes the installed key. The trial / synced grant are untouched. */
-    fun removeKey() {
+    /**
+     * Removes the installed key locally, immediately. Returns
+     * the removed key and this install's activation id so the
+     * caller can release the server claim best-effort; null
+     * when no key was installed. The trial / synced grant and
+     * the activation id (per install) are untouched.
+     */
+    fun removeKey(): Pair<String, String?>? {
+        val removed = installedKey ?: return null
         installedKey = null
-        facts = facts.copy(keyTier = null, keyExpiresAtMs = null)
-        prefs?.edit()?.remove(KEY_KEY)?.apply()
+        claimPending = false
+        lastCheckMs = 0L
+        facts = facts.copy(
+            keyTier = null,
+            keyExpiresAtMs = null,
+            keyPlan = null,
+            keyBlockedReason = null,
+            keyServerValidUntilMs = null,
+        )
+        // The stored block is kept, keyed to this key's hash:
+        // re-adding the same key must not unblock it offline.
+        prefs?.edit()
+            ?.remove(KEY_KEY)
+            ?.remove(KEY_PLAN)
+            ?.remove(KEY_SERVER_VALID_UNTIL)
+            ?.putBoolean(KEY_CLAIM_PENDING, false)
+            ?.putLong(KEY_LAST_CHECK, 0L)
+            ?.apply()
+        publish()
+        return removed to activationId
+    }
+
+    /** The installed key itself, for the activation request. */
+    fun installedKey(): String? = installedKey
+
+    /** Why the server blocked the installed key, or null. */
+    fun blockedReason(): String? = facts.keyBlockedReason
+
+    /** True while an install still owes the server its claim. */
+    fun claimPending(): Boolean = claimPending && installedKey != null
+
+    /** When the server was last contacted / last answered. */
+    fun lastAttemptMs(): Long = lastAttemptMs
+    fun lastCheckMs(): Long = lastCheckMs
+
+    /**
+     * This install's random activation id, generated once and
+     * persisted. Only ever minted on the hub (the caller
+     * checks the mode first): a linked device must not claim,
+     * so it never needs one.
+     */
+    fun activationId(): String {
+        activationId?.let { return it }
+        val generated = UUID.randomUUID().toString()
+        activationId = generated
+        prefs?.edit()?.putString(KEY_ACTIVATION_ID, generated)?.apply()
+        return generated
+    }
+
+    /** Records a contact attempt, for the retry throttle. */
+    fun markAttempt(nowMs: Long = System.currentTimeMillis()) {
+        lastAttemptMs = nowMs
+        prefs?.edit()?.putLong(KEY_LAST_ATTEMPT, nowMs)?.apply()
+    }
+
+    /**
+     * Applies one server verdict for [forKey]. Ignored when
+     * the key changed underneath the request (removed or
+     * replaced while it was in flight) — a stale verdict must
+     * never block or unblock a different key.
+     */
+    fun applyActivationOutcome(
+        outcome: ActivationOutcome,
+        forKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        if (installedKey != forKey) return
+        when (outcome) {
+            is ActivationOutcome.Claimed -> {
+                val refreshedKey = outcome.refreshedKey?.trim()
+                val refreshed = refreshedKey
+                    ?.let { LicenseKey.verify(it) as? LicenseKey.Result.Valid }
+                // A legacy key the server accepted but could not
+                // exchange for a signed key yet grants nothing
+                // and stays pending, so a later round picks the
+                // signed key up.
+                val exchanged = refreshed != null || facts.keyTier != null
+                if (refreshed != null && refreshedKey != null) {
+                    installedKey = refreshedKey
+                    facts = facts.copy(
+                        keyTier = refreshed.claims.tier,
+                        keyExpiresAtMs = refreshed.claims.expiresAtMs,
+                    )
+                }
+                val validUntil = outcome.serverExpiresAtMs?.let { expires ->
+                    if (outcome.grace) expires + GRACE_MS else expires
+                }
+                claimPending = !exchanged
+                lastCheckMs = nowMs
+                if (blockedKeyHash == keyHash(forKey)) {
+                    blockedReasonStored = null
+                    blockedKeyHash = null
+                }
+                facts = facts.copy(
+                    keyBlockedReason = null,
+                    keyServerValidUntilMs = validUntil,
+                    keyPlan = outcome.plan ?: facts.keyPlan,
+                )
+                val editor = prefs?.edit()
+                    ?.putString(KEY_KEY, installedKey)
+                if (blockedReasonStored == null) {
+                    editor?.remove(KEY_BLOCKED_REASON)
+                    editor?.remove(KEY_BLOCKED_KEY_HASH)
+                }
+                if (facts.keyPlan != null) {
+                    editor?.putString(KEY_PLAN, facts.keyPlan)
+                }
+                editor
+                    ?.putBoolean(KEY_CLAIM_PENDING, claimPending)
+                    ?.putLong(KEY_LAST_CHECK, nowMs)
+                    ?.putLong(KEY_SERVER_VALID_UNTIL, validUntil ?: 0L)
+                    ?.apply()
+            }
+            is ActivationOutcome.Blocked -> {
+                claimPending = false
+                lastCheckMs = nowMs
+                blockedReasonStored = outcome.reason
+                blockedKeyHash = keyHash(forKey)
+                facts = facts.copy(
+                    keyBlockedReason = outcome.reason,
+                    keyServerValidUntilMs = null,
+                )
+                prefs?.edit()
+                    ?.putString(KEY_BLOCKED_REASON, outcome.reason)
+                    ?.putString(KEY_BLOCKED_KEY_HASH, blockedKeyHash)
+                    ?.remove(KEY_SERVER_VALID_UNTIL)
+                    ?.putBoolean(KEY_CLAIM_PENDING, false)
+                    ?.putLong(KEY_LAST_CHECK, nowMs)
+                    ?.apply()
+            }
+            is ActivationOutcome.Rejected -> {
+                // Not a block. A legacy key with no offline
+                // claims that the server does not know is
+                // simply wrong: drop it rather than showing it
+                // installed forever. A signed key keeps working
+                // offline and is not re-claimed until re-entered.
+                if (facts.keyTier == null) {
+                    removeKey()
+                    return
+                }
+                claimPending = false
+                lastCheckMs = nowMs
+                prefs?.edit()
+                    ?.putBoolean(KEY_CLAIM_PENDING, false)
+                    ?.putLong(KEY_LAST_CHECK, nowMs)
+                    ?.apply()
+            }
+            ActivationOutcome.Unavailable -> Unit
+        }
         publish()
     }
 
@@ -148,11 +370,22 @@ object LicenseStore {
         expiresAtMs: Long?,
         trialUsed: Boolean? = null,
         trialEndsAtMs: Long? = null,
+        plan: String? = null,
+        grantSource: String? = null,
     ) {
         facts = facts.copy(
             syncedPro = pro,
             syncedCloud = cloud && pro,
             syncedExpiresAtMs = expiresAtMs,
+            // A named grant source is a current hub speaking
+            // plainly: its plan (or its absence) replaces ours.
+            // An older hub omits both, so its silence keeps the
+            // last-known plan instead of erasing the label.
+            syncedPlan = when {
+                !pro -> null
+                grantSource != null -> plan
+                else -> plan ?: facts.syncedPlan
+            },
             // Trial identity is sticky: once the hub trial is
             // used it never un-uses, even if a later frame
             // (older hub) omits it.
@@ -163,6 +396,7 @@ object LicenseStore {
             ?.putBoolean(KEY_SYNCED_PRO, pro)
             ?.putBoolean(KEY_SYNCED_CLOUD, cloud && pro)
             ?.putLong(KEY_SYNCED_EXPIRES, expiresAtMs ?: 0L)
+            ?.putString(KEY_SYNCED_PLAN, facts.syncedPlan)
             ?.putBoolean(KEY_SYNCED_TRIAL_USED, facts.syncedTrialUsed)
             ?.putLong(KEY_SYNCED_TRIAL_ENDS, facts.syncedTrialEndsAtMs ?: 0L)
             ?.apply()
@@ -195,4 +429,13 @@ object LicenseStore {
         }
         ProEntitlement.publish(evaluateEntitlement(facts, now))
     }
+
+    /** SHA-256 of a key, hex — identifies it without storing it twice. */
+    private fun keyHash(key: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(key.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    /** The server's post-expiry grace window (7 days). */
+    private const val GRACE_MS: Long = 7L * 24 * 60 * 60 * 1000
 }

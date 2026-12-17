@@ -216,6 +216,23 @@ class MainApplication : Application(), Configuration.Provider {
         // Barebones licensing — load the entitlement before any gate
         // (custom categories, Vault, linking) can be consulted.
         com.relay.sms.licensing.LicenseStore.init(this)
+        // Server activation — hub only: a linked device (client
+        // mode) inherits Pro from the hub and never claims a
+        // hub of its own. The mode is read fresh per round;
+        // the count is this hub plus its linked devices.
+        com.relay.sms.licensing.LicenseActivationSync.configure(
+            scope = appScope,
+            appVersion = BuildConfig.VERSION_NAME,
+            isHub = {
+                runCatching {
+                    settingsRepository.flow.first().mode == DeviceMode.HUB
+                }.getOrDefault(false)
+            },
+            deviceCount = {
+                runCatching { linkedDeviceStore.devices.first().size + 1 }
+                    .getOrNull()
+            },
+        )
         // Session marker — a death without a Java exception
         // (freeze, ANR-kill, native crash, OOM, system kill) leaves
         // no crash report, so the marker records the previous

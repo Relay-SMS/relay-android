@@ -508,4 +508,44 @@ class E2eMediaCapabilityManagerTest {
         assertThat(harness.peerDao.peers[BOB]!!.avatarMmsCapable).isTrue()
         assertThat(harness.peerDao.peers[BOB]!!.avatarMmsAnnounced).isTrue()
     }
+
+    @Test
+    fun `declaration channel is recorded and announce-back uses it only`() = runTest {
+        // 2026-12-17 +6 Handshake: with no recorded channel
+        // the announce-back paid BOTH channels (2 segments)
+        // per peer. The declaration arrived on data SMS, so
+        // that channel is proven: record it, answer once.
+        val harness = Harness()
+        harness.seedPeer(handshakeChannel = null)
+
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            channel = HandshakeChannel.DATA_SMS,
+        )
+
+        assertThat(harness.peerDao.peers[BOB]!!.handshakeChannel)
+            .isEqualTo("DATA_SMS")
+        assertThat(harness.sender.sent).hasSize(1)
+        assertThat(harness.sender.sentTexts).isEmpty()
+    }
+
+    @Test
+    fun `declaration never overwrites a recorded channel`() = runTest {
+        val harness = Harness()
+        harness.seedPeer(handshakeChannel = "TEXT_SMS")
+
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            channel = HandshakeChannel.DATA_SMS,
+        )
+
+        assertThat(harness.peerDao.peers[BOB]!!.handshakeChannel)
+            .isEqualTo("TEXT_SMS")
+        assertThat(harness.sender.sent).isEmpty()
+        assertThat(harness.sender.sentTexts).hasSize(1)
+    }
 }

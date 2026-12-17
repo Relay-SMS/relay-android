@@ -3387,9 +3387,18 @@ object SyncProtocol {
          */
         @SerialName("trial_used") val trialUsed: Boolean? = null,
         @SerialName("trial_ends_at_ms") val trialEndsAtMs: Long? = null,
+        /** The hub grant's plan label for the activated card
+         *  (`lifetime` / `annual` / `monthly` / …); absent from
+         *  an older hub = unknown. Display only. */
+        val plan: String? = null,
+        /** What the hub grant is (`trial` / `paid`); absent
+         *  from an older hub = unknown. */
+        @SerialName("grant_source") val grantSource: String? = null,
     ) {
         /** Whether this frame is well-formed (cloud requires pro). */
-        fun isValid(): Boolean = pro || !cloud
+        fun isValid(): Boolean = (pro || !cloud) &&
+            (plan == null || plan in com.relay.sms.domain.licensing.LICENSE_PLANS) &&
+            (grantSource == null || grantSource == "trial" || grantSource == "paid")
     }
 
     /**

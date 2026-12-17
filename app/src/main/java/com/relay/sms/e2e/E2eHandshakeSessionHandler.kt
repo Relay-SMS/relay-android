@@ -251,7 +251,8 @@ internal class E2eHandshakeSessionHandler(
             )
             return true
         }
-        if (keysChanged(peer, curveB64, edB64)) {
+        val identityChanged = keysChanged(peer, curveB64, edB64)
+        if (identityChanged) {
             onKeyChanged(address, peer?.verified == true, now)
         }
         peers.recordKeys(address, curveB64, edB64, now)
@@ -323,17 +324,31 @@ internal class E2eHandshakeSessionHandler(
         }
         Timber.i("E2E: peer state -> ENCRYPTED (bundle received)")
         retryDecryptFailed(address)
-        // Round 48 — the session exists now, so our media
-        // capability is worth declaring: the peer learns we can do
-        // encrypted media, on the channel this bundle just proved.
-        // Best-effort (never throws); a failed send retries on the
-        // next thread-open via the announced flag.
-        mediaCapability.announceNow(address, subId, now)
-        // Profile self-heal: establishment/rescue is when a
-        // profile saved before this peer was ENCRYPTED (or
-        // before their build understood profile packets)
-        // finally gets delivered. Best-effort.
-        runCatching { profileSender?.sendCurrentProfile(address, subId) }
+        // A rescue re-establishment (already ENCRYPTED, same
+        // identity keys) is not a first connect: the peer
+        // already holds our capability declaration and
+        // profile, so both announce only when changed /
+        // not yet announced — unconditional re-declares here
+        // spent Handshake + Profile segments on every rescue
+        // (2026-12-17). A first establishment or an identity
+        // change (reinstall: their state is wiped) declares
+        // and sends in full.
+        if (wasEncrypted && !identityChanged) {
+            mediaCapability.announceIfNeeded(address, subId, now)
+            runCatching { profileSender?.announceIfChanged(address, subId) }
+        } else {
+            // Round 48 — the session exists now, so our media
+            // capability is worth declaring: the peer learns we can do
+            // encrypted media, on the channel this bundle just proved.
+            // Best-effort (never throws); a failed send retries on the
+            // next thread-open via the announced flag.
+            mediaCapability.announceNow(address, subId, now)
+            // Profile self-heal: establishment is when a
+            // profile saved before this peer was ENCRYPTED (or
+            // before their build understood profile packets)
+            // finally gets delivered. Best-effort.
+            runCatching { profileSender?.sendCurrentProfile(address, subId) }
+        }
         return true
     }
 

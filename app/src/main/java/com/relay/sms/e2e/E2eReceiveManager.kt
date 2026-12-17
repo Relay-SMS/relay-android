@@ -353,14 +353,31 @@ class E2eReceiveManager @Inject constructor(
                 markRecovered(address to fragment.messageId)
                 val plaintext = result.plaintext.toString(Charsets.UTF_8)
                 if (result.newSession) {
+                    // A rescue re-establishment (the peer was
+                    // already ENCRYPTED before this pre-key
+                    // message) is not a first connect: capability
+                    // and profile announce only when changed /
+                    // not yet announced, never unconditionally
+                    // (2026-12-17 automatic-traffic audit).
+                    val wasEncrypted =
+                        peers.getPeer(address)?.state == StoredPeerState.ENCRYPTED
                     peers.setState(address, StoredPeerState.ENCRYPTED, now)
-                    // Round 48 — this side's session exists now
-                    // (it answered the probe with a bundle, so its
-                    // session only starts here): declare our media
-                    // capability on the channel the exchange
-                    // proved. Best-effort (never throws).
-                    mediaCapability.announceNow(address, subId, now)
-                    runCatching { activityDeps.profileSender?.sendCurrentProfile(address, subId) }
+                    if (wasEncrypted) {
+                        mediaCapability.announceIfNeeded(address, subId, now)
+                        runCatching {
+                            activityDeps.profileSender?.announceIfChanged(address, subId)
+                        }
+                    } else {
+                        // Round 48 — this side's session exists now
+                        // (it answered the probe with a bundle, so its
+                        // session only starts here): declare our media
+                        // capability on the channel the exchange
+                        // proved. Best-effort (never throws).
+                        mediaCapability.announceNow(address, subId, now)
+                        runCatching {
+                            activityDeps.profileSender?.sendCurrentProfile(address, subId)
+                        }
+                    }
                 } else if (peers.getPeer(address)?.state != StoredPeerState.ENCRYPTED) {
                     // Round 70 — self-heal: a decrypt that succeeds
                     // on an EXISTING session is cryptographic proof
@@ -377,9 +394,14 @@ class E2eReceiveManager @Inject constructor(
                     // already proved it). Does NOT help a peer that
                     // sends plain — no encrypted message arrives to
                     // heal on; the bundle-dedup fix is what restores
-                    // that case.
+                    // that case. Profile only when changed /
+                    // never announced to this peer — the session
+                    // already existed, so an unchanged profile
+                    // is already held (2026-12-17).
                     peers.setState(address, StoredPeerState.ENCRYPTED, now)
-                    runCatching { activityDeps.profileSender?.sendCurrentProfile(address, subId) }
+                    runCatching {
+                        activityDeps.profileSender?.announceIfChanged(address, subId)
+                    }
                 }
                 when (payload.payloadType) {
                     E2eWireFormat.PayloadType.TEXT ->

@@ -51,14 +51,15 @@ import javax.inject.Singleton
  *   new payload type would turn into an undecryptable
  *   placeholder there, so it is never sent one.
  *
- * Backoff per transfer, in memory: the first request goes out
+ * Backoff per transfer, persisted ([AutomaticSignalClock]): the first request goes out
  * as soon as the stall is seen, then the gaps grow
  * 3 → 10 → 30 → 60 minutes and stay hourly, capped at
  * [MAX_REQUESTS] requests per transfer. New progress (more
  * chunks present than at the last request) resets the clock —
  * the transfer is moving again, and a later stall starts the
  * schedule fresh. A completed transfer clears its clock. A
- * restart re-arms the clock; one extra idempotent request is
+ * restart used to re-arm the clock (persisted since
+ * 2026-12-17, so it no longer does); one extra request was
  * harmless (the responder rate-limits its re-sends too).
  *
  * When keys are owed, the chunk request carries the key flag
@@ -93,20 +94,26 @@ class ChunkRecoveryManager @Inject constructor(
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
     private val blockedRepo:
     com.relay.sms.domain.repository.BlockedNumberRepository? = null,
+    // Persisted automatic-signal clocks (2026-12-17 unlock
+    // +8): the request backoff must survive a process
+    // restart, or every unlock re-asks for missing chunks.
+    // Nullable for hand-built tests (in-memory clock).
+    signalClock: AutomaticSignalClock? = null,
 ) {
 
-    /** One transfer's request clock: when, how many, at what progress. */
-    private data class RequestClock(
-        val lastRequestAt: Long,
-        val count: Int,
-        val presentCount: Int,
-    )
+    private val clock: AutomaticSignalClock =
+        signalClock ?: AutomaticSignalClock(null as java.io.File?)
 
-    // (canonical sender, transfer id, kind, ext) → clock.
-    // Guarded by its own monitor; renders can race on several
-    // threads, and claiming a slot must be atomic or one stall
-    // would fire duplicate requests.
-    private val clocks = mutableMapOf<List<String>, RequestClock>()
+    // (canonical sender, transfer id, kind, ext) → persisted
+    // clock entry ("chunk-req:<sender>:<tid>:<kind>:<ext>",
+    // count = requests, stamp = present count). Claiming a
+    // slot is synchronized on [claimLock]: renders can race
+    // on several threads, and a claim must be atomic or one
+    // stall would fire duplicate requests.
+    private val claimLock = Any()
+
+    private fun clockKeyOf(parts: List<String>): String =
+        "chunk-req:" + parts.joinToString(":")
 
     /**
      * Reports one incoming transfer's state (from its receiving
@@ -183,7 +190,7 @@ class ChunkRecoveryManager @Inject constructor(
                 .filter(E2eMediaKeyMessage::isValidFileId)
                 .distinct()
             if (missing.isEmpty() && keyMissing.isEmpty()) {
-                synchronized(clocks) { clocks.remove(clockKey) }
+                clock.remove(clockKeyOf(clockKey))
                 return@runCatching false
             }
             if (!encrypted || now - lastChunkAtMs < STALL_MS) return@runCatching false
@@ -288,24 +295,30 @@ class ChunkRecoveryManager @Inject constructor(
      * retries, not the render rate.
      */
     private fun claimRequestSlot(clockKey: List<String>, presentCount: Int, now: Long): Boolean =
-        synchronized(clocks) {
-            pruneClocks(now)
-            val clock = clocks[clockKey]?.takeIf { presentCount <= it.presentCount }
-            if (clock == null) {
-                clocks[clockKey] = RequestClock(now, 1, presentCount)
+        synchronized(claimLock) {
+            val key = clockKeyOf(clockKey)
+            val entry = clock.get(key)
+                ?.takeIf { presentCount <= it.stamp }
+            if (entry == null) {
+                clock.put(
+                    key,
+                    AutomaticSignalClock.Entry(now, 1, presentCount.toLong()),
+                )
                 return@synchronized true
             }
-            if (clock.count >= MAX_REQUESTS) return@synchronized false
-            val gap = BACKOFF_MS.getOrElse(clock.count - 1) { BACKOFF_MS.last() }
-            if (now - clock.lastRequestAt < gap) return@synchronized false
-            clocks[clockKey] = RequestClock(now, clock.count + 1, presentCount)
+            if (entry.count >= MAX_REQUESTS) return@synchronized false
+            val gap = BACKOFF_MS.getOrElse(entry.count - 1) { BACKOFF_MS.last() }
+            if (now - entry.atMs < gap) return@synchronized false
+            clock.put(
+                key,
+                AutomaticSignalClock.Entry(
+                    now,
+                    entry.count + 1,
+                    presentCount.toLong(),
+                ),
+            )
             true
         }
-
-    /** Drops clocks idle past the receiving card's lifetime. */
-    private fun pruneClocks(now: Long) {
-        clocks.entries.removeAll { now - it.value.lastRequestAt > CLOCK_RETENTION_MS }
-    }
 
     companion object {
         /** No new chunk for this long = stalled. */
@@ -321,8 +334,5 @@ class ChunkRecoveryManager @Inject constructor(
             30 * 60_000L,
             60 * 60_000L,
         )
-
-        /** Clocks older than this are forgotten (card expiry). */
-        private const val CLOCK_RETENTION_MS: Long = 24 * 60 * 60_000L
     }
 }

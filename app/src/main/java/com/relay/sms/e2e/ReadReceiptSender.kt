@@ -53,7 +53,17 @@ class ReadReceiptSender @Inject constructor(
     // the real store.
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
+    // Persisted automatic-signal clocks (2026-12-17): the
+    // duplicate-receipt dedupe must survive a process
+    // restart, or the first thread entry after an unlock
+    // re-sends a receipt the peer already holds. Nullable
+    // for hand-built tests (in-memory clock).
+    signalClock: AutomaticSignalClock? = null,
 ) {
+
+    private val clock: AutomaticSignalClock =
+        signalClock ?: AutomaticSignalClock(null as java.io.File?)
+
     /**
      * Clock seam for the dedupe window's tests. A var, not a
      * constructor parameter: Hilt cannot bind `() -> Long`
@@ -68,27 +78,30 @@ class ReadReceiptSender @Inject constructor(
     // phone + desktop + tablet could each send it. This sender
     // is the one path every caller shares (thread, hub sync,
     // boot answer), so the last accepted watermark per
-    // (signal, address) lives here: a repeat at or below it
-    // inside [DEDUPE_WINDOW_MS] is answered `true` without
-    // spending a segment. The window (not forever) keeps the
-    // boot-answer re-send working after a peer restart, and a
-    // genuinely newer watermark always goes out at once.
-    private val lastSentAtMs = mutableMapOf<String, Pair<Long, Long>>()
+    // (signal, address) lives here — persisted in [clock]
+    // since 2026-12-17 ("read-receipt:<key>", stamp =
+    // watermark), so a restart does not re-arm it: a repeat
+    // at or below it inside [DEDUPE_WINDOW_MS] is answered
+    // `true` without spending a segment. The window (not
+    // forever) keeps the boot-answer re-send working after a
+    // peer restart, and a genuinely newer watermark always
+    // goes out at once.
 
     /** True when [readUpToMs] was already receipted to [key] inside the window. */
     private fun isDuplicate(key: String, readUpToMs: Long): Boolean {
-        val (watermark, sentAt) = synchronized(lastSentAtMs) { lastSentAtMs[key] }
-            ?: return false
-        return readUpToMs <= watermark && nowMs() - sentAt < DEDUPE_WINDOW_MS
+        val previous = clock.get("read-receipt:$key") ?: return false
+        return readUpToMs <= previous.stamp &&
+            nowMs() - previous.atMs < DEDUPE_WINDOW_MS
     }
 
     /** Records an accepted receipt for [key]. */
     private fun recordSent(key: String, readUpToMs: Long) {
-        synchronized(lastSentAtMs) {
-            val previous = lastSentAtMs[key]
-            if (previous == null || readUpToMs >= previous.first) {
-                lastSentAtMs[key] = readUpToMs to nowMs()
-            }
+        val previous = clock.get("read-receipt:$key")
+        if (previous == null || readUpToMs >= previous.stamp) {
+            clock.put(
+                "read-receipt:$key",
+                AutomaticSignalClock.Entry(nowMs(), stamp = readUpToMs),
+            )
         }
     }
 

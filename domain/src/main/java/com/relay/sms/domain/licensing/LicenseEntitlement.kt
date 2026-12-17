@@ -77,9 +77,23 @@ data class Entitlement(
     val pro: Boolean = false,
     val cloud: Boolean = false,
     val source: EntitlementSource = EntitlementSource.NONE,
+    /** Server plan label (`lifetime` / `annual` / `monthly` /
+     *  `lifetime_cloud` / `beta`); null until the server verdict
+     *  or a synced grant names it. Display only — [expiresAtMs]
+     *  is what evaluation trusts. */
+    val plan: String? = null,
     val expiresAtMs: Long? = null,
     val trialEndsAtMs: Long? = null,
     val trialUsed: Boolean = false,
+    /**
+     * Why the server last refused this device's key claim
+     * (superseded / replaced / revoked / refunded / expired),
+     * or null. The key grants nothing while set; only a
+     * successful re-activation claim clears it. A trial or a
+     * grant synced from the hub is a separate grant and is
+     * not cancelled by it.
+     */
+    val keyBlockedReason: String? = null,
 ) {
     /** True while the free trial is the thing granting Pro. */
     val onTrial: Boolean get() = pro && source == EntitlementSource.TRIAL
@@ -126,12 +140,16 @@ data class LicenseFacts(
     val keyTier: String? = null,
     /** Key expiry in epoch ms; null with a key = lifetime. */
     val keyExpiresAtMs: Long? = null,
+    /** Plan the server named for the installed key; display only. */
+    val keyPlan: String? = null,
     /** When the trial was started (epoch ms); null = never started. */
     val trialStartedAtMs: Long? = null,
     /** Pro synced from the hub phone, and when that grant expires. */
     val syncedPro: Boolean = false,
     val syncedCloud: Boolean = false,
     val syncedExpiresAtMs: Long? = null,
+    /** Plan named by the hub's synced grant; display only. */
+    val syncedPlan: String? = null,
     /**
      * The hub phone's trial state, synced to linked devices
      * (Kristin 2026-12-12): the hub phone is the main trial
@@ -142,6 +160,21 @@ data class LicenseFacts(
      */
     val syncedTrialUsed: Boolean = false,
     val syncedTrialEndsAtMs: Long? = null,
+    /**
+     * Server refusal persisted for the installed key (see
+     * [Entitlement.keyBlockedReason]). Persisted, so a
+     * superseded / revoked key cannot grant Pro again just
+     * by restarting or staying offline.
+     */
+    val keyBlockedReason: String? = null,
+    /**
+     * How long the server last confirmed this key's claim
+     * runs (its record expiry, plus the 7-day grace when the
+     * server said so). Only ever extends a verified key —
+     * a renewal the presented key predates, or the grace
+     * window after expiry — never grants on its own.
+     */
+    val keyServerValidUntilMs: Long? = null,
     /**
      * The largest wall-clock time ever observed. Evaluation never uses a
      * time before this, so winding the device clock back cannot stretch
@@ -165,16 +198,23 @@ fun evaluateEntitlement(facts: LicenseFacts, nowMs: Long): Entitlement {
     val now = maxOf(nowMs, facts.maxSeenMs)
     val trialEnds = facts.trialEndsAtMs ?: facts.syncedTrialEndsAtMs
     val trialUsed = facts.trialStartedAtMs != null || facts.syncedTrialUsed
-    val keyValid = facts.keyTier != null &&
-        (facts.keyExpiresAtMs == null || now < facts.keyExpiresAtMs)
+    val keyExpiresAtMs = when {
+        facts.keyTier == null -> null
+        facts.keyExpiresAtMs == null -> null
+        else -> maxOf(facts.keyExpiresAtMs, facts.keyServerValidUntilMs ?: 0L)
+    }
+    val keyValid = facts.keyTier != null && facts.keyBlockedReason == null &&
+        (keyExpiresAtMs == null || now < keyExpiresAtMs)
     if (keyValid) {
         return Entitlement(
             pro = true,
             cloud = facts.keyTier == TIER_CLOUD,
             source = EntitlementSource.LICENSE_KEY,
-            expiresAtMs = facts.keyExpiresAtMs,
+            plan = facts.keyPlan,
+            expiresAtMs = keyExpiresAtMs,
             trialEndsAtMs = trialEnds,
             trialUsed = trialUsed,
+            keyBlockedReason = facts.keyBlockedReason,
         )
     }
     val syncedValid = facts.syncedPro &&
@@ -184,9 +224,11 @@ fun evaluateEntitlement(facts: LicenseFacts, nowMs: Long): Entitlement {
             pro = true,
             cloud = facts.syncedCloud,
             source = EntitlementSource.SYNCED_FROM_PHONE,
+            plan = facts.syncedPlan,
             expiresAtMs = facts.syncedExpiresAtMs,
             trialEndsAtMs = trialEnds,
             trialUsed = trialUsed,
+            keyBlockedReason = facts.keyBlockedReason,
         )
     }
     if (trialEnds != null && now < trialEnds) {
@@ -194,13 +236,32 @@ fun evaluateEntitlement(facts: LicenseFacts, nowMs: Long): Entitlement {
             pro = true,
             cloud = false,
             source = EntitlementSource.TRIAL,
+            plan = PLAN_TRIAL,
             expiresAtMs = trialEnds,
             trialEndsAtMs = trialEnds,
             trialUsed = true,
+            keyBlockedReason = facts.keyBlockedReason,
         )
     }
-    return Entitlement(trialEndsAtMs = trialEnds, trialUsed = trialUsed)
+    return Entitlement(
+        trialEndsAtMs = trialEnds,
+        trialUsed = trialUsed,
+        keyBlockedReason = facts.keyBlockedReason,
+    )
 }
+
+/** Plan labels the server may name; anything else is not shown. */
+val LICENSE_PLANS: Set<String> = setOf(
+    "lifetime",
+    "annual",
+    "monthly",
+    "lifetime_cloud",
+    "beta",
+    "trial",
+)
+
+/** The trial's plan label. */
+const val PLAN_TRIAL: String = "trial"
 
 /** License-key tier claim for Relay Pro (local sync included). */
 const val TIER_PRO: String = "pro"

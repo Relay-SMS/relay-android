@@ -1344,10 +1344,18 @@ internal fun StackCaptionBubble(
     }
 }
 
-/** A sent sticker, by its send-name prefix or the Telegram type. */
+/**
+ * A sticker, by name marker, the Telegram type, or sticker shape.
+ * The name arm contains (not startsWith) and the shape arm covers
+ * known/probed dimensions, matching [isAnimatedStickerCandidate]:
+ * an older row whose marker was stripped must not group into a
+ * photo stack or grow a save disc once its shape is known
+ * (Kristin 2026-12-16, old stickers boxed in the thread).
+ */
 internal fun Attachment.isStickerAttachment(): Boolean =
-    fileName?.startsWith("sticker-", ignoreCase = true) == true ||
-        isTelegramSticker()
+    fileName?.contains("sticker", ignoreCase = true) == true ||
+        isTelegramSticker() ||
+        isStickerShapedRaster()
 
 /**
  * Whether the save disc belongs beside this attachment: a real
@@ -2020,23 +2028,6 @@ private fun ImagePreview(
     var loadedGifSize by remember(attachment.id, attachment.localUri) {
         mutableStateOf<Pair<Int, Int>?>(null)
     }
-    val tileHeight = imagePreviewTileHeight(
-        uniformTile,
-        uniformTileHeight,
-        isGif,
-        naturalAspect,
-        attachment,
-        loadedGifSize,
-    )
-    val isStickerCandidate = attachment.isAnimatedStickerCandidate()
-    // Reassembled HD tile: same cached bitmap the Sending card
-    // painted, no crossfade and a neutral surface behind it —
-    // never the bubble-colour fallback tile that flashed
-    // progress→sent (Kristin 2026-12-10).
-    val isHdTile = !hasOverride && hdTileTransferId(attachment.localUri) != null
-    val hdTilePainter = ColorPainter(
-        MaterialTheme.colorScheme.surfaceContainerHigh,
-    )
     // System-store fallback (Kristin 2026-12-15): an older
     // outgoing photo whose local file was pruned (sent before
     // durable outgoing storage) still has its bytes in the
@@ -2067,6 +2058,52 @@ private fun ImagePreview(
             loadFailed = false
         }
     }
+    // Legacy sticker probe (Kristin 2026-12-16): an old sticker
+    // row can carry neither the `sticker-` name marker (stripped
+    // before round 33) nor stored dimensions, so it fell through
+    // to the 240×325 cover-crop photo tile and rendered boxed
+    // with its edges cut. A lone PNG/WebP with unknown dimensions
+    // probes its header off-thread (local bytes, else the system
+    // MMS part) and a sticker-shaped result renders bare like a
+    // fresh send. While probing, the square sticker box is
+    // reserved and nothing paints — never a cropped photo first.
+    // Grouped members skip the probe: the stack tile is uniform
+    // by design. Cached results seed the state, so a scroll
+    // remount neither re-probes nor flashes.
+    val (probedDimensions, probePending) = rememberProbedStickerDimensions(
+        attachment = attachment,
+        modelOverride = modelOverride,
+        hasOverride = hasOverride,
+        enabled = !uniformTile && !naturalAspect &&
+            (!hasOverride || modelOverride != null),
+        onSystemPart = { partUri ->
+            if (systemPartUri == null) {
+                systemPartUri = partUri
+                systemPartTried = true
+            }
+        },
+    )
+    val effectiveAttachment = attachment.withProbedDimensions(probedDimensions)
+    val isStickerCandidate = effectiveAttachment.isAnimatedStickerCandidate()
+    val tileHeight = imagePreviewTileHeightWithProbe(
+        probePending = probePending,
+        isStickerCandidate = isStickerCandidate,
+        uniformTile = uniformTile,
+        uniformTileHeight = uniformTileHeight,
+        isGif = isGif,
+        naturalAspect = naturalAspect,
+        attachment = effectiveAttachment,
+        loadedGifSize = loadedGifSize,
+    )
+    val showImage = !probePending && (!hasOverride || modelOverride != null)
+    // Reassembled HD tile: same cached bitmap the Sending card
+    // painted, no crossfade and a neutral surface behind it —
+    // never the bubble-colour fallback tile that flashed
+    // progress→sent (Kristin 2026-12-10).
+    val isHdTile = !hasOverride && hdTileTransferId(attachment.localUri) != null
+    val hdTilePainter = ColorPainter(
+        MaterialTheme.colorScheme.surfaceContainerHigh,
+    )
     Box(
         modifier = Modifier
             .widthIn(min = 80.dp, max = MEDIA_IMAGE_WIDTH)
@@ -2101,7 +2138,7 @@ private fun ImagePreview(
         // allocates 120 MiB of Bitmap on the Java heap → OOM on Android Go (Redmi 9A, 2 GiB RAM).
         // 480 px ≈ 240 dp × 2 density factor (xxhdpi) — sharp on every device, ~230 KiB per image.
         if (
-            (!hasOverride || modelOverride != null) &&
+            showImage &&
             imagePreviewUsesStickerRenderer(
                 isStickerCandidate,
                 uniformTile,
@@ -2121,12 +2158,12 @@ private fun ImagePreview(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.size(
                     width = MEDIA_IMAGE_WIDTH,
-                    height = if (uniformTile) tileHeight else MEDIA_IMAGE_WIDTH,
+                    height = tileHeight,
                 ),
                 error = ColorPainter(Color.Transparent),
                 fallback = ColorPainter(Color.Transparent),
             )
-        } else if (!hasOverride || modelOverride != null) {
+        } else if (showImage) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(modelOverride ?: systemPartUri ?: attachment.modeleImage())

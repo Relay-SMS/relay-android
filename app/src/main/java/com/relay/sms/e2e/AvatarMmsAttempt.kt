@@ -28,6 +28,12 @@ import com.relay.sms.profile.OwnProfileRepository
  * missing-chunk repair + stranded-profile heal remain the SMS
  * fallback net either way, and the old avatar stays displayed
  * until the new thumbnail is stored whole.
+ *
+ * The attempt record is persisted ([AutomaticSignalClock],
+ * 2026-12-17 unlock +8): in memory it re-armed on every
+ * process restart, so the first profile send after an unlock
+ * re-attempted the MMS (and its profile packet) for an
+ * unchanged avatar instead of falling back silently.
  */
 internal class AvatarMmsAttempt(
     private val peerRepository: E2ePeerRepository,
@@ -35,10 +41,9 @@ internal class AvatarMmsAttempt(
     private val recorder: E2eFailureRecorder?,
     private val dedupeWindowMs: Long,
     private val nowMs: () -> Long,
+    private val clock: AutomaticSignalClock =
+        AutomaticSignalClock(null as java.io.File?),
 ) {
-
-    /** Last attempt per canonical peer: hash + stamp + when. */
-    private val lastAttemptByPeer = mutableMapOf<String, Triple<String, Long, Long>>()
 
     /** One bounded attempt; true when the MMS was dispatched. */
     suspend fun trySend(
@@ -59,20 +64,18 @@ internal class AvatarMmsAttempt(
         val (thumbnail, hash) = ready
         val canonical = address.canonicalPhone()
         val now = nowMs()
-        val last = synchronized(lastAttemptByPeer) { lastAttemptByPeer[canonical] }
-        val alreadyAttempted = last != null &&
-            last.first == hash &&
-            last.second == snapshot.updatedAtMs &&
-            now - last.third < dedupeWindowMs
-        if (alreadyAttempted) {
+        // One attempt per peer + hash + stamp inside the
+        // window, persisted: tryAcquire records the attempt
+        // before dispatch, exactly like the in-memory record
+        // it replaces — a failed dispatch still counts as the
+        // attempt, and the caller falls back to SMS chunks.
+        val attemptKey = "avatar-mms:$canonical:$hash:${snapshot.updatedAtMs}"
+        if (!clock.tryAcquire(attemptKey, now, dedupeWindowMs)) {
             recorder?.recordEvent(
                 "avatar-mms-fallback",
                 "Avatar MMS already attempted for this profile; SMS fallback.",
             )
             return false
-        }
-        synchronized(lastAttemptByPeer) {
-            lastAttemptByPeer[canonical] = Triple(hash, snapshot.updatedAtMs, now)
         }
         val outcome = runCatching {
             dispatcher.sendInvisibleMms(

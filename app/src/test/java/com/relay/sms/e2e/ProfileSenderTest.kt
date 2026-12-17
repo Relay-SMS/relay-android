@@ -64,12 +64,13 @@ class ProfileSenderTest {
         state: E2ePeerState,
         snapshot: OwnProfileRepository.Snapshot,
         recording: RecordingSender,
+        clock: AutomaticSignalClock? = null,
     ): ProfileSender {
         val peers = mockk<E2ePeerRepository>()
         coEvery { peers.state(any()) } returns state
         val own = mockk<OwnProfileRepository>()
         coEvery { own.snapshot() } returns snapshot
-        return ProfileSender(recording, peers, own)
+        return ProfileSender(recording, peers, own, signalClock = clock)
     }
 
     private class RecordingMmsDispatcher(var succeeds: Boolean = true) : MmsDispatcher {
@@ -392,6 +393,115 @@ class ProfileSenderTest {
     }
 
     @Test
+    fun `establishment send silences the next thread entry announce`() = runTest {
+        // Kristin 2026-12-17: no announcing unless a recent
+        // change. A profile sent on session establishment /
+        // rescue (or an explicit-request answer, same funnel)
+        // must not be re-announced unchanged on thread entry.
+        val recording = RecordingSender()
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, null, null)
+        val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        assertThat(sender.sendCurrentProfile("5551234567", null)).isTrue()
+        assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
+        assertThat(recording.sent).hasSize(1)
+    }
+
+    @Test
+    fun `edit fan-out silences the next thread entry announce`() = runTest {
+        val recording = RecordingSender()
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, null, null)
+        val peers = mockk<E2ePeerRepository>()
+        coEvery { peers.state(any()) } returns E2ePeerState.ENCRYPTED
+        coEvery { peers.encryptedAddresses() } returns setOf("5551234567")
+        val own = mockk<OwnProfileRepository>()
+        coEvery { own.snapshot() } returns snapshot
+        val sender = ProfileSender(recording, peers, own)
+        assertThat(sender.sendToAllEncrypted(null, snapshot)).isTrue()
+        assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
+        assertThat(recording.sent).hasSize(1)
+    }
+
+    @Test
+    fun `never edited profile announces once not on every entry`() = runTest {
+        val recording = RecordingSender()
+        val sender = senderWith(
+            E2ePeerState.ENCRYPTED,
+            OwnProfileRepository.Snapshot(null, 0L, null, null),
+            recording,
+        )
+        assertThat(sender.announceIfChanged("5551234567", null)).isTrue()
+        assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
+        assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
+        assertThat(recording.sent).hasSize(1)
+    }
+
+    @Test
+    fun `empty clear on establishment silences thread entry`() = runTest {
+        // The clear goes out stamped now (wire-only, never
+        // persisted); the recorded stamp must be the stored
+        // 0 or every thread entry re-announces the empty
+        // profile comparing now != 0.
+        val recording = RecordingSender()
+        val sender = senderWith(
+            E2ePeerState.ENCRYPTED,
+            OwnProfileRepository.Snapshot(null, 0L, null, null),
+            recording,
+        )
+        assertThat(sender.sendCurrentProfile("5551234567", null)).isTrue()
+        assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
+        assertThat(recording.sent).hasSize(1)
+    }
+
+    @Test
+    fun `changed profile still announces after an earlier send`() = runTest {
+        val recording = RecordingSender()
+        var snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, null, null)
+        val peers = mockk<E2ePeerRepository>()
+        coEvery { peers.state(any()) } returns E2ePeerState.ENCRYPTED
+        val own = mockk<OwnProfileRepository>()
+        coEvery { own.snapshot() } answers { snapshot }
+        val sender = ProfileSender(recording, peers, own)
+        assertThat(sender.announceIfChanged("5551234567", null)).isTrue()
+        assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
+        // A real edit stamps past the announced stamp: the
+        // next thread entry announces the change.
+        snapshot = OwnProfileRepository.Snapshot("Kristin K", 789L, null, null)
+        assertThat(sender.announceIfChanged("5551234567", null)).isTrue()
+        assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
+        assertThat(recording.sent).hasSize(2)
+    }
+
+    @Test
+    fun `unacked profile re-enters packet only after retry interval`() = runTest {
+        val recording = RecordingSender()
+        val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        sender.chunkPacingMs = 0
+        // Keep the scheduled ack-retry job out of the test;
+        // retryDue itself reads the const first interval.
+        sender.ackRetryDelaysMs = listOf(3_600_000L)
+        var now = 1_700_000_000_000L
+        sender.nowMs = { now }
+        assertThat(sender.announceIfChanged("5551234567", null)).isTrue()
+        val afterFirst = recording.sent.size
+        // Inside the retry interval: unchanged, silent.
+        assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
+        assertThat(recording.sent).hasSize(afterFirst)
+        // Unacked past the interval: ONE packet-only re-send,
+        // never another chunk burst.
+        now += ProfileSender.ACK_RETRY_DELAYS_MS.first()
+        assertThat(sender.announceIfChanged("5551234567", null)).isTrue()
+        assertThat(recording.sent).hasSize(afterFirst + 1)
+        assertThat(ProfilePacket.decode(recording.sent.last())).isNotNull()
+        assertThat(
+            recording.sent.drop(afterFirst)
+                .mapNotNull { ProfileAvatarChunkPacket.decode(it) },
+        ).isEmpty()
+    }
+
+    @Test
     fun `empty profile sends the clear stamped now`() = runTest {
         val recording = RecordingSender()
         val sender = senderWith(
@@ -521,5 +631,137 @@ class ProfileSenderTest {
         assertThat(mms.sent).isEmpty()
         assertThat(recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) })
             .hasSize(1)
+    }
+
+    @Test
+    fun `profile ack dedupes across a restart inside the window`() {
+        // 2026-12-17 +2 Profile: a peer re-announcing an
+        // unchanged profile drew an ack every time. One ack
+        // per stamp inside the window, persisted; the
+        // sender's 5-minute retry still earns one.
+        val file = java.io.File(
+            java.nio.file.Files.createTempDirectory("profile-ack").toFile(),
+            "clock.txt",
+        )
+        val recording = RecordingSender()
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, null, null)
+        var now = 1_700_000_000_000L
+        val first = senderWith(
+            E2ePeerState.ENCRYPTED,
+            snapshot,
+            recording,
+            AutomaticSignalClock(file),
+        ).apply { nowMs = { now } }
+        assertThat(first.sendProfileAck("5551234567", null, 456L, null)).isTrue()
+        // Fresh instance (restart / app switch): still deduped.
+        val restarted = senderWith(
+            E2ePeerState.ENCRYPTED,
+            snapshot,
+            recording,
+            AutomaticSignalClock(file),
+        ).apply { nowMs = { now } }
+        assertThat(restarted.sendProfileAck("5551234567", null, 456L, null)).isFalse()
+        assertThat(recording.sent).hasSize(1)
+        // A newer stamp acks at once; the same stamp acks
+        // again once the window passes (the retry packet).
+        assertThat(restarted.sendProfileAck("5551234567", null, 789L, null)).isTrue()
+        now += ProfileSender.ACK_DEDUPE_MS
+        assertThat(restarted.sendProfileAck("5551234567", null, 456L, null)).isTrue()
+        assertThat(recording.sent).hasSize(3)
+    }
+
+    @Test
+    fun `heal and repair asks dedupe across a restart`() {
+        val file = java.io.File(
+            java.nio.file.Files.createTempDirectory("profile-asks").toFile(),
+            "clock.txt",
+        )
+        val recording = RecordingSender()
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, null, null)
+        val now = 1_700_000_000_000L
+        fun fresh() = senderWith(
+            E2ePeerState.ENCRYPTED,
+            snapshot,
+            recording,
+            AutomaticSignalClock(file),
+        ).apply { nowMs = { now } }
+        assertThat(
+            fresh().sendProfileRequest("5551234567", null, 456L, null, false),
+        ).isTrue()
+        assertThat(
+            fresh().sendProfileRequest("5551234567", null, 456L, null, false),
+        ).isFalse()
+        assertThat(
+            fresh().sendAvatarChunkRequest(
+                "5551234567",
+                null,
+                456L,
+                "0123456789abcdef",
+                chunkCount = 4,
+                missingIndices = listOf(1, 3),
+            ),
+        ).isTrue()
+        assertThat(
+            fresh().sendAvatarChunkRequest(
+                "5551234567",
+                null,
+                456L,
+                "0123456789abcdef",
+                chunkCount = 4,
+                missingIndices = listOf(1, 3),
+            ),
+        ).isFalse()
+        // Progress (a changed index set) asks immediately.
+        assertThat(
+            fresh().sendAvatarChunkRequest(
+                "5551234567",
+                null,
+                456L,
+                "0123456789abcdef",
+                chunkCount = 4,
+                missingIndices = listOf(3),
+            ),
+        ).isTrue()
+        assertThat(recording.sent).hasSize(3)
+    }
+
+    @Test
+    fun `acked profile stays repair-silent across a restart`() = runTest {
+        val file = java.io.File(
+            java.nio.file.Files.createTempDirectory("profile-acked").toFile(),
+            "clock.txt",
+        )
+        val recording = RecordingSender()
+        val thumbnail = ByteArray(400) { it.toByte() }
+        thumbnail[0] = 0xFF.toByte()
+        thumbnail[1] = 0xD8.toByte()
+        thumbnail[2] = 0xFF.toByte()
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val first = senderWith(
+            E2ePeerState.ENCRYPTED,
+            snapshot,
+            recording,
+            AutomaticSignalClock(file),
+        )
+        first.onProfileAck("5551234567", ProfileAckPacket.Decoded(456L, hash))
+        // Restart: the ack is persisted, so a repeated repair
+        // ask paces out nothing.
+        val restarted = senderWith(
+            E2ePeerState.ENCRYPTED,
+            snapshot,
+            recording,
+            AutomaticSignalClock(file),
+        )
+        restarted.repairPacingMs = 0
+        val request = ProfileAvatarChunkRequestPacket.Decoded(
+            updatedAtMs = 456L,
+            avatarHashHex = hash,
+            chunkCount = 4,
+            missingIndices = listOf(1, 3),
+        )
+        assertThat(restarted.resendMissingChunks("5551234567", null, request)).isTrue()
+        assertThat(recording.sentTexts).isEmpty()
+        assertThat(recording.sent).isEmpty()
     }
 }

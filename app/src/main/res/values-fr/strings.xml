@@ -1870,6 +1870,11 @@
     <string name="pro_status_active">Relay Pro est actif.</string>
     <string name="pro_status_active_until">Relay Pro est actif jusqu\'au %1$s.</string>
     <string name="pro_status_lifetime">Relay Pro est actif — licence à vie.</string>
+    <string name="pro_plan_lifetime">À vie</string>
+    <string name="pro_plan_annual">Annuel</string>
+    <string name="pro_plan_monthly">Mensuel</string>
+    <string name="pro_plan_subscription">Abonnement</string>
+    <string name="pro_key_installed_phone">Clé de licence installée sur votre téléphone</string>
     <string name="pro_status_trial_until">Votre essai gratuit Pro court jusqu\'au %1$s</string>
     <string name="pro_status_trial_ended">Votre essai gratuit Pro est terminé.</string>
     <string name="pro_status_synced">Pro est actif depuis votre téléphone.</string>
@@ -1902,6 +1907,13 @@
     <string name="pro_key_scan_title">Scannez votre clé de licence</string>
     <string name="pro_key_scan">Scanner le code QR</string>
     <string name="pro_key_scan_subtitle">Dans votre compte sur getrelaysms.com</string>
+    <string name="pro_status_other_phone">Pro est actif sur un autre téléphone.</string>
+    <string name="pro_status_revoked">Cette licence Pro n\'est plus valide.</string>
+    <string name="pro_key_saved_offline">Clé enregistrée. Elle s\'activera dès que ce téléphone sera en ligne.</string>
+    <string name="pro_key_other_phone">Cette licence est active sur un autre téléphone. Utilisez Pro sur ce téléphone pour la déplacer ici.</string>
+    <string name="pro_key_revoked">Cette licence n\'est plus valide. Elle a peut-être été révoquée ou remboursée.</string>
+    <string name="pro_key_use_this_phone">Utiliser Pro sur ce téléphone</string>
+    <string name="pro_key_client_mode">Pro s\'active sur votre téléphone et est partagé avec cet appareil. Saisissez la clé sur votre téléphone.</string>
     <string name="pro_cloud_title">Relay Cloud</string>
     <string name="pro_cloud_body">La synchronisation cloud entre vos appareils via internet.</string>
     <string name="pro_cloud_button">Bientôt</string>
