@@ -8,8 +8,8 @@
 package com.relay.sms.system.sync
 
 import com.relay.sms.data.carrier.EncryptedSmsCounter
-import com.relay.sms.data.carrier.InternalSignalBucket
 import com.relay.sms.data.carrier.EncryptedSmsSnapshot
+import com.relay.sms.data.carrier.InternalSignalBucket
 import com.relay.sms.sync.MessagingDiagnosticsSyncSource
 import com.relay.sms.sync.SyncProtocol
 

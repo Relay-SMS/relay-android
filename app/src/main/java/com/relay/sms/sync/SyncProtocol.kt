@@ -3227,9 +3227,11 @@ object SyncProtocol {
                 internalMutationSegments >= 0 && internalOtherSegments >= 0 &&
                 mediaKeySegments >= 0 && mmsDispatched >= 0 &&
                 encryptedMessagesSent >= 0 && resetDay in 1..31 &&
-                (perAddressSegments?.all { (address, count) ->
-                    address.isNotBlank() && count >= 0
-                } ?: true)
+                (
+                    perAddressSegments?.all { (address, count) ->
+                        address.isNotBlank() && count >= 0
+                    } ?: true
+                    )
     }
 
     /**
