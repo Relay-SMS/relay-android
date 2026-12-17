@@ -259,8 +259,11 @@ class StickerPackViewModel @Inject constructor(
      */
     fun installCatalogPack(pack: RelayCatalogPack) {
         if (pack.slug == RELAY_MIX_SLUG) {
+            val alreadyInstalled = builtinStore.installed.value
             builtinStore.setInstalled(true)
-            _installState.update { InstallUiState.Idle }
+            _installState.update {
+                InstallUiState.InstalledBuiltin(alreadyInstalled)
+            }
             return
         }
         viewModelScope.launch {
@@ -379,16 +382,12 @@ class StickerPackViewModel @Inject constructor(
                     }
                 }
                 is PackLink.RelayCatalog -> {
-                    val ok = installReceivedCatalogPack(link.slug)
-                    _installState.update {
-                        if (ok) {
-                            InstallUiState.Idle
-                        } else {
-                            InstallUiState.Rejected(
-                                StickerPackRepository.InstallRejection.DOWNLOAD_FAILED,
-                            )
-                        }
-                    }
+                    // A Relay catalog / website link finishes in
+                    // the same Pack added box (cover, title,
+                    // count, View pack) as a Signal link —
+                    // never a silent return to Idle (Kristin
+                    // 2026-12-16, the 108-sticker website pack).
+                    _installState.update { installCatalogLink(link.slug) }
                 }
                 is PackLink.Telegram -> {
                     val downloaded = telegramDownloader.download(link.setName) { done, total ->
@@ -517,16 +516,7 @@ class StickerPackViewModel @Inject constructor(
     ) {
         val result = installReadyResult(assembled, source)
         _installState.update {
-            when (result) {
-                is StickerPackRepository.InstallResult.Installed ->
-                    InstallUiState.Installed(result.pack, assembled.pack.importSummary)
-                is StickerPackRepository.InstallResult.AlreadyInstalled ->
-                    InstallUiState.AlreadyInstalled(result.pack)
-                is StickerPackRepository.InstallResult.Rejected ->
-                    InstallUiState.Rejected(result.reason)
-                StickerPackRepository.InstallResult.GateRefused ->
-                    InstallUiState.GateRefused
-            }
+            installUiState(result, assembled.pack.importSummary)
         }
     }
 
@@ -620,16 +610,28 @@ class StickerPackViewModel @Inject constructor(
      * Mix restores locally with no download. A received pack
      * is Free, like every received pack.
      */
-    suspend fun installReceivedCatalogPack(slug: String): Boolean {
+    /**
+     * The catalog-link install as a completion state, so a
+     * pasted / deep-linked Relay pack ends in the same Pack
+     * added box as a Signal link. Download and assembly
+     * failures keep their honest rejection reason.
+     */
+    suspend fun installCatalogLink(slug: String): InstallUiState {
         if (slug == RELAY_MIX_SLUG) {
+            val alreadyInstalled = builtinStore.installed.value
             builtinStore.setInstalled(true)
-            return true
+            return InstallUiState.InstalledBuiltin(alreadyInstalled)
         }
         val catalogPack = RelayStickerCatalog.fetchCatalog(context, force = true)
             ?.firstOrNull { it.slug == slug }
             ?: RelayStickerCatalog.fetchPack(slug)
-            ?: return false
-        val bytes = RelayStickerCatalog.downloadPack(catalogPack) ?: return false
+            ?: return InstallUiState.Rejected(
+                StickerPackRepository.InstallRejection.DOWNLOAD_FAILED,
+            )
+        val bytes = RelayStickerCatalog.downloadPack(catalogPack)
+            ?: return InstallUiState.Rejected(
+                StickerPackRepository.InstallRejection.DOWNLOAD_FAILED,
+            )
         val assembled = withContext(io) {
             importer.importZip(
                 bytes,
@@ -638,15 +640,15 @@ class StickerPackViewModel @Inject constructor(
             )
         }
         return when (assembled) {
-            is StickerPackImporter.AssembleResult.Ready -> when (
-                installReadyResult(assembled, StickerPackInstallSource.RECEIVED_PACK)
-            ) {
-                is StickerPackRepository.InstallResult.Installed,
-                is StickerPackRepository.InstallResult.AlreadyInstalled,
-                -> true
-                else -> false
-            }
-            is StickerPackImporter.AssembleResult.Rejected -> false
+            is StickerPackImporter.AssembleResult.Ready -> installUiState(
+                installReadyResult(
+                    assembled,
+                    StickerPackInstallSource.RECEIVED_PACK,
+                ),
+                assembled.pack.importSummary,
+            )
+            is StickerPackImporter.AssembleResult.Rejected ->
+                InstallUiState.Rejected(assembled.reason)
         }
     }
 
@@ -923,6 +925,21 @@ data class StickerPackConflictUi(
     val keepBothTitle: String,
 )
 
+/** One install result as the completion-box UI state. */
+private fun installUiState(
+    result: StickerPackRepository.InstallResult,
+    summary: StickerImportSummary = StickerImportSummary(),
+): InstallUiState = when (result) {
+    is StickerPackRepository.InstallResult.Installed ->
+        InstallUiState.Installed(result.pack, summary)
+    is StickerPackRepository.InstallResult.AlreadyInstalled ->
+        InstallUiState.AlreadyInstalled(result.pack)
+    is StickerPackRepository.InstallResult.Rejected ->
+        InstallUiState.Rejected(result.reason)
+    StickerPackRepository.InstallResult.GateRefused ->
+        InstallUiState.GateRefused
+}
+
 /** The install flow's UI state, observed by the install sheet. */
 sealed interface InstallUiState {
     data object Idle : InstallUiState
@@ -952,6 +969,16 @@ sealed interface InstallUiState {
         val summary: StickerImportSummary = StickerImportSummary(),
     ) : InstallUiState
     data class AlreadyInstalled(val pack: StickerPack) : InstallUiState
+
+    /**
+     * The built-in Relay Mix was restored from Discover or a
+     * catalog link: the same Pack added box, with the
+     * built-in cover/title/count and View landing on the
+     * Installed tab (it has no pack files to open).
+     */
+    data class InstalledBuiltin(
+        val alreadyInstalled: Boolean = false,
+    ) : InstallUiState
     data class Rejected(val reason: StickerPackRepository.InstallRejection) : InstallUiState
 
     /** Custom-pack creation refused on Free: Pro only. */

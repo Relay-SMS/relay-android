@@ -8,6 +8,7 @@
 package com.relay.sms.system.sync
 
 import com.relay.sms.data.carrier.EncryptedSmsCounter
+import com.relay.sms.data.carrier.InternalSignalBucket
 import com.relay.sms.data.carrier.EncryptedSmsSnapshot
 import com.relay.sms.sync.MessagingDiagnosticsSyncSource
 import com.relay.sms.sync.SyncProtocol
@@ -47,12 +48,21 @@ class RepositoryMessagingDiagnostics(
 private fun EncryptedSmsSnapshot.toSynced(): SyncProtocol.MessagingDiagnostics =
     SyncProtocol.MessagingDiagnostics(
         month = month,
+        plainSegments = plainSegments,
         userMessageSegments = userMessageSegments,
         internalSegments = internalSegments,
+        internalPresenceSegments = internalSegments(InternalSignalBucket.PRESENCE),
+        internalTypingSegments = internalSegments(InternalSignalBucket.TYPING),
+        internalReadReceiptSegments = internalSegments(InternalSignalBucket.READ_RECEIPTS),
+        internalProfileAvatarSegments = internalSegments(InternalSignalBucket.PROFILE_AVATAR),
+        internalHandshakeKeySegments = internalSegments(InternalSignalBucket.HANDSHAKE_KEYS),
+        internalMutationSegments = internalSegments(InternalSignalBucket.MUTATIONS),
+        internalOtherSegments = internalSegments(InternalSignalBucket.OTHER),
         mediaKeySegments = mediaKeySegments,
         mmsDispatched = mmsDispatched,
         encryptedMessagesSent = encryptedMessagesSent,
         cycleStart = cycleStart.toString(),
         nextReset = nextReset.toString(),
         resetDay = resetDay,
+        perAddressSegments = perAddressSegments,
     )

@@ -22,10 +22,10 @@ import org.junit.jupiter.api.Test
  */
 class ReactionEmojiPickerTest {
 
-    // The set: 487 emojis in titled sections, no more, no duplicates.
+    // The set: 484 emojis in titled sections, no more, no duplicates.
 
-    @Test fun `the picker shows all 487 emojis`() {
-        assertThat(EMOJI_GRID_EMOJIS).hasSize(487)
+    @Test fun `the picker shows all 484 emojis`() {
+        assertThat(EMOJI_GRID_EMOJIS).hasSize(484)
     }
 
     @Test fun `no emoji appears twice in the picker`() {
@@ -49,6 +49,9 @@ class ReactionEmojiPickerTest {
             "👩‍❤️‍💋‍👩",
             "👭",
             "👬",
+            "💑",
+            "💏",
+            "🧑‍🤝‍🧑",
         )
     }
 
@@ -69,14 +72,20 @@ class ReactionEmojiPickerTest {
         // broken exclusion list hiding a missing section).
         assertThat(EMOJI_GRID_EMOJIS).containsAtLeast(
             "👩‍❤️‍👨",
-            "💑",
             "👩‍❤️‍💋‍👨",
-            "💏",
+            "👫",
             "👨‍👩‍👦",
             "👨‍👩‍👧",
             "👨‍👩‍👧‍👦",
             "👪",
         )
+    }
+
+    @Test fun `excluded couple recents are recognised with skin tones`() {
+        assertThat(isExcludedCoupleEmoji("🧑🏽‍🤝‍🧑🏽")).isTrue()
+        assertThat(isExcludedCoupleEmoji("👩🏽‍❤️‍👩🏽")).isTrue()
+        assertThat(isExcludedCoupleEmoji("👩🏽‍❤️‍👨🏽")).isFalse()
+        assertThat(quickReactionEmojis(listOf("💑", "🎉"))).doesNotContain("💑")
     }
 
     // Search filtering — while the query is non-blank the picker

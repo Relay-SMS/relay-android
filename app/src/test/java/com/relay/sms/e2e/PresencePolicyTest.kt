@@ -26,11 +26,13 @@ class PresencePolicyTest {
 
     @Test
     fun `heartbeat backs off when the peer never answers`() {
-        // First two minutes: the live 20 s cadence.
+        // First minute: the live 20 s cadence (was two
+        // minutes until the 2026-12-16 diagnostics delta).
         assertThat(PresencePolicy.heartbeatIntervalMs(0L)).isEqualTo(20_000L)
-        assertThat(PresencePolicy.heartbeatIntervalMs(119_999L)).isEqualTo(20_000L)
+        assertThat(PresencePolicy.heartbeatIntervalMs(59_999L)).isEqualTo(20_000L)
         // Then a minute, then five minutes for a long stare.
-        assertThat(PresencePolicy.heartbeatIntervalMs(120_000L)).isEqualTo(60_000L)
+        assertThat(PresencePolicy.heartbeatIntervalMs(60_000L)).isEqualTo(60_000L)
+        assertThat(PresencePolicy.heartbeatIntervalMs(119_999L)).isEqualTo(60_000L)
         assertThat(PresencePolicy.heartbeatIntervalMs(599_999L)).isEqualTo(60_000L)
         assertThat(PresencePolicy.heartbeatIntervalMs(600_000L)).isEqualTo(300_000L)
         assertThat(PresencePolicy.heartbeatIntervalMs(3_600_000L)).isEqualTo(300_000L)
@@ -63,15 +65,15 @@ class PresencePolicyTest {
 
     @Test
     fun `active holds for 45 seconds, then drops`() {
-        assertThat(PresencePolicy.isActive(lastSeenMs = 1_000L, nowMs = 46_000L)).isTrue()
-        assertThat(PresencePolicy.isActive(lastSeenMs = 1_000L, nowMs = 46_001L)).isFalse()
+        assertThat(PresencePolicy.isActive(lastSeenMs = 1_000L, nowMs = 601_000L)).isTrue()
+        assertThat(PresencePolicy.isActive(lastSeenMs = 1_000L, nowMs = 601_001L)).isFalse()
     }
 
     @Test
     fun `a heartbeat inside the window keeps the peer active`() {
         // Heartbeat at 20 s, window from there: still active at 60 s.
         assertThat(PresencePolicy.isActive(lastSeenMs = 21_000L, nowMs = 60_000L)).isTrue()
-        assertThat(PresencePolicy.isActive(lastSeenMs = 21_000L, nowMs = 66_001L)).isFalse()
+        assertThat(PresencePolicy.isActive(lastSeenMs = 21_000L, nowMs = 621_001L)).isFalse()
     }
 
     @Test

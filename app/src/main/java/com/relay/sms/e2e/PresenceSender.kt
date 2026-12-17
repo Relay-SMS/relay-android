@@ -78,12 +78,23 @@ class PresenceSender @Inject constructor(
     // away its own retries.
     private val lastViewingAtMs = mutableMapOf<String, Long>()
 
-    /** True when this VIEWING is a coalesced duplicate. */
-    private fun isCoalescedViewing(key: String): Boolean {
+    /**
+     * True when this VIEWING is a coalesced duplicate. A
+     * linked device's VIEWING ([linkedOrigin]) coalesces over
+     * the longer [PresencePolicy.LINKED_VIEWING_COALESCE_MS]:
+     * phone + desktop + tablet viewing the same thread must
+     * not each pay a segment per heartbeat (2026-12-16).
+     */
+    private fun isCoalescedViewing(key: String, linkedOrigin: Boolean): Boolean {
+        val windowMs = if (linkedOrigin) {
+            PresencePolicy.LINKED_VIEWING_COALESCE_MS
+        } else {
+            PresencePolicy.VIEWING_COALESCE_MS
+        }
         val now = nowMs()
         return synchronized(lastViewingAtMs) {
             val last = lastViewingAtMs[key]
-            last != null && now - last < PresencePolicy.VIEWING_COALESCE_MS
+            last != null && now - last < windowMs
         }
     }
 
@@ -105,13 +116,24 @@ class PresenceSender @Inject constructor(
     /**
      * Sends one presence packet to [address] (VIEWING when
      * [viewing] is true, STOP when false), from the subscription
-     * [subId] (`null` = the system default). Returns `true` when
-     * the radio accepted the send.
+     * [subId] (`null` = the system default). [linkedOrigin]
+     * marks a linked device's viewing forwarded through the
+     * hub: its VIEWING coalesces over the longer linked
+     * window (see [isCoalescedViewing]), so devices viewing
+     * together collapse into one stream. A STOP always sends
+     * and clears, whatever the origin. Returns `true` when
+     * the radio accepted the send (or the VIEWING coalesced
+     * into one the peer already holds).
      */
-    fun sendPresence(address: String, subId: Int?, viewing: Boolean): Boolean {
+    fun sendPresence(
+        address: String,
+        subId: Int?,
+        viewing: Boolean,
+        linkedOrigin: Boolean = false,
+    ): Boolean {
         if (carrierBlockStore?.isSignalBlocked() == true) return false
         val key = "peer:${address.canonicalPhone()}"
-        if (viewing && isCoalescedViewing(key)) return true
+        if (viewing && isCoalescedViewing(key, linkedOrigin)) return true
         if (!viewing) clearViewing(key)
         val sent = dataSmsSender.sendDataMessage(
             address = address,
@@ -140,6 +162,7 @@ class PresenceSender @Inject constructor(
         memberAddresses: List<String>,
         subId: Int?,
         viewing: Boolean,
+        linkedOrigin: Boolean = false,
     ): Boolean {
         if (memberAddresses.isEmpty()) return false
         val full = runCatching { groupSessions.resolveMemberList(memberAddresses) }.getOrNull()
@@ -150,7 +173,9 @@ class PresenceSender @Inject constructor(
         }.getOrNull() ?: return false
         var anySent = false
         for (address in memberAddresses) {
-            if (sendGroupData(address, subId, packet, viewing, groupIdHex)) anySent = true
+            if (sendGroupData(address, subId, packet, viewing, groupIdHex, linkedOrigin)) {
+                anySent = true
+            }
         }
         return anySent
     }
@@ -162,10 +187,11 @@ class PresenceSender @Inject constructor(
         data: ByteArray,
         viewing: Boolean,
         groupIdHex: String,
+        linkedOrigin: Boolean,
     ): Boolean {
         if (carrierBlockStore?.isSignalBlocked() == true) return false
         val key = "group:$groupIdHex:${address.canonicalPhone()}"
-        if (viewing && isCoalescedViewing(key)) return true
+        if (viewing && isCoalescedViewing(key, linkedOrigin)) return true
         if (!viewing) clearViewing(key)
         val sent = dataSmsSender.sendDataMessage(
             address = address,

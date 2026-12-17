@@ -409,10 +409,21 @@ only, after every `sync_request` (right after
 `encryption_settings`) and in answer to the write-backs below.
 The hub is authoritative: `month` (`yyyy-MM`),
 `user_message_segments`, `internal_segments` (automatic
-signals), `media_key_segments`, `mms_dispatched` (shown
+signals, broken down by kind in `internal_presence_segments`,
+`internal_typing_segments`, `internal_read_receipt_segments`,
+`internal_profile_avatar_segments`,
+`internal_handshake_key_segments`, `internal_mutation_segments`
+and `internal_other_segments` — absent from a hub predating
+the breakdown, read as 0), `media_key_segments`,
+`mms_dispatched` (shown
 separately, never in the SMS total), `encrypted_messages_sent`,
 `cycle_start` / `next_reset` (the hub's local ISO dates), and
-`reset_day` (1–31). The counts never leave the authenticated
+`reset_day` (1–31), and `per_address` (SMS segments per
+canonical address this cycle — plain + encrypted + automatic +
+media-key, MMS itself never added — so a linked device's thread
+header can show the open conversation's live count; absent from
+a hub predating it, receivers hide that pill). The counts never
+leave the authenticated
 device link — nothing is uploaded. A hub with no counter wired
 skips the frame (zeroes would overwrite a receiver's real
 numbers). `request_messaging_diagnostics` (client → server)

@@ -14,8 +14,11 @@ import javax.inject.Singleton
  * voit déjà le message en temps réel.
  *
  * **Pattern attendu** :
- *   - `ThreadScreen`, ON_START → `ThreadViewModel.onVisibilityChanged(true)` → `setActive(conversationId)`
- *   - ON_STOP, puis `ThreadViewModel.onCleared` en filet → `clearActive(conversationId)`. Jusqu'à la
+ *   - `ThreadScreen`, ON_RESUME → `ThreadViewModel.onVisibilityChanged(true)` → `setActive(conversationId)`
+ *     (RESUME, not START, since 2026-12-16: a NavHost-covered destination is capped at
+ *     STARTED, so ON_STOP never fired on navigating to list/Settings and the presence
+ *     heartbeat kept running behind them)
+ *   - ON_PAUSE, puis `ThreadViewModel.onCleared` en filet → `clearActive(conversationId)`. Jusqu'à la
  *     1.29.0, `init` et `onCleared` seuls : le ViewModel survivant à l'écran éteint, la conversation
  *     restait « active » sans être vue (issue #60).
  *   - `IncomingMessageNotifier.notifyIncoming` → check `isActive(conversationId)`

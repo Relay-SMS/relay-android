@@ -114,9 +114,11 @@ sealed interface ServerFrame {
 
     /**
      * Messaging diagnostics — the hub's counts. The tablet
-     * parses and ignores it: its own Diagnostics screen
-     * reads its local counter, and the hub numbers are the
-     * desktop screen's surface.
+     * keeps the latest frame for the thread header's
+     * per-thread SMS segment pill (the hub counter is
+     * authoritative; the tablet's own counter never sends
+     * SMS). Its Diagnostics screen still reads the local
+     * counter.
      */
     data class MessagingDiagnostics(
         val value: SyncProtocol.MessagingDiagnostics,
@@ -640,6 +642,17 @@ object ClientFrames {
      */
     fun encodeCancelScheduledById(value: SyncProtocol.CancelScheduledById): String =
         withType(value, "cancel_scheduled_by_id").toString()
+
+    /**
+     * Messaging diagnostics — encodes a
+     * `request_messaging_diagnostics` (fresh hub counts for
+     * the thread header pill while a thread is open).
+     */
+    fun encodeRequestMessagingDiagnostics(): String =
+        withType(
+            SyncProtocol.RequestMessagingDiagnostics(),
+            "request_messaging_diagnostics",
+        ).toString()
 
     /** Client mode C4 — encodes a `contacts_request` (re-fetch the contact snapshot). */
     fun encodeContactsRequest(): String =

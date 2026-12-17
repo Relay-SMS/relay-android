@@ -348,12 +348,18 @@ private fun RelayOfficialIntroCard() {
         Column(
             modifier = Modifier
                 .padding(top = 26.dp)
-                .fillMaxWidth(0.73f)
-                .widthIn(max = 520.dp)
+                // Same width as every announcement bubble below
+                // (Kristin 2026-12-16): all Official bubbles
+                // share one width.
+                .fillMaxWidth(0.745f)
+                .widthIn(max = 540.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(officialCardColor())
-                .padding(horizontal = 26.dp)
-                .padding(top = 38.dp, bottom = 24.dp),
+                // Side/bottom padding is the incoming bubble's
+                // exact 16dp/12dp; only the top keeps extra
+                // clearance for the overlapping avatar.
+                .padding(horizontal = 16.dp)
+                .padding(top = 38.dp, bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -425,8 +431,9 @@ private fun AnnouncementBubble(announcement: RelayAnnouncement) {
                 .widthIn(max = 540.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(officialCardColor())
-                .padding(horizontal = 24.dp)
-                .padding(top = 20.dp, bottom = 18.dp),
+                // The incoming text bubble's exact padding
+                // (MessageBubble: 16dp horizontal, 12dp vertical).
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             Text(
                 text = announcement.title,

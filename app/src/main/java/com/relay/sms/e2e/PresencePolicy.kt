@@ -13,21 +13,21 @@ package com.relay.sms.e2e
  * so the frame budget, the active window and the last-seen
  * buckets are unit-testable on the JVM.
  *
- * The frame budget — why presence cannot spam SMS: a VIEWING
- * frame goes out ONCE, when the user opens a thread with an
- * ENCRYPTED (Relay) peer, and a heartbeat re-sends it every
- * [HEARTBEAT_MS] while the thread stays open — one data SMS per
- * 20 s of viewing — and a STOP goes out once, when the thread is
- * left. An hour of staring at one thread costs at most ~181 data
- * SMS (1 start + 179 heartbeats + 1 stop) — and a data SMS is
- * invisible and never stored, so the peer's phone shows nothing
- * for any of them.
+ * No-heartbeat presence (Kristin, 2026-12-16): a VIEWING frame
+ * goes out ONCE when the user opens a thread with an ENCRYPTED
+ * (Relay) peer, and a STOP goes out ONCE when the thread is
+ * left (navigate away, screen off, other app). No periodic
+ * beats — diagnostics showed heartbeat presence alone could
+ * run up hundreds of automatic segments. Real activity
+ * (sending a message) refreshes VIEWING, coalesced to one per
+ * [VIEWING_COALESCE_MS].
  *
  * The receiver counts the peer as "Active now" for
- * [ACTIVE_WINDOW_MS] after the last VIEWING it saw (see
- * [isActive]): the heartbeat interval is under half the window,
- * so a live viewer always refreshes before the clock runs out,
- * and a peer whose app died mid-view is "Last seen" within 45 s.
+ * [ACTIVE_WINDOW_MS] (10 minutes) after the last VIEWING it
+ * saw (see [isActive]): a lost STOP (crash, screen off without
+ * a clean exit, carrier drop) therefore expires bounded, and
+ * a silent stare longer than the window ages to "Last seen"
+ * until the next real activity.
  * The last-seen timestamp itself never expires — the header
  * keeps showing "Last seen X ago" from it until a newer signal
  * arrives — so [isActive] and the buckets below are separate
@@ -39,7 +39,7 @@ object PresencePolicy {
     const val HEARTBEAT_MS: Long = 20_000L
 
     /** A peer counts as "Active now" this long after its last VIEWING. */
-    const val ACTIVE_WINDOW_MS: Long = 45_000L
+    const val ACTIVE_WINDOW_MS: Long = 10 * 60_000L
 
     /**
      * Round 73 — how long a boot answer counts as a boot
@@ -68,15 +68,21 @@ object PresencePolicy {
      * never answers — heartbeating every 20 s into that void is
      * exactly the ping stream that surfaced in the other SMS app.
      * The interval therefore grows with the viewing episode's
-     * age: 20 s for the first two minutes (a live peer shows
+     * age: 20 s for the first minute (a live peer shows
      * "Active now" promptly), then a minute, then five minutes
-     * for a long stare. A fresh episode (thread reopened) starts
-     * fast again; the receiver's 45 s window simply expires
-     * between the slow beats, which is honest — nothing proved
-     * the peer is still there.
+     * for a long stare. The fast phase was two minutes until
+     * 2026-12-16, when a ~2-minute check between Diagnostics
+     * screenshots showed +33 automatic segments with three
+     * devices viewing: every device's episode paid the 20 s
+     * cadence for its whole first two minutes, and navigating
+     * away and back restarted it. One minute keeps the prompt
+     * "Active now" and halves that. A fresh episode (thread
+     * reopened) starts fast again; the receiver's 45 s window
+     * simply expires between the slow beats, which is honest —
+     * nothing proved the peer is still there.
      */
     fun heartbeatIntervalMs(episodeAgeMs: Long): Long = when {
-        episodeAgeMs < 2 * 60_000L -> HEARTBEAT_MS
+        episodeAgeMs < 60_000L -> HEARTBEAT_MS
         episodeAgeMs < 10 * 60_000L -> 60_000L
         else -> 5 * 60_000L
     }
@@ -104,7 +110,38 @@ object PresencePolicy {
      * packet silenced presence for a full minute because the
      * retries were the coalesced heartbeats.
      */
-    const val VIEWING_COALESCE_MS: Long = 15_000L
+    const val VIEWING_COALESCE_MS: Long = 5 * 60_000L
+
+    /**
+     * Coalescing window for a LINKED device's VIEWING
+     * (2026-12-16): phone, desktop and tablet each heartbeat
+     * the same viewing through the hub, and at the 15 s
+     * window every device's 20 s beat went out — three
+     * segments per beat per peer for one person looking at
+     * one thread. A linked-origin VIEWING is therefore
+     * dropped while any VIEWING to the same key was accepted
+     * inside this window: with the phone viewing too, the
+     * linked beats collapse into the phone's stream and cost
+     * nothing; desktop/tablet-only viewing still refreshes
+     * every ~40 s, inside the receiver's 45 s active window.
+     * The phone's own VIEWING keeps [VIEWING_COALESCE_MS],
+     * and a STOP from anywhere always sends and clears.
+     */
+    const val LINKED_VIEWING_COALESCE_MS: Long = 5 * 60_000L
+
+    /**
+     * Episode flap grace (2026-12-16): leaving the thread
+     * (e.g. to check Diagnostics) used to STOP at once, and
+     * returning started a NEW episode — a fresh VIEWING plus
+     * the fast-phase beats again, every flap, on every
+     * device. The STOP is now held this long: a return
+     * inside the grace cancels it and keeps the existing
+     * episode and heartbeat cadence, so a quick look away
+     * costs nothing extra; no return, and the STOP goes out
+     * once, this long after leaving. The receiver's 45 s
+     * active window covers the gap either way.
+     */
+    const val STOP_GRACE_MS: Long = 30_000L
 
     /**
      * Gate-restart (2026-12-14): whether a settings snapshot

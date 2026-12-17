@@ -8,6 +8,11 @@
 package com.relay.sms.stickers
 
 import android.content.Context
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,8 +21,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
@@ -111,14 +119,55 @@ fun StickerPackOfferHost(
         onDismissRequest = { if (!installing) rememberDismissed() },
         title = stringResource(R.string.sticker_pack_offer_title),
         content = {
-            Text(
-                text = when {
-                    installed -> stringResource(R.string.sticker_pack_installed)
-                    failed -> stringResource(R.string.sticker_pack_offer_failed)
-                    else -> stringResource(R.string.sticker_pack_offer_body)
-                },
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            if (installing) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.sticker_pack_installing,
+                        ),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            } else {
+                val installedPack = if (installed) {
+                    when (offer) {
+                        is StickerPackOffer.SignalLink ->
+                            packs.firstOrNull { it.id == offer.link.packId }
+                        is StickerPackOffer.TelegramLink -> packs.firstOrNull {
+                            it.telegramSetName == offer.link.setName
+                        }
+                        is StickerPackOffer.RelayCatalogLink ->
+                            packs.firstOrNull {
+                                it.relayCatalogSlug == offer.slug
+                            }
+                        is StickerPackOffer.PackFile -> null
+                    }
+                } else {
+                    null
+                }
+                Text(
+                    text = when {
+                        installed && installedPack != null ->
+                            stringResource(R.string.sticker_pack_installed) +
+                                "\n" + installedPack.title + " · " +
+                                stringResource(
+                                    R.string.sticker_pack_count,
+                                    installedPack.stickerCount,
+                                )
+                        installed ->
+                            stringResource(R.string.sticker_pack_installed)
+                        failed ->
+                            stringResource(R.string.sticker_pack_offer_failed)
+                        else -> stringResource(R.string.sticker_pack_offer_body)
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
         },
         confirmButton = {
             if (installed) {
@@ -146,8 +195,13 @@ fun StickerPackOfferHost(
                                     viewModel.installReceivedSignalLink(offer.link)
                                 is StickerPackOffer.TelegramLink ->
                                     viewModel.installReceivedTelegramLink(offer.link)
-                                is StickerPackOffer.RelayCatalogLink ->
-                                    viewModel.installReceivedCatalogPack(offer.slug)
+                                is StickerPackOffer.RelayCatalogLink -> {
+                                    val state =
+                                        viewModel.installCatalogLink(offer.slug)
+                                    state is InstallUiState.Installed ||
+                                        state is InstallUiState.AlreadyInstalled ||
+                                        state is InstallUiState.InstalledBuiltin
+                                }
                                 is StickerPackOffer.PackFile -> false
                             }
                             installing = false

@@ -194,12 +194,17 @@ class SmsSenderImpl @Inject constructor(
             sentIntents,
             if (requestDeliveryReport) deliveredIntents else null,
         )
-        // Encrypted fragments only: plain SMS parts are not
-        // encrypted communication and never enter the counter.
-        if (e2eFragment) {
-            repeat(parts.size) {
-                smsCounter?.recordSegment(EncryptedSmsCategory.USER_MESSAGE, wireDestination)
-            }
+        // Count only after sendMultipartTextMessage returns
+        // without throwing (radio-accepted). Plain parts and
+        // encrypted fragments are mutually exclusive buckets:
+        // every part counts once, never in both.
+        val category = if (e2eFragment) {
+            EncryptedSmsCategory.USER_MESSAGE
+        } else {
+            EncryptedSmsCategory.PLAIN_SMS
+        }
+        repeat(parts.size) {
+            smsCounter?.recordSegment(category, wireDestination)
         }
         return Outcome.Success(Unit)
     }

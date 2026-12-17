@@ -271,7 +271,17 @@ class ThreadViewModel @Inject constructor(
      * presence on the ENCRYPTED flip only while visible.
      */
     private var presenceActive = false
-    private var presenceHeartbeatJob: Job? = null
+
+    // Episode flap grace (2026-12-16): leaving the thread
+    // holds the STOP for PresencePolicy.STOP_GRACE_MS instead
+    // of sending it at once. A return inside the grace
+    // cancels the pending stop and keeps this episode (no
+    // new VIEWING, no fast-phase restart); the heartbeat
+    // keeps its cadence through the grace. [presenceStopGrace]
+    // is what the heartbeat loop reads — the job alone cannot
+    // say "in grace" once it has fired.
+    private var presenceStopGraceJob: Job? = null
+    private var presenceStopGrace = false
 
     // Gate-restart (2026-12-14): a VIEWING refused by the
     // carrier cooldown (or a transient send failure) left
@@ -2905,6 +2915,11 @@ class ThreadViewModel @Inject constructor(
      * the same as the group typing STOP.
      */
     private fun startPresence() {
+        // A return inside the flap grace keeps the episode:
+        // cancel the pending STOP, send nothing new. The
+        // heartbeat never stopped, so the peer's signal is
+        // unbroken and the episode clock keeps running.
+        if (threadVisible) cancelPresenceStopGrace()
         if (presenceActive) return
         if (!canSendPresence()) {
             logSignalReason("presence", presenceGateReason())
@@ -2927,7 +2942,6 @@ class ThreadViewModel @Inject constructor(
             // the packet died after acceptance (carrier/radio),
             // which the error log's sent-intent verdict separates.
             logSignalReason("presence", SignalGatePolicy.Reason.SENT)
-            armPresenceHeartbeat()
         } else {
             logSignalReason(
                 "presence",
@@ -2938,6 +2952,22 @@ class ThreadViewModel @Inject constructor(
             // instead of staying silent for the whole episode.
             schedulePresenceRetry()
         }
+    }
+
+    /**
+     * No-heartbeat presence (2026-12-16): VIEWING goes out once
+     * on enter and STOP once on leave — no periodic beats. Real
+     * activity (sending a message) refreshes the peer's bounded
+     * active window, coalesced sender-side to one VIEWING per
+     * [PresencePolicy.VIEWING_COALESCE_MS], so an active
+     * conversation stays "Active now" for a few segments an
+     * hour and a silent stare expires honestly.
+     */
+    private fun refreshPresenceOnActivity() {
+        if (!presenceActive || !threadVisible || !canSendPresence()) return
+        val now = System.currentTimeMillis()
+        if (now - presenceLastSentAtMs < PresencePolicy.VIEWING_COALESCE_MS) return
+        if (sendPresenceNow(viewing = true)) presenceLastSentAtMs = now
     }
 
     /**
@@ -2984,14 +3014,51 @@ class ThreadViewModel @Inject constructor(
      */
     private fun stopPresence() {
         // A pending gate-restart retry dies with the episode,
-        // even when no VIEWING ever went out.
+        // even when no VIEWING ever went out. So does a
+        // pending flap-grace STOP — this stop IS that stop
+        // (grace expiry, gate close, or ViewModel clear,
+        // which stops immediately, grace or not).
         presenceRetryJob?.cancel()
         presenceRetryJob = null
+        cancelPresenceStopGrace()
         if (!presenceActive) return
         presenceActive = false
-        presenceHeartbeatJob?.cancel()
-        presenceHeartbeatJob = null
         sendPresenceNow(viewing = false)
+    }
+
+    /**
+     * Flap grace (2026-12-16) — the thread stopped being
+     * visible: hold the STOP for [PresencePolicy.STOP_GRACE_MS]
+     * instead of sending it now. Navigating away (to
+     * Diagnostics, say) and straight back used to pay STOP +
+     * a fresh VIEWING + the fast-phase beats again, on every
+     * device, every flap. During the grace the heartbeat
+     * keeps its existing cadence (the episode is still live);
+     * a return cancels the pending stop in [startPresence];
+     * no return, and the STOP goes out once when the grace
+     * ends. With no VIEWING out there is nothing to hold, so
+     * the episode ends at once (retry cancelled) as before.
+     */
+    private fun schedulePresenceStopGrace() {
+        if (!presenceActive) {
+            stopPresence()
+            return
+        }
+        if (presenceStopGraceJob?.isActive == true) return
+        presenceStopGrace = true
+        presenceStopGraceJob = viewModelScope.launch {
+            delay(PresencePolicy.STOP_GRACE_MS)
+            presenceStopGrace = false
+            presenceStopGraceJob = null
+            if (!threadVisible) stopPresence()
+        }
+    }
+
+    /** Cancels a pending flap-grace STOP; the episode lives on. */
+    private fun cancelPresenceStopGrace() {
+        presenceStopGraceJob?.cancel()
+        presenceStopGraceJob = null
+        presenceStopGrace = false
     }
 
     /**
@@ -3335,45 +3402,6 @@ class ThreadViewModel @Inject constructor(
     }
 
     /**
-     * Round 67 — the heartbeat: a 1 s ticker that consults the
-     * policy ([PresencePolicy.heartbeatDue]) and re-sends VIEWING
-     * when due. It also watches the gates — a lost session stops
-     * the signal instead of heartbeating into the void.
-     */
-    private fun armPresenceHeartbeat() {
-        presenceHeartbeatJob?.cancel()
-        presenceHeartbeatJob = viewModelScope.launch {
-            // No `break`: one exit flag keeps the loop to a single
-            // jump (Detekt LoopWithTooManyJumpStatements). The job is
-            // cancelled outright by [stopPresence], so the flag only
-            // covers the gates going away mid-viewing.
-            var keepGoing = true
-            while (presenceActive && keepGoing) {
-                delay(1_000L)
-                if (!presenceActive || !threadVisible || !canSendPresence()) {
-                    // The session/toggle went away, or the thread
-                    // is no longer the active screen (browsing
-                    // other conversations must not keep pinging
-                    // this peer): stop the signal instead of
-                    // heartbeating into the void.
-                    stopPresence()
-                    keepGoing = false
-                } else {
-                    val now = System.currentTimeMillis()
-                    val due = PresencePolicy.heartbeatDue(
-                        presenceLastSentAtMs,
-                        presenceEpisodeStartedAtMs,
-                        now,
-                    )
-                    if (due) {
-                        if (sendPresenceNow(viewing = true)) presenceLastSentAtMs = now
-                    }
-                }
-            }
-        }
-    }
-
-    /**
      * v1.28.3 (F22) — efface le brouillon UNIQUEMENT s'il est encore celui qui a été envoyé.
      *
      * Le chemin des pièces jointes prenait déjà cette précaution pour elles (« filter, not
@@ -3436,6 +3464,7 @@ class ThreadViewModel @Inject constructor(
         // v1.26.1 (audit H7) — garde en vol, calqué sur celui du chemin vocal. Sans lui, un
         // double appui rapide produisait deux SMS (ou deux MMS) réellement envoyés et facturés.
         if (_state.value.isSending) return
+        refreshPresenceOnActivity()
         // E2E — a text-only send over 8,000 characters is refused in
         // the composer (the use case enforces the same cap; this is the
         // UI message). Refused BEFORE the confirm dialog: asking first
@@ -6503,8 +6532,11 @@ class ThreadViewModel @Inject constructor(
             stopTyping()
             // Round 67 — leaving the thread stops the presence
             // signal (best effort: the receiver expires it after
-            // 45 s without a heartbeat even if this send is lost).
-            stopPresence()
+            // 45 s without a heartbeat even if this send is
+            // lost). Flap grace (2026-12-16): the STOP is held
+            // 30 s, so a quick return keeps this episode
+            // instead of paying STOP + VIEWING + fast beats.
+            schedulePresenceStopGrace()
             // Feedback round 6 — leaving the thread marks it read at once
             // (see [markReadNow]): the deferred job may not have fired yet.
             markReadNow()

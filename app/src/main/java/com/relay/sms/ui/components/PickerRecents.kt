@@ -87,7 +87,11 @@ internal class PickerRecentsStore(context: Context) {
     private val dataStore: DataStore<Preferences> = context.pickerRecentsDataStore
 
     val emojiRecents: Flow<List<String>> = dataStore.data
-        .map { prefs -> prefs[KEY_EMOJI].decodeLines().take(MAX_RECENT_EMOJIS) }
+        .map { prefs ->
+            prefs[KEY_EMOJI].decodeLines()
+                .filterNot { isExcludedCoupleEmoji(it) }
+                .take(MAX_RECENT_EMOJIS)
+        }
         .catch { emit(emptyList()) }
 
     val stickerRecents: Flow<List<StickerRecent>> = dataStore.data
@@ -104,8 +108,13 @@ internal class PickerRecentsStore(context: Context) {
         .catch { emit(emptyList()) }
 
     suspend fun recordEmoji(emoji: String) {
+        if (isExcludedCoupleEmoji(emoji)) return
         editList(KEY_EMOJI) { current ->
-            prependRecent(current, emoji, MAX_RECENT_EMOJIS) { it }
+            prependRecent(
+                current.filterNot { isExcludedCoupleEmoji(it) },
+                emoji,
+                MAX_RECENT_EMOJIS,
+            ) { it }
         }
     }
 

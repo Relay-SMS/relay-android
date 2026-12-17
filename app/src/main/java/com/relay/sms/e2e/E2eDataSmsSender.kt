@@ -451,6 +451,7 @@ class E2eDataSmsSenderImpl @Inject constructor(
                     com.relay.sms.data.carrier.EncryptedSmsCategory.INTERNAL
                 },
                 address,
+                internalBucketFor(kind),
             )
             recorder.recordEvent(
                 ACCEPTED_TAG,
@@ -475,6 +476,37 @@ class E2eDataSmsSenderImpl @Inject constructor(
             )
             false
         }
+    }
+
+    /**
+     * The Diagnostics breakdown bucket for one [kind]
+     * (2026-12-16): which automatic-signal row this segment
+     * lands in, so the screen can name what is spending the
+     * carrier cap. Null for the media-key kinds — those count
+     * in their own category, never as automatic. Exhaustive
+     * on purpose: a new kind must pick its row here.
+     */
+    private fun internalBucketFor(
+        kind: DataSmsKind,
+    ): com.relay.sms.data.carrier.InternalSignalBucket? = when (kind) {
+        DataSmsKind.PRESENCE ->
+            com.relay.sms.data.carrier.InternalSignalBucket.PRESENCE
+        DataSmsKind.TYPING ->
+            com.relay.sms.data.carrier.InternalSignalBucket.TYPING
+        DataSmsKind.READ_RECEIPT, DataSmsKind.LAST_VIEWED ->
+            com.relay.sms.data.carrier.InternalSignalBucket.READ_RECEIPTS
+        DataSmsKind.PROFILE, DataSmsKind.PROFILE_AVATAR ->
+            com.relay.sms.data.carrier.InternalSignalBucket.PROFILE_AVATAR
+        DataSmsKind.MESSAGE_MUTATION ->
+            com.relay.sms.data.carrier.InternalSignalBucket.MUTATIONS
+        DataSmsKind.MEDIA_KEY, DataSmsKind.GROUP_MEDIA_KEY -> null
+        DataSmsKind.PROBE, DataSmsKind.BUNDLE, DataSmsKind.AUTO_FALLBACK,
+        DataSmsKind.CAPABILITY, DataSmsKind.SENDER_KEY,
+        DataSmsKind.GROUP_KEY_REQUEST, DataSmsKind.GROUP_LEAVE,
+        DataSmsKind.MEDIA_KEY_REQUEST, DataSmsKind.CHUNK_REQUEST,
+        DataSmsKind.BOOT_STATUS_REQUEST, DataSmsKind.GROUP_BOOT_STATUS_REQUEST,
+        DataSmsKind.GROUP_NAME,
+        -> com.relay.sms.data.carrier.InternalSignalBucket.HANDSHAKE_KEYS
     }
 
     private companion object {

@@ -277,24 +277,82 @@ class SyncProtocolE2eTest {
         val encoded = SyncProtocol.encodeMessagingDiagnostics(
             SyncProtocol.MessagingDiagnostics(
                 month = "2026-12",
+                plainSegments = 300,
                 userMessageSegments = 120,
-                internalSegments = 45,
+                internalSegments = 46,
+                internalPresenceSegments = 30,
+                internalTypingSegments = 4,
+                internalReadReceiptSegments = 3,
+                internalProfileAvatarSegments = 2,
+                internalHandshakeKeySegments = 5,
+                internalMutationSegments = 1,
+                internalOtherSegments = 1,
                 mediaKeySegments = 6,
                 mmsDispatched = 9,
                 encryptedMessagesSent = 80,
                 cycleStart = "2026-12-01",
                 nextReset = "2027-01-01",
                 resetDay = 1,
+                perAddressSegments = mapOf(
+                    "5551234567" to 400L,
+                    "5557654321" to 75L,
+                ),
             ),
         )
         val obj = Json.parseToJsonElement(encoded).jsonObject
         assertThat(obj["type"]?.jsonPrimitive?.content)
             .isEqualTo("messaging_diagnostics")
+        assertThat(obj["plain_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("300")
         assertThat(obj["user_message_segments"]?.jsonPrimitive?.content)
             .isEqualTo("120")
         assertThat(obj["internal_segments"]?.jsonPrimitive?.content)
-            .isEqualTo("45")
+            .isEqualTo("46")
+        // The per-kind automatic breakdown rides along
+        // (2026-12-16) and sums to the automatic total.
+        assertThat(obj["internal_presence_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("30")
+        assertThat(obj["internal_typing_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("4")
+        assertThat(obj["internal_read_receipt_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("3")
+        assertThat(obj["internal_profile_avatar_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("2")
+        assertThat(obj["internal_handshake_key_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("5")
+        assertThat(obj["internal_mutation_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("1")
+        assertThat(obj["internal_other_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("1")
         assertThat(obj["reset_day"]?.jsonPrimitive?.content).isEqualTo("1")
+        // Per-address counts ride along for the linked
+        // devices' thread header pill (canonical keys).
+        val perAddress = obj["per_address"]?.jsonObject
+        assertThat(perAddress?.get("5551234567")?.jsonPrimitive?.content)
+            .isEqualTo("400")
+        assertThat(perAddress?.get("5557654321")?.jsonPrimitive?.content)
+            .isEqualTo("75")
+    }
+
+    @Test fun `messaging_diagnostics without per_address parses as null map`() {
+        // A hub predating per-address counts: the frame still
+        // parses, the map is null, and receivers hide the
+        // thread pill instead of showing a made-up 0.
+        val legacy = SyncProtocol.json.decodeFromString(
+            SyncProtocol.MessagingDiagnostics.serializer(),
+            "{\"month\":\"2026-12\",\"user_message_segments\":1," +
+                "\"internal_segments\":2,\"media_key_segments\":0," +
+                "\"mms_dispatched\":0,\"encrypted_messages_sent\":1," +
+                "\"cycle_start\":\"2026-12-01\",\"next_reset\":\"2027-01-01\"," +
+                "\"reset_day\":1}",
+        )
+        assertThat(legacy.perAddressSegments).isNull()
+        assertThat(legacy.isValid()).isTrue()
+        // A negative per-address count is malformed.
+        assertThat(
+            legacy.copy(perAddressSegments = mapOf("5551234567" to -1L))
+                .isValid(),
+        ).isFalse()
     }
 
     @Test fun `diagnostics write-backs parse, bad reset day is malformed`() {

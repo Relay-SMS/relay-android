@@ -89,6 +89,7 @@ import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.ui.components.DragReorderFlow
+import com.relay.sms.ui.components.MarqueeText
 import com.relay.sms.ui.components.PackMenu
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPillButton
@@ -302,17 +303,10 @@ internal fun StickerPackManageScreen(
                             onRemovePack = onRemovePack,
                         )
                         ManageTab.Discover -> {
-                            DiscoverSection(
-                                catalogState = catalogState,
-                                installedTitles = packs.map { it.title.lowercase() }
-                                    .toSet(),
-                                builtinRelayMixInstalled = builtinRelayMixInstalled,
-                                onInstall = { viewModel.installCatalogPack(it) },
-                                onRetry = { viewModel.loadCatalog(force = true) },
-                            )
                             InstallStateSection(
                                 installState = installState,
                                 onViewPack = onViewPack,
+                                onViewBuiltin = { tab = ManageTab.Installed },
                                 onDismiss = onDismiss,
                                 onChooseTelegramZip = {
                                     telegramZipLauncher.launch(
@@ -322,6 +316,14 @@ internal fun StickerPackManageScreen(
                                         ),
                                     )
                                 },
+                            )
+                            DiscoverSection(
+                                catalogState = catalogState,
+                                installedTitles = packs.map { it.title.lowercase() }
+                                    .toSet(),
+                                builtinRelayMixInstalled = builtinRelayMixInstalled,
+                                onInstall = { viewModel.installCatalogPack(it) },
+                                onRetry = { viewModel.loadCatalog(force = true) },
                             )
                         }
                         ManageTab.Add -> {
@@ -380,6 +382,7 @@ internal fun StickerPackManageScreen(
                             InstallStateSection(
                                 installState = installState,
                                 onViewPack = onViewPack,
+                                onViewBuiltin = { tab = ManageTab.Installed },
                                 onDismiss = onDismiss,
                                 onChooseTelegramZip = {
                                     telegramZipLauncher.launch(
@@ -667,6 +670,7 @@ private fun UrlAndCards(
 private fun InstallStateSection(
     installState: InstallUiState,
     onViewPack: (StickerPack) -> Unit,
+    onViewBuiltin: () -> Unit,
     onDismiss: () -> Unit,
     onChooseTelegramZip: () -> Unit,
 ) {
@@ -679,7 +683,10 @@ private fun InstallStateSection(
                 modifier = Modifier.padding(top = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 val downloaded = state.downloaded
                 val total = state.total
@@ -713,6 +720,11 @@ private fun InstallStateSection(
             text = stringResource(R.string.sticker_pack_already_installed),
             pack = state.pack,
             onViewPack = onViewPack,
+            onDismiss = onDismiss,
+        )
+        is InstallUiState.InstalledBuiltin -> BuiltinInstallResultRow(
+            alreadyInstalled = state.alreadyInstalled,
+            onViewPack = onViewBuiltin,
             onDismiss = onDismiss,
         )
         is InstallUiState.Rejected -> Text(
@@ -836,11 +848,9 @@ private fun PickedImagesSection(
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
+                    MarqueeText(
                         text = image.name,
                         style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1112,11 +1122,9 @@ private fun ConflictPackRow(
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
+            MarqueeText(
                 text = conflict.pack.title,
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = stringResource(
@@ -1250,13 +1258,11 @@ private fun BuiltinRelayMixRow(
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
+            MarqueeText(
                 text = stringResource(R.string.sticker_pack_relay_title),
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
-            Text(
+            MarqueeText(
                 text = stringResource(
                     R.string.sticker_pack_count,
                     STICKER_EMOJIS.size,
@@ -1367,13 +1373,11 @@ private fun InstalledPackRow(
         Column(
             modifier = Modifier.weight(1f),
         ) {
-            Text(
+            MarqueeText(
                 text = pack.title,
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
-            Text(
+            MarqueeText(
                 text = stringResource(R.string.sticker_pack_count, pack.stickerCount),
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurfaceVariant,
@@ -1512,6 +1516,74 @@ private fun InstallResultRow(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    InstallResultCard(
+        text = text,
+        title = pack.title,
+        stickerCount = pack.stickerCount,
+        cover = {
+            StickerImage(
+                model = File(
+                    context.filesDir,
+                    "sticker_packs/${pack.id}/${pack.coverFile}",
+                ),
+                contentDescription = pack.title,
+                modifier = Modifier.size(52.dp),
+            )
+        },
+        onViewPack = { onViewPack(pack) },
+        onDismiss = onDismiss,
+    )
+}
+
+/**
+ * The built-in Relay Mix completion box: same card, with the
+ * built-in cover/title/count; View lands on the Installed
+ * tab, where its row lives.
+ */
+@Composable
+private fun BuiltinInstallResultRow(
+    alreadyInstalled: Boolean,
+    onViewPack: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    InstallResultCard(
+        text = stringResource(
+            if (alreadyInstalled) {
+                R.string.sticker_pack_already_installed
+            } else {
+                R.string.sticker_pack_installed
+            },
+        ),
+        title = stringResource(R.string.sticker_pack_relay_title),
+        stickerCount = STICKER_EMOJIS.size,
+        cover = {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(twemojiSvgAssetUri(STICKER_EMOJIS.first()))
+                    .size(156)
+                    .build(),
+                imageLoader = rememberTwemojiImageLoader(),
+                contentDescription = stringResource(
+                    R.string.sticker_pack_relay_title,
+                ),
+                modifier = Modifier.size(52.dp),
+            )
+        },
+        onViewPack = onViewPack,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+private fun InstallResultCard(
+    text: String,
+    title: String,
+    stickerCount: Int,
+    cover: @Composable () -> Unit,
+    onViewPack: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .padding(top = 16.dp)
@@ -1521,26 +1593,17 @@ private fun InstallResultRow(
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            StickerImage(
-                model = File(
-                    context.filesDir,
-                    "sticker_packs/${pack.id}/${pack.coverFile}",
-                ),
-                contentDescription = pack.title,
-                modifier = Modifier.size(52.dp),
-            )
+            cover()
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = text, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = pack.title.replaceFirstChar { it.uppercaseChar() } +
+                MarqueeText(
+                    text = title.replaceFirstChar { it.uppercaseChar() } +
                         " · " + stringResource(
                             R.string.sticker_pack_count,
-                            pack.stickerCount,
+                            stickerCount,
                         ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -1558,7 +1621,7 @@ private fun InstallResultRow(
             Spacer(modifier = Modifier.width(8.dp))
             RelayPillButton(
                 text = stringResource(R.string.sticker_pack_view),
-                onClick = { onViewPack(pack) },
+                onClick = onViewPack,
             )
         }
     }
@@ -1753,7 +1816,10 @@ private fun DiscoverSection(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(top = 16.dp),
         ) {
-            CircularProgressIndicator(modifier = Modifier.size(20.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                strokeWidth = 2.dp,
+            )
             Spacer(modifier = Modifier.width(12.dp))
             Text(stringResource(R.string.sticker_pack_installing))
         }
@@ -1775,8 +1841,41 @@ private fun DiscoverSection(
                     modifier = Modifier.padding(top = 16.dp),
                 )
             }
+            // Featured packs get their own section above the
+            // rest and are not repeated below (Kristin
+            // 2026-12-16, matching the sticker store page).
+            val featured = state.packs.filter { it.featured }
+            val rest = state.packs.filter { !it.featured }
             Column(verticalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp)) {
-                state.packs.forEach { pack ->
+                if (featured.isNotEmpty()) {
+                    Text(
+                        text = stringResource(
+                            R.string.sticker_pack_catalog_featured,
+                        ),
+                        style = RelayText.SectionHeader,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    featured.forEach { pack ->
+                        DiscoverPackRow(
+                            pack = pack,
+                            installed = pack.title.lowercase() in installedTitles ||
+                                (pack.slug == RELAY_MIX_SLUG && builtinRelayMixInstalled),
+                            installing = state.installingSlug == pack.slug,
+                            onInstall = { onInstall(pack) },
+                        )
+                    }
+                    if (rest.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.sticker_pack_catalog_all,
+                            ),
+                            style = RelayText.SectionHeader,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                rest.forEach { pack ->
                     DiscoverPackRow(
                         pack = pack,
                         installed = pack.title.lowercase() in installedTitles ||
@@ -1800,6 +1899,7 @@ private fun DiscoverPackRow(
     val cs = MaterialTheme.colorScheme
     val installText = stringResource(R.string.sticker_pack_catalog_install)
     val installedText = stringResource(R.string.sticker_pack_catalog_installed)
+    val installingText = stringResource(R.string.sticker_pack_installing)
     val installedStyle = MaterialTheme.typography.labelLarge
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -1812,6 +1912,7 @@ private fun DiscoverPackRow(
     val actionWidth = remember(
         installText,
         installedText,
+        installingText,
         installedStyle,
         textMeasurer,
         density,
@@ -1820,7 +1921,13 @@ private fun DiscoverPackRow(
             textMeasurer.measure(installText, RelayText.ButtonText).size.width,
             textMeasurer.measure(installedText, installedStyle).size.width,
         )
-        with(density) { widestWordPx.toDp() + 48.dp }
+        // The installing state is spinner + word, so its
+        // slot must fit both without squeezing the title.
+        val installingPx = textMeasurer.measure(
+            installingText,
+            installedStyle,
+        ).size.width + with(density) { 26.dp.roundToPx() }
+        with(density) { max(widestWordPx, installingPx).toDp() + 48.dp }
     }
     Row(
         modifier = Modifier
@@ -1840,13 +1947,13 @@ private fun DiscoverPackRow(
             Spacer(modifier = Modifier.width(14.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(
+            // Long titles/subtitles scroll on their own so the
+            // whole name can be read (Kristin, 2026-12-16).
+            MarqueeText(
                 text = pack.title,
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
-            Text(
+            MarqueeText(
                 text = if (pack.stickerCount > 0) {
                     stringResource(
                         R.string.sticker_pack_count,
@@ -1857,8 +1964,6 @@ private fun DiscoverPackRow(
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
@@ -1871,11 +1976,22 @@ private fun DiscoverPackRow(
                 modifier = Modifier.width(actionWidth),
             )
         } else if (installing) {
-            Box(
+            Row(
                 modifier = Modifier.width(actionWidth),
-                contentAlignment = Alignment.Center,
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.sticker_pack_installing),
+                    style = installedStyle,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
         } else {
             RelayPillButton(

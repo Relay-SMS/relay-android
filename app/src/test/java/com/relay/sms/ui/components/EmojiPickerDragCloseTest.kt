@@ -45,6 +45,15 @@ class EmojiPickerDragCloseTest {
     }
 
     @Test
+    fun `pack limit overlay rests compact and caps at full height`() {
+        // Kristin's compact mockup: around 400dp, never the old
+        // full-height open on a tall screen; shorter screens cap
+        // at full height and the overlay column scrolls.
+        assertThat(stickerPackLimitHeightPx(900f, 400f)).isEqualTo(400f)
+        assertThat(stickerPackLimitHeightPx(320f, 400f)).isEqualTo(320f)
+    }
+
+    @Test
     fun `the bottom pack bar shows only on the sticker tab`() {
         // Kristin 2026-12-03: fixed bottom pack bar (install
         // plus + pack icons) is sticker-tab only; the search

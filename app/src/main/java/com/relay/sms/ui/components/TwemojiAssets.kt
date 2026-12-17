@@ -114,28 +114,58 @@ val FAMILY_EMOJIS: List<String> = listOf(
 /**
  * Round 14 — the couples. Hearts and kisses take skin tones (Unicode 14,
  * both people — see [COUPLE_TONE_EMOJIS]); the plain holding-hands
- * pair (👫) and 💑💏 do not. The gendered holding-hands (👩‍🤝‍👨
- * and friends) are NOT here; only the neutral 🧑‍🤝‍🧑 is included. Round 15 — the same-sex
- * pairs (👨‍❤️‍👨 👩‍❤️‍👩 👨‍❤️‍💋‍👨 👩‍❤️‍💋‍👩 👭 👬) are
- * deliberately not included, per Kristin.
+ * pair (👫) does not. Only explicitly opposite-sex couples are
+ * included, per Kristin: the same-sex pairs and the generic/neutral
+ * couple glyphs (which system fonts may render as same-sex pairs) are
+ * deliberately excluded — see [isExcludedCoupleEmoji].
  */
 val COUPLE_EMOJIS: List<String> = listOf(
     "👩‍❤️‍👨",
-    "💑",
     "👩‍❤️‍💋‍👨",
-    "💏",
     "👫",
-    "🧑‍🤝‍🧑",
 )
 
 /**
- * Couples that take skin tones — hearts, kisses, neutral holding hands.
+ * Couple/family variants Kristin asked to keep out of the picker:
+ * explicit same-sex couples and same-sex-parent families, plus the
+ * generic couple-with-heart, kiss, and neutral holding-hands glyphs,
+ * whose system-font rendering can depict a same-sex pair. Used to
+ * filter stale recents as well as the grid itself.
+ */
+private val EXCLUDED_COUPLE_EMOJIS: Set<String> = setOf(
+    "👨‍❤️‍👨", "👩‍❤️‍👩", "👨‍❤️‍💋‍👨", "👩‍❤️‍💋‍👩", "👭", "👬",
+    "💑", "💏", "🧑‍🤝‍🧑",
+    "👨‍👨‍👦", "👨‍👨‍👧", "👨‍👨‍👧‍👦",
+    "👩‍👩‍👦", "👩‍👩‍👧", "👩‍👩‍👧‍👦",
+)
+
+/** True for an excluded couple/family emoji, including skin-tone variants. */
+fun isExcludedCoupleEmoji(emoji: String): Boolean {
+    fun base(value: String): String {
+        val out = StringBuilder()
+        var index = 0
+        while (index < value.length) {
+            val codePoint = value.codePointAt(index)
+            if (codePoint !in EMOJI_SKIN_TONES &&
+                codePoint != EMOJI_VARIATION_SELECTOR
+            ) {
+                out.appendCodePoint(codePoint)
+            }
+            index += Character.charCount(codePoint)
+        }
+        return out.toString()
+    }
+    val stripped = base(emoji)
+    return EXCLUDED_COUPLE_EMOJIS.any { base(it) == stripped }
+}
+
+/**
+ * Couples that take skin tones — the opposite-sex heart and kiss.
  * One per line: the 3-3-1 grouping tripped ktlint's argument-wrapping rule.
  */
 val COUPLE_TONE_EMOJIS: List<String> = listOf(
     "👩‍❤️‍👨",
     "👩‍❤️‍💋‍👨",
-    "🧑‍🤝‍🧑",
 )
 
 /**
@@ -432,7 +462,7 @@ fun supportsSkinTones(emoji: String): Boolean = emoji in SKIN_TONE_BASES
  * The person emojis that take a tone modifier inside a ZWJ sequence — the
  * only person components in the set's sequences (professions, couples).
  * The modifier goes right after each of these, never after the other
- * components (the 🤝 in 🧑‍🤝‍🧑 takes none; the ❤️ in a couple keeps its
+ * components (the ❤️ in a couple keeps its
  * U+FE0F).
  */
 private val ZWJ_PERSON_COMPONENTS: Set<String> = setOf("👨", "👩", "🧑")
@@ -592,11 +622,8 @@ val EMOJI_KEYWORDS: Map<String, String> = mapOf(
     "👪" to "family",
     // Couples
     "👩‍❤️‍👨" to "couple love heart woman man",
-    "💑" to "couple love heart",
     "👩‍❤️‍💋‍👨" to "kiss couple love woman man",
-    "💏" to "kiss couple love",
     "👫" to "couple holding hands man woman",
-    "🧑‍🤝‍🧑" to "holding hands people couple friends",
     // Professions
     "👩‍⚕️" to "woman doctor nurse health worker medical",
     "👨‍⚕️" to "man doctor nurse health worker medical",

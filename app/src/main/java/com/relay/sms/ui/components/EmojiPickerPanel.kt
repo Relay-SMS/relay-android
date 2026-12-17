@@ -276,6 +276,17 @@ fun EmojiPickerPanel(
     val latestPackLimitOverlay by rememberUpdatedState(
         stickerPackLimit != null && selectedTab == EmojiPickerTab.STICKER,
     )
+    // Kristin's compact mockup (2026-12-16): the overlay drawer
+    // rests around 400dp tall — search, icon, warning and both
+    // buttons with modest breathing room — instead of opening
+    // full height and leaving a tall blank below the buttons.
+    // Shorter screens still cap at full height and the overlay
+    // column scrolls, so large fonts never smush the buttons.
+    val packLimitPx = stickerPackLimitHeightPx(
+        fullPx = fullPx,
+        compactPx = with(density) { PACK_LIMIT_HEIGHT_DP.dp.toPx() },
+    )
+    val latestPackLimitPx by rememberUpdatedState(packLimitPx)
     var heightPx by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     var panelAnimation by remember { mutableStateOf<Job?>(null) }
@@ -316,14 +327,13 @@ fun EmojiPickerPanel(
 
     fun snapToNearest() {
         if (closing) return
-        // The too-many-packs overlay needs the full height for its
-        // icon, warning and both buttons (Kristin 2026-12-15): at
-        // the midway height the buttons were smushed/clipped, so
-        // while it is up the only resting height is full. A
-        // deliberate drag below the close threshold still closes
-        // ([endDrag] runs first).
+        // The too-many-packs overlay rests at its compact mockup
+        // height (Kristin 2026-12-16), tall enough for the icon,
+        // warning and both buttons without the excessive blank
+        // of the old full-height open. A deliberate drag below
+        // the close threshold still closes ([endDrag] runs first).
         val target = if (latestPackLimitOverlay) {
-            latestFullPx
+            latestPackLimitPx
         } else if (heightPx < (latestMidwayPx + latestFullPx) / 2f) {
             latestMidwayPx
         } else {
@@ -369,17 +379,17 @@ fun EmojiPickerPanel(
         if (heightPx > fullPx) heightPx = fullPx
     }
 
-    // Too-many-packs overlay: open ALL the way so the icon,
-    // warning and both buttons fit without smushing (Kristin
-    // 2026-12-15; the earlier half-screen open clipped the
-    // buttons). This also covers opening straight onto the
-    // sticker tab: the enter animation above targets midway,
-    // this effect runs after it and retargets to full.
+    // Too-many-packs overlay: open to the compact mockup height
+    // so the icon, warning and both buttons fit without smushing
+    // or a tall blank below them (Kristin 2026-12-16). This also
+    // covers opening straight onto the sticker tab: the enter
+    // animation above targets midway, this effect runs after it
+    // and retargets to the compact height.
     val packLimitOverlay = stickerPackLimit != null &&
         selectedTab == EmojiPickerTab.STICKER
-    LaunchedEffect(packLimitOverlay, fullPx) {
+    LaunchedEffect(packLimitOverlay, packLimitPx) {
         if (packLimitOverlay && !closing) {
-            animateHeightTo(fullPx, SNAP_DURATION_MS)
+            animateHeightTo(packLimitPx, SNAP_DURATION_MS)
         }
     }
 
@@ -395,7 +405,7 @@ fun EmojiPickerPanel(
                 // No midway floor while the overlay is up either:
                 // the drag must be able to reach the close
                 // threshold, and [snapToNearest] returns the
-                // panel to full on any shorter release.
+                // panel to its compact height on any shorter release.
                 heightPx = (heightPx - dragAmount).coerceIn(0f, latestFullPx)
             },
             onDragEnd = { endDrag() },
@@ -471,16 +481,16 @@ fun EmojiPickerPanel(
  * 2026-12-13): a 90%-opacity overlay over the whole sticker
  * drawer, the grid blurred behind it. No pack toggles/swaps —
  * the way out is removing packs down to three, or Relay Pro.
- * Spacing/sizing match Kristin's mockup, corrected
- * 2026-12-15: a larger version of the sticker icon (not the
+ * Spacing/sizing match Kristin's compact mockup
+ * (2026-12-16): a larger version of the sticker icon (not the
  * Relay logo — the splash drawable's artwork only fills half
  * its box, so it read as a tiny logo), 20sp title, centred
  * body in the existing [RelayText.Preview] size (15sp/20sp,
  * down from 16sp/24sp — no new font size), two equal pill
- * buttons at the 48dp primary height. The drawer opens to
- * full height for this overlay; the column also scrolls and
- * the buttons grow past 48dp, so a large system font can
- * never smush or clip them.
+ * buttons at the 48dp primary height. The drawer rests at
+ * the compact [PACK_LIMIT_HEIGHT_DP] height for this overlay;
+ * the column also scrolls and the buttons grow past 48dp, so
+ * a large system font can never smush or clip them.
  */
 @Composable
 private fun StickerPackLimitOverlay(
@@ -501,7 +511,7 @@ private fun StickerPackLimitOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+                .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -511,7 +521,7 @@ private fun StickerPackLimitOverlay(
                 tint = cs.onSurface,
                 modifier = Modifier.size(56.dp),
             )
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = stringResource(R.string.sticker_pack_limit_title),
                 color = cs.onSurface,
@@ -520,15 +530,15 @@ private fun StickerPackLimitOverlay(
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = stringResource(R.string.sticker_pack_limit_body),
                 color = cs.onSurfaceVariant,
                 style = RelayText.Preview,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = 12.dp),
             )
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -727,6 +737,14 @@ internal fun pickerShowsStickerPackBar(tab: EmojiPickerTab): Boolean =
  */
 internal fun shouldCloseOnDragEnd(heightPx: Float, midwayPx: Float): Boolean =
     heightPx < midwayPx * DRAG_CLOSE_FRACTION
+
+/**
+ * Too-many-packs overlay resting height: Kristin's compact
+ * mockup height, capped by the panel's full height on shorter
+ * screens. Pure, so the cap is unit-tested.
+ */
+internal fun stickerPackLimitHeightPx(fullPx: Float, compactPx: Float): Float =
+    minOf(fullPx, compactPx)
 
 /** Round A — drag-close threshold: half the midway height. */
 private const val DRAG_CLOSE_FRACTION = 0.5f
@@ -955,6 +973,9 @@ private const val MIN_HEIGHT_DP = 240
 
 /** Resting heights: midway is half the space below the composer. */
 private const val MIDWAY_FRACTION = 0.5f
+
+/** Compact too-many-packs drawer height from Kristin's mockup. */
+private const val PACK_LIMIT_HEIGHT_DP = 400
 
 /** Full-height fallback before the header is measured (round 17). */
 private const val FULL_FRACTION = 0.85f

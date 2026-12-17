@@ -136,6 +136,14 @@ data class ClientSyncUiState(
      * its outgoing dial state from it too.
      */
     val call: ClientCallState? = null,
+    /**
+     * Messaging diagnostics — the hub's latest counts frame
+     * (per-address SMS segments included), for the thread
+     * header pill. Null until the first frame; kept across
+     * a transient disconnect (last-known, like the desktop)
+     * and cleared when the link is removed.
+     */
+    val messagingDiagnostics: SyncProtocol.MessagingDiagnostics? = null,
 )
 
 /**
@@ -724,6 +732,7 @@ class ClientSyncEngine @Inject constructor(
                         // arrive. Clear it instead of stranding the
                         // popup on screen.
                         call = null,
+                        messagingDiagnostics = null,
                     )
                 }
             }
@@ -1396,9 +1405,11 @@ class ClientSyncEngine @Inject constructor(
             is ServerFrame.EncryptionSettings,
             -> onSettingsFrame(frame)
 
-            // Messaging diagnostics — hub counts, parsed and
-            // ignored on the tablet (see ServerFrameParser).
-            is ServerFrame.MessagingDiagnostics -> Unit
+            // Messaging diagnostics — hub counts kept for the
+            // thread header pill (see ServerFrameParser).
+            is ServerFrame.MessagingDiagnostics -> updateUi {
+                it.copy(messagingDiagnostics = frame.value)
+            }
 
             // Vault-PIN sync — the hub's Vault PIN gate state,
             // from the snapshot and live: the tablet stores the
@@ -3044,6 +3055,21 @@ class ClientSyncEngine @Inject constructor(
         }
         val frontier = stateStore.getConversationState(id)?.minSyncedId ?: "0"
         requestPage(id, frontier)
+    }
+
+    /**
+     * Messaging diagnostics — ask the hub for fresh counts
+     * (the thread header pill polls this ~1s while a thread
+     * is open; LAN only, zero SMS). A dead session just
+     * drops the request — the pill keeps its last-known
+     * count and the next poll retries.
+     */
+    fun requestMessagingDiagnostics() {
+        appScope.launch {
+            runCatching {
+                channel.send(ClientFrames.encodeRequestMessagingDiagnostics())
+            }
+        }
     }
 
     private suspend fun requestPage(hubConversationId: Long, beforeId: String) {

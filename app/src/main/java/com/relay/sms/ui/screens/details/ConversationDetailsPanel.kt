@@ -815,7 +815,7 @@ private fun DetailsPanelContent(
                     }
                 }
             }
-            // Encrypted-SMS segment counter (2026-12-15): this
+            // SMS segment counter (plain + encrypted): this
             // conversation's share of this month's total, small
             // at the bottom. A group sums its members.
             item(key = "sms-counter") {

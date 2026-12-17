@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -325,6 +326,7 @@ private fun LinkStickerPackBubble(
                             contentColor = textColor,
                             enabled = canInstall,
                             onClick = { install() },
+                            installing = installing,
                         )
                         if (failed) {
                             Text(
@@ -369,6 +371,7 @@ internal fun AddStickersPill(
     contentColor: Color,
     enabled: Boolean,
     onClick: () -> Unit,
+    installing: Boolean = false,
 ) {
     val pillColor = if (enabled) contentColor else contentColor.copy(alpha = 0.55f)
     Row(
@@ -381,12 +384,23 @@ internal fun AddStickersPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_sticker),
-            contentDescription = null,
-            tint = pillColor,
-            modifier = Modifier.size(14.dp),
-        )
+        if (installing) {
+            // Thin spinner beside the Installing… words —
+            // the default stroke reads fat at this size
+            // (Kristin 2026-12-16).
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                color = pillColor,
+                strokeWidth = 1.5.dp,
+            )
+        } else {
+            Icon(
+                painter = painterResource(R.drawable.ic_sticker),
+                contentDescription = null,
+                tint = pillColor,
+                modifier = Modifier.size(14.dp),
+            )
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,

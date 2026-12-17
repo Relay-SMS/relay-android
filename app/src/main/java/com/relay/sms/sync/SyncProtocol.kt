@@ -3156,7 +3156,7 @@ object SyncProtocol {
 
     /**
      * Messaging diagnostics — server → client: the hub
-     * phone's encrypted-communication counts for the current
+     * phone's plain + encrypted-communication counts for the current
      * carrier cycle (Settings → Sending → Diagnostics on the
      * phone), so a linked desktop shows the same numbers the
      * phone shows. The hub is authoritative: counts, cycle
@@ -3170,20 +3170,66 @@ object SyncProtocol {
     @Serializable
     data class MessagingDiagnostics(
         @SerialName("month") val month: String,
+        // Default keeps frames from a hub predating plain-SMS
+        // counting parseable (plain reads as 0 until it updates).
+        @SerialName("plain_segments") val plainSegments: Long = 0L,
         @SerialName("user_message_segments") val userMessageSegments: Long,
         @SerialName("internal_segments") val internalSegments: Long,
+        // The automatic total broken down by signal kind
+        // (2026-12-16), so a linked desktop names the same
+        // culprit the phone's screen does. Defaults keep
+        // frames from a hub predating the breakdown parseable
+        // (every kind reads as 0 until it updates); the kinds
+        // sum to [internalSegments] on a current hub, with
+        // pre-breakdown counts in [internalOtherSegments].
+        @SerialName("internal_presence_segments")
+        val internalPresenceSegments: Long = 0L,
+        @SerialName("internal_typing_segments")
+        val internalTypingSegments: Long = 0L,
+        @SerialName("internal_read_receipt_segments")
+        val internalReadReceiptSegments: Long = 0L,
+        @SerialName("internal_profile_avatar_segments")
+        val internalProfileAvatarSegments: Long = 0L,
+        @SerialName("internal_handshake_key_segments")
+        val internalHandshakeKeySegments: Long = 0L,
+        @SerialName("internal_mutation_segments")
+        val internalMutationSegments: Long = 0L,
+        @SerialName("internal_other_segments")
+        val internalOtherSegments: Long = 0L,
         @SerialName("media_key_segments") val mediaKeySegments: Long,
         @SerialName("mms_dispatched") val mmsDispatched: Long,
         @SerialName("encrypted_messages_sent") val encryptedMessagesSent: Long,
         @SerialName("cycle_start") val cycleStart: String,
         @SerialName("next_reset") val nextReset: String,
         @SerialName("reset_day") val resetDay: Int,
+        /**
+         * Per-address SMS segment counts this cycle, keyed by
+         * canonical address (plain + encrypted + automatic +
+         * media-key; MMS itself never added) — a linked
+         * device's thread header sums its conversation's
+         * addresses for the live per-thread pill. Null from a
+         * hub predating the field: receivers hide the pill
+         * (never show a made-up 0) until the phone updates.
+         * A current hub always sends the map, empty when
+         * nothing was sent this cycle.
+         */
+        @SerialName("per_address")
+        val perAddressSegments: Map<String, Long>? = null,
     ) {
         /** Well-formed: non-negative counts, reset day 1..31. */
         fun isValid(): Boolean =
-            userMessageSegments >= 0 && internalSegments >= 0 &&
+            plainSegments >= 0 && userMessageSegments >= 0 &&
+                internalSegments >= 0 &&
+                internalPresenceSegments >= 0 && internalTypingSegments >= 0 &&
+                internalReadReceiptSegments >= 0 &&
+                internalProfileAvatarSegments >= 0 &&
+                internalHandshakeKeySegments >= 0 &&
+                internalMutationSegments >= 0 && internalOtherSegments >= 0 &&
                 mediaKeySegments >= 0 && mmsDispatched >= 0 &&
-                encryptedMessagesSent >= 0 && resetDay in 1..31
+                encryptedMessagesSent >= 0 && resetDay in 1..31 &&
+                (perAddressSegments?.all { (address, count) ->
+                    address.isNotBlank() && count >= 0
+                } ?: true)
     }
 
     /**

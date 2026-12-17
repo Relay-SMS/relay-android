@@ -57,7 +57,7 @@ val DEFAULT_QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "
  * (skipping any already present), capped at [RecentReactionsStore.MAX_RECENT_REACTIONS].
  */
 fun quickReactionEmojis(recentEmojis: List<String>): List<String> =
-    (recentEmojis + DEFAULT_QUICK_REACTIONS)
+    (recentEmojis.filterNot { isExcludedCoupleEmoji(it) } + DEFAULT_QUICK_REACTIONS)
         .distinct()
         .take(com.relay.sms.data.local.datastore.RecentReactionsStore.MAX_RECENT_REACTIONS)
 

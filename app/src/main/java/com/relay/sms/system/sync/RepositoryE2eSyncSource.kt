@@ -465,6 +465,14 @@ class RepositoryE2eSyncSource @Inject constructor(
      * default) when unreadable. `false` on any gate — or when
      * the radio refuses — the caller answers nothing either way
      * (a gated frame is dropped silently).
+     *
+     * Linked-origin coalescing (2026-12-16): the send is
+     * marked linked, so its VIEWING drops while any VIEWING
+     * to the same peer/group-member was accepted inside
+     * [com.relay.sms.e2e.PresencePolicy.LINKED_VIEWING_COALESCE_MS]
+     * — phone, desktop and tablet viewing together collapse
+     * into one heartbeat stream instead of one segment per
+     * device per beat. STOPs always forward and clear.
      */
     override suspend fun sendPresence(conversationId: Long, viewing: Boolean): Boolean =
         withContext(Dispatchers.IO) {
@@ -487,9 +495,19 @@ class RepositoryE2eSyncSource @Inject constructor(
             presenceSender.allowSignalsAfterExplicitOverride()
             val subId = current.sending.defaultSubId
             val sent = if (addresses.size == 1) {
-                presenceSender.sendPresence(addresses.first(), subId, viewing)
+                presenceSender.sendPresence(
+                    addresses.first(),
+                    subId,
+                    viewing,
+                    linkedOrigin = true,
+                )
             } else {
-                presenceSender.sendGroupPresence(addresses, subId, viewing)
+                presenceSender.sendGroupPresence(
+                    addresses,
+                    subId,
+                    viewing,
+                    linkedOrigin = true,
+                )
             }
             // Round 73 — a linked device's viewing is OUR user's
             // viewing: record it when it went out, so the boot

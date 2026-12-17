@@ -145,7 +145,7 @@ import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.withResumed
@@ -357,9 +357,22 @@ fun ThreadScreen(
     }
     // v1.29.1 (issue #60) — « active » pour les notifications seulement quand l'écran est visible :
     // écran éteint, autre application ou autre écran de l'app passent par ON_STOP.
-    LifecycleStartEffect(viewModel) {
+    // RESUME, not START (2026-12-16, idle +12 automatic/min in
+    // Settings): in the NavHost a covered destination's
+    // lifecycle is capped at STARTED, never STOPPED, so with
+    // LifecycleStartEffect navigating thread → list/Settings
+    // never fired the stop — threadVisible stayed true and
+    // the presence heartbeat (and typing/read-receipt
+    // triggers) kept running behind Settings/Diagnostics
+    // until the app backgrounded or the entry popped, one
+    // heartbeat stream per thread entry left in the back
+    // stack. ON_PAUSE fires when another destination covers
+    // this one, so visibility now follows what is actually
+    // on top; a return inside the presence flap grace
+    // resumes the same episode (see ThreadViewModel).
+    LifecycleResumeEffect(viewModel) {
         viewModel.onVisibilityChanged(true)
-        onStopOrDispose { viewModel.onVisibilityChanged(false) }
+        onPauseOrDispose { viewModel.onVisibilityChanged(false) }
     }
     // Feedback round 7 — re-resolve the header contact photo when the screen
     // comes back to foreground: covers a READ_CONTACTS grant made outside
@@ -3048,6 +3061,17 @@ fun ThreadScreen(
             },
             onSearchClick = { threadSearchOpen = true },
             onMoreClick = { detailsPanelOpen = true },
+            // Live per-thread SMS segment pill (debug aid):
+            // this conversation's segments this cycle, top
+            // right before the header icons. Hub mode polls
+            // the local counter; client mode the hub frame.
+            smsSegmentPill = {
+                ThreadSmsSegmentPill(
+                    addresses = state.conversation?.addresses
+                        ?.map { it.raw } ?: emptyList(),
+                    isClientMode = state.isClientMode,
+                )
+            },
             // Round 72 — the header floats: it draws its
             // glass over this background (see
             // [GlassBarBackground]), no solid surface.
@@ -3835,7 +3859,7 @@ fun ThreadScreen(
         )
     }
 
-    // Round 24 — the "+" reaction picker: the full emoji grid (all 487
+    // Round 24 — the "+" reaction picker: the full emoji grid (all 484
     // emojis, titled sections, search at the top) instead of the old
     // 24-emoji quick-pick sheet with its "Other emoji" button and
     // validate step. Tap reacts immediately; tapping the applied emoji
@@ -4600,6 +4624,13 @@ private fun ThreadHeader(
     /** The ⋮ opens the details side panel directly (no overflow menu). */
     onMoreClick: () -> Unit,
     /**
+     * Live per-thread SMS segment pill (debug aid), shown
+     * top right before the search/call/⋮ icons. Empty by
+     * default; the pill itself renders nothing when it has
+     * no count (a note, or an old hub in client mode).
+     */
+    smsSegmentPill: @Composable () -> Unit = {},
+    /**
      * Round 72 — the gradient behind the header: the thread's
      * custom background (null = the default theme background),
      * for the floating header's gradient feather (see
@@ -4732,6 +4763,7 @@ private fun ThreadHeader(
                 // the ⋮ next to it — feedback round 7: the thread used on-surface,
                 // darker than the home header).
                 Spacer(Modifier.width(8.dp))
+                smsSegmentPill()
                 Box(
                     modifier = Modifier
                         // Feedback round 5 — 44dp -> 36dp, matching the

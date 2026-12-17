@@ -16,8 +16,11 @@ import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Which encrypted-communication bucket one dispatched SMS segment belongs to. */
+/** Which bucket one dispatched SMS segment belongs to. */
 enum class EncryptedSmsCategory {
+    /** Plain user SMS segments (each radio part of an unencrypted text). */
+    PLAIN_SMS,
+
     /** User encrypted message fragments (texts, reactions, edits, deletes). */
     USER_MESSAGE,
 
@@ -28,36 +31,106 @@ enum class EncryptedSmsCategory {
     MEDIA_KEY,
 }
 
+/**
+ * Which automatic signal one [EncryptedSmsCategory.INTERNAL]
+ * segment belongs to (2026-12-16: the automatic total alone
+ * could not name what was spending the carrier cap, so the
+ * Diagnostics screen breaks it down by kind). Media keys keep
+ * their own category and are never in here.
+ */
+enum class InternalSignalBucket {
+    /** Presence VIEWING/STOP packets (1:1 and group). */
+    PRESENCE,
+
+    /** Typing START/STOP packets (1:1 and group). */
+    TYPING,
+
+    /** Read receipts and last-viewed packets. */
+    READ_RECEIPTS,
+
+    /** Profile packets and avatar thumbnail chunks. */
+    PROFILE_AVATAR,
+
+    /**
+     * Handshake and key traffic: probes, bundles, capability,
+     * sender/group key distributions and requests, group
+     * leave/name, media-key and chunk requests, boot status
+     * requests.
+     */
+    HANDSHAKE_KEYS,
+
+    /** Edit/delete mutation fragments. */
+    MUTATIONS,
+
+    /**
+     * Internal segments with no kind recorded — including
+     * counts accumulated before the breakdown existed, which
+     * load into this bucket so the rows still sum to the
+     * automatic total.
+     */
+    OTHER,
+}
+
 /** One cycle's local diagnostic totals. MMS is tracked separately, never as SMS. */
 data class EncryptedSmsSnapshot(
     val month: String,
+    val plainSegments: Long = 0L,
     val userMessageSegments: Long,
     val internalSegments: Long,
     val mediaKeySegments: Long,
     val mmsDispatched: Long,
     val encryptedMessagesSent: Long = 0L,
+    /** Automatic segments by signal kind; sums to [internalSegments]. */
+    val internalBreakdown: Map<InternalSignalBucket, Long> = emptyMap(),
     /** First day of the current counting cycle (carrier-aligned). */
     val cycleStart: LocalDate = LocalDate.now().withDayOfMonth(1),
     /** Day the counts next reset automatically. */
     val nextReset: LocalDate = cycleStart.plusMonths(1),
     /** Day of month the cycle resets on (clamped in short months). */
     val resetDay: Int = 1,
+    /**
+     * SMS segments per canonical address this cycle (plain +
+     * encrypted + automatic + media-key; MMS itself never
+     * added) — the per-conversation attribution the thread
+     * header pill and Details line read, and the hub sends
+     * to linked devices in `messaging_diagnostics`.
+     */
+    val perAddressSegments: Map<String, Long> = emptyMap(),
 ) {
-    val totalSegments: Long get() = userMessageSegments + internalSegments + mediaKeySegments
+    /** Encrypted-communication segments only (excludes plain SMS). */
+    val encryptedSegments: Long
+        get() = userMessageSegments + internalSegments + mediaKeySegments
 
-    /** Total segments per encrypted message sent (0 when none sent yet). */
+    /** Grand carrier-facing SMS total: plain + every encrypted bucket. */
+    val totalSegments: Long get() = plainSegments + encryptedSegments
+
+    /** Automatic segments of one [bucket] kind (0 when none). */
+    fun internalSegments(bucket: InternalSignalBucket): Long =
+        internalBreakdown[bucket] ?: 0L
+
+    /**
+     * Encrypted MESSAGE segments per encrypted message sent (0
+     * when none sent yet) — how many fragments one message
+     * takes, nothing else. Plain SMS, automatic signals and
+     * media keys are all excluded: folding the automatic
+     * traffic in read as "260 segments per message" for one
+     * emoji after a day of presence heartbeats (2026-12-16),
+     * which says nothing about the message itself. The
+     * automatic spend has its own rows ([internalBreakdown]).
+     */
     val averageSegmentsPerMessage: Double
         get() = if (encryptedMessagesSent == 0L) {
             0.0
         } else {
-            totalSegments.toDouble() / encryptedMessagesSent.toDouble()
+            userMessageSegments.toDouble() / encryptedMessagesSent.toDouble()
         }
 }
 
 /**
  * Local-only diagnostic counter (Kristin, 2026-12-15, after Mint's
- * 20,000 SMS/month cap): how many SMS segments Relay dispatched for
- * encrypted communication this calendar month.
+ * 20,000 SMS/month cap; plain SMS added 2026-12-16): how many SMS
+ * segments Relay dispatched in total this carrier cycle, split into
+ * plain SMS and the encrypted-communication buckets.
  *
  * Semantics, exactly: a segment is counted when the radio call
  * (`sendDataMessage` / `sendTextMessage` / fragment
@@ -75,7 +148,9 @@ data class EncryptedSmsSnapshot(
  * encrypted texts, reactions/edits/deletes, media keys, sender-key
  * distributions, key/chunk requests, probes/bundles/capability,
  * presence/typing/read receipts, profile/avatar chunks and boot
- * packets are all counted. Plain SMS is never counted. MMS is
+ * packets are all counted. Plain SMS parts are counted in their
+ * own bucket by the plain sender hook, once per radio part and
+ * recipient, with no overlap with encrypted fragments. MMS is
  * counted separately in [EncryptedSmsSnapshot.mmsDispatched] and
  * never added to the SMS total.
  *
@@ -108,24 +183,42 @@ class EncryptedSmsCounter internal constructor(
     private var month: String = currentMonth()
     private var resetDay: Int = 1
     private var cycleStart: LocalDate = today().withDayOfMonth(1)
+    private var plainSegments = 0L
     private var userMessageSegments = 0L
     private var internalSegments = 0L
     private var mediaKeySegments = 0L
     private var mmsDispatched = 0L
     private var encryptedMessagesSent = 0L
+    private val internalByBucket = mutableMapOf<InternalSignalBucket, Long>()
     private val perAddress = mutableMapOf<String, Long>()
 
     init {
         load()
     }
 
-    /** Counts one radio-accepted encrypted SMS segment to [address]. */
+    /**
+     * Counts one radio-accepted SMS segment to [address].
+     * [bucket] names the signal kind for an
+     * [EncryptedSmsCategory.INTERNAL] segment (the breakdown
+     * rows); an internal segment recorded without one lands
+     * in [InternalSignalBucket.OTHER] so the rows always sum
+     * to the automatic total. Ignored for other categories.
+     */
     @Synchronized
-    fun recordSegment(category: EncryptedSmsCategory, address: String) {
+    fun recordSegment(
+        category: EncryptedSmsCategory,
+        address: String,
+        bucket: InternalSignalBucket? = null,
+    ) {
         rollCycleIfNeeded()
         when (category) {
+            EncryptedSmsCategory.PLAIN_SMS -> plainSegments++
             EncryptedSmsCategory.USER_MESSAGE -> userMessageSegments++
-            EncryptedSmsCategory.INTERNAL -> internalSegments++
+            EncryptedSmsCategory.INTERNAL -> {
+                internalSegments++
+                val kind = bucket ?: InternalSignalBucket.OTHER
+                internalByBucket[kind] = (internalByBucket[kind] ?: 0L) + 1L
+            }
             EncryptedSmsCategory.MEDIA_KEY -> mediaKeySegments++
         }
         val key = address.canonicalPhone()
@@ -159,22 +252,32 @@ class EncryptedSmsCounter internal constructor(
         rollCycleIfNeeded()
         return EncryptedSmsSnapshot(
             month = month,
+            plainSegments = plainSegments,
             userMessageSegments = userMessageSegments,
             internalSegments = internalSegments,
             mediaKeySegments = mediaKeySegments,
             mmsDispatched = mmsDispatched,
             encryptedMessagesSent = encryptedMessagesSent,
+            internalBreakdown = InternalSignalBucket.entries.associateWith {
+                internalByBucket[it] ?: 0L
+            },
             cycleStart = cycleStart,
             nextReset = nextResetDate(),
             resetDay = resetDay,
+            perAddressSegments = perAddress.toMap(),
         )
     }
 
-    /** Segments attributed to [addresses] this month (a group sums its members). */
+    /**
+     * Segments attributed to [addresses] this cycle (a group
+     * sums its members). Canonical duplicates count once —
+     * the same member listed as `+1…` and `1…` is one member.
+     */
     @Synchronized
     fun segmentsFor(addresses: Collection<String>): Long {
         rollCycleIfNeeded()
-        return addresses.sumOf { perAddress[it.canonicalPhone()] ?: 0L }
+        return addresses.map { it.canonicalPhone() }.distinct()
+            .sumOf { perAddress[it] ?: 0L }
     }
 
     /**
@@ -248,11 +351,13 @@ class EncryptedSmsCounter internal constructor(
     }
 
     private fun clearCounts() {
+        plainSegments = 0L
         userMessageSegments = 0L
         internalSegments = 0L
         mediaKeySegments = 0L
         mmsDispatched = 0L
         encryptedMessagesSent = 0L
+        internalByBucket.clear()
         perAddress.clear()
     }
 
@@ -270,11 +375,19 @@ class EncryptedSmsCounter internal constructor(
                         parts.getOrNull(1)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
                             ?: cycleStart
                 }
+                "plain" -> plainSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "user" -> userMessageSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "internal" -> internalSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "mediaKey" -> mediaKeySegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "mms" -> mmsDispatched = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "messages" -> encryptedMessagesSent = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+                "internalKind" -> {
+                    val bucket = parts.getOrNull(1)?.let { name ->
+                        InternalSignalBucket.entries.firstOrNull { it.name == name }
+                    }
+                    val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                    if (bucket != null && count > 0L) internalByBucket[bucket] = count
+                }
                 "addr" -> {
                     val address = parts.getOrNull(1).orEmpty()
                     val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
@@ -285,6 +398,15 @@ class EncryptedSmsCounter internal constructor(
         // A pre-cycle file (calendar month only) migrates to a
         // cycle starting on the 1st of its month; a file whose
         // cycle has ended reads as a fresh cycle.
+        // Counts accumulated before the per-kind breakdown
+        // existed (or any shortfall in it) are unattributed:
+        // they land in OTHER so the breakdown rows sum to the
+        // automatic total instead of silently under-reporting.
+        val unattributed = internalSegments - internalByBucket.values.sum()
+        if (unattributed > 0L) {
+            internalByBucket[InternalSignalBucket.OTHER] =
+                (internalByBucket[InternalSignalBucket.OTHER] ?: 0L) + unattributed
+        }
         if (lines.none { it.startsWith("cycleStart\t") }) {
             cycleStart = runCatching {
                 LocalDate.parse("$month-01")
@@ -300,11 +422,16 @@ class EncryptedSmsCounter internal constructor(
                 append("month\t").append(month).append('\n')
                 append("resetDay\t").append(resetDay).append('\n')
                 append("cycleStart\t").append(cycleStart).append('\n')
+                append("plain\t").append(plainSegments).append('\n')
                 append("user\t").append(userMessageSegments).append('\n')
                 append("internal\t").append(internalSegments).append('\n')
                 append("mediaKey\t").append(mediaKeySegments).append('\n')
                 append("mms\t").append(mmsDispatched).append('\n')
                 append("messages\t").append(encryptedMessagesSent).append('\n')
+                for (bucket in InternalSignalBucket.entries) {
+                    append("internalKind\t").append(bucket.name).append('\t')
+                        .append(internalByBucket[bucket] ?: 0L).append('\n')
+                }
                 for ((address, count) in perAddress) {
                     append("addr\t").append(address).append('\t').append(count).append('\n')
                 }

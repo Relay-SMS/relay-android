@@ -103,6 +103,77 @@ class PresenceSenderTest {
     }
 
     @Test
+    fun `linked VIEWING collapses into the phone stream for 40 seconds`() {
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
+
+        // The phone's own VIEWING goes out.
+        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
+        // Desktop and tablet heartbeats 20 s later: dropped
+        // (reported sent — the peer already holds a fresher
+        // VIEWING), where the phone's own 20 s heartbeat
+        // would go out past its 15 s window.
+        now += 20_000L
+        assertThat(
+            presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(1)
+        // The phone heartbeat refreshes the window.
+        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
+        assertThat(sender.sent).hasSize(2)
+        now += 20_000L
+        assertThat(
+            presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(2)
+    }
+
+    @Test
+    fun `linked-only viewing refreshes at 40 seconds, inside the active window`() {
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
+
+        assertThat(
+            presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
+        ).isTrue()
+        // The desktop's 20 s beat coalesces; the 40 s one
+        // goes out, before the receiver's 45 s expiry.
+        now += 20_000L
+        assertThat(
+            presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(1)
+        now += 20_000L
+        assertThat(
+            presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(2)
+    }
+
+    @Test
+    fun `a linked STOP always sends and clears coalescing`() {
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
+
+        presence.sendPresence(address, subId = null, viewing = true)
+        now += 5_000L
+        assertThat(
+            presence.sendPresence(address, subId = null, viewing = false, linkedOrigin = true),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(2)
+        assertThat(PresencePacket.decode(sender.sent[1].data)).isFalse()
+        // Cleared: the next VIEWING, either origin, sends at once.
+        now += 5_000L
+        assertThat(
+            presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(3)
+    }
+
+    @Test
     fun `a refused send returns false`() {
         val sender = RecordingDataSmsSender(result = false)
         val presence = PresenceSender(sender, mockk())
@@ -174,6 +245,39 @@ class PresenceSenderTest {
         assertThat(sender.sent).hasSize(2)
         assertThat(GroupPresencePacket.decode(sender.sent[0].data)?.viewing).isFalse()
         assertThat(GroupPresencePacket.decode(sender.sent[1].data)?.viewing).isFalse()
+    }
+
+    @Test
+    fun `linked group VIEWING coalesces per member for 40 seconds`() = runTest {
+        var now = 1_000_000L
+        val (sender, presence) = groupSender()
+        presence.nowMs = { now }
+
+        assertThat(presence.sendGroupPresence(listOf(bob, carol), subId = null, viewing = true))
+            .isTrue()
+        assertThat(sender.sent).hasSize(2)
+        // A linked device's group heartbeat 20 s later drops
+        // for every member; at 40 s it refreshes.
+        now += 20_000L
+        assertThat(
+            presence.sendGroupPresence(
+                listOf(bob, carol),
+                subId = null,
+                viewing = true,
+                linkedOrigin = true,
+            ),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(2)
+        now += 20_000L
+        assertThat(
+            presence.sendGroupPresence(
+                listOf(bob, carol),
+                subId = null,
+                viewing = true,
+                linkedOrigin = true,
+            ),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(4)
     }
 
     @Test

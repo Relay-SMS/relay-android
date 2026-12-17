@@ -38,6 +38,7 @@ import com.relay.sms.ui.components.RelayPickerDialog
 import com.relay.sms.ui.components.RelayPickerOption
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
+import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -46,9 +47,11 @@ import java.util.Locale
 /**
  * Relay messaging diagnostics (Kristin's mockup, 2026-12-15):
  * Settings → Sending → Diagnostics. The dark 2×2 card first —
- * SMS segments sent, encrypted messages sent, average segments
- * per message, MMS messages sent — then the audit breakdown
- * (message / automatic / media-key segments) and the month the
+ * grand-total SMS segments sent, encrypted messages sent,
+ * average encrypted segments per message, MMS messages sent —
+ * then the audit breakdown (plain / encrypted message /
+ * automatic — itself broken down by signal kind, indented
+ * under its total — / media-key segments) and the cycle the
  * counts cover. Local only; semantics in
  * [com.relay.sms.data.carrier.EncryptedSmsCounter].
  */
@@ -58,7 +61,18 @@ fun MessagingDiagnosticsContent(
 ) {
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     var resetDayPickerOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    // Live counts while the screen is open (2026-12-16):
+    // Kristin watched the automatic total climb between
+    // visits and had to leave and re-enter to see it move.
+    // Poll the local counter once a second — a memory read
+    // on this device only, no SMS, no signal of any kind —
+    // and stop when the screen leaves composition.
+    LaunchedEffect(Unit) {
+        while (true) {
+            viewModel.refresh()
+            delay(1_000L)
+        }
+    }
     // Observable locale from the configuration, not Locale.getDefault():
     // lint NonObservableLocale, and the formatters must follow an in-app
     // language change. Same pattern as rememberChatFormatters.
@@ -75,7 +89,10 @@ fun MessagingDiagnosticsContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            // Same 16dp side inset as RelaySettingsGroup below,
+            // so the stat card lines up with the breakdown.
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(24.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(20.dp),
     ) {
@@ -118,6 +135,12 @@ fun MessagingDiagnosticsContent(
     RelaySettingsGroup {
         item {
             RelaySettingRow(
+                title = stringResource(R.string.diagnostics_plain_segments),
+                subtitle = numberFormat.format(snapshot.plainSegments),
+            )
+        }
+        item {
+            RelaySettingRow(
                 title = stringResource(R.string.diagnostics_message_segments),
                 subtitle = numberFormat.format(snapshot.userMessageSegments),
             )
@@ -127,6 +150,44 @@ fun MessagingDiagnosticsContent(
                 title = stringResource(R.string.diagnostics_automatic_segments),
                 subtitle = numberFormat.format(snapshot.internalSegments),
             )
+        }
+        // The automatic total broken down by signal kind
+        // (2026-12-16), indented under it: which signal is
+        // spending the carrier cap, at a glance. Every kind
+        // shows, zeroes included, so a kind that never fires
+        // is visibly innocent; OTHER (counts from before the
+        // breakdown existed) shows only while it holds some.
+        for (bucket in com.relay.sms.data.carrier.InternalSignalBucket.entries) {
+            val count = snapshot.internalSegments(bucket)
+            if (bucket == com.relay.sms.data.carrier.InternalSignalBucket.OTHER &&
+                count == 0L
+            ) {
+                continue
+            }
+            item {
+                RelaySettingRow(
+                    title = stringResource(
+                        when (bucket) {
+                            com.relay.sms.data.carrier.InternalSignalBucket.PRESENCE ->
+                                R.string.diagnostics_automatic_presence
+                            com.relay.sms.data.carrier.InternalSignalBucket.TYPING ->
+                                R.string.diagnostics_automatic_typing
+                            com.relay.sms.data.carrier.InternalSignalBucket.READ_RECEIPTS ->
+                                R.string.diagnostics_automatic_read_receipts
+                            com.relay.sms.data.carrier.InternalSignalBucket.PROFILE_AVATAR ->
+                                R.string.diagnostics_automatic_profile_avatar
+                            com.relay.sms.data.carrier.InternalSignalBucket.HANDSHAKE_KEYS ->
+                                R.string.diagnostics_automatic_handshake_keys
+                            com.relay.sms.data.carrier.InternalSignalBucket.MUTATIONS ->
+                                R.string.diagnostics_automatic_mutations
+                            com.relay.sms.data.carrier.InternalSignalBucket.OTHER ->
+                                R.string.diagnostics_automatic_other
+                        },
+                    ),
+                    subtitle = numberFormat.format(count),
+                    modifier = Modifier.padding(start = 16.dp),
+                )
+            }
         }
         item {
             RelaySettingRow(
@@ -184,7 +245,7 @@ fun MessagingDiagnosticsContent(
         text = stringResource(R.string.diagnostics_note),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 4.dp),
+        modifier = Modifier.padding(horizontal = 20.dp),
     )
 }
 

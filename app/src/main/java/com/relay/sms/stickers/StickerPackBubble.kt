@@ -885,6 +885,7 @@ fun StickerPackBubble(
                             ),
                             contentColor = textColor,
                             enabled = canInstall,
+                            installing = installing,
                             onClick = {
                                 installing = true
                                 failed = false

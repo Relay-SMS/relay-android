@@ -10,6 +10,7 @@ package com.relay.sms.stickers
 import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -183,25 +184,41 @@ fun StickerPackDetailScreen(
                         }
                         Spacer(modifier = Modifier.height(20.dp))
                     }
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 88.dp),
+                    // Three per row on a phone (Kristin 2026-12-16:
+                    // four was too small to see properly), artwork
+                    // filling its cell so the stickers actually get
+                    // bigger. Wider windows (tablet, capped at
+                    // 720dp above) keep more columns at a similar
+                    // large cell size instead of three giant ones.
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                            .padding(horizontal = 16.dp),
+                            .weight(1f),
                     ) {
-                        items(pack.items, key = { it.file }) { item ->
-                            Box(
-                                modifier = Modifier
-                                    .aspectRatio(1f)
-                                    .padding(8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                StickerImage(
-                                    model = viewModel.stickerFile(pack.id, item.file),
-                                    contentDescription = item.emoji,
-                                    modifier = Modifier.size(72.dp),
-                                )
+                        val columns = when {
+                            maxWidth < 600.dp -> 3
+                            maxWidth < 840.dp -> 5
+                            else -> 6
+                        }
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
+                        ) {
+                            items(pack.items, key = { it.file }) { item ->
+                                Box(
+                                    modifier = Modifier
+                                        .aspectRatio(1f)
+                                        .padding(8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    StickerImage(
+                                        model = viewModel.stickerFile(pack.id, item.file),
+                                        contentDescription = item.emoji,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                             }
                         }
                     }

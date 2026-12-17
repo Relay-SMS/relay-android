@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 
 /**
- * Round 24 — the "+" reaction picker: the FULL emoji grid — all 487 emojis
+ * Round 24 — the "+" reaction picker: the FULL emoji grid — all 484 emojis
  * in titled sections with a search at the top, like the desktop picker —
  * replacing the old 24-emoji quick-pick sheet (deleted) with its "Other
  * emoji" button and validate step.
@@ -58,7 +58,7 @@ import com.relay.sms.R
  * desktop picker). The grid is the shared [EmojiGrid], so search
  * ([emojiMatchesQuery]) and the long-press skin-tone picker behave exactly
  * like the composer's emoji tab, and the set stays the curated
- * [EMOJI_SECTIONS] (487 emojis — the round-15 exclusions stay out).
+ * [EMOJI_SECTIONS] (484 emojis — the round-15 exclusions stay out).
  *
  * Round 54 — the toggle is ownership-aware ([isOwnReaction]): tapping
  * someone else's emoji does NOT remove it (the tap is a no-op, and the

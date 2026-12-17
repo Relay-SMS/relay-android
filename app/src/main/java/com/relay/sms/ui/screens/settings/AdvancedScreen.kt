@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
-import com.relay.sms.data.carrier.EncryptedSmsSnapshot
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayGroupScope
@@ -103,7 +102,6 @@ fun AdvancedScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
     crashLogViewModel: CrashLogSettingsViewModel = hiltViewModel(),
     threadDiagnosticsViewModel: ThreadDiagnosticsViewModel = hiltViewModel(),
-    smsCounterViewModel: EncryptedSmsCounterViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     // The error-log switch, read HERE (not inside [ErrorLogRows]):
@@ -123,9 +121,6 @@ fun AdvancedScreen(
     var showResyncConfirm by remember { mutableStateOf(false) }
     var showResetAllConfirm by remember { mutableStateOf(false) }
     var showResetTimingConfirm by remember { mutableStateOf(false) }
-    var showResetCounterConfirm by remember { mutableStateOf(false) }
-    val smsCounterSnapshot by smsCounterViewModel.snapshot.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { smsCounterViewModel.refresh() }
     val defaultLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) {
@@ -321,10 +316,9 @@ fun AdvancedScreen(
                 ResetEncryptionTimingRow(
                     onClick = { showResetTimingConfirm = true },
                 )
-                // Encrypted-SMS segment counter (2026-12-15,
-                // Kristin's carrier-cap diagnostic): this month's
-                // total with the breakdown; tap resets it.
-                SmsCounterRow(smsCounterSnapshot) { showResetCounterConfirm = true }
+                // Messaging counts live only in Settings →
+                // Sending → Diagnostics (Kristin, 2026-12-16);
+                // Advanced keeps thread diagnostics/error log.
                 // v1.8.0 — dialog de confirmation (les préférences reviennent
                 // aux defaults, mais les conversations restent intactes).
                 //
@@ -355,18 +349,6 @@ fun AdvancedScreen(
         }
     }
 
-    if (showResetCounterConfirm) {
-        AdvancedConfirmDialog(
-            title = stringResource(R.string.settings_sms_counter_reset_title),
-            body = stringResource(R.string.settings_sms_counter_reset_body),
-            confirmText = stringResource(R.string.action_confirm),
-            onDismiss = { showResetCounterConfirm = false },
-            onConfirm = {
-                smsCounterViewModel.reset()
-                showResetCounterConfirm = false
-            },
-        )
-    }
     // v1.8.0 — Dialog de confirmation : Resync depuis le téléphone.
     // Action non destructive (re-importe depuis content://sms, pas de perte).
     if (showResyncConfirm) {
@@ -577,26 +559,6 @@ private fun AdvancedConfirmDialog(
  * group's plain content lambda (see [RelaySettingsGroup]), so
  * @Composable calls belong inside the `item {}` lambda only.
  */
-private fun RelayGroupScope.SmsCounterRow(
-    snapshot: EncryptedSmsSnapshot,
-    onClick: () -> Unit,
-) {
-    item(onClick = onClick) {
-        RelaySettingRow(
-            icon = Icons.Outlined.Sms,
-            title = stringResource(R.string.settings_sms_counter_title),
-            subtitle = stringResource(
-                R.string.settings_sms_counter_body,
-                snapshot.totalSegments,
-                snapshot.userMessageSegments,
-                snapshot.internalSegments,
-                snapshot.mediaKeySegments,
-                snapshot.mmsDispatched,
-            ),
-        )
-    }
-}
-
 private fun RelayGroupScope.ResetEncryptionTimingRow(onClick: () -> Unit) {
     item(onClick = onClick) {
         RelaySettingRow(

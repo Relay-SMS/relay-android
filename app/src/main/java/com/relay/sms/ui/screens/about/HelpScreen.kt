@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -133,6 +134,10 @@ fun HelpScreen(onBack: () -> Unit, isPanicDecoy: Boolean) {
                 selected = topic,
                 onSelect = { topic = it },
             )
+            // Kristin 2026-12-16 — a tapped topic has no section label
+            // above its recipes, so without this gap the first card
+            // touched the topic pills.
+            if (topic != null || trimmed.isNotEmpty()) Spacer(Modifier.height(16.dp))
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -412,6 +417,7 @@ private enum class HelpTopic(@StringRes val labelRes: Int) {
     PRIVACY(R.string.help_topic_privacy),
     ORGANIZE(R.string.help_topic_organize),
     DEVICES_BACKUP(R.string.help_topic_devices_backup),
+    PRO_FEATURES(R.string.help_topic_pro_features),
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -656,8 +662,9 @@ private fun helpRecipes(isPanicDecoy: Boolean): List<HelpRecipe> = listOf(
             stringResource(R.string.about_help_pro_step1),
             stringResource(R.string.about_help_pro_step2),
             stringResource(R.string.about_help_pro_step3),
+            stringResource(R.string.about_help_pro_step4),
         ),
-        topic = HelpTopic.GETTING_STARTED,
+        topic = HelpTopic.PRO_FEATURES,
     ),
     HelpRecipe(
         title = stringResource(R.string.about_help_carrier_title),
@@ -668,6 +675,9 @@ private fun helpRecipes(isPanicDecoy: Boolean): List<HelpRecipe> = listOf(
         ),
         topic = HelpTopic.GETTING_STARTED,
     ),
+    // Kristin 2026-12-16 — Pro feature recipes live in their own
+    // list below so this catalogue stays readable.
+) + proHelpRecipes() + listOf(
     // Round 56 — RCS is outside what Relay can receive: no public Android
     // API for third-party apps. Same wording as the README note, split
     // into the recipe's steps. Round 69 — moved to the bottom: it is a
@@ -682,3 +692,110 @@ private fun helpRecipes(isPanicDecoy: Boolean): List<HelpRecipe> = listOf(
         topic = HelpTopic.MESSAGING,
     ),
 ).filterNot { isPanicDecoy && it.sensitive }
+
+/**
+ * One recipe per current Pro feature, in the same order as the mobile
+ * Pro screen's Features list. Boundaries are explained positively and
+ * exactly as settled: what stays free is named beside what Pro adds,
+ * and downgrade keeps user data. Safety/Vault stay sensitive so a
+ * panic-decoy session never names them.
+ */
+@Composable
+private fun proHelpRecipes(): List<HelpRecipe> = listOf(
+    // Kristin 2026-12-16 — one recipe per current Pro feature, in the
+    // same order as the mobile Pro screen's Features list. Boundaries
+    // are explained positively and exactly as settled: what stays free
+    // is named beside what Pro adds, and downgrade keeps user data.
+    HelpRecipe(
+        title = stringResource(R.string.help_pro_linked_title),
+        steps = listOf(
+            stringResource(R.string.help_pro_linked_step1),
+            stringResource(R.string.help_pro_linked_step2),
+            stringResource(R.string.help_pro_linked_step3),
+        ),
+        topic = HelpTopic.PRO_FEATURES,
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.help_pro_categories_title),
+        steps = listOf(
+            stringResource(R.string.help_pro_categories_step1),
+            stringResource(R.string.help_pro_categories_step2),
+            stringResource(R.string.help_pro_categories_step3),
+        ),
+        topic = HelpTopic.PRO_FEATURES,
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.help_pro_filters_title),
+        steps = listOf(
+            stringResource(R.string.help_pro_filters_step1),
+            stringResource(R.string.help_pro_filters_step2),
+            stringResource(R.string.help_pro_filters_step3),
+        ),
+        topic = HelpTopic.PRO_FEATURES,
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.help_pro_pdf_title),
+        steps = listOf(
+            stringResource(R.string.help_pro_pdf_step1),
+            stringResource(R.string.help_pro_pdf_step2),
+            stringResource(R.string.help_pro_pdf_step3),
+        ),
+        topic = HelpTopic.PRO_FEATURES,
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.help_pro_safety_title),
+        steps = listOf(
+            stringResource(R.string.help_pro_safety_step1),
+            stringResource(R.string.help_pro_safety_step2),
+            stringResource(R.string.help_pro_safety_step3),
+        ),
+        topic = HelpTopic.PRO_FEATURES,
+        sensitive = true,
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.help_pro_vault_title),
+        steps = listOf(
+            stringResource(R.string.help_pro_vault_step1),
+            stringResource(R.string.help_pro_vault_step2),
+            stringResource(R.string.help_pro_vault_step3),
+        ),
+        topic = HelpTopic.PRO_FEATURES,
+        sensitive = true,
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.help_pro_notes_title),
+        steps = listOf(
+            stringResource(R.string.help_pro_notes_step1),
+            stringResource(R.string.help_pro_notes_step2),
+            stringResource(R.string.help_pro_notes_step3),
+        ),
+        topic = HelpTopic.PRO_FEATURES,
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.help_pro_stickers_title),
+        steps = listOf(
+            stringResource(R.string.help_pro_stickers_step1),
+            stringResource(R.string.help_pro_stickers_step2),
+            stringResource(R.string.help_pro_stickers_step3),
+        ),
+        topic = HelpTopic.PRO_FEATURES,
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.help_pro_uploads_title),
+        steps = listOf(
+            stringResource(R.string.help_pro_uploads_step1),
+            stringResource(R.string.help_pro_uploads_step2),
+            stringResource(R.string.help_pro_uploads_step3),
+        ),
+        topic = HelpTopic.PRO_FEATURES,
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.help_pro_recurring_title),
+        steps = listOf(
+            stringResource(R.string.help_pro_recurring_step1),
+            stringResource(R.string.help_pro_recurring_step2),
+            stringResource(R.string.help_pro_recurring_step3),
+        ),
+        topic = HelpTopic.PRO_FEATURES,
+    ),
+)

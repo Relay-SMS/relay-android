@@ -14,7 +14,7 @@ import java.io.File
 import java.time.LocalDate
 
 /**
- * The encrypted-SMS segment counter: category totals, per-address
+ * The SMS segment counter: plain + encrypted category totals, per-address
  * attribution, persistence across instances (process restart),
  * calendar-month rollover, and manual reset.
  */
@@ -29,6 +29,8 @@ class EncryptedSmsCounterTest {
     @Test
     fun `segments count by category and address, MMS stays separate`() {
         val counter = counter { LocalDate.of(2026, 12, 15) }
+        counter.recordSegment(EncryptedSmsCategory.PLAIN_SMS, "+15551234567")
+        counter.recordSegment(EncryptedSmsCategory.PLAIN_SMS, "+15551234567")
         counter.recordSegment(EncryptedSmsCategory.USER_MESSAGE, "+15551234567")
         counter.recordSegment(EncryptedSmsCategory.USER_MESSAGE, "+15551234567")
         counter.recordSegment(EncryptedSmsCategory.INTERNAL, "+15551234567")
@@ -38,26 +40,40 @@ class EncryptedSmsCounterTest {
 
         val snapshot = counter.snapshot()
         assertThat(snapshot.month).isEqualTo("2026-12")
+        assertThat(snapshot.plainSegments).isEqualTo(2L)
         assertThat(snapshot.userMessageSegments).isEqualTo(2L)
         assertThat(snapshot.internalSegments).isEqualTo(1L)
         assertThat(snapshot.mediaKeySegments).isEqualTo(1L)
-        assertThat(snapshot.totalSegments).isEqualTo(4L)
+        assertThat(snapshot.encryptedSegments).isEqualTo(4L)
+        assertThat(snapshot.totalSegments).isEqualTo(6L)
         assertThat(snapshot.mmsDispatched).isEqualTo(2L)
-        assertThat(counter.segmentsFor(listOf("+15551234567"))).isEqualTo(3L)
-        assertThat(counter.segmentsFor(listOf("+15551234567", "+15557654321"))).isEqualTo(4L)
+        assertThat(counter.segmentsFor(listOf("+15551234567"))).isEqualTo(5L)
+        assertThat(counter.segmentsFor(listOf("+15551234567", "+15557654321"))).isEqualTo(6L)
         assertThat(counter.segmentsFor(listOf("+19999999999"))).isEqualTo(0L)
+        // The snapshot carries the per-address map (canonical
+        // keys) the hub sends to linked devices; MMS is not
+        // in it. Canonical duplicates count once.
+        assertThat(snapshot.perAddressSegments)
+            .containsExactlyEntriesIn(
+                mapOf("5551234567" to 5L, "5557654321" to 1L),
+            )
+        assertThat(
+            counter.segmentsFor(listOf("+15551234567", "5551234567")),
+        ).isEqualTo(5L)
     }
 
     @Test
     fun `counts persist across instances`() {
         val first = counter { LocalDate.of(2026, 12, 15) }
+        first.recordSegment(EncryptedSmsCategory.PLAIN_SMS, "+15551234567")
         first.recordSegment(EncryptedSmsCategory.INTERNAL, "+15551234567")
         first.recordMms()
 
         val second = counter { LocalDate.of(2026, 12, 20) }
-        assertThat(second.snapshot().totalSegments).isEqualTo(1L)
+        assertThat(second.snapshot().plainSegments).isEqualTo(1L)
+        assertThat(second.snapshot().totalSegments).isEqualTo(2L)
         assertThat(second.snapshot().mmsDispatched).isEqualTo(1L)
-        assertThat(second.segmentsFor(listOf("+15551234567"))).isEqualTo(1L)
+        assertThat(second.segmentsFor(listOf("+15551234567"))).isEqualTo(2L)
     }
 
     @Test
@@ -117,6 +133,7 @@ class EncryptedSmsCounterTest {
     @Test
     fun `manual reset zeroes everything`() {
         val counter = counter { LocalDate.of(2026, 12, 15) }
+        counter.recordSegment(EncryptedSmsCategory.PLAIN_SMS, "+15551234567")
         counter.recordSegment(EncryptedSmsCategory.MEDIA_KEY, "+15551234567")
         counter.recordMms()
         counter.reset()
@@ -124,5 +141,122 @@ class EncryptedSmsCounterTest {
         assertThat(counter.snapshot().totalSegments).isEqualTo(0L)
         assertThat(counter.snapshot().mmsDispatched).isEqualTo(0L)
         assertThat(counter.segmentsFor(listOf("+15551234567"))).isEqualTo(0L)
+    }
+
+    @Test
+    fun `average is message segments per message, nothing else`() {
+        val counter = counter { LocalDate.of(2026, 12, 15) }
+        repeat(10) {
+            counter.recordSegment(EncryptedSmsCategory.PLAIN_SMS, "+15551234567")
+        }
+        // One emoji in 2 fragments, amid a day of automatic
+        // traffic and a media key: the average reads 2.0, not
+        // the automatic-inflated figure (2026-12-16: one
+        // message, 258 automatic, average showed 260.0).
+        counter.recordSegment(EncryptedSmsCategory.USER_MESSAGE, "+15551234567")
+        counter.recordSegment(EncryptedSmsCategory.USER_MESSAGE, "+15551234567")
+        repeat(258) {
+            counter.recordSegment(
+                EncryptedSmsCategory.INTERNAL,
+                "+15551234567",
+                InternalSignalBucket.PRESENCE,
+            )
+        }
+        counter.recordSegment(EncryptedSmsCategory.MEDIA_KEY, "+15551234567")
+        counter.recordEncryptedMessage()
+        val snapshot = counter.snapshot()
+        assertThat(snapshot.totalSegments).isEqualTo(271L)
+        assertThat(snapshot.averageSegmentsPerMessage).isEqualTo(2.0)
+    }
+
+    @Test
+    fun `automatic segments break down by signal kind and persist`() {
+        val first = counter { LocalDate.of(2026, 12, 15) }
+        repeat(3) {
+            first.recordSegment(
+                EncryptedSmsCategory.INTERNAL,
+                "+15551234567",
+                InternalSignalBucket.PRESENCE,
+            )
+        }
+        first.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+15551234567",
+            InternalSignalBucket.TYPING,
+        )
+        first.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+15551234567",
+            InternalSignalBucket.READ_RECEIPTS,
+        )
+        // No kind recorded: still attributed, to OTHER, so the
+        // rows sum to the automatic total.
+        first.recordSegment(EncryptedSmsCategory.INTERNAL, "+15551234567")
+        // A media key is its own category, never in the breakdown.
+        first.recordSegment(EncryptedSmsCategory.MEDIA_KEY, "+15551234567")
+
+        val snapshot = counter { LocalDate.of(2026, 12, 16) }.snapshot()
+        assertThat(snapshot.internalSegments).isEqualTo(6L)
+        assertThat(snapshot.internalSegments(InternalSignalBucket.PRESENCE)).isEqualTo(3L)
+        assertThat(snapshot.internalSegments(InternalSignalBucket.TYPING)).isEqualTo(1L)
+        assertThat(snapshot.internalSegments(InternalSignalBucket.READ_RECEIPTS)).isEqualTo(1L)
+        assertThat(snapshot.internalSegments(InternalSignalBucket.PROFILE_AVATAR)).isEqualTo(0L)
+        assertThat(snapshot.internalSegments(InternalSignalBucket.OTHER)).isEqualTo(1L)
+        assertThat(snapshot.internalBreakdown.values.sum())
+            .isEqualTo(snapshot.internalSegments)
+    }
+
+    @Test
+    fun `pre-breakdown automatic counts load as other`() {
+        // A counter file from before the breakdown existed:
+        // 258 automatic segments with no kind recorded.
+        File(dir, "counter.tsv").writeText(
+            "month\t2026-12\n" +
+                "resetDay\t5\n" +
+                "cycleStart\t2026-12-05\n" +
+                "plain\t0\n" +
+                "user\t2\n" +
+                "internal\t258\n" +
+                "mediaKey\t0\n" +
+                "mms\t3\n" +
+                "messages\t1\n",
+        )
+        val counter = counter { LocalDate.of(2026, 12, 16) }
+        val snapshot = counter.snapshot()
+        assertThat(snapshot.internalSegments).isEqualTo(258L)
+        assertThat(snapshot.internalSegments(InternalSignalBucket.OTHER)).isEqualTo(258L)
+        assertThat(snapshot.internalBreakdown.values.sum()).isEqualTo(258L)
+        // New traffic attributes to its own kind on top.
+        counter.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+15551234567",
+            InternalSignalBucket.PRESENCE,
+        )
+        val after = counter.snapshot()
+        assertThat(after.internalSegments).isEqualTo(259L)
+        assertThat(after.internalSegments(InternalSignalBucket.PRESENCE)).isEqualTo(1L)
+        assertThat(after.internalSegments(InternalSignalBucket.OTHER)).isEqualTo(258L)
+    }
+
+    @Test
+    fun `reset and rollover clear the breakdown`() {
+        var today = LocalDate.of(2026, 12, 15)
+        val counter = counter { today }
+        counter.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+15551234567",
+            InternalSignalBucket.PRESENCE,
+        )
+        counter.reset()
+        assertThat(counter.snapshot().internalBreakdown.values.sum()).isEqualTo(0L)
+        counter.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+15551234567",
+            InternalSignalBucket.TYPING,
+        )
+        today = LocalDate.of(2027, 1, 15)
+        val rolled = counter.snapshot()
+        assertThat(rolled.internalSegments).isEqualTo(0L)
+        assertThat(rolled.internalBreakdown.values.sum()).isEqualTo(0L)
     }
 }
