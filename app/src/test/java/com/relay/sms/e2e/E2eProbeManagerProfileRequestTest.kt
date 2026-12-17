@@ -47,8 +47,12 @@ class E2eProbeManagerProfileRequestTest {
     }
 
     private class FakePeerProfileStore : PeerProfileStore {
+        // Incomplete record: an avatar hash is held but its
+        // file never arrived (avatarFile below returns null),
+        // so the repair policy decides SEND. A complete
+        // record would seed the clock and send nothing.
         override val flow: Flow<Map<String, PeerProfileStore.Record>> = flowOf(
-            mapOf(ALICE to PeerProfileStore.Record("Alice", 1_000L, null)),
+            mapOf(ALICE to PeerProfileStore.Record("Alice", 1_000L, "aabbcc")),
         )
 
         override suspend fun applyIfNewer(

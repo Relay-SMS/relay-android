@@ -78,6 +78,36 @@ class RelayStickerCatalogCacheTest {
     }
 
     @Test
+    fun `pack without a cover falls back to first-frame art`() {
+        // Animated packs have no uploaded cover: cover_url is
+        // null and Discover showed no icon (Kristin
+        // 2026-12-17). The static first frame wins over the
+        // full-size animated first sticker.
+        assertThat(
+            catalogCoverUrl(
+                coverUrl = "null",
+                socialImageUrl = "/api/stickers/packs/x/social-image",
+                previewCoverUrl = "/api/stickers/packs/x/stickers/0",
+            ),
+        ).isEqualTo("/api/stickers/packs/x/social-image")
+        assertThat(
+            catalogCoverUrl(
+                coverUrl = "",
+                socialImageUrl = null,
+                previewCoverUrl = "/api/stickers/packs/x/stickers/0",
+            ),
+        ).isEqualTo("/api/stickers/packs/x/stickers/0")
+        assertThat(
+            catalogCoverUrl(
+                coverUrl = "/api/stickers/packs/x/cover",
+                socialImageUrl = "/api/stickers/packs/x/social-image",
+                previewCoverUrl = "/api/stickers/packs/x/stickers/0",
+            ),
+        ).isEqualTo("/api/stickers/packs/x/cover")
+        assertThat(catalogCoverUrl(null, null, null)).isNull()
+    }
+
+    @Test
     fun `304 refreshes the cached body and 200 replaces it`() {
         assertThat(catalogResponseAction(304))
             .isEqualTo(CatalogResponseAction.REFRESH_CACHED)

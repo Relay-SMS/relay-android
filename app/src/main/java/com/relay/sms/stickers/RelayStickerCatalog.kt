@@ -47,6 +47,21 @@ data class RelayCatalogPack(
     val sha256: String,
 )
 
+/**
+ * The Discover row art for one catalog pack. An explicit
+ * cover wins; a pack without one (the animated packs have
+ * no uploaded cover, so the server sent cover_url null and
+ * Discover showed no icon at all — Kristin 2026-12-17)
+ * falls back to the static first-frame social image, then
+ * the full-size first sticker. Pure, unit-tested.
+ */
+internal fun catalogCoverUrl(
+    coverUrl: String?,
+    socialImageUrl: String?,
+    previewCoverUrl: String?,
+): String? = listOf(coverUrl, socialImageUrl, previewCoverUrl)
+    .firstOrNull { !it.isNullOrBlank() && it != "null" }
+
 /** How long a cached catalog is served with no network at all. */
 internal const val CATALOG_CACHE_TTL_MS: Long = 24L * 60 * 60 * 1000
 
@@ -283,9 +298,11 @@ object RelayStickerCatalog {
             category = p.optString("category"),
             stickerCount = p.optInt("sticker_count"),
             featured = p.optBoolean("featured"),
-            coverUrl = p.optString("cover_url")
-                .takeIf { it.isNotBlank() && it != "null" }
-                ?.let { absolute(it) },
+            coverUrl = catalogCoverUrl(
+                p.optString("cover_url"),
+                p.optString("social_image_url"),
+                p.optString("preview_cover_url"),
+            )?.let { absolute(it) },
             downloadUrl = absolute(download),
             sha256 = p.optString("sha256"),
         )

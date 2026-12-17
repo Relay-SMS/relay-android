@@ -64,14 +64,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -109,7 +110,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.max
 
 /** One image picked for an assembled pack, with its emoji slot. */
 private data class PickedStickerImage(
@@ -1897,38 +1897,6 @@ private fun DiscoverPackRow(
     onInstall: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val installText = stringResource(R.string.sticker_pack_catalog_install)
-    val installedText = stringResource(R.string.sticker_pack_catalog_installed)
-    val installingText = stringResource(R.string.sticker_pack_installing)
-    val installedStyle = MaterialTheme.typography.labelLarge
-    val textMeasurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    // Install and Installed share one measured action slot:
-    // the wider word plus the pill's 24dp side padding.
-    // Centering both in that slot keeps "Installed" centered
-    // under the Install buttons above/below in every locale
-    // and font size, instead of drifting left because the
-    // word itself is wider (Kristin 2026-12-15).
-    val actionWidth = remember(
-        installText,
-        installedText,
-        installingText,
-        installedStyle,
-        textMeasurer,
-        density,
-    ) {
-        val widestWordPx = max(
-            textMeasurer.measure(installText, RelayText.ButtonText).size.width,
-            textMeasurer.measure(installedText, installedStyle).size.width,
-        )
-        // The installing state is spinner + word, so its
-        // slot must fit both without squeezing the title.
-        val installingPx = textMeasurer.measure(
-            installingText,
-            installedStyle,
-        ).size.width + with(density) { 26.dp.roundToPx() }
-        with(density) { max(widestWordPx, installingPx).toDp() + 48.dp }
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1938,17 +1906,23 @@ private fun DiscoverPackRow(
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (pack.coverUrl != null) {
-            StickerImage(
-                model = Uri.parse(pack.coverUrl),
-                contentDescription = pack.title,
-                modifier = Modifier.size(52.dp),
-            )
-            Spacer(modifier = Modifier.width(14.dp))
+        // The cover slot is always reserved so titles line up
+        // even while art loads or if a pack has none.
+        Box(modifier = Modifier.size(52.dp)) {
+            if (pack.coverUrl != null) {
+                StickerImage(
+                    model = Uri.parse(pack.coverUrl),
+                    contentDescription = pack.title,
+                    modifier = Modifier.size(52.dp),
+                )
+            }
         }
+        Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             // Long titles/subtitles scroll on their own so the
             // whole name can be read (Kristin, 2026-12-16).
+            // The circular action below leaves them far more
+            // room than the old Install pill did.
             MarqueeText(
                 text = pack.title,
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
@@ -1967,38 +1941,81 @@ private fun DiscoverPackRow(
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
-        if (installed) {
-            Text(
-                text = installedText,
-                style = installedStyle,
-                color = cs.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(actionWidth),
+        DiscoverInstallAction(
+            installed = installed,
+            installing = installing,
+            onInstall = onInstall,
+        )
+    }
+}
+
+/**
+ * Discover's install affordance (Kristin's mockup,
+ * 2026-12-17): a download glyph in a grey circle for a new
+ * pack, the same circle at 50% opacity with a checkmark
+ * once installed, and the thin spinner in the circle while
+ * installing. The glyph is Kristin's own
+ * `ic_download_outline`; its ink is centered in its 18x18
+ * viewport, so plain centering in the circle matches the
+ * mockup's optical center exactly. The touch target is
+ * 48dp with the 36dp circle flush to the row's right edge.
+ */
+@Composable
+private fun DiscoverInstallAction(
+    installed: Boolean,
+    installing: Boolean,
+    onInstall: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val label = stringResource(
+        when {
+            installed -> R.string.sticker_pack_catalog_installed
+            installing -> R.string.sticker_pack_installing
+            else -> R.string.sticker_pack_catalog_install
+        },
+    )
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .then(
+                if (!installed && !installing) {
+                    Modifier.clickable(onClick = onInstall)
+                } else {
+                    Modifier
+                },
             )
-        } else if (installing) {
-            Row(
-                modifier = Modifier.width(actionWidth),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircularProgressIndicator(
+            .semantics {
+                contentDescription = label
+                if (!installed && !installing) role = Role.Button
+            },
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .alpha(if (installed) 0.5f else 1f)
+                .clip(CircleShape)
+                .background(cs.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                installed -> Icon(
+                    painter = painterResource(R.drawable.ic_checkmark_saved),
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp),
+                )
+                installing -> CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.sticker_pack_installing),
-                    style = installedStyle,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
+                else -> Icon(
+                    painter = painterResource(R.drawable.ic_download_outline),
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
                 )
             }
-        } else {
-            RelayPillButton(
-                text = installText,
-                onClick = onInstall,
-                modifier = Modifier.width(actionWidth),
-            )
         }
     }
 }

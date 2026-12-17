@@ -442,6 +442,7 @@ class E2eHandshakeHandlerSessionTest {
                 true,
                 true,
                 true,
+                HandshakeChannel.DATA_SMS,
             )
         }
         // A declaration earns no bundle reply — it is not a probe.
@@ -473,6 +474,7 @@ class E2eHandshakeHandlerSessionTest {
                 true,
                 true,
                 true,
+                HandshakeChannel.TEXT_SMS,
             )
         }
         assertThat(harness.sender.sent).isEmpty()
