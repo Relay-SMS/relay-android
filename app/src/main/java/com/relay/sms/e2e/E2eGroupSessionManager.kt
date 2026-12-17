@@ -815,6 +815,10 @@ class E2eGroupSessionManager @Inject constructor(
         plaintext: String,
         subId: Int?,
         now: Long,
+        // Zero-SMS repair (2026-12-17): a repair-fed
+        // distribution is stored only; announcing our key
+        // back would spend SMS from a background pass.
+        announceBack: Boolean = true,
     ): Boolean {
         val distribution = E2eGroupSenderKeyMessage.decodeDistribution(plaintext)
         if (distribution == null || groupLeaves.exists(distribution.groupId)) return false
@@ -826,7 +830,7 @@ class E2eGroupSessionManager @Inject constructor(
         val peerCurveKey = runCatching { peers.getPeer(sender) }.getOrNull()?.theirCurveKey
         val stored = groupKeys.storePeerKey(distribution, sender, peerCurveKey, now)
         if (stored !is StoreResult.Stored) return false
-        if (stored.isCurrent) announceBackIfNeeded(distribution.members, sender, subId, now)
+        if (announceBack && stored.isCurrent) announceBackIfNeeded(distribution.members, sender, subId, now)
         return true
     }
 

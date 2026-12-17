@@ -2053,6 +2053,11 @@
     <string name="diagnostics_month">Month</string>
     <string name="diagnostics_note">Counts every SMS segment Relay handed to the radio this cycle: plain SMS, encrypted messages, automatic signals, and media keys. MMS is shown separately and is not added to the SMS total. Stored only on this device.</string>
     <string name="settings_relay_only">Relay only</string>
+    <string name="diagnostics_repair_runs">Missed-message repair runs</string>
+    <string name="diagnostics_repair_attempted">Repair messages attempted</string>
+    <string name="diagnostics_repair_recovered">Repair messages recovered</string>
+    <string name="diagnostics_repair_failed">Repair messages failed</string>
+    <string name="diagnostics_repair_sms_segments">SMS segments sent by repair</string>
     <string name="diagnostics_cycle_started">Cycle started</string>
     <string name="diagnostics_next_reset">Next reset</string>
     <string name="diagnostics_reset_day">Reset day</string>

@@ -259,4 +259,32 @@ class EncryptedSmsCounterTest {
         assertThat(rolled.internalSegments).isEqualTo(0L)
         assertThat(rolled.internalBreakdown.values.sum()).isEqualTo(0L)
     }
+
+    @Test
+    fun `repair stats persist and clear with the cycle`() {
+        var today = LocalDate.of(2026, 12, 15)
+        val counter = counter { today }
+        counter.recordRepairRun(attempted = 3, recovered = 2, failed = 1, smsSegments = 0)
+        counter.recordRepairRun(attempted = 1, recovered = 0, failed = 1, smsSegments = 0)
+        val snapshot = counter.snapshot()
+        assertThat(snapshot.repairRuns).isEqualTo(2L)
+        assertThat(snapshot.repairAttempted).isEqualTo(4L)
+        assertThat(snapshot.repairRecovered).isEqualTo(2L)
+        assertThat(snapshot.repairFailed).isEqualTo(2L)
+        assertThat(snapshot.repairSmsSegments).isEqualTo(0L)
+        // Persisted: a fresh counter over the same file reads them.
+        val reloaded = counter { today }.snapshot()
+        assertThat(reloaded.repairRuns).isEqualTo(2L)
+        assertThat(reloaded.repairAttempted).isEqualTo(4L)
+        // Manual reset zeroes them with every other count.
+        counter.reset()
+        assertThat(counter.snapshot().repairRuns).isEqualTo(0L)
+        assertThat(counter.snapshot().repairAttempted).isEqualTo(0L)
+        // And the automatic cycle rollover clears them too.
+        counter.recordRepairRun(attempted = 1, recovered = 1, failed = 0, smsSegments = 0)
+        today = LocalDate.of(2027, 1, 15)
+        val rolled = counter.snapshot()
+        assertThat(rolled.repairRuns).isEqualTo(0L)
+        assertThat(rolled.repairRecovered).isEqualTo(0L)
+    }
 }

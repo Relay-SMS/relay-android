@@ -491,6 +491,38 @@ class E2eProbeManagerTest {
     }
 
     @Test
+    fun `the rescue re-probe fires once then waits a full day`() = runTest {
+        // 2026-12-17 (Kristin): one rescue probe per decrypt
+        // incident. A probe two hours ago still blocks an
+        // automatic repeat; after a day one more may go out.
+        val harness = Harness(scope = this)
+        harness.seedPeer(
+            state = E2ePeerState.ENCRYPTED,
+            lastProbeAt = NOW - 2 * 60 * 60 * 1000L,
+        )
+
+        val tooSoon = harness.manager.probeAddress(
+            ALICE,
+            null,
+            allowEncrypted = true,
+            now = NOW,
+            rescue = true,
+        )
+        assertThat(tooSoon).isFalse()
+        assertThat(harness.sender.sent).isEmpty()
+
+        val afterDay = harness.manager.probeAddress(
+            ALICE,
+            null,
+            allowEncrypted = true,
+            now = NOW + 23 * 60 * 60 * 1000L,
+            rescue = true,
+        )
+        assertThat(afterDay).isTrue()
+        assertThat(harness.sender.sent).hasSize(1)
+    }
+
+    @Test
     fun `the decrypt-failure re-probe still respects the budget`() = runTest {
         val harness = Harness(scope = this)
         harness.seedPeer(

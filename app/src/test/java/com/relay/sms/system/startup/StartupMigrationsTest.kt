@@ -661,15 +661,14 @@ class StartupMigrationsTest {
         coVerify(exactly = 0) { missedEncryptedRepair.repair() }
     }
 
-    // 2026-12-15 — the repair is no longer one-shot: a keyless
-    // pending media row (the grey loading card) re-triggers it
-    // even with the flag set, covering an away period nobody
-    // observed. Without pending media the flag still short-circuits.
+    // 2026-12-17 (Kristin) — exactly one repair per observed
+    // away period: with the flag set, even a keyless pending
+    // media row does NOT re-run the pass on resume. Losing the
+    // default role clears the flag for the next switch-back.
     @Test
-    fun missedEncryptedRepairFlagSet_keylessPendingMedia_reRunsRepair() = runTest {
+    fun missedEncryptedRepairFlagSet_keylessPendingMedia_doesNotReRunRepair() = runTest {
         coEvery { mirror.dedupeSameNumberConversations() } returns false
         coEvery { attachmentDao.countKeylessPendingMediaSince(any()) } returns 2
-        coEvery { missedEncryptedRepair.repair() } returns MissedEncryptedRepair.Result(1, true)
         val (settings, state) = fakeSettings(
             importedSettings().copy(
                 advanced = importedSettings().advanced.copy(missedEncryptedRepairedV62 = true),
@@ -678,7 +677,7 @@ class StartupMigrationsTest {
 
         migrations(settings).run()
 
-        coVerify(exactly = 1) { missedEncryptedRepair.repair() }
+        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
         assertThat(state.first().advanced.missedEncryptedRepairedV62).isTrue()
     }
 

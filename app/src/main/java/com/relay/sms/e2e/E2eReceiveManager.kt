@@ -374,7 +374,14 @@ class E2eReceiveManager @Inject constructor(
                     val wasEncrypted =
                         peers.getPeer(address)?.state == StoredPeerState.ENCRYPTED
                     peers.setState(address, StoredPeerState.ENCRYPTED, now)
-                    if (wasEncrypted) {
+                    // Zero-SMS repair (2026-12-17, Kristin): a
+                    // repair-fed set decrypts and inserts
+                    // locally only — no capability declaration,
+                    // no profile announce. The next live
+                    // contact point announces as usual.
+                    if (fromRepair) {
+                        Unit
+                    } else if (wasEncrypted) {
                         mediaCapability.announceIfNeeded(address, subId, now)
                         runCatching {
                             activityDeps.profileSender?.announceIfChanged(address, subId)
@@ -411,8 +418,10 @@ class E2eReceiveManager @Inject constructor(
                     // already existed, so an unchanged profile
                     // is already held (2026-12-17).
                     peers.setState(address, StoredPeerState.ENCRYPTED, now)
-                    runCatching {
-                        activityDeps.profileSender?.announceIfChanged(address, subId)
+                    if (!fromRepair) {
+                        runCatching {
+                            activityDeps.profileSender?.announceIfChanged(address, subId)
+                        }
                     }
                 }
                 when (payload.payloadType) {
@@ -493,10 +502,20 @@ class E2eReceiveManager @Inject constructor(
                     // malformed distribution / request is dropped
                     // there — it is not a message.
                     E2eWireFormat.PayloadType.SENDER_KEY ->
-                        groupSessions.onSenderKeyReceived(address, plaintext, subId, now)
+                        groupSessions.onSenderKeyReceived(address, plaintext, subId, now, announceBack = !fromRepair)
+                    // Request payloads are never ANSWERED from
+                    // repair (zero SMS): the requester re-asks
+                    // on its next live message.
                     E2eWireFormat.PayloadType.GROUP_KEY_REQUEST ->
-                        groupSessions.onKeyRequestReceived(address, plaintext, subId, now)
-                    E2eWireFormat.PayloadType.GROUP_LEAVE -> {
+                        if (!fromRepair) {
+                            groupSessions.onKeyRequestReceived(address, plaintext, subId, now)
+                        }
+                    E2eWireFormat.PayloadType.GROUP_LEAVE -> if (fromRepair) {
+                        // Applying a leave rotates + distributes
+                        // a fresh sender key (SMS) — never from
+                        // repair. The live re-send applies it.
+                        Unit
+                    } else {
                         val manager = groupLeaveManager
                         val handled = manager?.onLeaveReceived(address, plaintext, subId, now)
                         if (handled != true) {
@@ -509,14 +528,18 @@ class E2eReceiveManager @Inject constructor(
                     // A malformed request or an unknown file id is
                     // dropped there — it is not a message.
                     E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST ->
-                        mediaKeyRequester?.onMediaKeyRequestReceived(address, plaintext, subId, now)
+                        if (!fromRepair) {
+                            mediaKeyRequester?.onMediaKeyRequestReceived(address, plaintext, subId, now)
+                        }
                     // Chunk recovery — a missing-chunk request:
                     // decode + hand off to the responder,
                     // silently, like a media key. A malformed
                     // request is dropped here — it is not a
                     // message.
                     E2eWireFormat.PayloadType.CHUNK_REQUEST ->
-                        handleChunkRequest(address, plaintext, subId, now)
+                        if (!fromRepair) {
+                            handleChunkRequest(address, plaintext, subId, now)
+                        }
                     // Round 49 — GROUP payloads never reach the
                     // 1:1 decryptor: GROUP messages branch off
                     // above (handleGroupMessage). Listed so the

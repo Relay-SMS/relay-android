@@ -293,6 +293,11 @@ class SyncProtocolE2eTest {
                 cycleStart = "2026-12-01",
                 nextReset = "2027-01-01",
                 resetDay = 1,
+                repairRuns = 2,
+                repairAttempted = 4,
+                repairRecovered = 3,
+                repairFailed = 1,
+                repairSmsSegments = 0,
                 perAddressSegments = mapOf(
                     "5551234567" to 400L,
                     "5557654321" to 75L,
@@ -325,6 +330,13 @@ class SyncProtocolE2eTest {
         assertThat(obj["internal_other_segments"]?.jsonPrimitive?.content)
             .isEqualTo("1")
         assertThat(obj["reset_day"]?.jsonPrimitive?.content).isEqualTo("1")
+        // Repair stats ride along for linked devices
+        // (2026-12-17); repair SMS must stay 0.
+        assertThat(obj["repair_runs"]?.jsonPrimitive?.content).isEqualTo("2")
+        assertThat(obj["repair_attempted"]?.jsonPrimitive?.content).isEqualTo("4")
+        assertThat(obj["repair_recovered"]?.jsonPrimitive?.content).isEqualTo("3")
+        assertThat(obj["repair_failed"]?.jsonPrimitive?.content).isEqualTo("1")
+        assertThat(obj["repair_sms_segments"]?.jsonPrimitive?.content).isEqualTo("0")
         // Per-address counts ride along for the linked
         // devices' thread header pill (canonical keys).
         val perAddress = obj["per_address"]?.jsonObject

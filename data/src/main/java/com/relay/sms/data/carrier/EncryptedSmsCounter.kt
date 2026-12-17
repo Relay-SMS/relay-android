@@ -96,6 +96,23 @@ data class EncryptedSmsSnapshot(
      * to linked devices in `messaging_diagnostics`.
      */
     val perAddressSegments: Map<String, Long> = emptyMap(),
+    /**
+     * Missed-encrypted repair activity this cycle (Kristin,
+     * 2026-12-17): how many repair passes ran, how many
+     * message sets they attempted (fed to decrypt, or skipped
+     * for no session / a failed session lookup), how many
+     * recovered, how many failed, and how many SMS segments
+     * were sent while a pass fed its sets. Repair is local
+     * decrypt only, so [repairSmsSegments] must stay 0 — it
+     * is the canary that proves it. Those segments, if any
+     * ever appear, are already inside the totals above; this
+     * is an attribution, never an addition.
+     */
+    val repairRuns: Long = 0L,
+    val repairAttempted: Long = 0L,
+    val repairRecovered: Long = 0L,
+    val repairFailed: Long = 0L,
+    val repairSmsSegments: Long = 0L,
 ) {
     /** Encrypted-communication segments only (excludes plain SMS). */
     val encryptedSegments: Long
@@ -191,6 +208,11 @@ class EncryptedSmsCounter internal constructor(
     private var encryptedMessagesSent = 0L
     private val internalByBucket = mutableMapOf<InternalSignalBucket, Long>()
     private val perAddress = mutableMapOf<String, Long>()
+    private var repairRuns = 0L
+    private var repairAttempted = 0L
+    private var repairRecovered = 0L
+    private var repairFailed = 0L
+    private var repairSmsSegments = 0L
 
     init {
         load()
@@ -238,6 +260,29 @@ class EncryptedSmsCounter internal constructor(
         persist()
     }
 
+    /**
+     * Records one missed-encrypted repair pass (see
+     * [EncryptedSmsSnapshot.repairRuns]). [smsSegments] is
+     * the SMS segments dispatched while the pass fed its
+     * sets — repair sends nothing by design, so any nonzero
+     * value is a bug made visible, not a cost to budget.
+     */
+    @Synchronized
+    fun recordRepairRun(
+        attempted: Long,
+        recovered: Long,
+        failed: Long,
+        smsSegments: Long,
+    ) {
+        rollCycleIfNeeded()
+        repairRuns++
+        repairAttempted += attempted.coerceAtLeast(0L)
+        repairRecovered += recovered.coerceAtLeast(0L)
+        repairFailed += failed.coerceAtLeast(0L)
+        repairSmsSegments += smsSegments.coerceAtLeast(0L)
+        persist()
+    }
+
     /** Counts one dispatched MMS (kept apart from the SMS segment total). */
     @Synchronized
     fun recordMms() {
@@ -265,6 +310,11 @@ class EncryptedSmsCounter internal constructor(
             nextReset = nextResetDate(),
             resetDay = resetDay,
             perAddressSegments = perAddress.toMap(),
+            repairRuns = repairRuns,
+            repairAttempted = repairAttempted,
+            repairRecovered = repairRecovered,
+            repairFailed = repairFailed,
+            repairSmsSegments = repairSmsSegments,
         )
     }
 
@@ -359,6 +409,11 @@ class EncryptedSmsCounter internal constructor(
         encryptedMessagesSent = 0L
         internalByBucket.clear()
         perAddress.clear()
+        repairRuns = 0L
+        repairAttempted = 0L
+        repairRecovered = 0L
+        repairFailed = 0L
+        repairSmsSegments = 0L
     }
 
     private fun load() {
@@ -393,6 +448,7 @@ class EncryptedSmsCounter internal constructor(
                     val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
                     if (address.isNotEmpty() && count > 0L) perAddress[address] = count
                 }
+                else -> loadRepairCount(parts)
             }
         }
         // A pre-cycle file (calendar month only) migrates to a
@@ -415,6 +471,18 @@ class EncryptedSmsCounter internal constructor(
         rollCycleIfNeeded()
     }
 
+    /** One repair-stat line from the counter file (see [load]). */
+    private fun loadRepairCount(parts: List<String>) {
+        val count = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+        when (parts.firstOrNull()) {
+            "repairRuns" -> repairRuns = count
+            "repairAttempted" -> repairAttempted = count
+            "repairRecovered" -> repairRecovered = count
+            "repairFailed" -> repairFailed = count
+            "repairSms" -> repairSmsSegments = count
+        }
+    }
+
     private fun persist() {
         val target = file ?: return
         runCatching {
@@ -428,6 +496,11 @@ class EncryptedSmsCounter internal constructor(
                 append("mediaKey\t").append(mediaKeySegments).append('\n')
                 append("mms\t").append(mmsDispatched).append('\n')
                 append("messages\t").append(encryptedMessagesSent).append('\n')
+                append("repairRuns\t").append(repairRuns).append('\n')
+                append("repairAttempted\t").append(repairAttempted).append('\n')
+                append("repairRecovered\t").append(repairRecovered).append('\n')
+                append("repairFailed\t").append(repairFailed).append('\n')
+                append("repairSms\t").append(repairSmsSegments).append('\n')
                 for (bucket in InternalSignalBucket.entries) {
                     append("internalKind\t").append(bucket.name).append('\t')
                         .append(internalByBucket[bucket] ?: 0L).append('\n')

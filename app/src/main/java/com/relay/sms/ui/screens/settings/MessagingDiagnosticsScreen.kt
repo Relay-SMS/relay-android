@@ -195,6 +195,44 @@ fun MessagingDiagnosticsContent(
                 subtitle = numberFormat.format(snapshot.mediaKeySegments),
             )
         }
+        // Missed-encrypted repair activity (2026-12-17):
+        // repair is local decrypt only, so the last row must
+        // stay 0 — it is shown always, zeroes included, so a
+        // repair that ever sends SMS is visible at a glance.
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_repair_runs),
+                subtitle = numberFormat.format(snapshot.repairRuns),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_repair_attempted),
+                subtitle = numberFormat.format(snapshot.repairAttempted),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_repair_recovered),
+                subtitle = numberFormat.format(snapshot.repairRecovered),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_repair_failed),
+                subtitle = numberFormat.format(snapshot.repairFailed),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_repair_sms_segments),
+                subtitle = numberFormat.format(snapshot.repairSmsSegments),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
         item {
             RelaySettingRow(
                 title = stringResource(R.string.diagnostics_cycle_started),

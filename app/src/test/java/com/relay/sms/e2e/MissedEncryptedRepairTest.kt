@@ -8,6 +8,8 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.carrier.EncryptedSmsCounter
+import com.relay.sms.data.carrier.EncryptedSmsSnapshot
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.sms.TelephonyReader
@@ -19,6 +21,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -40,6 +43,8 @@ class MissedEncryptedRepairTest {
     // stamp must survive into the next pass.
     private val clock = AutomaticSignalClock(null as java.io.File?)
 
+    private val smsCounter = mockk<EncryptedSmsCounter>(relaxed = true)
+
     private fun repair() = MissedEncryptedRepair(
         telephonyReader = reader,
         messageDao = messageDao,
@@ -47,7 +52,18 @@ class MissedEncryptedRepairTest {
         sessions = sessions,
         io = Dispatchers.Unconfined,
         signalClock = clock,
+        smsCounter = smsCounter,
     )
+
+    private fun stubCounterSegments(total: Long) {
+        every { smsCounter.snapshot() } returns EncryptedSmsSnapshot(
+            month = "2026-12",
+            userMessageSegments = total,
+            internalSegments = 0,
+            mediaKeySegments = 0,
+            mmsDispatched = 0,
+        )
+    }
 
     private fun row(
         telephonyId: Long,
@@ -323,6 +339,118 @@ class MissedEncryptedRepairTest {
                 null,
                 any(),
                 true,
+            )
+        }
+    }
+
+    // Diagnostics repair stats (2026-12-17): every pass
+    // records runs/attempted/recovered/failed and the SMS
+    // segments sent while feeding — zero when repair sends
+    // nothing, which is the only acceptable value.
+
+    @Test fun `a recovered set records one attempted one recovered zero sms`() = runTest {
+        coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns emptyList()
+        stubReader(listOf(row(11L, fragmentBody("abcdef", 1, 1))))
+        coEvery { sessions.sessionsCount(any()) } returns 1
+        coEvery {
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
+        } just Runs
+        every { receiveManager.isSetProcessed(any(), any()) } returns true
+        stubCounterSegments(625)
+
+        repair().repair()
+
+        verify(exactly = 1) {
+            smsCounter.recordRepairRun(
+                attempted = 1L,
+                recovered = 1L,
+                failed = 0L,
+                smsSegments = 0L,
+            )
+        }
+    }
+
+    @Test fun `a failed set records attempted and failed with zero sms`() = runTest {
+        coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns emptyList()
+        stubReader(listOf(row(11L, fragmentBody("abcdef", 1, 1))))
+        coEvery { sessions.sessionsCount(any()) } returns 1
+        coEvery {
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
+        } just Runs
+        every { receiveManager.isSetProcessed(any(), any()) } returns false
+        stubCounterSegments(625)
+
+        repair().repair()
+
+        verify(exactly = 1) {
+            smsCounter.recordRepairRun(
+                attempted = 1L,
+                recovered = 0L,
+                failed = 1L,
+                smsSegments = 0L,
+            )
+        }
+    }
+
+    @Test fun `no new relay message records a run with nothing attempted`() = runTest {
+        // Switchback with nothing new: the set Room already
+        // handled is not attempted, nothing is fed, no SMS.
+        coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns
+            listOf("content://sms/11")
+        stubReader(listOf(row(11L, fragmentBody("abcdef", 1, 1))))
+        stubCounterSegments(625)
+
+        val result = repair().repair()
+
+        assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = true))
+        coVerify(exactly = 0) {
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
+        }
+        verify(exactly = 1) {
+            smsCounter.recordRepairRun(
+                attempted = 0L,
+                recovered = 0L,
+                failed = 0L,
+                smsSegments = 0L,
+            )
+        }
+    }
+
+    @Test fun `segments dispatched while feeding are attributed to repair`() = runTest {
+        // The canary: if a future change makes repair send,
+        // the delta across the feed loop shows it.
+        coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns emptyList()
+        stubReader(listOf(row(11L, fragmentBody("abcdef", 1, 1))))
+        coEvery { sessions.sessionsCount(any()) } returns 1
+        coEvery {
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
+        } just Runs
+        every { receiveManager.isSetProcessed(any(), any()) } returns true
+        every { smsCounter.snapshot() } returnsMany listOf(
+            EncryptedSmsSnapshot(
+                month = "2026-12",
+                userMessageSegments = 625,
+                internalSegments = 0,
+                mediaKeySegments = 0,
+                mmsDispatched = 0,
+            ),
+            EncryptedSmsSnapshot(
+                month = "2026-12",
+                userMessageSegments = 626,
+                internalSegments = 0,
+                mediaKeySegments = 0,
+                mmsDispatched = 0,
+            ),
+        )
+
+        repair().repair()
+
+        verify(exactly = 1) {
+            smsCounter.recordRepairRun(
+                attempted = 1L,
+                recovered = 1L,
+                failed = 0L,
+                smsSegments = 1L,
             )
         }
     }

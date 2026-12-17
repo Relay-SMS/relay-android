@@ -65,4 +65,9 @@ private fun EncryptedSmsSnapshot.toSynced(): SyncProtocol.MessagingDiagnostics =
         nextReset = nextReset.toString(),
         resetDay = resetDay,
         perAddressSegments = perAddressSegments,
+        repairRuns = repairRuns,
+        repairAttempted = repairAttempted,
+        repairRecovered = repairRecovered,
+        repairFailed = repairFailed,
+        repairSmsSegments = repairSmsSegments,
     )

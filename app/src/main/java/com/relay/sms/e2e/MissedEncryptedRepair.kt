@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.data.carrier.EncryptedSmsCounter
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.di.IoDispatcher
@@ -149,6 +150,12 @@ class MissedEncryptedRepair @Inject constructor(
     // Nullable for hand-built tests (in-memory clock); Hilt
     // provides the shared persisted instance.
     signalClock: AutomaticSignalClock? = null,
+    // Diagnostics repair stats (2026-12-17): every pass
+    // records runs/attempted/recovered/failed and the SMS
+    // segments dispatched while it fed its sets (must stay
+    // 0 — repair is local decrypt only). Nullable for
+    // hand-built tests; Hilt provides the shared counter.
+    private val smsCounter: EncryptedSmsCounter? = null,
 ) {
 
     private val clock: AutomaticSignalClock =
@@ -183,7 +190,7 @@ class MissedEncryptedRepair @Inject constructor(
             // re-runs at the next cold start, and a silent
             // failure here used to look like "nothing to repair".
             Timber.w(it, "missed encrypted repair: mirrored-uri read failed, pass incomplete")
-        }.getOrNull() ?: return@withContext Result(repaired = 0, complete = false)
+        }.getOrNull() ?: return@withContext incompleteResult()
         val mirroredSet = mirrored.toHashSet()
         val candidates = ArrayList<Candidate>()
         val walked = runCatching {
@@ -199,8 +206,14 @@ class MissedEncryptedRepair @Inject constructor(
         }.onFailure {
             Timber.w(it, "missed encrypted repair: provider walk failed, pass incomplete")
         }.isSuccess
-        if (!walked) return@withContext Result(repaired = 0, complete = false)
+        if (!walked) return@withContext incompleteResult()
         var repaired = 0
+        var fed = 0
+        // SMS total before feeding: the delta across the feed
+        // loop is what Diagnostics attributes to repair. The
+        // provider walk above sends nothing, so the window is
+        // only the decrypt feeds themselves.
+        val segmentsBeforeFeed = smsCounter?.snapshot()?.totalSegments ?: 0L
         var skippedNoSession = 0
         var skippedLookupFailed = 0
         // One session lookup per sender, cached for the run: the
@@ -219,6 +232,7 @@ class MissedEncryptedRepair @Inject constructor(
                 FeedDecision.SKIP_LOOKUP_FAILED -> skippedLookupFailed++
                 FeedDecision.SKIP_RECENTLY_ATTEMPTED -> Unit
                 FeedDecision.FEED -> {
+                    fed++
                     val first = sorted.first()
                     sorted.forEach { row ->
                         receiveManager.handleFragment(
@@ -262,7 +276,30 @@ class MissedEncryptedRepair @Inject constructor(
                 skippedLookupFailed,
             )
         }
+        val attempted = fed + skippedNoSession + skippedLookupFailed
+        smsCounter?.recordRepairRun(
+            attempted = attempted.toLong(),
+            recovered = repaired.toLong(),
+            failed = (attempted - repaired).toLong(),
+            smsSegments = (smsCounter.snapshot().totalSegments - segmentsBeforeFeed)
+                .coerceAtLeast(0L),
+        )
         Result(repaired = repaired, complete = true)
+    }
+
+    /**
+     * A pass that could not read the provider/Room still
+     * counts as a repair run in Diagnostics (attempted
+     * nothing, sent nothing) before reporting incomplete.
+     */
+    private fun incompleteResult(): Result {
+        smsCounter?.recordRepairRun(
+            attempted = 0L,
+            recovered = 0L,
+            failed = 0L,
+            smsSegments = 0L,
+        )
+        return Result(repaired = 0, complete = false)
     }
 
     /**

@@ -613,16 +613,16 @@ class StartupMigrations @Inject constructor(
      * and on hub mode (a linked device must never hold an E2E
      * identity — the live path drops fragments there anyway).
      *
-     * 2026-12-15 — no longer one-shot. Losing the role clears the
-     * flag (see TelephonySyncManager.checkDefaultSmsReturn), so
-     * every observed away period is repaired on regain; and a
-     * recent keyless pending media row re-triggers the pass even
-     * with the flag set, covering an away period nobody observed
-     * (role lost and regained while the process was dead, MMS
-     * imported keyless on return, grey loading card forever).
-     * The pending trigger is bounded to the prune's 24-hour
-     * window so a part whose key is truly gone stops
-     * re-triggering once it is failed.
+     * Losing the role clears the flag (see
+     * TelephonySyncManager.checkDefaultSmsReturn), so each
+     * observed away period is repaired exactly once on regain
+     * (2026-12-17, Kristin) — never on ordinary resumes, and
+     * never merely because Relay became default: the pass
+     * feeds only fragment sets Room has not handled (the new
+     * encrypted messages that landed while away), and a
+     * repair-fed failure sends no probe or other automatic
+     * SMS. The earlier keyless-pending-media re-trigger ran
+     * the pass on every resume and is removed.
      */
     private suspend fun repairMissedEncrypted(advanced: AdvancedSettings) {
         missedEncryptedRepairMutex.withLock {
@@ -636,8 +636,7 @@ class StartupMigrations @Inject constructor(
      * regaining the role with the process alive repairs without
      * waiting for a cold start. Reads fresh settings; every gate
      * in [repairMissedEncrypted] still applies, so a resume that
-     * owes nothing costs one settings read (plus, only when the
-     * flag is already set, one keyless-pending count).
+     * owes nothing costs one settings read.
      */
     suspend fun repairMissedEncryptedIfOwed() = withContext(io) {
         val advanced = runCatching { settings.flow.first().advanced }.getOrNull()
@@ -655,7 +654,7 @@ class StartupMigrations @Inject constructor(
         }
         val mode = runCatching { settings.flow.first().mode }.getOrNull() ?: return
         if (mode != DeviceMode.HUB) return
-        if (advanced.missedEncryptedRepairedV62 && !hasKeylessPendingMedia()) return
+        if (advanced.missedEncryptedRepairedV62) return
         val result = missedEncryptedRepair.get().repair()
         if (result.complete) {
             settings.update { s ->
@@ -669,26 +668,6 @@ class StartupMigrations @Inject constructor(
                 result.complete,
             )
         }
-    }
-
-    /**
-     * Whether a recent encrypted media part is still waiting for
-     * its key — the loading-card evidence that an away period's
-     * fragments were never fed. A read failure answers false:
-     * the flag path still repairs observed away periods, and a
-     * broken count must not start a provider walk on every resume.
-     */
-    private suspend fun hasKeylessPendingMedia(): Boolean = runCatching {
-        attachmentDao.get().countKeylessPendingMediaSince(
-            System.currentTimeMillis() - KEYLESS_PENDING_WINDOW_MS,
-        ) > 0
-    }.onFailure {
-        Timber.w(it, "missed encrypted repair: keyless-pending count failed")
-    }.getOrDefault(false)
-
-    private companion object {
-        /** The media prune's pending lifetime: older keyless parts are failed, not repaired. */
-        const val KEYLESS_PENDING_WINDOW_MS: Long = 24 * 60 * 60_000L
     }
 
     /**

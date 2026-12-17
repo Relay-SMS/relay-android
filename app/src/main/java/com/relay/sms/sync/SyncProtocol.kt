@@ -3202,6 +3202,22 @@ object SyncProtocol {
         @SerialName("cycle_start") val cycleStart: String,
         @SerialName("next_reset") val nextReset: String,
         @SerialName("reset_day") val resetDay: Int,
+        // Missed-encrypted repair stats (2026-12-17), hub
+        // cycle counts like the rest. Defaults keep frames
+        // from a hub predating them parseable (all zero until
+        // it updates). repairSmsSegments must stay 0: repair
+        // is local decrypt only. EncodeDefault ALWAYS so the
+        // zeroes are explicit in the frame, not omitted.
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("repair_runs") val repairRuns: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("repair_attempted") val repairAttempted: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("repair_recovered") val repairRecovered: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("repair_failed") val repairFailed: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("repair_sms_segments") val repairSmsSegments: Long = 0L,
         /**
          * Per-address SMS segment counts this cycle, keyed by
          * canonical address (plain + encrypted + automatic +
@@ -3227,6 +3243,9 @@ object SyncProtocol {
                 internalMutationSegments >= 0 && internalOtherSegments >= 0 &&
                 mediaKeySegments >= 0 && mmsDispatched >= 0 &&
                 encryptedMessagesSent >= 0 && resetDay in 1..31 &&
+                repairRuns >= 0 && repairAttempted >= 0 &&
+                repairRecovered >= 0 && repairFailed >= 0 &&
+                repairSmsSegments >= 0 &&
                 (
                     perAddressSegments?.all { (address, count) ->
                         address.isNotBlank() && count >= 0

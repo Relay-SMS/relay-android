@@ -400,6 +400,34 @@ class E2eReceiveManagerTest {
     }
 
     @Test
+    fun `a repair-fed message that decrypts inserts locally and sends nothing`() = runTest {
+        // Zero-SMS repair (2026-12-17, Kristin): the missed
+        // message is recovered, but the background pass must
+        // not announce capability/profile or probe — those
+        // wait for the next live contact point.
+        val harness = E2eReceiveManagerHarness()
+
+        harness.feed(harness.bobFragments("missed while away"), fromRepair = true)
+
+        coVerify(exactly = 1) {
+            harness.mirror.upsertIncomingSms(
+                RECV_BOB,
+                "missed while away",
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+            )
+        }
+        coVerify(exactly = 0) { harness.mediaCapability.announceNow(any(), any(), any()) }
+        coVerify(exactly = 0) { harness.mediaCapability.announceIfNeeded(any(), any(), any()) }
+        verify(exactly = 0) { harness.probeManager.reprobeAfterDecryptFailure(any(), any()) }
+        assertThat(harness.manager.isSetProcessed(RECV_BOB, RECV_MSG_ID)).isTrue()
+    }
+
+    @Test
     fun `a stale live undecryptable message shows a placeholder but does not re-probe`() = runTest {
         val harness = E2eReceiveManagerHarness()
         val garbage = Base64.getEncoder().encodeToString("garbage, not a payload".toByteArray())

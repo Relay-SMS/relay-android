@@ -1081,10 +1081,8 @@ data class AdvancedSettings(
      * a fresh install there are no sessions, so every old fragment
      * would decrypt-fail into a placeholder — and only while
      * Relay is the default SMS app in hub mode (both gated by the
-     * caller, not the flag). A keyless pending media row also
-     * re-triggers the pass with the flag set, covering an away
-     * period nobody observed (role lost and regained while the
-     * process was dead).
+     * caller, not the flag). Exactly one pass per observed away
+     * period (2026-12-17): ordinary resumes never re-run it.
      */
     val missedEncryptedRepairedV62: Boolean = false,
     /**

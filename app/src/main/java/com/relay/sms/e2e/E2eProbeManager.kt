@@ -386,14 +386,14 @@ class E2eProbeManager @Inject constructor(
          * rescue, and a lost bundle is retried by the next failure
          * after this interval. The spacing reads the persisted
          * peer row's last-probe time, so it survives restarts.
-         * One hour, not one minute (2026-12-17): at 60 seconds a
-         * repeating failure source re-probed every peer on every
-         * app resume — hundreds of automatic SMS a day. The
-         * first rescue still fires immediately; only repeats
-         * wait, and the thread-open rescue covers a lost bundle
-         * after the hour.
+         * One day (2026-12-17, Kristin): one rescue probe per
+         * decrypt incident — if that probe does not heal the
+         * session, repeating it hourly only spends SMS. The
+         * first rescue still fires immediately; automatic
+         * repeats wait a full day, and a manual Retry or the
+         * thread-open rescue remains available sooner.
          */
-        const val RESCUE_MIN_INTERVAL_MS: Long = 60 * 60 * 1000L
+        const val RESCUE_MIN_INTERVAL_MS: Long = 24 * 60 * 60 * 1000L
 
         /**
          * Minimum spacing between evidence probes to one peer: an
