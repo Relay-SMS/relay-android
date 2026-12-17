@@ -53,13 +53,12 @@ import java.util.concurrent.ConcurrentHashMap
  * bare Fit sticker path, transparency and aspect intact.
  */
 
-/** Dimensions recovered from the image header, plus the system part they came from. */
-internal data class ProbedImageDimensions(
-    val width: Int,
-    val height: Int,
-    /** Set when the bytes came from the system MMS store, so painting reuses it. */
-    val systemPartUri: Uri? = null,
-)
+/** Both stored dimensions when present and positive, else null. Pure. */
+private fun validDimensions(widthPx: Int?, heightPx: Int?): Pair<Int, Int>? {
+    val width = widthPx ?: return null
+    val height = heightPx ?: return null
+    return if (width > 0 && height > 0) width to height else null
+}
 
 /**
  * Whether [attachment] needs the header probe before the tile can
@@ -71,9 +70,7 @@ internal data class ProbedImageDimensions(
 internal fun Attachment.needsStickerDimensionProbe(): Boolean {
     if (isTelegramSticker()) return false
     if (fileName?.contains("sticker", ignoreCase = true) == true) return false
-    val w = width
-    val h = height
-    if (w != null && h != null && w > 0 && h > 0) return false
+    if (validDimensions(width, height) != null) return false
     return mimeType.equals("image/png", ignoreCase = true) ||
         mimeType.equals("image/webp", ignoreCase = true)
 }
@@ -92,10 +89,8 @@ internal fun Attachment.withProbedDimensions(
  * (the common case) are unchanged at 240dp. Pure, unit-tested.
  */
 internal fun stickerTileHeight(widthPx: Int?, heightPx: Int?): Dp {
-    if (widthPx == null || heightPx == null || widthPx <= 0 || heightPx <= 0) {
-        return MEDIA_IMAGE_WIDTH
-    }
-    val aspectHeight = MEDIA_IMAGE_WIDTH * (heightPx.toFloat() / widthPx.toFloat())
+    val dimensions = validDimensions(widthPx, heightPx) ?: return MEDIA_IMAGE_WIDTH
+    val aspectHeight = MEDIA_IMAGE_WIDTH * (dimensions.second.toFloat() / dimensions.first.toFloat())
     return aspectHeight.coerceIn(80.dp, MEDIA_IMAGE_WIDTH)
 }
 
