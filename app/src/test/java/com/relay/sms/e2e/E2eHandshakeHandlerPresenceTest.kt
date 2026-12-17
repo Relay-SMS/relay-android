@@ -143,7 +143,7 @@ class E2eHandshakeHandlerPresenceTest {
     }
 
     @Test
-    fun `a presence packet expires to last seen without a heartbeat`() = runTest {
+    fun `a presence packet expires to last seen after the 10 minute window`() = runTest {
         val manager = PresenceManager(this, null, null)
         val harness = oneToOneHarness(manager, HANDLER_CONV_ID)
 
@@ -155,7 +155,7 @@ class E2eHandshakeHandlerPresenceTest {
         )
         assertThat(manager.isActive(HANDLER_CONV_ID)).isTrue()
 
-        advanceTimeBy(45_000L)
+        advanceTimeBy(600_000L)
         runCurrent()
         assertThat(manager.isActive(HANDLER_CONV_ID)).isFalse()
         assertThat(manager.lastSeenMsFor(HANDLER_CONV_ID)).isEqualTo(HANDLER_NOW)

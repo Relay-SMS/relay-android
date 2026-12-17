@@ -307,12 +307,12 @@ class RepositoryE2eSyncSourceSendTest {
         oneToOneEncrypted(harness)
         coEvery { harness.settings.hydratedOrNull() } returns
             settingsWithPresence(true, defaultSubId = 3)
-        every { harness.presence.sendPresence(ALICE, 3, true) } returns true
+        every { harness.presence.sendPresence(ALICE, 3, true, linkedOrigin = true) } returns true
 
         val sent = harness.source.sendPresence(CONVERSATION_ID, true)
 
         assertThat(sent).isTrue()
-        verify(exactly = 1) { harness.presence.sendPresence(ALICE, 3, true) }
+        verify(exactly = 1) { harness.presence.sendPresence(ALICE, 3, true, linkedOrigin = true) }
     }
 
     @Test fun `sendPresence sends the STOP packet for a 1-1 encrypted peer`() = runTest {
@@ -320,12 +320,12 @@ class RepositoryE2eSyncSourceSendTest {
         oneToOneEncrypted(harness)
         coEvery { harness.settings.hydratedOrNull() } returns
             settingsWithPresence(true, defaultSubId = 3)
-        every { harness.presence.sendPresence(ALICE, 3, false) } returns true
+        every { harness.presence.sendPresence(ALICE, 3, false, linkedOrigin = true) } returns true
 
         val sent = harness.source.sendPresence(CONVERSATION_ID, false)
 
         assertThat(sent).isTrue()
-        verify(exactly = 1) { harness.presence.sendPresence(ALICE, 3, false) }
+        verify(exactly = 1) { harness.presence.sendPresence(ALICE, 3, false, linkedOrigin = true) }
     }
 
     // -- Round 73: send_presence records the view ---------------------
@@ -335,7 +335,7 @@ class RepositoryE2eSyncSourceSendTest {
         oneToOneEncrypted(harness)
         coEvery { harness.settings.hydratedOrNull() } returns
             settingsWithPresence(true, defaultSubId = 3)
-        every { harness.presence.sendPresence(ALICE, 3, true) } returns true
+        every { harness.presence.sendPresence(ALICE, 3, true, linkedOrigin = true) } returns true
 
         val sent = harness.source.sendPresence(CONVERSATION_ID, true)
 
@@ -348,7 +348,7 @@ class RepositoryE2eSyncSourceSendTest {
         oneToOneEncrypted(harness)
         coEvery { harness.settings.hydratedOrNull() } returns
             settingsWithPresence(true, defaultSubId = 3)
-        every { harness.presence.sendPresence(ALICE, 3, false) } returns true
+        every { harness.presence.sendPresence(ALICE, 3, false, linkedOrigin = true) } returns true
 
         val sent = harness.source.sendPresence(CONVERSATION_ID, false)
 
@@ -364,7 +364,7 @@ class RepositoryE2eSyncSourceSendTest {
         val sent = harness.source.sendPresence(CONVERSATION_ID, true)
 
         assertThat(sent).isFalse()
-        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
+        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any(), any()) }
     }
 
     @Test fun `sendPresence drops when the peer has no live session`() = runTest {
@@ -375,7 +375,7 @@ class RepositoryE2eSyncSourceSendTest {
         val sent = harness.source.sendPresence(CONVERSATION_ID, true)
 
         assertThat(sent).isFalse()
-        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
+        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any(), any()) }
         // The cheap refusal runs before any settings read.
         coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
     }
@@ -387,7 +387,7 @@ class RepositoryE2eSyncSourceSendTest {
         val sent = harness.source.sendPresence(CONVERSATION_ID, true)
 
         assertThat(sent).isFalse()
-        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
+        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any(), any()) }
         coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
     }
 
@@ -396,15 +396,15 @@ class RepositoryE2eSyncSourceSendTest {
         groupEncrypted(harness)
         coEvery { harness.settings.hydratedOrNull() } returns
             settingsWithPresence(true, defaultSubId = 3)
-        coEvery { harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, true) } returns true
+        coEvery { harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, true, linkedOrigin = true) } returns true
 
         val sent = harness.source.sendPresence(CONVERSATION_ID, true)
 
         assertThat(sent).isTrue()
         coVerify(exactly = 1) {
-            harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, true)
+            harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, true, linkedOrigin = true)
         }
-        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
+        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any(), any()) }
     }
 
     @Test fun `sendPresence sends the group STOP packet too`() = runTest {
@@ -412,13 +412,13 @@ class RepositoryE2eSyncSourceSendTest {
         groupEncrypted(harness)
         coEvery { harness.settings.hydratedOrNull() } returns
             settingsWithPresence(true, defaultSubId = 3)
-        coEvery { harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, false) } returns true
+        coEvery { harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, false, linkedOrigin = true) } returns true
 
         val sent = harness.source.sendPresence(CONVERSATION_ID, false)
 
         assertThat(sent).isTrue()
         coVerify(exactly = 1) {
-            harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, false)
+            harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, false, linkedOrigin = true)
         }
     }
 
@@ -436,8 +436,8 @@ class RepositoryE2eSyncSourceSendTest {
         val sent = harness.source.sendPresence(CONVERSATION_ID, true)
 
         assertThat(sent).isFalse()
-        coVerify(exactly = 0) { harness.presence.sendGroupPresence(any(), any(), any()) }
-        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
+        coVerify(exactly = 0) { harness.presence.sendGroupPresence(any(), any(), any(), any()) }
+        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any(), any()) }
         // The cheap refusal runs before any settings read.
         coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
     }
@@ -447,11 +447,11 @@ class RepositoryE2eSyncSourceSendTest {
         oneToOneEncrypted(harness)
         coEvery { harness.settings.hydratedOrNull() } returns
             settingsWithPresence(true, defaultSubId = 3)
-        every { harness.presence.sendPresence(ALICE, 3, false) } returns false
+        every { harness.presence.sendPresence(ALICE, 3, false, linkedOrigin = true) } returns false
 
         val sent = harness.source.sendPresence(CONVERSATION_ID, false)
 
         assertThat(sent).isFalse()
-        verify(exactly = 1) { harness.presence.sendPresence(ALICE, 3, false) }
+        verify(exactly = 1) { harness.presence.sendPresence(ALICE, 3, false, linkedOrigin = true) }
     }
 }

@@ -1212,20 +1212,21 @@ class ClientSyncEngineTest {
         advanceUntilIdle()
 
         // The snapshot's timestamps are used verbatim: a 1 s old
-        // entry is active, a 60 s old one is last-seen only.
+        // entry is active, an 11 minute old one is last-seen only
+        // (outside the 10 minute no-heartbeat active window).
         val now = System.currentTimeMillis()
         h.channel.emit(
             presenceSnapshotFrame(
                 listOf(
                     SyncedPresenceEntry("123", now - 1_000L),
-                    SyncedPresenceEntry("124", now - 60_000L),
+                    SyncedPresenceEntry("124", now - 660_000L),
                 ),
             ),
         )
         runCurrent()
         assertThat(manager.isActive(11L)).isTrue()
         assertThat(manager.isActive(12L)).isFalse()
-        assertThat(manager.lastSeenMsFor(12L)).isEqualTo(now - 60_000L)
+        assertThat(manager.lastSeenMsFor(12L)).isEqualTo(now - 660_000L)
     }
 
     @Test fun `an empty presence snapshot clears the map`() = runTest {
@@ -1285,14 +1286,14 @@ class ClientSyncEngineTest {
             presenceSnapshotFrame(
                 listOf(
                     SyncedPresenceEntry("123", now - 1_000L, sender = "+15557654321"),
-                    SyncedPresenceEntry("123", now - 60_000L, sender = "+14845551234"),
+                    SyncedPresenceEntry("123", now - 660_000L, sender = "+14845551234"),
                 ),
             ),
         )
         runCurrent()
         assertThat(manager.isGroupMemberActive(11L, "+15557654321")).isTrue()
         assertThat(manager.isGroupMemberActive(11L, "+14845551234")).isFalse()
-        assertThat(manager.groupLastSeenMsFor(11L, "+14845551234")).isEqualTo(now - 60_000L)
+        assertThat(manager.groupLastSeenMsFor(11L, "+14845551234")).isEqualTo(now - 660_000L)
         // The 1:1 maps never see a sender-bearing entry.
         assertThat(manager.lastSeenMs.value).isEmpty()
         assertThat(manager.activeConversationIds.value).isEmpty()

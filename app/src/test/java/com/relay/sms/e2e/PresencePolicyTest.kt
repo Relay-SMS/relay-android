@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * Round 67 — last active / presence: the timing policy. The
- * heartbeat is due every 20 s, the active window is 45 s, and
+ * heartbeat is due every 20 s, the active window is 10 minutes, and
  * the last-seen buckets step through Telegram-style wording
  * boundaries.
  */
@@ -64,7 +64,7 @@ class PresencePolicyTest {
     }
 
     @Test
-    fun `active holds for 45 seconds, then drops`() {
+    fun `active holds for 10 minutes, then drops`() {
         assertThat(PresencePolicy.isActive(lastSeenMs = 1_000L, nowMs = 601_000L)).isTrue()
         assertThat(PresencePolicy.isActive(lastSeenMs = 1_000L, nowMs = 601_001L)).isFalse()
     }

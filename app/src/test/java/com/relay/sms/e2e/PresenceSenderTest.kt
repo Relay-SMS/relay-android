@@ -63,11 +63,10 @@ class PresenceSenderTest {
         assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
         assertThat(sender.sent).hasSize(1)
 
-        // The 20 s heartbeat is past the window and always goes
-        // out — at the old 45 s window it was coalesced away
-        // and real sends landed 60 s apart, past the receiver's
-        // 45 s active window.
-        now += 10_000L
+        // No heartbeat: a refresh only goes out once the
+        // 5 minute coalesce window has passed (real activity
+        // refreshes VIEWING at most that often).
+        now += 290_000L
         assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
         assertThat(sender.sent).hasSize(2)
     }
@@ -103,26 +102,26 @@ class PresenceSenderTest {
     }
 
     @Test
-    fun `linked VIEWING collapses into the phone stream for 40 seconds`() {
+    fun `linked VIEWING collapses into the phone stream for 5 minutes`() {
         var now = 1_000_000L
         val sender = RecordingDataSmsSender()
         val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
 
         // The phone's own VIEWING goes out.
         assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
-        // Desktop and tablet heartbeats 20 s later: dropped
+        // Desktop and tablet VIEWING 20 s later: dropped
         // (reported sent — the peer already holds a fresher
-        // VIEWING), where the phone's own 20 s heartbeat
-        // would go out past its 15 s window.
+        // VIEWING). The phone's own repeat coalesces too:
+        // no heartbeat stream from any device.
         now += 20_000L
         assertThat(
             presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
         ).isTrue()
         assertThat(sender.sent).hasSize(1)
-        // The phone heartbeat refreshes the window.
         assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
-        assertThat(sender.sent).hasSize(2)
-        now += 20_000L
+        assertThat(sender.sent).hasSize(1)
+        // Past the 5 minute window a refresh goes out again.
+        now += 280_000L
         assertThat(
             presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
         ).isTrue()
@@ -130,7 +129,7 @@ class PresenceSenderTest {
     }
 
     @Test
-    fun `linked-only viewing refreshes at 40 seconds, inside the active window`() {
+    fun `linked-only viewing refreshes at 5 minutes, inside the active window`() {
         var now = 1_000_000L
         val sender = RecordingDataSmsSender()
         val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
@@ -138,14 +137,15 @@ class PresenceSenderTest {
         assertThat(
             presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
         ).isTrue()
-        // The desktop's 20 s beat coalesces; the 40 s one
-        // goes out, before the receiver's 45 s expiry.
+        // The desktop's repeat inside 5 minutes coalesces;
+        // the one at 5 minutes goes out, before the
+        // receiver's 10 minute expiry.
         now += 20_000L
         assertThat(
             presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
         ).isTrue()
         assertThat(sender.sent).hasSize(1)
-        now += 20_000L
+        now += 280_000L
         assertThat(
             presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
         ).isTrue()
@@ -248,7 +248,7 @@ class PresenceSenderTest {
     }
 
     @Test
-    fun `linked group VIEWING coalesces per member for 40 seconds`() = runTest {
+    fun `linked group VIEWING coalesces per member for 5 minutes`() = runTest {
         var now = 1_000_000L
         val (sender, presence) = groupSender()
         presence.nowMs = { now }
@@ -256,8 +256,8 @@ class PresenceSenderTest {
         assertThat(presence.sendGroupPresence(listOf(bob, carol), subId = null, viewing = true))
             .isTrue()
         assertThat(sender.sent).hasSize(2)
-        // A linked device's group heartbeat 20 s later drops
-        // for every member; at 40 s it refreshes.
+        // A linked device's group VIEWING 20 s later drops
+        // for every member; at 5 minutes it refreshes.
         now += 20_000L
         assertThat(
             presence.sendGroupPresence(
@@ -268,7 +268,7 @@ class PresenceSenderTest {
             ),
         ).isTrue()
         assertThat(sender.sent).hasSize(2)
-        now += 20_000L
+        now += 280_000L
         assertThat(
             presence.sendGroupPresence(
                 listOf(bob, carol),

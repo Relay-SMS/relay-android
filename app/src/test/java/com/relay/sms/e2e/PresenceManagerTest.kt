@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test
  * marks the peer active and stamps the activity time, STOP
  * clears the active mark but keeps the timestamp (the header
  * falls back to "Last seen …"), and a lost STOP expires the
- * active mark after 45 s while the timestamp survives. Round
+ * active mark after 10 minutes while the timestamp survives. Round
  * 72 — receiving is never gated on the toggle: the toggle
  * controls whether this phone SENDS presence, not whether it
  * shows the peer's. Virtual time ([runTest]): the expiry job
@@ -108,14 +108,14 @@ class PresenceManagerTest {
     }
 
     @Test
-    fun `a lost STOP expires the active mark after 45 seconds but keeps last seen`() = runTest {
+    fun `a lost STOP expires the active mark after 10 minutes but keeps last seen`() = runTest {
         val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         assertThat(manager.isActive(conversationId)).isTrue()
 
-        // A live viewer heartbeats every 20 s — just before the
-        // expiry, still active.
-        advanceTimeBy(44_999L)
+        // No heartbeat: just before the 10 minute expiry, still
+        // active.
+        advanceTimeBy(599_999L)
         runCurrent()
         assertThat(manager.isActive(conversationId)).isTrue()
 
@@ -128,14 +128,15 @@ class PresenceManagerTest {
     }
 
     @Test
-    fun `a heartbeat re-arms the expiry`() = runTest {
+    fun `a refresh VIEWING re-arms the expiry`() = runTest {
         val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         advanceTimeBy(20_000L)
-        // The 20 s heartbeat lands: the peer must stay active
-        // another full 45 s from here, not die at the first job.
+        // A refresh VIEWING (real activity) lands: the peer must
+        // stay active another full 10 minutes from here, not die
+        // at the first job.
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 21_000L)
-        advanceTimeBy(44_999L)
+        advanceTimeBy(599_999L)
         runCurrent()
         assertThat(manager.isActive(conversationId)).isTrue()
         assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(21_000L)
@@ -176,12 +177,12 @@ class PresenceManagerTest {
     fun `a STOP after expiry does not resurrect the active mark`() = runTest {
         val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
-        advanceTimeBy(45_000L)
+        advanceTimeBy(600_000L)
         runCurrent()
         assertThat(manager.isActive(conversationId)).isFalse()
-        manager.onPresenceReceived(conversationId, viewing = false, nowMs = 46_000L)
+        manager.onPresenceReceived(conversationId, viewing = false, nowMs = 601_000L)
         assertThat(manager.isActive(conversationId)).isFalse()
-        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(46_000L)
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(601_000L)
     }
 
     // Round 69 — a VIEWING receipt persists the timestamp, so
@@ -249,7 +250,7 @@ class PresenceManagerTest {
     fun `a snapshot lands regardless of the toggle`() = runTest {
         val store = FakePresenceLastSeenStore()
         val manager = PresenceManager(this, store, null)
-        manager.applySnapshot(mapOf(conversationId to 5_000L), nowMs = 100_000L)
+        manager.applySnapshot(mapOf(conversationId to 5_000L), nowMs = 700_000L)
         assertThat(manager.lastSeenMs.value).containsExactly(conversationId, 5_000L)
         assertThat(manager.activeConversationIds.value).isEmpty()
         assertThat(store.replaced).containsExactly(mapOf(conversationId to 5_000L))
@@ -299,18 +300,19 @@ class PresenceManagerTest {
         assertThat(manager.lastSeenMs.value).isEmpty()
     }
 
-    // A lost STOP expires the member's active mark after 45 s
-    // while their timestamp survives — each member on their own
-    // clock, like group typing.
+    // A lost STOP expires the member's active mark after
+    // 10 minutes while their timestamp survives — each member
+    // on their own clock, like group typing.
     @Test
-    fun `a lost group STOP expires that member after 45 seconds`() = runTest {
+    fun `a lost group STOP expires that member after 10 minutes`() = runTest {
         val manager = PresenceManager(this, null, null)
         manager.onGroupPresenceReceived(conversationId, alice, viewing = true, nowMs = 1_000L)
         manager.onGroupPresenceReceived(conversationId, bob, viewing = true, nowMs = 1_000L)
         advanceTimeBy(20_000L)
-        // Bob heartbeats: Alice must die at her own 45 s, Bob stays.
+        // Bob refreshes: Alice must die at her own 10 minutes,
+        // Bob stays.
         manager.onGroupPresenceReceived(conversationId, bob, viewing = true, nowMs = 21_000L)
-        advanceTimeBy(25_000L)
+        advanceTimeBy(580_000L)
         runCurrent()
         assertThat(manager.isGroupMemberActive(conversationId, alice)).isFalse()
         assertThat(manager.isGroupMemberActive(conversationId, bob)).isTrue()
@@ -487,13 +489,13 @@ class PresenceManagerTest {
     @Test
     fun `a group snapshot marks recent members active and leaves 1-1 alone`() = runTest {
         val manager = PresenceManager(this, null, null)
-        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 99_000L)
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 699_000L)
         manager.applyGroupSnapshot(
             mapOf(
-                (conversationId to alice) to 99_000L,
+                (conversationId to alice) to 699_000L,
                 (conversationId to bob) to 50_000L,
             ),
-            nowMs = 100_000L,
+            nowMs = 700_000L,
         )
         assertThat(manager.isGroupMemberActive(conversationId, alice)).isTrue()
         assertThat(manager.isGroupMemberActive(conversationId, bob)).isFalse()
@@ -501,7 +503,7 @@ class PresenceManagerTest {
         // The 1:1 snapshot never touches the group maps, and the
         // group snapshot never touches the 1:1 maps.
         assertThat(manager.isActive(conversationId)).isTrue()
-        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(99_000L)
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(699_000L)
     }
 
     // An empty group snapshot is a real state: it clears the
@@ -517,10 +519,10 @@ class PresenceManagerTest {
         assertThat(manager.groupActiveSenders.value).isEmpty()
     }
 
-    // A group snapshot-active member expires after 45 s like a
-    // live receipt, while their timestamp survives.
+    // A group snapshot-active member expires after 10 minutes
+    // like a live receipt, while their timestamp survives.
     @Test
-    fun `a group snapshot-active member expires after 45 seconds`() = runTest {
+    fun `a group snapshot-active member expires after 10 minutes`() = runTest {
         val manager = PresenceManager(this, null, null)
         manager.applyGroupSnapshot(
             mapOf((conversationId to alice) to 99_000L),
@@ -528,7 +530,7 @@ class PresenceManagerTest {
         )
         assertThat(manager.isGroupMemberActive(conversationId, alice)).isTrue()
 
-        advanceTimeBy(45_000L)
+        advanceTimeBy(600_000L)
         runCurrent()
         assertThat(manager.isGroupMemberActive(conversationId, alice)).isFalse()
         assertThat(manager.groupLastSeenMsFor(conversationId, alice)).isEqualTo(99_000L)
@@ -558,8 +560,8 @@ class PresenceManagerTest {
         val manager = PresenceManager(this, null, null)
         val otherId = 8L
         manager.applySnapshot(
-            mapOf(conversationId to 99_000L, otherId to 50_000L),
-            nowMs = 100_000L,
+            mapOf(conversationId to 699_000L, otherId to 50_000L),
+            nowMs = 700_000L,
         )
         assertThat(manager.isActive(conversationId)).isTrue()
         assertThat(manager.isActive(otherId)).isFalse()
@@ -573,10 +575,10 @@ class PresenceManagerTest {
     @Test
     fun `a snapshot with a stale timestamp clears a live active mark`() = runTest {
         val manager = PresenceManager(this, null, null)
-        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 99_000L)
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 699_000L)
         assertThat(manager.isActive(conversationId)).isTrue()
 
-        manager.applySnapshot(mapOf(conversationId to 50_000L), nowMs = 100_000L)
+        manager.applySnapshot(mapOf(conversationId to 50_000L), nowMs = 700_000L)
         assertThat(manager.isActive(conversationId)).isFalse()
         assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(50_000L)
     }
@@ -594,16 +596,16 @@ class PresenceManagerTest {
         assertThat(manager.activeConversationIds.value).isEmpty()
     }
 
-    // Round 71 — a snapshot-active entry expires after 45 s
-    // like a live receipt, while its timestamp survives for
-    // "Last seen …".
+    // Round 71 — a snapshot-active entry expires after
+    // 10 minutes like a live receipt, while its timestamp
+    // survives for "Last seen …".
     @Test
-    fun `a snapshot-active entry expires after 45 seconds`() = runTest {
+    fun `a snapshot-active entry expires after 10 minutes`() = runTest {
         val manager = PresenceManager(this, null, null)
         manager.applySnapshot(mapOf(conversationId to 99_000L), nowMs = 100_000L)
         assertThat(manager.isActive(conversationId)).isTrue()
 
-        advanceTimeBy(45_000L)
+        advanceTimeBy(600_000L)
         runCurrent()
         assertThat(manager.isActive(conversationId)).isFalse()
         assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(99_000L)
