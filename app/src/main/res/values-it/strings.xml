@@ -239,7 +239,7 @@
     <string name="e2e_details_auto_start">La crittografia partirà automaticamente quando %1$s userà Relay</string>
     <string name="e2e_details_retry_encryption">Riprova la crittografia</string>
     <string name="e2e_rescue_failed_banner">La crittografia non è stata riparata automaticamente. Apri Dettagli e tocca Riprova crittografia.</string>
-    <string name="e2e_rescue_failed_open_details">Apri dettagli</string>
+    <string name="e2e_rescue_failed_open_details">Dettagli</string>
     <string name="e2e_details_retry_via_sms">Riprova in un altro modo</string>
     <string name="e2e_details_retrying">Riprovando…</string>
     <string name="e2e_retry_no_conversation">Conversazione non trovata.</string>

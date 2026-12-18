@@ -233,7 +233,7 @@
     <string name="e2e_details_auto_start">Le chiffrement démarrera automatiquement quand %1$s utilisera Relay</string>
     <string name="e2e_details_retry_encryption">Réessayer le chiffrement</string>
     <string name="e2e_rescue_failed_banner">Le chiffrement n\'a pas pu être réparé automatiquement. Ouvrez Détails et touchez Réessayer le chiffrement.</string>
-    <string name="e2e_rescue_failed_open_details">Ouvrir les détails</string>
+    <string name="e2e_rescue_failed_open_details">Détails</string>
     <string name="e2e_details_retry_via_sms">Réessayer autrement</string>
     <string name="e2e_details_retrying">Réessai en cours…</string>
     <string name="e2e_retry_no_conversation">Conversation introuvable.</string>

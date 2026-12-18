@@ -237,7 +237,7 @@
     <string name="e2e_details_auto_start">Die Verschlüsselung startet automatisch, sobald %1$s Relay nutzt</string>
     <string name="e2e_details_retry_encryption">Verschlüsselung erneut versuchen</string>
     <string name="e2e_rescue_failed_banner">Die Verschlüsselung konnte nicht automatisch repariert werden. Öffnen Sie Details und tippen Sie auf Verschlüsselung erneut versuchen.</string>
-    <string name="e2e_rescue_failed_open_details">Details öffnen</string>
+    <string name="e2e_rescue_failed_open_details">Details</string>
     <string name="e2e_details_retry_via_sms">Anders erneut versuchen</string>
     <string name="e2e_details_retrying">Wird erneut versucht…</string>
     <string name="e2e_retry_no_conversation">Unterhaltung nicht gefunden.</string>

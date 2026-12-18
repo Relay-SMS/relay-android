@@ -215,6 +215,7 @@ import com.relay.sms.ui.components.RelaySnackbarVisuals
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.ReplyQuotePreview
+import com.relay.sms.ui.components.RescueFailedBanner
 import com.relay.sms.ui.components.ScheduleMenuActions
 import com.relay.sms.ui.components.SchedulePresetMenu
 import com.relay.sms.ui.components.SearchHighlight
@@ -3266,20 +3267,29 @@ fun ThreadScreen(
                         }
                     }
                     // 2026-12-17 (Kristin) — one automatic rescue,
-                    // then silence: if a message is still
-                    // undecryptable after the grace, say so once
-                    // and point at Retry encryption in Details.
-                    // Dismissal is keyed to the newest placeholder,
-                    // so it never repeats for the same incident.
+                    // then silence: if a fresh message is still
+                    // undecryptable after the rescue grace, say so
+                    // once and point at Retry encryption in
+                    // Details. Keyed to the persisted rescue
+                    // incident, never to a placeholder alone: an
+                    // old undecryptable row in a healthy thread
+                    // (switch-back) must not raise this.
                     run {
                         val newestFailed = state.messages
                             .filter { it.decryptFailed }
                             .maxByOrNull { it.date }
-                        var nowMs by remember(newestFailed?.id) {
+                        val incidentAt = state.e2eRescueIncidentAtMs
+                        val newestReadableEncrypted = state.messages
+                            .filter {
+                                it.isIncoming && it.encrypted &&
+                                    !it.decryptFailed
+                            }
+                            .maxByOrNull { it.date }
+                        var nowMs by remember(incidentAt) {
                             mutableStateOf(System.currentTimeMillis())
                         }
-                        LaunchedEffect(newestFailed?.id) {
-                            val at = newestFailed?.date ?: return@LaunchedEffect
+                        LaunchedEffect(incidentAt) {
+                            val at = incidentAt ?: return@LaunchedEffect
                             val wait = at +
                                 com.relay.sms.e2e.DecryptFailureRecoveryPolicy
                                     .RESCUE_BANNER_GRACE_MS -
@@ -3289,42 +3299,23 @@ fun ThreadScreen(
                                 nowMs = System.currentTimeMillis()
                             }
                         }
-                        var dismissedId by remember {
-                            mutableStateOf<Long?>(null)
-                        }
-                        if (newestFailed != null &&
-                            dismissedId != newestFailed.id &&
+                        if (!state.e2eRescueBannerDismissed &&
                             com.relay.sms.e2e.DecryptFailureRecoveryPolicy
-                                .showsRescueBanner(newestFailed.date, nowMs)
+                                .showsRescueBanner(
+                                    newestPlaceholderAtMs = newestFailed?.date,
+                                    rescueIncidentAtMs = incidentAt,
+                                    newestReadableEncryptedAtMs =
+                                        newestReadableEncrypted?.date,
+                                    nowMs = nowMs,
+                                )
                         ) {
-                            Row(
-                                modifier = Modifier.padding(
-                                    horizontal = 16.dp,
-                                    vertical = 8.dp,
-                                ),
-                                verticalAlignment =
-                                    androidx.compose.ui.Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        R.string.e2e_rescue_failed_banner,
-                                    ),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                RelayTextButton(
-                                    text = stringResource(
-                                        R.string.e2e_rescue_failed_open_details,
-                                    ),
-                                    onClick = {
-                                        dismissedId = newestFailed.id
-                                        detailsPanelOpen = true
-                                    },
-                                )
-                                RelayTextButton(
-                                    text = stringResource(R.string.conversations_contacts_banner_dismiss),
-                                    onClick = { dismissedId = newestFailed.id },
-                                )
-                            }
+                            RescueFailedBanner(
+                                onOpenDetails = {
+                                    viewModel.dismissRescueBanner()
+                                    detailsPanelOpen = true
+                                },
+                                onDismiss = viewModel::dismissRescueBanner,
+                            )
                         }
                     }
                     state.delayedSend?.let { delayed ->

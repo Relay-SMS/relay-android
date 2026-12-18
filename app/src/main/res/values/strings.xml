@@ -237,7 +237,7 @@
     <string name="e2e_details_auto_start">Encryption starts automatically when %1$s uses Relay</string>
     <string name="e2e_details_retry_encryption">Retry encryption</string>
     <string name="e2e_rescue_failed_banner">Encryption couldn\'t be repaired automatically. Open Details and tap Retry encryption.</string>
-    <string name="e2e_rescue_failed_open_details">Open Details</string>
+    <string name="e2e_rescue_failed_open_details">Details</string>
     <string name="e2e_details_retry_via_sms">Retry another way</string>
     <string name="e2e_details_retrying">Retrying…</string>
     <string name="e2e_retry_no_conversation">Conversation not found.</string>

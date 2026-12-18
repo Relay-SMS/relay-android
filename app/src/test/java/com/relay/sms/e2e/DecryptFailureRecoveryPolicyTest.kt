@@ -42,6 +42,7 @@ class DecryptFailureRecoveryPolicyTest {
             DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
                 newestPlaceholderAtMs = null,
                 lastProbeAtMs = null,
+                nowMs = NOW,
             ),
         ).isFalse()
     }
@@ -55,12 +56,14 @@ class DecryptFailureRecoveryPolicyTest {
             DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
                 newestPlaceholderAtMs = NOW - 1_000L,
                 lastProbeAtMs = NOW - 60_000L,
+                nowMs = NOW,
             ),
         ).isTrue()
         assertThat(
             DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
                 newestPlaceholderAtMs = NOW - 1_000L,
                 lastProbeAtMs = null,
+                nowMs = NOW,
             ),
         ).isTrue()
     }
@@ -75,30 +78,89 @@ class DecryptFailureRecoveryPolicyTest {
             DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
                 newestPlaceholderAtMs = NOW - 60_000L,
                 lastProbeAtMs = NOW - 30_000L,
+                nowMs = NOW,
             ),
         ).isFalse()
         assertThat(
             DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
                 newestPlaceholderAtMs = NOW - DAY - 60_000L,
                 lastProbeAtMs = NOW - DAY,
+                nowMs = NOW,
             ),
         ).isFalse()
     }
 
     @Test
-    fun `banner shows only after the rescue grace`() {
+    fun `an old placeholder never rescues on thread open`() {
+        // Kristin 2026-12-17: switch-back into a healthy
+        // thread raised the banner off an old row. Stale
+        // placeholders mint neither a probe nor a banner.
         assertThat(
-            DecryptFailureRecoveryPolicy.showsRescueBanner(null, NOW),
+            DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
+                newestPlaceholderAtMs = NOW - 2 * DAY,
+                lastProbeAtMs = null,
+                nowMs = NOW,
+            ),
         ).isFalse()
+    }
+
+    @Test
+    fun `banner needs a rescue incident, not just a placeholder`() {
+        val grace = DecryptFailureRecoveryPolicy.RESCUE_BANNER_GRACE_MS
+        // No placeholder / no rescue sent: never.
         assertThat(
-            DecryptFailureRecoveryPolicy.showsRescueBanner(NOW - 60_000L, NOW),
+            DecryptFailureRecoveryPolicy.showsRescueBanner(
+                null,
+                NOW - grace,
+                null,
+                NOW,
+            ),
         ).isFalse()
         assertThat(
             DecryptFailureRecoveryPolicy.showsRescueBanner(
-                NOW - DecryptFailureRecoveryPolicy.RESCUE_BANNER_GRACE_MS,
+                NOW - DAY,
+                null,
+                null,
+                NOW,
+            ),
+        ).isFalse()
+        // Rescue sent but grace not elapsed: not yet.
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsRescueBanner(
+                NOW - 60_000L,
+                NOW - 60_000L,
+                null,
+                NOW,
+            ),
+        ).isFalse()
+        // Fresh failure, rescue sent, grace elapsed: shows.
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsRescueBanner(
+                NOW - grace - 60_000L,
+                NOW - grace,
+                null,
                 NOW,
             ),
         ).isTrue()
+        // Placeholder far older than the incident: history.
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsRescueBanner(
+                NOW - 3 * DAY,
+                NOW - grace,
+                null,
+                NOW,
+            ),
+        ).isFalse()
+        // A readable encrypted message since the placeholder:
+        // the session is healthy again, banner clears.
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsRescueBanner(
+                NOW - grace - 60_000L,
+                NOW - grace,
+                NOW - 30_000L,
+                NOW,
+            ),
+        ).isFalse()
     }
 
     private companion object {

@@ -239,7 +239,7 @@
     <string name="e2e_details_auto_start">El cifrado empezará automáticamente cuando %1$s use Relay</string>
     <string name="e2e_details_retry_encryption">Reintentar el cifrado</string>
     <string name="e2e_rescue_failed_banner">El cifrado no pudo repararse automáticamente. Abre Detalles y toca Reintentar cifrado.</string>
-    <string name="e2e_rescue_failed_open_details">Abrir detalles</string>
+    <string name="e2e_rescue_failed_open_details">Detalles</string>
     <string name="e2e_details_retry_via_sms">Reintentar de otra manera</string>
     <string name="e2e_details_retrying">Reintentando…</string>
     <string name="e2e_retry_no_conversation">Conversación no encontrada.</string>

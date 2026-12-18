@@ -635,6 +635,7 @@ class E2eProbeManager @Inject constructor(
         val shouldRescue = DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
             newestPlaceholderAtMs = remaining.maxOf { it.date },
             lastProbeAtMs = peers.getPeer(address)?.lastProbeAt,
+            nowMs = System.currentTimeMillis(),
         )
         if (shouldRescue) {
             probeAddress(
@@ -645,6 +646,38 @@ class E2eProbeManager @Inject constructor(
                 trigger = ProbeTrigger.DECRYPT_FAILURE,
             )
         }
+    }
+
+    /**
+     * When the one automatic rescue for the current decrypt
+     * incident went out, or null when no incident is open.
+     * The thread banner keys on this: no rescue sent, no
+     * "couldn't be repaired automatically" claim — an old
+     * placeholder alone never raises it (Kristin 2026-12-17).
+     */
+    fun rescueIncidentAt(address: String): Long? =
+        clock.get(
+            AutomaticSignalClock.RESCUE_INCIDENT_PREFIX +
+                address.canonicalPhone(),
+        )?.atMs
+
+    /** Whether the user dismissed the banner for [incidentAtMs]. */
+    fun rescueBannerDismissed(address: String, incidentAtMs: Long): Boolean =
+        clock.get(
+            AutomaticSignalClock.RESCUE_BANNER_DISMISSED_PREFIX +
+                address.canonicalPhone(),
+        )?.stamp == incidentAtMs
+
+    /** Records the banner dismissal for [incidentAtMs] (once per incident). */
+    fun dismissRescueBanner(address: String, incidentAtMs: Long) {
+        clock.put(
+            AutomaticSignalClock.RESCUE_BANNER_DISMISSED_PREFIX +
+                address.canonicalPhone(),
+            AutomaticSignalClock.Entry(
+                atMs = System.currentTimeMillis(),
+                stamp = incidentAtMs,
+            ),
+        )
     }
 
     /**

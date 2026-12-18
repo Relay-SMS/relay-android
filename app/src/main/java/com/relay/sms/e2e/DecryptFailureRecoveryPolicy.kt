@@ -48,14 +48,49 @@ object DecryptFailureRecoveryPolicy {
     const val RESCUE_BANNER_GRACE_MS: Long = 5 * 60 * 1000L
 
     /**
-     * Whether the still-undecryptable banner shows: a
-     * placeholder at least [RESCUE_BANNER_GRACE_MS] old.
-     * Dismissal is per placeholder in the UI, so it shows
-     * once per incident, never repeatedly.
+     * How old a decrypt failure may be and still count as the
+     * fresh incident that earns the one automatic rescue (and,
+     * after the grace, the banner). An older placeholder is
+     * history — a stale row from an old session, a switch-back
+     * repair set, a pre-feature failure — and must never claim
+     * automatic repair just failed (Kristin 2026-12-17: the
+     * banner appeared in a healthy thread on switch-back).
      */
-    fun showsRescueBanner(newestPlaceholderAtMs: Long?, nowMs: Long): Boolean =
-        newestPlaceholderAtMs != null &&
-            nowMs - newestPlaceholderAtMs >= RESCUE_BANNER_GRACE_MS
+    const val FRESH_FAILURE_WINDOW_MS: Long = 24 * 60 * 60 * 1000L
+
+    /**
+     * Whether the still-undecryptable banner shows. All of:
+     *
+     * - a placeholder still exists ([newestPlaceholderAtMs]);
+     * - the one automatic rescue actually went out for this
+     *   incident ([rescueIncidentAtMs], the persisted incident
+     *   marker stamped when the rescue probe was sent) — no
+     *   rescue, no "couldn't be repaired automatically" claim;
+     * - the placeholder is the fresh failure that earned that
+     *   rescue, not an old row predating it by more than
+     *   [FRESH_FAILURE_WINDOW_MS];
+     * - [RESCUE_BANNER_GRACE_MS] has passed since the rescue;
+     * - no readable encrypted message has arrived since the
+     *   placeholder ([newestReadableEncryptedAtMs]) — the
+     *   session is demonstrably healthy again, whatever old
+     *   ciphertext remains unreadable.
+     */
+    fun showsRescueBanner(
+        newestPlaceholderAtMs: Long?,
+        rescueIncidentAtMs: Long?,
+        newestReadableEncryptedAtMs: Long?,
+        nowMs: Long,
+    ): Boolean {
+        if (newestPlaceholderAtMs == null || rescueIncidentAtMs == null) {
+            return false
+        }
+        if (newestPlaceholderAtMs < rescueIncidentAtMs - FRESH_FAILURE_WINDOW_MS) {
+            return false
+        }
+        if (nowMs - rescueIncidentAtMs < RESCUE_BANNER_GRACE_MS) return false
+        return newestReadableEncryptedAtMs == null ||
+            newestReadableEncryptedAtMs <= newestPlaceholderAtMs
+    }
 
     /**
      * Whether an undecryptable [payloadType] becomes a visible
@@ -83,8 +118,16 @@ object DecryptFailureRecoveryPolicy {
     fun shouldRescueOnThreadOpen(
         newestPlaceholderAtMs: Long?,
         lastProbeAtMs: Long?,
+        nowMs: Long,
     ): Boolean {
         if (newestPlaceholderAtMs == null) return false
+        // Fresh failures only: an old placeholder (stale
+        // session row, switch-back repair history) must not
+        // mint a rescue probe — or, five minutes later, a
+        // banner — just because the thread was opened.
+        if (nowMs - newestPlaceholderAtMs > FRESH_FAILURE_WINDOW_MS) {
+            return false
+        }
         if (lastProbeAtMs == null) return true
         // One automatic rescue per incident (2026-12-17,
         // Kristin): a failure newer than the last probe may

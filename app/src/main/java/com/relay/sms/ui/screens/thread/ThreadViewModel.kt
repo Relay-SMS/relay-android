@@ -953,6 +953,14 @@ class ThreadViewModel @Inject constructor(
          */
         val e2ePeerState: E2ePeerState = E2ePeerState.UNKNOWN,
         /**
+         * When the one automatic decrypt rescue went out for
+         * the open incident (null = none). The rescue-failed
+         * banner keys on this, never on a placeholder alone.
+         */
+        val e2eRescueIncidentAtMs: Long? = null,
+        /** The rescue banner was dismissed for the open incident. */
+        val e2eRescueBannerDismissed: Boolean = false,
+        /**
          * E2E groups (round 49, design §13) — this conversation's
          * group encryption state (groups only; 1:1 threads stay on
          * the [PlainReason.NOT_A_GROUP] default). Observed live
@@ -1975,10 +1983,25 @@ class ThreadViewModel @Inject constructor(
                     }
                 }
                 .onEach { peer ->
+                    val incidentAt = peer?.address?.let { address ->
+                        runCatching {
+                            e2e.probeManager().rescueIncidentAt(address)
+                        }.getOrNull()
+                    }
+                    val bannerDismissed = if (peer != null && incidentAt != null) {
+                        runCatching {
+                            e2e.probeManager()
+                                .rescueBannerDismissed(peer.address, incidentAt)
+                        }.getOrDefault(false)
+                    } else {
+                        false
+                    }
                     _state.update {
                         it.copy(
                             e2ePeerState = peer?.state ?: E2ePeerState.UNKNOWN,
                             e2eVerified = peer?.verified == true,
+                            e2eRescueIncidentAtMs = incidentAt,
+                            e2eRescueBannerDismissed = bannerDismissed,
                         )
                     }
                     // Round 62 — the session established while the
@@ -3327,6 +3350,18 @@ class ThreadViewModel @Inject constructor(
         return runCatching {
             sender.sendReadReceipt(address, cachedSettings.value.sending.defaultSubId, readUpToMs)
         }.getOrDefault(false)
+    }
+
+    /** Dismisses the rescue-failed banner for the open incident. */
+    fun dismissRescueBanner() {
+        val incidentAt = _state.value.e2eRescueIncidentAtMs ?: return
+        val address = _state.value.conversation
+            ?.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return
+        runCatching {
+            e2eEntryPoint().probeManager()
+                .dismissRescueBanner(address, incidentAt)
+        }
+        _state.update { it.copy(e2eRescueBannerDismissed = true) }
     }
 
     /**

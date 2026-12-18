@@ -206,6 +206,10 @@ class AutomaticSignalClock @Inject constructor(
         /** Last manual Retry tap, for its cooldown. */
         const val MANUAL_RETRY_PREFIX: String = "manual-retry:"
 
+        /** Rescue-banner dismissal, stamped with the incident time. */
+        const val RESCUE_BANNER_DISMISSED_PREFIX: String =
+            "rescue-banner-dismissed:"
+
         /**
          * Key prefixes that are state, not clocks — exempt
          * from [RETENTION_MS] pruning (see the class KDoc):
@@ -222,6 +226,7 @@ class AutomaticSignalClock @Inject constructor(
             "profile-req:",
             "rescue-incident:",
             "manual-retry:",
+            "rescue-banner-dismissed:",
         )
     }
 }
