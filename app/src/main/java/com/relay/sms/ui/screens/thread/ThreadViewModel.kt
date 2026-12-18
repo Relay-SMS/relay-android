@@ -272,16 +272,9 @@ class ThreadViewModel @Inject constructor(
      */
     private var presenceActive = false
 
-    // Episode flap grace (2026-12-16): leaving the thread
-    // holds the STOP for PresencePolicy.STOP_GRACE_MS instead
-    // of sending it at once. A return inside the grace
-    // cancels the pending stop and keeps this episode (no
-    // new VIEWING, no fast-phase restart); the heartbeat
-    // keeps its cadence through the grace. [presenceStopGrace]
-    // is what the heartbeat loop reads — the job alone cannot
-    // say "in grace" once it has fired.
-    private var presenceStopGraceJob: Job? = null
-    private var presenceStopGrace = false
+    // Flap-grace STOPs are held by the singleton senders
+    // (2026-12-18), not here: leaving pops this ViewModel,
+    // and a grace held here died with it.
 
     // Gate-restart (2026-12-14): a VIEWING refused by the
     // carrier cooldown (or a transient send failure) left
@@ -2942,7 +2935,6 @@ class ThreadViewModel @Inject constructor(
         // cancel the pending STOP, send nothing new. The
         // heartbeat never stopped, so the peer's signal is
         // unbroken and the episode clock keeps running.
-        if (threadVisible) cancelPresenceStopGrace()
         if (presenceActive) return
         if (!canSendPresence()) {
             logSignalReason("presence", presenceGateReason())
@@ -3035,18 +3027,19 @@ class ThreadViewModel @Inject constructor(
      * there, and the last-seen timestamp keeps the header honest
      * either way.
      */
-    private fun stopPresence() {
+    private fun stopPresence(stopGrace: Boolean = false) {
         // A pending gate-restart retry dies with the episode,
-        // even when no VIEWING ever went out. So does a
-        // pending flap-grace STOP — this stop IS that stop
-        // (grace expiry, gate close, or ViewModel clear,
-        // which stops immediately, grace or not).
+        // even when no VIEWING ever went out. With stopGrace
+        // the STOP is held by the singleton sender, so it
+        // survives this ViewModel clearing on navigation and
+        // a quick return cancels it there (+0 SMS). Without
+        // it (gate close) the STOP goes now and cancels any
+        // held one.
         presenceRetryJob?.cancel()
         presenceRetryJob = null
-        cancelPresenceStopGrace()
         if (!presenceActive) return
         presenceActive = false
-        sendPresenceNow(viewing = false)
+        sendPresenceNow(viewing = false, stopGrace = stopGrace)
     }
 
     /**
@@ -3067,21 +3060,7 @@ class ThreadViewModel @Inject constructor(
             stopPresence()
             return
         }
-        if (presenceStopGraceJob?.isActive == true) return
-        presenceStopGrace = true
-        presenceStopGraceJob = viewModelScope.launch {
-            delay(PresencePolicy.STOP_GRACE_MS)
-            presenceStopGrace = false
-            presenceStopGraceJob = null
-            if (!threadVisible) stopPresence()
-        }
-    }
-
-    /** Cancels a pending flap-grace STOP; the episode lives on. */
-    private fun cancelPresenceStopGrace() {
-        presenceStopGraceJob?.cancel()
-        presenceStopGraceJob = null
-        presenceStopGrace = false
+        stopPresence(stopGrace = true)
     }
 
     /**
@@ -3119,11 +3098,11 @@ class ThreadViewModel @Inject constructor(
      * ([sendClientPresenceNow]); the debounce around it (VIEWING once, heartbeat,
      * STOP on leave / clear) is shared with this path.
      */
-    private fun sendPresenceNow(viewing: Boolean): Boolean {
+    private fun sendPresenceNow(viewing: Boolean, stopGrace: Boolean = false): Boolean {
         return if (_state.value.isClientMode) {
-            sendClientPresenceNow(viewing)
+            sendClientPresenceNow(viewing, stopGrace)
         } else {
-            sendHubPresenceNow(viewing)
+            sendHubPresenceNow(viewing, stopGrace)
         }
     }
 
@@ -3141,14 +3120,14 @@ class ThreadViewModel @Inject constructor(
      * before it runs — the receiver's 45 s active window is the
      * safety net there.
      */
-    private fun sendHubPresenceNow(viewing: Boolean): Boolean {
+    private fun sendHubPresenceNow(viewing: Boolean, stopGrace: Boolean = false): Boolean {
         val conv = _state.value.conversation ?: return false
         val sender = runCatching { presenceEntryPoint() }.getOrNull()?.presenceSender()
             ?: return false
         return if (conv.isGroup) {
-            sendGroupPresenceNow(conv, sender, viewing)
+            sendGroupPresenceNow(conv, sender, viewing, stopGrace)
         } else {
-            sendPeerPresenceNow(conv, sender, viewing)
+            sendPeerPresenceNow(conv, sender, viewing, stopGrace)
         }
     }
 
@@ -3157,9 +3136,19 @@ class ThreadViewModel @Inject constructor(
         conv: Conversation,
         sender: PresenceSender,
         viewing: Boolean,
+        stopGrace: Boolean = false,
     ): Boolean {
         val members = conv.addresses.map { it.raw }
         if (members.isEmpty()) return false
+        // Synchronous in the singleton: this ViewModel may
+        // clear before an async send could schedule/cancel.
+        if (viewing) sender.cancelPendingGroupStop(members)
+        if (!viewing && stopGrace) {
+            return sender.scheduleGroupPresenceStop(
+                members,
+                cachedSettings.value.sending.defaultSubId,
+            )
+        }
         viewModelScope.launch {
             val sent = runCatching {
                 sender.sendGroupPresence(
@@ -3181,10 +3170,16 @@ class ThreadViewModel @Inject constructor(
         conv: Conversation,
         sender: PresenceSender,
         viewing: Boolean,
+        stopGrace: Boolean = false,
     ): Boolean {
         val address = conv.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return false
         val sent = runCatching {
-            sender.sendPresence(address, cachedSettings.value.sending.defaultSubId, viewing)
+            sender.sendPresence(
+                address,
+                cachedSettings.value.sending.defaultSubId,
+                viewing,
+                stopGrace = stopGrace,
+            )
         }.getOrDefault(false)
         // Round 73 — record the view when it went out (see
         // [sendGroupPresenceNow]).
@@ -3224,8 +3219,10 @@ class ThreadViewModel @Inject constructor(
      * (JVM unit tests) reads as a failed send, so no VIEWING ever
      * goes out there.
      */
-    private fun sendClientPresenceNow(viewing: Boolean): Boolean {
+    private fun sendClientPresenceNow(viewing: Boolean, stopGrace: Boolean = false): Boolean {
         val sender = clientPresenceSenderOrNull() ?: return false
+        if (viewing) sender.cancelPendingStop(conversationId)
+        if (!viewing && stopGrace) return sender.scheduleStop(conversationId)
         viewModelScope.launch(NonCancellable) {
             runCatching { sender.sendPresence(conversationId, viewing) }
         }
@@ -6715,10 +6712,11 @@ class ThreadViewModel @Inject constructor(
         // (best effort: the receiver expires it after 10 s without
         // a heartbeat even if this send is lost).
         stopTyping()
-        // Round 67 — leaving the thread stops the presence signal
-        // too (best effort, same safety net: the receiver expires
-        // the active mark after 45 s).
-        stopPresence()
+        // Round 67 — leaving the thread stops the presence
+        // signal too, held for the flap grace in the singleton
+        // sender (2026-12-18): an immediate STOP here was why
+        // a quick re-enter paid STOP + VIEWING.
+        stopPresence(stopGrace = true)
         // Round 70 — backup for the leave receipt (see
         // [maybeSendLeaveReadReceipt]): the visibility callback
         // above is the primary path, but a ViewModel cleared

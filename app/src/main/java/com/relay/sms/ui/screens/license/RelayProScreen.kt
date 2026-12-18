@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -98,10 +99,12 @@ import com.relay.sms.licensing.LicenseActivationSync
 import com.relay.sms.licensing.LicenseKey
 import com.relay.sms.licensing.LicenseStore
 import com.relay.sms.licensing.OTHER_PHONE_REASONS
+import com.relay.sms.licensing.RemoveKeyResult
 import com.relay.sms.ui.components.QrScannerScreen
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayHint
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelaySectionLabel
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
@@ -128,6 +131,10 @@ import kotlin.math.ceil
  * claim is retried opportunistically. A key the server says
  * lives on another phone, or is revoked, explains itself
  * here and grants nothing until re-activated on this phone.
+ * Removing the key releases the server claim first and
+ * only removes locally after the acknowledgement; offline
+ * it prompts to connect and retry instead of removing
+ * silently (Kristin 2026-12-18).
  * There is no onboarding and no purchase flow in this
  * barebones version.
  */
@@ -138,7 +145,7 @@ fun RelayProScreen(onBack: () -> Unit) {
     var keyText by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var scannerOpen by remember { mutableStateOf(false) }
-    var removeConfirmOpen by remember { mutableStateOf(false) }
+    var removeState by remember { mutableStateOf(RemoveUiState.HIDDEN) }
     var scanError by remember { mutableStateOf<String?>(null) }
     // The analyzer decodes the same code frame after frame; only a
     // new payload is acted on, so an invalid code shows its error
@@ -165,16 +172,14 @@ fun RelayProScreen(onBack: () -> Unit) {
     // the activated card itself is the confirmation (Kristin,
     // 2026-12-17). Errors and the saved-offline note still show.
     val claimMessage = { outcome: ActivationOutcome?, offlineText: String? ->
-        when (outcome) {
-            is ActivationOutcome.Claimed -> null
-            is ActivationOutcome.Blocked -> when {
-                outcome.reason in OTHER_PHONE_REASONS -> otherPhoneText
-                outcome.reason == "expired" -> expiredText
-                else -> revokedText
-            }
-            is ActivationOutcome.Rejected -> invalidText
-            ActivationOutcome.Unavailable, null -> offlineText
-        }
+        claimMessageText(
+            outcome,
+            offlineText,
+            otherPhoneText,
+            expiredText,
+            revokedText,
+            invalidText,
+        )
     }
     // Shared by the arrow button and the QR scanner: a scanned key
     // activates immediately, no extra tap. The key installs
@@ -208,6 +213,21 @@ fun RelayProScreen(onBack: () -> Unit) {
                 LicenseKey.Result.VerificationUnavailable ->
                     message = unavailableText
                 else -> message = invalidText
+            }
+        }
+    }
+    // Remove key, server first (Kristin 2026-12-18): busy
+    // while releasing, prompt only if unreachable.
+    val attemptRemove: () -> Unit = {
+        removeState = RemoveUiState.BUSY
+        scope.launch {
+            removeState = when (LicenseActivationSync.removeKeyNow()) {
+                RemoveKeyResult.REMOVED, RemoveKeyResult.NO_KEY -> {
+                    message = null
+                    RemoveUiState.HIDDEN
+                }
+                RemoveKeyResult.NEEDS_CONNECTION ->
+                    RemoveUiState.NEEDS_CONNECTION
             }
         }
     }
@@ -252,7 +272,7 @@ fun RelayProScreen(onBack: () -> Unit) {
             ProCard(
                 entitlement = entitlement,
                 maskedKey = LicenseStore.maskedKey(),
-                onRemoveKey = { removeConfirmOpen = true },
+                onRemoveKey = { removeState = RemoveUiState.CONFIRM },
                 onStartTrial = { LicenseStore.startTrial() },
                 onUpgrade = {
                     scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
@@ -394,7 +414,7 @@ fun RelayProScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(
-                    onClick = { removeConfirmOpen = true },
+                    onClick = { removeState = RemoveUiState.CONFIRM },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
@@ -434,18 +454,11 @@ fun RelayProScreen(onBack: () -> Unit) {
             }
         }
     }
-    if (removeConfirmOpen) {
-        RemoveKeyConfirmDialog(
-            onDismiss = { removeConfirmOpen = false },
-            onRemove = {
-                removeConfirmOpen = false
-                // Local removal is immediate; the server
-                // release is best-effort behind it.
-                LicenseActivationSync.removeKey()
-                message = null
-            },
-        )
-    }
+    RemoveKeyDialogs(
+        state = removeState,
+        onDismiss = { removeState = RemoveUiState.HIDDEN },
+        onAttemptRemove = attemptRemove,
+    )
     if (scannerOpen) {
         BackHandler { scannerOpen = false }
         QrScannerScreen(
@@ -901,19 +914,118 @@ private fun ManageAccountRow(entitlement: Entitlement, onManage: () -> Unit) {
     }
 }
 
-/** Remove-key confirmation: Cancel left, Remove right. */
+/** The server's verdict on a claim, as the message line. */
+private fun claimMessageText(
+    outcome: ActivationOutcome?,
+    offlineText: String?,
+    otherPhoneText: String,
+    expiredText: String,
+    revokedText: String,
+    invalidText: String,
+): String? = when (outcome) {
+    is ActivationOutcome.Claimed -> null
+    is ActivationOutcome.Blocked -> when {
+        outcome.reason in OTHER_PHONE_REASONS -> otherPhoneText
+        outcome.reason == "expired" -> expiredText
+        else -> revokedText
+    }
+    is ActivationOutcome.Rejected -> invalidText
+    ActivationOutcome.Unavailable, null -> offlineText
+}
+
+/**
+ * Remove-key flow states (Kristin 2026-12-18): confirm,
+ * then busy while the server release is attempted, then
+ * either gone (acknowledged, removed locally) or the
+ * connection prompt. The prompt appears only on failure —
+ * a successful removal never prompts.
+ */
+private enum class RemoveUiState { HIDDEN, CONFIRM, BUSY, NEEDS_CONNECTION }
+
+/** The remove-key dialog for [state]; nothing when hidden. */
 @Composable
-private fun RemoveKeyConfirmDialog(onDismiss: () -> Unit, onRemove: () -> Unit) {
+private fun RemoveKeyDialogs(
+    state: RemoveUiState,
+    onDismiss: () -> Unit,
+    onAttemptRemove: () -> Unit,
+) {
+    when (state) {
+        RemoveUiState.HIDDEN -> Unit
+        RemoveUiState.CONFIRM, RemoveUiState.BUSY ->
+            RemoveKeyConfirmDialog(
+                busy = state == RemoveUiState.BUSY,
+                onDismiss = onDismiss,
+                onRemove = onAttemptRemove,
+            )
+        RemoveUiState.NEEDS_CONNECTION ->
+            RemoveKeyOfflineDialog(
+                onDismiss = onDismiss,
+                onRetry = onAttemptRemove,
+            )
+    }
+}
+
+/**
+ * Remove-key confirmation: Cancel left, Remove right.
+ * While [busy] the release is in flight: spinner in the
+ * body, both buttons disabled, and the dialog cannot be
+ * dismissed out from under the attempt.
+ */
+@Composable
+private fun RemoveKeyConfirmDialog(
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onRemove: () -> Unit,
+) {
     RelayDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         title = stringResource(R.string.pro_remove_confirm_title),
         content = {
             Text(stringResource(R.string.pro_remove_confirm_body))
+            if (busy) {
+                Spacer(Modifier.height(16.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .align(Alignment.CenterHorizontally),
+                )
+            }
         },
         confirmButton = {
             RelayDestructiveButton(
                 text = stringResource(R.string.pro_remove_action),
                 onClick = onRemove,
+                enabled = !busy,
+            )
+        },
+        dismissButton = {
+            RelayTextButton(
+                text = stringResource(R.string.action_cancel),
+                onClick = onDismiss,
+                enabled = !busy,
+            )
+        },
+    )
+}
+
+/**
+ * The server could not be reached, so the key was NOT
+ * removed (Kristin 2026-12-18): prompt to turn the
+ * internet on / open a connection, Cancel left, Retry
+ * right as the primary (blue pill) button.
+ */
+@Composable
+private fun RemoveKeyOfflineDialog(onDismiss: () -> Unit, onRetry: () -> Unit) {
+    RelayDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.pro_remove_offline_title),
+        content = {
+            Text(stringResource(R.string.pro_remove_offline_body))
+        },
+        confirmButton = {
+            RelayPillButton(
+                text = stringResource(R.string.action_retry),
+                onClick = onRetry,
             )
         },
         dismissButton = {

@@ -1696,10 +1696,10 @@
     <string name="sticker_pack_catalog_empty">No Relay packs yet. New packs will show up here.</string>
     <string name="sticker_pack_catalog_error">Couldn\'t load Relay packs. Check your connection and try again.</string>
     <string name="sticker_pack_catalog_retry">Try again</string>
-    <string name="sticker_pack_catalog_featured">Featured</string>
-    <string name="sticker_pack_catalog_all">All packs</string>
+    <string name="sticker_pack_catalog_browse_more">Browse for more stickers</string>
     <string name="sticker_pack_help_title">Adding sticker packs</string>
     <string name="sticker_pack_help_body">Paste a Signal or Telegram pack link above — those are free, and so are packs sent to you. Making your own pack from a ZIP or images is Relay Pro. Find packs at:</string>
+    <string name="sticker_pack_help_telegram_body">Paste a Telegram link above and Relay adds the pack. If a pack can\'t be added that way, convert it at z.tools or ConvertStickers.com, download the ZIP, then choose that ZIP here. Telegram packs are free to add.</string>
     <string name="sticker_pack_name_your_pack">Name your pack…</string>
     <string name="sticker_pack_tap_change">Tap to change emoji or rename</string>
     <string name="sticker_pack_remove_sticker_title">Remove this sticker?</string>
@@ -1940,6 +1940,8 @@
     <string name="pro_remove_confirm_title">Remove license key?</string>
     <string name="pro_remove_confirm_body">Relay Pro will be removed from this phone. Your key stays in your Relay account under Licenses &amp; orders if you need it again.</string>
     <string name="pro_remove_action">Remove</string>
+    <string name="pro_remove_offline_title">Connect to remove your key</string>
+    <string name="pro_remove_offline_body">Relay couldn’t reach getrelaysms.com, so your key is still active on this phone. Turn the internet on or open a connection, then try again — that way your account and this phone stay in sync.</string>
     <string name="pro_manage">Manage</string>
     <string name="pro_manage_subscription_subtitle">Cancel or resume renewal, or get your license key again</string>
     <string name="pro_manage_lifetime_subtitle">Get your license key or QR code again, or request a refund within 14 days</string>

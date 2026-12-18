@@ -8,6 +8,7 @@
 package com.relay.sms.licensing
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 
 /**
@@ -159,6 +160,192 @@ class LicenseActivationTest {
         assertThat(
             due(lastAttempt = start, lastCheck = start, now = start + ACTIVATION_MIN_INTERVAL_MS, force = true),
         ).isEqualTo(ActivationIntent.CHECK)
+    }
+
+    @Test
+    fun `sync version tier and status are parsed and sent back`() {
+        val outcome = parseActivationResponse(
+            200,
+            """{"valid":true,"plan":"annual","status":"active",""" +
+                """"expires_at":"2027-01-01T00:00:00.000Z","tier":"cloud",""" +
+                """"sync_version":42,"refreshed_key":"RELAY1.new.sig"}""",
+        )
+        val claimed = outcome as ActivationOutcome.Claimed
+        assertThat(claimed.tier).isEqualTo("cloud")
+        assertThat(claimed.status).isEqualTo("active")
+        assertThat(claimed.syncVersion).isEqualTo(42L)
+        val json = activationRequestJson(
+            ActivationRequest(
+                licenseKey = "RELAY1.abc.def",
+                activationId = "install-1",
+                appVersion = "1.0.0",
+                deviceCount = null,
+                intent = ActivationIntent.CHECK,
+                syncVersion = 42L,
+            ),
+        )
+        assertThat(json).contains("\"sync_version\":42")
+        // An unnamed / unknown tier or version stays null,
+        // never guessed.
+        val bare = parseActivationResponse(
+            200,
+            """{"valid":true,"status":"active","tier":"gold"}""",
+        ) as ActivationOutcome.Claimed
+        assertThat(bare.tier).isNull()
+        assertThat(bare.syncVersion).isNull()
+    }
+
+    @Test
+    fun `pending refund change and ack request are parsed`() {
+        val outcome = parseActivationResponse(
+            200,
+            """{"valid":true,"status":"active","sync_version":9,""" +
+                """"pending_change":{"id":"chg_1","action":"refund",""" +
+                """"requires_deactivation":true}}""",
+        ) as ActivationOutcome.Claimed
+        assertThat(outcome.pendingChange).isEqualTo(
+            PendingLicenseChange("chg_1", "refund", true),
+        )
+        val json = activationRequestJson(
+            ActivationRequest(
+                licenseKey = "RELAY1.abc.def",
+                activationId = "install-1",
+                appVersion = "1.0.0",
+                deviceCount = null,
+                intent = ActivationIntent.ACK_CHANGE,
+                changeId = "chg_1",
+            ),
+        )
+        assertThat(json).contains("\"intent\":\"ack_change\"")
+        assertThat(json).contains("\"change_id\":\"chg_1\"")
+        // A deactivated-for-refund phone still retries its ack.
+        assertThat(
+            activationDue(
+                hasKey = true,
+                blockedReason = "refunded",
+                claimPending = false,
+                lastAttemptMs = 0L,
+                lastCheckMs = 0L,
+                nowMs = PENDING_CHANGE_ACK_RETRY_MS,
+                force = true,
+                pendingChangeAck = true,
+            ),
+        ).isEqualTo(ActivationIntent.ACK_CHANGE)
+    }
+
+    private fun claimed(
+        plan: String? = "monthly",
+        tier: String? = "pro",
+        syncVersion: Long? = 1L,
+    ) = ActivationOutcome.Claimed(
+        refreshedKey = "RELAY1.new.sig",
+        serverExpiresAtMs = 2_000L,
+        grace = false,
+        plan = plan,
+        tier = tier,
+        status = "active",
+        syncVersion = syncVersion,
+    )
+
+    @Test
+    fun `refreshed key is stored when the plan changed`() {
+        // Monthly -> annual upgrade on the site: same tier,
+        // later expiry, new plan — the refreshed key wins.
+        assertThat(
+            shouldStoreRefreshedKey(
+                currentTier = "pro",
+                currentExpiresAtMs = 1_000L,
+                currentPlan = "monthly",
+                storedSyncVersion = 1L,
+                outcome = claimed(plan = "annual", syncVersion = 2L),
+                refreshedTier = "pro",
+                refreshedExpiresAtMs = 2_000L,
+            ),
+        ).isTrue()
+        // Plan alone moving (same expiry) also stores it.
+        assertThat(
+            shouldStoreRefreshedKey(
+                currentTier = "pro",
+                currentExpiresAtMs = 2_000L,
+                currentPlan = "monthly",
+                storedSyncVersion = 1L,
+                outcome = claimed(plan = "annual", syncVersion = 1L),
+                refreshedTier = "pro",
+                refreshedExpiresAtMs = 2_000L,
+            ),
+        ).isTrue()
+    }
+
+    @Test
+    fun `refreshed key is stored on tier expiry and version changes`() {
+        val base = { outcome: ActivationOutcome.Claimed, tier: String, exp: Long? ->
+            shouldStoreRefreshedKey(
+                currentTier = "pro",
+                currentExpiresAtMs = 2_000L,
+                currentPlan = "monthly",
+                storedSyncVersion = 1L,
+                outcome = outcome,
+                refreshedTier = tier,
+                refreshedExpiresAtMs = exp,
+            )
+        }
+        assertThat(base(claimed(tier = "cloud"), "cloud", 2_000L)).isTrue()
+        assertThat(base(claimed(), "pro", 3_000L)).isTrue()
+        assertThat(base(claimed(syncVersion = 2L), "pro", 2_000L)).isTrue()
+        // A legacy key with no signed claims always exchanges.
+        assertThat(
+            shouldStoreRefreshedKey(
+                currentTier = null,
+                currentExpiresAtMs = null,
+                currentPlan = null,
+                storedSyncVersion = null,
+                outcome = claimed(),
+                refreshedTier = "pro",
+                refreshedExpiresAtMs = 2_000L,
+            ),
+        ).isTrue()
+    }
+
+    @Test
+    fun `a refreshed key that changes nothing is not stored`() {
+        assertThat(
+            shouldStoreRefreshedKey(
+                currentTier = "pro",
+                currentExpiresAtMs = 2_000L,
+                currentPlan = "monthly",
+                storedSyncVersion = 1L,
+                outcome = claimed(),
+                refreshedTier = "pro",
+                refreshedExpiresAtMs = 2_000L,
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `remove requires the server acknowledgement`() = runBlocking {
+        var removedLocally = false
+        val offline = removeKeyWithRelease(
+            release = { ActivationOutcome.Unavailable },
+            removeLocal = { removedLocally = true },
+        )
+        // Prompt state: needs connection, nothing removed.
+        assertThat(offline).isEqualTo(RemoveKeyResult.NEEDS_CONNECTION)
+        assertThat(removedLocally).isFalse()
+        // Any definitive verdict acknowledges the release:
+        // claimed, already blocked (refunded), or unknown.
+        for (verdict in listOf(
+            claimed(),
+            ActivationOutcome.Blocked("refunded"),
+            ActivationOutcome.Rejected("unknown_key"),
+        )) {
+            removedLocally = false
+            val result = removeKeyWithRelease(
+                release = { verdict },
+                removeLocal = { removedLocally = true },
+            )
+            assertThat(result).isEqualTo(RemoveKeyResult.REMOVED)
+            assertThat(removedLocally).isTrue()
+        }
     }
 
     @Test

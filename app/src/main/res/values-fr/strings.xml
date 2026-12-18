@@ -1284,10 +1284,10 @@
     <string name="sticker_pack_catalog_empty">Aucun pack Relay pour le moment. Les nouveaux packs apparaîtront ici.</string>
     <string name="sticker_pack_catalog_error">Impossible de charger les packs Relay. Vérifiez votre connexion et réessayez.</string>
     <string name="sticker_pack_catalog_retry">Réessayer</string>
-    <string name="sticker_pack_catalog_featured">À la une</string>
-    <string name="sticker_pack_catalog_all">Tous les packs</string>
+    <string name="sticker_pack_catalog_browse_more">Découvrir plus de stickers</string>
     <string name="sticker_pack_help_title">Ajouter des packs de stickers</string>
     <string name="sticker_pack_help_body">Collez ci-dessus un lien de pack Signal ou Telegram — ils sont gratuits, tout comme les packs que l\'on vous envoie. Créer votre propre pack à partir d\'un ZIP ou d\'images relève de Relay Pro. Trouvez des packs sur :</string>
+    <string name="sticker_pack_help_telegram_body">Collez un lien Telegram ci-dessus et Relay ajoute le pack. Si un pack ne peut pas être ajouté ainsi, convertissez-le sur z.tools ou ConvertStickers.com, téléchargez le ZIP, puis choisissez ce ZIP ici. L\'ajout de packs Telegram est gratuit.</string>
     <string name="sticker_pack_name_your_pack">Nommez votre pack…</string>
     <string name="sticker_pack_tap_change">Touchez pour changer l’emoji ou renommer</string>
     <string name="sticker_pack_remove_sticker_title">Retirer ce sticker ?</string>
@@ -1923,6 +1923,8 @@
     <string name="pro_remove_confirm_title">Retirer la clé de licence ?</string>
     <string name="pro_remove_confirm_body">Relay Pro sera retiré de ce téléphone. Votre clé reste dans votre compte Relay, sous Licences et commandes, si vous en avez encore besoin.</string>
     <string name="pro_remove_action">Retirer</string>
+    <string name="pro_remove_offline_title">Connectez-vous pour retirer votre clé</string>
+    <string name="pro_remove_offline_body">Relay n’a pas pu joindre getrelaysms.com, votre clé est donc toujours active sur ce téléphone. Activez Internet ou ouvrez une connexion, puis réessayez — ainsi votre compte et ce téléphone restent synchronisés.</string>
     <string name="pro_manage">Gérer</string>
     <string name="pro_manage_subscription_subtitle">Annuler ou reprendre le renouvellement, ou récupérer votre clé de licence</string>
     <string name="pro_manage_lifetime_subtitle">Récupérer votre clé de licence ou votre QR code, ou demander un remboursement sous 14 jours</string>

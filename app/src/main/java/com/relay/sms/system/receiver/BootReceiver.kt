@@ -113,9 +113,16 @@ class BootReceiver : BroadcastReceiver() {
                     // [BootStatusRequester.requestOnBoot] never
                     // throws and a peer whose phone is off simply
                     // never answers.
-                    if (action == Intent.ACTION_BOOT_COMPLETED) {
-                        bootStatusRequester.get().requestOnBoot()
-                    }
+                    // No boot status fan-out (Kristin
+                    // 2026-12-18): one request per recent
+                    // encrypted peer + group member on every
+                    // reboot, each drawing STOP + last-viewed
+                    // + read-receipt answers, is automatic SMS
+                    // spent for state the next thread open
+                    // refreshes anyway. Presence/read state
+                    // refresh on thread entry, never on boot.
+                    // [BootStatusRequester] stays for the
+                    // explicit thread-open profile request.
                 }
                 val scheduler = schedulerLazy.get()
                 // Client mode C3 — a linked device never re-arms local

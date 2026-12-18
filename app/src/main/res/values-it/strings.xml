@@ -1299,10 +1299,10 @@
     <string name="sticker_pack_catalog_empty">Ancora nessun pacchetto Relay. I nuovi pacchetti appariranno qui.</string>
     <string name="sticker_pack_catalog_error">Impossibile caricare i pacchetti Relay. Controlla la connessione e riprova.</string>
     <string name="sticker_pack_catalog_retry">Riprova</string>
-    <string name="sticker_pack_catalog_featured">In evidenza</string>
-    <string name="sticker_pack_catalog_all">Tutti i pacchetti</string>
+    <string name="sticker_pack_catalog_browse_more">Scopri altri sticker</string>
     <string name="sticker_pack_help_title">Aggiungere pacchetti di sticker</string>
     <string name="sticker_pack_help_body">Incolla qui sopra un link di un pacchetto Signal o Telegram: sono gratuiti, come i pacchetti che ti vengono inviati. Creare il tuo pacchetto da uno ZIP o da immagini è Relay Pro. Trova pacchetti su:</string>
+    <string name="sticker_pack_help_telegram_body">Incolli un link Telegram qui sopra e Relay aggiunge il pacchetto. Se un pacchetto non può essere aggiunto in questo modo, lo converta su z.tools o ConvertStickers.com, scarichi lo ZIP, poi scelga quello ZIP qui. Aggiungere pacchetti Telegram è gratuito.</string>
     <string name="sticker_pack_name_your_pack">Dai un nome al pacchetto…</string>
     <string name="sticker_pack_tap_change">Tocca per cambiare emoji o rinominare</string>
     <string name="sticker_pack_remove_sticker_title">Rimuovere questo sticker?</string>
@@ -1948,6 +1948,8 @@
     <string name="pro_remove_confirm_title">Rimuovere la chiave di licenza?</string>
     <string name="pro_remove_confirm_body">Relay Pro verrà rimosso da questo telefono. La chiave resta nel tuo account Relay, in Licenze e ordini, se ti serve di nuovo.</string>
     <string name="pro_remove_action">Rimuovi</string>
+    <string name="pro_remove_offline_title">Connettiti per rimuovere la chiave</string>
+    <string name="pro_remove_offline_body">Relay non è riuscito a raggiungere getrelaysms.com, quindi la chiave è ancora attiva su questo telefono. Attiva Internet o apri una connessione e riprova: così il tuo account e questo telefono restano sincronizzati.</string>
     <string name="pro_manage">Gestisci</string>
     <string name="pro_manage_subscription_subtitle">Annulla o riprendi il rinnovo, oppure recupera la chiave di licenza</string>
     <string name="pro_manage_lifetime_subtitle">Recupera la chiave di licenza o il codice QR, oppure richiedi un rimborso entro 14 giorni</string>

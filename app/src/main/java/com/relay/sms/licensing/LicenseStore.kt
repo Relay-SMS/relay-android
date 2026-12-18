@@ -65,6 +65,10 @@ object LicenseStore {
     private const val KEY_SERVER_VALID_UNTIL = "key_server_valid_until_ms"
     private const val KEY_PLAN = "key_plan"
     private const val KEY_SYNCED_PLAN = "synced_plan"
+    private const val KEY_SYNC_VERSION = "key_sync_version"
+    private const val KEY_PENDING_CHANGE_ID = "pending_change_id"
+    private const val KEY_PENDING_CHANGE_ACTION = "pending_change_action"
+    private const val KEY_PENDING_CHANGE_KEY_HASH = "pending_change_key_hash"
 
     private var prefs: SharedPreferences? = null
     private var facts: LicenseFacts = LicenseFacts()
@@ -74,11 +78,25 @@ object LicenseStore {
     private var lastAttemptMs: Long = 0L
     private var lastCheckMs: Long = 0L
 
+    // The last server `sync_version` applied for the
+    // installed key (Kristin 2026-12-18); null until a check
+    // names one. Sent back on the next round so the server
+    // knows whether this phone has seen the latest change.
+    private var syncVersionStored: Long? = null
+
     // The persisted block, keyed to the refused key's hash so
     // removing and re-adding the same key offline cannot
     // unblock it; only a successful claim clears it.
     private var blockedReasonStored: String? = null
     private var blockedKeyHash: String? = null
+
+    // A two-phase change this phone has seen (and, for a
+    // refund, already deactivated Pro for) but whose explicit
+    // ack has not landed yet. Persisted so a restart / lost
+    // ack retries instead of stranding a deactivated phone
+    // under an intent the server then times out.
+    private var pendingChangeStored: PendingLicenseChange? = null
+    private var pendingChangeKeyHash: String? = null
 
     /** The effective entitlement (the same flow the gates read). */
     val entitlement: StateFlow<Entitlement> get() = ProEntitlement.state
@@ -93,11 +111,23 @@ object LicenseStore {
         claimPending = store.getBoolean(KEY_CLAIM_PENDING, false)
         lastAttemptMs = store.getLong(KEY_LAST_ATTEMPT, 0L)
         lastCheckMs = store.getLong(KEY_LAST_CHECK, 0L)
+        syncVersionStored = store.getLong(KEY_SYNC_VERSION, -1L)
+            .takeIf { it >= 0L && installedKey != null }
         blockedReasonStored = store.getString(KEY_BLOCKED_REASON, null)
             ?.takeIf { it in BLOCKED_REASONS }
         blockedKeyHash = store.getString(KEY_BLOCKED_KEY_HASH, null)
             ?: installedKey?.takeIf { blockedReasonStored != null }
                 ?.let { keyHash(it) }
+        pendingChangeKeyHash = store.getString(KEY_PENDING_CHANGE_KEY_HASH, null)
+        pendingChangeStored = store.getString(KEY_PENDING_CHANGE_ID, null)
+            ?.let { id ->
+                store.getString(KEY_PENDING_CHANGE_ACTION, null)?.let { action ->
+                    PendingLicenseChange(id, action, action == "refund")
+                }
+            }?.takeIf {
+                installedKey != null &&
+                    keyHash(installedKey!!) == pendingChangeKeyHash
+            }
         val claims = installedKey
             ?.let { LicenseKey.verify(it) as? LicenseKey.Result.Valid }
             ?.claims
@@ -173,8 +203,17 @@ object LicenseStore {
             ?.putString(KEY_KEY, installedKey)
             ?.putBoolean(KEY_CLAIM_PENDING, true)
         if (!sameKey) {
+            pendingChangeStored = null
+            pendingChangeKeyHash = null
+            editor?.remove(KEY_PENDING_CHANGE_ID)
+            editor?.remove(KEY_PENDING_CHANGE_ACTION)
+            editor?.remove(KEY_PENDING_CHANGE_KEY_HASH)
+            // A different key's record version is unknown
+            // until its own claim answers.
+            syncVersionStored = null
             editor?.remove(KEY_SERVER_VALID_UNTIL)
             editor?.remove(KEY_PLAN)
+            editor?.remove(KEY_SYNC_VERSION)
         }
         editor?.apply()
         publish()
@@ -182,17 +221,24 @@ object LicenseStore {
     }
 
     /**
-     * Removes the installed key locally, immediately. Returns
-     * the removed key and this install's activation id so the
-     * caller can release the server claim best-effort; null
-     * when no key was installed. The trial / synced grant and
-     * the activation id (per install) are untouched.
+     * Removes the installed key locally. The caller
+     * ([LicenseActivationSync]) releases the server claim
+     * FIRST and only calls this after the server
+     * acknowledges (Kristin 2026-12-18 — no silent offline
+     * removal); the one other caller is a server-rejected
+     * legacy key being dropped. Returns the removed key and
+     * this install's activation id; null when no key was
+     * installed. The trial / synced grant and the activation
+     * id (per install) are untouched.
      */
     fun removeKey(): Pair<String, String?>? {
         val removed = installedKey ?: return null
         installedKey = null
         claimPending = false
         lastCheckMs = 0L
+        syncVersionStored = null
+        pendingChangeStored = null
+        pendingChangeKeyHash = null
         facts = facts.copy(
             keyTier = null,
             keyExpiresAtMs = null,
@@ -206,6 +252,10 @@ object LicenseStore {
             ?.remove(KEY_KEY)
             ?.remove(KEY_PLAN)
             ?.remove(KEY_SERVER_VALID_UNTIL)
+            ?.remove(KEY_SYNC_VERSION)
+            ?.remove(KEY_PENDING_CHANGE_ID)
+            ?.remove(KEY_PENDING_CHANGE_ACTION)
+            ?.remove(KEY_PENDING_CHANGE_KEY_HASH)
             ?.putBoolean(KEY_CLAIM_PENDING, false)
             ?.putLong(KEY_LAST_CHECK, 0L)
             ?.apply()
@@ -225,6 +275,16 @@ object LicenseStore {
     /** When the server was last contacted / last answered. */
     fun lastAttemptMs(): Long = lastAttemptMs
     fun lastCheckMs(): Long = lastCheckMs
+
+    /** Prepared change still owing this phone's explicit ack. */
+    val pendingChangeAck: PendingLicenseChange?
+        get() = pendingChangeStored?.takeIf {
+            installedKey != null &&
+                keyHash(installedKey!!) == pendingChangeKeyHash
+        }
+
+    /** The last applied server `sync_version`, or null. */
+    val syncVersion: Long? get() = syncVersionStored
 
     /**
      * This install's random activation id, generated once and
@@ -268,25 +328,73 @@ object LicenseStore {
                 // and stays pending, so a later round picks the
                 // signed key up.
                 val exchanged = refreshed != null || facts.keyTier != null
-                if (refreshed != null && refreshedKey != null) {
+                // Store the refreshed key when the license
+                // changed — an upgrade / plan change / renewal
+                // on the site (plan, tier or expiry moved, or
+                // `sync_version` advanced) — never churn the
+                // installed key on a routine check that
+                // changed nothing (Kristin 2026-12-18).
+                if (refreshed != null && refreshedKey != null &&
+                    shouldStoreRefreshedKey(
+                        currentTier = facts.keyTier,
+                        currentExpiresAtMs = facts.keyExpiresAtMs,
+                        currentPlan = facts.keyPlan,
+                        storedSyncVersion = syncVersionStored,
+                        outcome = outcome,
+                        refreshedTier = refreshed.claims.tier,
+                        refreshedExpiresAtMs = refreshed.claims.expiresAtMs,
+                    )
+                ) {
                     installedKey = refreshedKey
                     facts = facts.copy(
                         keyTier = refreshed.claims.tier,
                         keyExpiresAtMs = refreshed.claims.expiresAtMs,
                     )
                 }
+                // The applied record version only ever moves
+                // forward; an older answer never rewinds it.
+                outcome.syncVersion?.let { serverVersion ->
+                    if (syncVersionStored == null || serverVersion > syncVersionStored!!) {
+                        syncVersionStored = serverVersion
+                    }
+                }
                 val validUntil = outcome.serverExpiresAtMs?.let { expires ->
                     if (outcome.grace) expires + GRACE_MS else expires
                 }
                 claimPending = !exchanged
                 lastCheckMs = nowMs
-                if (blockedKeyHash == keyHash(forKey)) {
+                // Two-phase change: record the ack we owe. A
+                // refund deactivates Pro HERE first; only the
+                // explicit ack that follows lets the server
+                // finalize and send the money. An expired /
+                // cancelled result undoes that deactivation.
+                val result = outcome.changeResult
+                if (result != null &&
+                    pendingChangeStored?.id == result.id
+                ) {
+                    pendingChangeStored = null
+                    pendingChangeKeyHash = null
+                }
+                outcome.pendingChange?.let { pending ->
+                    pendingChangeStored = pending
+                    // Hash the key now installed (a refreshed key
+                    // may have just replaced forKey above), or
+                    // the ack lookup would never match it.
+                    pendingChangeKeyHash =
+                        keyHash(installedKey ?: forKey)
+                }
+                val deactivatedForRefund =
+                    pendingChangeStored?.requiresDeactivation == true
+                if (deactivatedForRefund) {
+                    blockedReasonStored = "refunded"
+                    blockedKeyHash = keyHash(forKey)
+                } else if (blockedKeyHash == keyHash(forKey)) {
                     blockedReasonStored = null
                     blockedKeyHash = null
                 }
                 facts = facts.copy(
-                    keyBlockedReason = null,
-                    keyServerValidUntilMs = validUntil,
+                    keyBlockedReason = if (deactivatedForRefund) "refunded" else null,
+                    keyServerValidUntilMs = if (deactivatedForRefund) null else validUntil,
                     keyPlan = outcome.plan ?: facts.keyPlan,
                 )
                 val editor = prefs?.edit()
@@ -294,6 +402,27 @@ object LicenseStore {
                 if (blockedReasonStored == null) {
                     editor?.remove(KEY_BLOCKED_REASON)
                     editor?.remove(KEY_BLOCKED_KEY_HASH)
+                } else {
+                    editor?.putString(KEY_BLOCKED_REASON, blockedReasonStored)
+                    editor?.putString(KEY_BLOCKED_KEY_HASH, blockedKeyHash)
+                }
+                if (pendingChangeStored == null) {
+                    editor?.remove(KEY_PENDING_CHANGE_ID)
+                    editor?.remove(KEY_PENDING_CHANGE_ACTION)
+                    editor?.remove(KEY_PENDING_CHANGE_KEY_HASH)
+                } else {
+                    editor?.putString(
+                        KEY_PENDING_CHANGE_ID,
+                        pendingChangeStored!!.id,
+                    )
+                    editor?.putString(
+                        KEY_PENDING_CHANGE_ACTION,
+                        pendingChangeStored!!.action,
+                    )
+                    editor?.putString(
+                        KEY_PENDING_CHANGE_KEY_HASH,
+                        pendingChangeKeyHash,
+                    )
                 }
                 if (facts.keyPlan != null) {
                     editor?.putString(KEY_PLAN, facts.keyPlan)
@@ -302,11 +431,30 @@ object LicenseStore {
                     ?.putBoolean(KEY_CLAIM_PENDING, claimPending)
                     ?.putLong(KEY_LAST_CHECK, nowMs)
                     ?.putLong(KEY_SERVER_VALID_UNTIL, validUntil ?: 0L)
+                    ?.putLong(KEY_SYNC_VERSION, syncVersionStored ?: -1L)
                     ?.apply()
             }
             is ActivationOutcome.Blocked -> {
+                // Refunded / revoked / superseded: Pro turns
+                // off here at once, and the publish below is
+                // what pushes the free grant to linked
+                // devices over the hub frame (LicenseSync
+                // collects every entitlement change).
                 claimPending = false
                 lastCheckMs = nowMs
+                if (outcome.changeResult != null &&
+                    pendingChangeStored?.id == outcome.changeResult.id
+                ) {
+                    pendingChangeStored = null
+                    pendingChangeKeyHash = null
+                }
+                outcome.syncVersion?.let { serverVersion ->
+                    if (syncVersionStored == null ||
+                        serverVersion > syncVersionStored!!
+                    ) {
+                        syncVersionStored = serverVersion
+                    }
+                }
                 blockedReasonStored = outcome.reason
                 blockedKeyHash = keyHash(forKey)
                 facts = facts.copy(
@@ -317,6 +465,10 @@ object LicenseStore {
                     ?.putString(KEY_BLOCKED_REASON, outcome.reason)
                     ?.putString(KEY_BLOCKED_KEY_HASH, blockedKeyHash)
                     ?.remove(KEY_SERVER_VALID_UNTIL)
+                    ?.remove(KEY_PENDING_CHANGE_ID)
+                    ?.remove(KEY_PENDING_CHANGE_ACTION)
+                    ?.remove(KEY_PENDING_CHANGE_KEY_HASH)
+                    ?.putLong(KEY_SYNC_VERSION, syncVersionStored ?: -1L)
                     ?.putBoolean(KEY_CLAIM_PENDING, false)
                     ?.putLong(KEY_LAST_CHECK, nowMs)
                     ?.apply()

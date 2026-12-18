@@ -24,8 +24,8 @@ import org.junit.jupiter.api.Test
 /**
  * Profile self-heal: [ProfileSender.sendCurrentProfile] is the
  * establishment/rescue trigger — it sends only to an ENCRYPTED
- * peer, and an empty profile still sends: it is the clear
- * that removes a stale avatar the peer stored earlier.
+ * peer. An absent profile (empty, stamp 0) never sends —
+ * absence is not a clear; a deliberate clear (stamp > 0) does.
  */
 class ProfileSenderTest {
 
@@ -158,6 +158,19 @@ class ProfileSenderTest {
         assertThat(recording.sent).hasSize(1)
         assertThat(ProfilePacket.decode(recording.sent.single())?.displayName)
             .isEqualTo("Kristin")
+    }
+
+    @Test
+    fun `absent profile never sends on establishment`() = runTest {
+        val recording = RecordingSender()
+        val sender = senderWith(
+            E2ePeerState.ENCRYPTED,
+            OwnProfileRepository.Snapshot(null, 0L, null, null),
+            recording,
+        )
+        assertThat(sender.sendCurrentProfile("5551234567", null)).isFalse()
+        assertThat(sender.sendCurrentProfile("5551234567", null)).isFalse()
+        assertThat(recording.sent).isEmpty()
     }
 
     @Test
@@ -423,29 +436,26 @@ class ProfileSenderTest {
     }
 
     @Test
-    fun `never edited profile announces once not on every entry`() = runTest {
+    fun `absent profile never announces on entry`() = runTest {
         val recording = RecordingSender()
         val sender = senderWith(
             E2ePeerState.ENCRYPTED,
             OwnProfileRepository.Snapshot(null, 0L, null, null),
             recording,
         )
-        assertThat(sender.announceIfChanged("5551234567", null)).isTrue()
         assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
         assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
-        assertThat(recording.sent).hasSize(1)
+        assertThat(recording.sent).isEmpty()
     }
 
     @Test
-    fun `empty clear on establishment silences thread entry`() = runTest {
-        // The clear goes out stamped now (wire-only, never
-        // persisted); the recorded stamp must be the stored
-        // 0 or every thread entry re-announces the empty
-        // profile comparing now != 0.
+    fun `deliberate clear sends once and silences thread entry`() = runTest {
+        // Empty WITH a real edit stamp is a deliberate clear:
+        // it sends once, then thread entry stays silent.
         val recording = RecordingSender()
         val sender = senderWith(
             E2ePeerState.ENCRYPTED,
-            OwnProfileRepository.Snapshot(null, 0L, null, null),
+            OwnProfileRepository.Snapshot(null, 1_700_000_000_000L, null, null),
             recording,
         )
         assertThat(sender.sendCurrentProfile("5551234567", null)).isTrue()
@@ -509,23 +519,19 @@ class ProfileSenderTest {
     }
 
     @Test
-    fun `empty profile sends the clear stamped now`() = runTest {
+    fun `deliberate clear sends empty packet at its edit stamp`() = runTest {
         val recording = RecordingSender()
         val sender = senderWith(
             E2ePeerState.ENCRYPTED,
-            OwnProfileRepository.Snapshot(null, 0L, null, null),
+            OwnProfileRepository.Snapshot(null, 1_700_000_000_000L, null, null),
             recording,
         )
-        val before = System.currentTimeMillis()
         assertThat(sender.sendCurrentProfile("5551234567", null)).isTrue()
         assertThat(recording.sent).hasSize(1)
         val packet = ProfilePacket.decode(recording.sent.single())
         assertThat(packet?.displayName).isNull()
         assertThat(packet?.avatarHashHex).isNull()
-        // Stamped now, not 0: a 0 stamp would lose
-        // last-writer-wins against the stale record this
-        // clear exists to remove.
-        assertThat(packet?.updatedAtMs).isAtLeast(before)
+        assertThat(packet?.updatedAtMs).isEqualTo(1_700_000_000_000L)
     }
 
     @Test

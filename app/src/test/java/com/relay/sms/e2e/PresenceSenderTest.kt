@@ -152,6 +152,44 @@ class PresenceSenderTest {
     }
 
     @Test
+    fun `quick re-enter inside flap grace sends nothing`() {
+        // Kristin 2026-12-18: enter +1, leave +1, quick
+        // re-enter another +1. The held STOP must cancel and
+        // the VIEWING coalesce: re-enter is +0.
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply { stopGraceMs = 200L }
+        presence.sendPresence(address, subId = null, viewing = true)
+        presence.sendPresence(address, subId = null, viewing = false, stopGrace = true)
+        assertThat(sender.sent).hasSize(1)
+        presence.sendPresence(address, subId = null, viewing = true)
+        Thread.sleep(300L)
+        assertThat(sender.sent).hasSize(1)
+    }
+
+    @Test
+    fun `held STOP sends once when grace expires without return`() {
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply { stopGraceMs = 50L }
+        presence.sendPresence(address, subId = null, viewing = true)
+        presence.sendPresence(address, subId = null, viewing = false, stopGrace = true)
+        assertThat(sender.sent).hasSize(1)
+        Thread.sleep(200L)
+        assertThat(sender.sent).hasSize(2)
+        assertThat(PresencePacket.decode(sender.sent[1].data)).isFalse()
+    }
+
+    @Test
+    fun `immediate STOP cancels a held STOP`() {
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply { stopGraceMs = 200L }
+        presence.sendPresence(address, subId = null, viewing = true)
+        presence.sendPresence(address, subId = null, viewing = false, stopGrace = true)
+        presence.sendPresence(address, subId = null, viewing = false)
+        Thread.sleep(300L)
+        assertThat(sender.sent).hasSize(2)
+    }
+
+    @Test
     fun `linked VIEWING collapses into the phone stream for 5 minutes`() {
         var now = 1_000_000L
         val sender = RecordingDataSmsSender()

@@ -8,10 +8,17 @@
 package com.relay.sms.sync.client
 
 import com.relay.sms.data.local.db.dao.ConversationDao
+import com.relay.sms.e2e.PresencePolicy
 import com.relay.sms.sync.SyncProtocol
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,6 +49,31 @@ class ClientPresenceSender @Inject constructor(
     private val channel: ClientSyncChannel,
     private val conversationDao: ConversationDao,
 ) {
+    // Flap-grace STOPs held by this singleton (2026-12-18),
+    // mirroring the hub PresenceSender: leaving a tablet
+    // thread clears its ViewModel, so a grace held there
+    // never survived to cancel on a quick return.
+    internal var stopGraceMs: Long = PresencePolicy.STOP_GRACE_MS
+    private val pendingStopScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingStops = java.util.concurrent.ConcurrentHashMap<Long, Job>()
+
+    /** Cancels a held STOP (quick return to the thread). */
+    fun cancelPendingStop(localConversationId: Long) {
+        pendingStops.remove(localConversationId)?.cancel()
+    }
+
+    /** Holds a STOP for the flap grace, synchronously. */
+    fun scheduleStop(localConversationId: Long): Boolean {
+        pendingStops.computeIfAbsent(localConversationId) {
+            pendingStopScope.launch {
+                delay(stopGraceMs)
+                pendingStops.remove(localConversationId)
+                runCatching { sendPresence(localConversationId, viewing = false) }
+            }
+        }
+        return true
+    }
+
     /**
      * Sends one `send_presence` frame for [localConversationId]
      * (VIEWING when [viewing] is true, STOP when false).
@@ -56,6 +88,7 @@ class ClientPresenceSender @Inject constructor(
         viewing: Boolean,
         nowMs: Long = System.currentTimeMillis(),
     ): Boolean {
+        cancelPendingStop(localConversationId)
         val hubId = conversationDao.findById(localConversationId)?.hubConversationId
             ?: return false
         return channel.send(

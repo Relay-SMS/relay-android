@@ -192,6 +192,10 @@ class ProfileSender @Inject constructor(
      */
     internal var chunkPacingMs: Long = CHUNK_PACING_MS
 
+    /** Empty at stamp 0: never edited here, or lost/unreadable. Not a clear. */
+    private val OwnProfileRepository.Snapshot.isAbsent: Boolean
+        get() = updatedAtMs == 0L && displayName == null && avatarHashHex == null
+
     /**
      * Sends the CURRENT profile to [address] when that peer is
      * ENCRYPTED — the self-heal trigger for session
@@ -200,21 +204,23 @@ class ProfileSender @Inject constructor(
      * profile packets) was never delivered, and no edit or
      * reboot may ever come to retry it; establishment is the
      * moment both sides prove Relay, so the profile goes out
-     * then. An EMPTY profile (no name, no avatar) still
-     * sends: it is the clear that removes a stale avatar the
-     * peer stored from an earlier install or a removed photo
-     * — skipping it left the old face showing forever when
-     * the removal announce was lost and the session later
-     * re-established. A never-edited profile stamps 0, which
-     * would lose last-writer-wins against that stale record,
-     * so the clear is stamped now (the owner having no
-     * avatar is the current truth either way).
+     * then. A DELIBERATE clear (empty profile stamped by a
+     * real edit, stamp > 0) still sends. An empty profile at
+     * stamp 0 sends NOTHING: stamp 0 means never edited on
+     * this install OR the stored profile was lost / failed
+     * to read (the store fail-softs to EMPTY) — Kristin
+     * 2026-12-18: her partner had set name + avatar weeks
+     * earlier, yet establishment sent 24-byte empty packets
+     * that won last-writer-wins and cleared the held profile,
+     * drawing an ack each time. Minting a now-stamped clear
+     * from an absent profile is destructive; absence is not
+     * a clear.
      */
     suspend fun sendCurrentProfile(address: String, subId: Int?): Boolean {
         val state = runCatching { peerRepository.state(address) }.getOrNull()
         if (state != E2ePeerState.ENCRYPTED) return false
         val snapshot = runCatching { ownProfileRepository.snapshot() }.getOrNull()
-            ?: return false
+        if (snapshot == null || snapshot.isAbsent) return false
         // Already announced to / acked by this peer at this
         // stamp: establishment/rescue is not a change, and an
         // unchanged profile must not re-send packet + avatar
@@ -225,29 +231,12 @@ class ProfileSender @Inject constructor(
         val announced = clock.get(
             AutomaticSignalClock.PROFILE_ANNOUNCE_PREFIX + canonical,
         )?.stamp
-        val alreadyHeld = announced == snapshot.updatedAtMs ||
+        if (announced == snapshot.updatedAtMs ||
             ackedStamp(canonical) >= snapshot.updatedAtMs
-        if (snapshot.updatedAtMs != 0L && alreadyHeld) {
+        ) {
             return false
         }
-        val sendable = if (snapshot.updatedAtMs == 0L) {
-            snapshot.copy(updatedAtMs = System.currentTimeMillis())
-        } else {
-            snapshot
-        }
-        val sent = sendProfile(address, subId, sendable)
-        if (sent && snapshot.updatedAtMs == 0L) {
-            // The now-stamp above is a wire-only clear stamp,
-            // never persisted — [sendProfile] recorded it as
-            // the announced stamp, but the stored profile
-            // still reads 0, so thread entry would compare
-            // now != 0 and re-announce the same empty profile
-            // forever. Record the stored stamp (0) instead:
-            // announced-once, silent until a real edit stamps
-            // the profile past 0.
-            recordAnnounced(address, 0L)
-        }
-        return sent
+        return sendProfile(address, subId, snapshot)
     }
 
     /**
@@ -286,14 +275,16 @@ class ProfileSender @Inject constructor(
         includeChunks: Boolean = true,
         forceChunks: Boolean = false,
     ): Boolean {
-        if (isBlocked(address) || carrierPaused()) {
-            return false
-        }
+        // Absent profile (empty, stamp 0) never sends on any
+        // path — see sendCurrentProfile. A deliberate clear
+        // carries a real edit stamp and passes.
         // Hard stop (Kristin 2026-12-08): no active
         // conversation (deleted / never started) = no
         // automatic profile packets at all. A new 1:1 or
         // group conversation resumes it automatically.
-        if (!hasActiveConversation(address)) {
+        if (snapshot.isAbsent || isBlocked(address) || carrierPaused() ||
+            !hasActiveConversation(address)
+        ) {
             return false
         }
         val packet = encodePacket(snapshot) ?: return false
@@ -924,12 +915,9 @@ class ProfileSender @Inject constructor(
             recordAnnounced(address, snapshot.updatedAtMs)
             return false
         }
-        // Entry existence + equal stamp = already announced,
-        // including a never-edited profile at stamp 0: no
-        // entry means never announced, an entry stamped 0
-        // means the empty profile already went out. Excluding
-        // 0 here re-announced an empty profile on EVERY
-        // thread entry.
+        // Equal stamp = already announced. An absent profile
+        // (empty, stamp 0) reaches sendCurrentProfile below
+        // and sends nothing there.
         val sent = if (last != null && last.stamp == snapshot.updatedAtMs) {
             // Announce-once must not strand a lost burst: an
             // unacknowledged profile re-sends on re-enter once
@@ -961,8 +949,7 @@ class ProfileSender @Inject constructor(
                 false
             }
         } else {
-            // [sendCurrentProfile] records the announced
-            // stamp itself (the stored stamp, 0 included).
+            // [sendCurrentProfile] records the announced stamp.
             sendCurrentProfile(address, subId)
         }
         return sent

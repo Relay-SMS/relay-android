@@ -1293,10 +1293,10 @@
     <string name="sticker_pack_catalog_empty">Noch keine Relay-Packs. Neue Packs erscheinen hier.</string>
     <string name="sticker_pack_catalog_error">Relay-Packs konnten nicht geladen werden. Verbindung prüfen und erneut versuchen.</string>
     <string name="sticker_pack_catalog_retry">Erneut versuchen</string>
-    <string name="sticker_pack_catalog_featured">Empfohlen</string>
-    <string name="sticker_pack_catalog_all">Alle Packs</string>
+    <string name="sticker_pack_catalog_browse_more">Weitere Sticker entdecken</string>
     <string name="sticker_pack_help_title">Stickerpacks hinzufügen</string>
     <string name="sticker_pack_help_body">Füge oben einen Signal- oder Telegram-Pack-Link ein — diese sind kostenlos, ebenso Pakete, die dir gesendet werden. Ein eigenes Pack aus einer ZIP-Datei oder Bildern zu erstellen, ist Relay Pro. Packs findest du hier:</string>
+    <string name="sticker_pack_help_telegram_body">Fügen Sie oben einen Telegram-Link ein und Relay fügt das Pack hinzu. Falls ein Pack so nicht hinzugefügt werden kann, konvertieren Sie es auf z.tools oder ConvertStickers.com, laden Sie die ZIP-Datei herunter und wählen Sie diese ZIP-Datei dann hier aus. Telegram-Packs können kostenlos hinzugefügt werden.</string>
     <string name="sticker_pack_name_your_pack">Gib deinem Pack einen Namen…</string>
     <string name="sticker_pack_tap_change">Tippen, um Emoji zu ändern oder umzubenennen</string>
     <string name="sticker_pack_remove_sticker_title">Diesen Sticker entfernen?</string>
@@ -1918,6 +1918,8 @@
     <string name="pro_remove_confirm_title">Lizenzschlüssel entfernen?</string>
     <string name="pro_remove_confirm_body">Relay Pro wird von diesem Handy entfernt. Dein Schlüssel bleibt in deinem Relay-Konto unter Lizenzen &amp; Bestellungen, falls du ihn erneut brauchst.</string>
     <string name="pro_remove_action">Entfernen</string>
+    <string name="pro_remove_offline_title">Verbinde dich, um deinen Schlüssel zu entfernen</string>
+    <string name="pro_remove_offline_body">Relay konnte getrelaysms.com nicht erreichen, dein Schlüssel ist auf diesem Handy also noch aktiv. Schalte das Internet ein oder öffne eine Verbindung und versuche es erneut — so bleiben dein Konto und dieses Handy synchron.</string>
     <string name="pro_manage">Verwalten</string>
     <string name="pro_manage_subscription_subtitle">Verlängerung kündigen oder fortsetzen oder Lizenzschlüssel erneut abrufen</string>
     <string name="pro_manage_lifetime_subtitle">Lizenzschlüssel oder QR-Code erneut abrufen oder innerhalb von 14 Tagen eine Rückerstattung anfordern</string>

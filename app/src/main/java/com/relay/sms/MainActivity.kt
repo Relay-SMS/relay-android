@@ -429,8 +429,9 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         // License activation — claim owed from an offline
-        // install, or the daily re-check, on app start/resume.
-        // Throttled and hub-only inside; offline changes
+        // install, or the floored re-check, on app
+        // start/resume, so a site-side upgrade/refund lands
+        // promptly. Hub-only inside; offline changes
         // nothing. Covers the first resume after cold start.
         com.relay.sms.licensing.LicenseActivationSync.onForeground()
         // v1.14.7 — safety net : re-déclenche un delta-sync à chaque retour

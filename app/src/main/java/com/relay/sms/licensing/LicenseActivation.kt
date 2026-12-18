@@ -46,6 +46,13 @@ enum class ActivationIntent(val wire: String) {
 
     /** The user removed the key here; release the claim. */
     REMOVE("remove"),
+
+    /**
+     * Explicit ack of a two-phase license change: this phone
+     * applied its side first (refund deactivates Pro here),
+     * and only this ack lets the server finalize / refund.
+     */
+    ACK_CHANGE("ack_change"),
 }
 
 /** Reasons that persistently block the installed key. */
@@ -67,6 +74,30 @@ data class ActivationRequest(
     val appVersion: String,
     val deviceCount: Int?,
     val intent: ActivationIntent,
+    /**
+     * The last `sync_version` this phone applied, when known
+     * (Kristin 2026-12-18): the server can tell at a glance
+     * whether an upgrade / plan change / refund happened
+     * since, and answer with a `refreshed_key` only when the
+     * record actually moved. Null = omit (never synced, or
+     * an older server that never named one).
+     */
+    val syncVersion: Long? = null,
+    /** Two-phase change id being acked ([ACK_CHANGE] only). */
+    val changeId: String? = null,
+)
+
+/** A server-prepared license change awaiting this phone's ack. */
+data class PendingLicenseChange(
+    val id: String,
+    val action: String,
+    val requiresDeactivation: Boolean,
+)
+
+/** Final state of a two-phase change, as the server named it. */
+data class LicenseChangeResult(
+    val id: String,
+    val status: String,
 )
 
 /** What one verify round means for the installed key. */
@@ -85,10 +116,33 @@ sealed interface ActivationOutcome {
         /** Plan the server named (`annual` / `monthly` / …),
          *  for the activated card's label; null if unnamed. */
         val plan: String? = null,
+        /** Tier the server named (`pro` / `cloud`); null if
+         *  unnamed or not a tier we sell. An upgrade that
+         *  changes tier arrives with a [refreshedKey] carrying
+         *  the new signed claim — this field alone never
+         *  grants, it only tells the store a change happened. */
+        val tier: String? = null,
+        /** Record status the server named (`active` / `grace`
+         *  / …); null if unnamed. */
+        val status: String? = null,
+        /** The record's `sync_version`: bumped by the server
+         *  whenever the license changes (upgrade, plan change,
+         *  refund, replacement), so a newer value than the one
+         *  stored means "apply what this answer carries".
+         *  Null when the server does not name one. */
+        val syncVersion: Long? = null,
+        /** Prepared change this phone must apply + ack before
+         *  the server finalizes it; null when none is waiting. */
+        val pendingChange: PendingLicenseChange? = null,
+        val changeResult: LicenseChangeResult? = null,
     ) : ActivationOutcome
 
     /** Refused for a [BLOCKED_REASONS] reason: persist it. */
-    data class Blocked(val reason: String) : ActivationOutcome
+    data class Blocked(
+        val reason: String,
+        val syncVersion: Long? = null,
+        val changeResult: LicenseChangeResult? = null,
+    ) : ActivationOutcome
 
     /**
      * Refused for another reason (unknown key, bad signature).
@@ -113,15 +167,22 @@ const val ACTIVATION_RETRY_INTERVAL_MS: Long = 15L * 60 * 1000
 /** Floor between any two rounds, even forced (Pro screen entry). */
 const val ACTIVATION_MIN_INTERVAL_MS: Long = 60L * 1000
 
+/** Floor between retries of a two-phase change ack. */
+const val PENDING_CHANGE_ACK_RETRY_MS: Long = 15L * 1000
+
 /**
  * Whether a foreground moment should contact the server, and
  * with which intent. Pure. A blocked key is never re-checked
  * automatically — only the user re-activating here may claim
  * it back, so a check can never silently steal or unblock.
  * A pending claim (activated offline) retries on the short
- * interval; a settled claim re-checks daily; [force] (the
- * Pro screen) re-checks now, still floored so opening the
- * screen repeatedly cannot hammer the endpoint.
+ * interval; a settled claim re-checks daily on its own, and
+ * [force] — app foreground, network regain, or the Pro
+ * screen (Kristin 2026-12-18: an upgrade / refund on the
+ * site must reach the phone promptly, behind the scenes) —
+ * re-checks now, still floored so foregrounding repeatedly
+ * cannot hammer the endpoint. Offline, a settled claim
+ * simply keeps working until a check lands.
  */
 fun activationDue(
     hasKey: Boolean,
@@ -131,10 +192,21 @@ fun activationDue(
     lastCheckMs: Long,
     nowMs: Long,
     force: Boolean,
+    pendingChangeAck: Boolean = false,
 ): ActivationIntent? {
-    if (!hasKey || blockedReason != null) return null
-    if (nowMs - lastAttemptMs < ACTIVATION_MIN_INTERVAL_MS) return null
+    // A prepared refund already turned Pro off here; its ack
+    // must retry even though the key now reads blocked, or the
+    // server could time the intent out under a deactivated phone.
     return when {
+        !hasKey -> null
+        pendingChangeAck ->
+            if (nowMs - lastAttemptMs >= PENDING_CHANGE_ACK_RETRY_MS) {
+                ActivationIntent.ACK_CHANGE
+            } else {
+                null
+            }
+        blockedReason != null -> null
+        nowMs - lastAttemptMs < ACTIVATION_MIN_INTERVAL_MS -> null
         claimPending && nowMs - lastAttemptMs >= ACTIVATION_RETRY_INTERVAL_MS ->
             ActivationIntent.ACTIVATE
         force -> if (claimPending) ActivationIntent.ACTIVATE else ActivationIntent.CHECK
@@ -142,6 +214,85 @@ fun activationDue(
             ActivationIntent.CHECK
         else -> null
     }
+}
+
+/**
+ * Whether a [ActivationOutcome.Claimed.refreshedKey] replaces
+ * the installed key (Kristin 2026-12-18): yes when the license
+ * actually changed — plan, tier or expiry moved, the server's
+ * `sync_version` advanced past the one stored, or the
+ * installed key has no signed claims of its own (a legacy
+ * `RLY-…` key being exchanged). A refreshed key that changes
+ * nothing is not stored, so a routine check never churns the
+ * installed key. Pure; [refreshedTier] / [refreshedExpiresAtMs]
+ * are the refreshed key's verified claims.
+ */
+fun shouldStoreRefreshedKey(
+    currentTier: String?,
+    currentExpiresAtMs: Long?,
+    currentPlan: String?,
+    storedSyncVersion: Long?,
+    outcome: ActivationOutcome.Claimed,
+    refreshedTier: String,
+    refreshedExpiresAtMs: Long?,
+): Boolean {
+    val serverVersion = outcome.syncVersion
+    val versionAdvanced = serverVersion != null &&
+        (storedSyncVersion == null || serverVersion > storedSyncVersion)
+    return currentTier == null ||
+        refreshedTier != currentTier ||
+        refreshedExpiresAtMs != currentExpiresAtMs ||
+        (outcome.plan != null && outcome.plan != currentPlan) ||
+        (outcome.tier != null && outcome.tier != currentTier) ||
+        versionAdvanced
+}
+
+/**
+ * Whether a REMOVE round was acknowledged by the server
+ * (Kristin 2026-12-18): any definitive verdict counts — the
+ * claim was released, or the record is already blocked /
+ * unknown so there is nothing left to release. Only
+ * [ActivationOutcome.Unavailable] (offline, 429, 5xx) means
+ * the server never heard, and the key must stay installed
+ * here until it does: no silent offline removal, or the
+ * site would keep showing this phone as the active hub.
+ */
+fun releaseAcknowledged(outcome: ActivationOutcome): Boolean =
+    outcome != ActivationOutcome.Unavailable
+
+/** How a remove-key attempt ended, for the screen's state. */
+enum class RemoveKeyResult {
+    /** Server acknowledged; the key was removed locally. */
+    REMOVED,
+
+    /**
+     * The server could not be reached, so nothing was
+     * removed. The screen prompts the user to turn the
+     * internet on / open a connection and retry — the only
+     * moment this flow ever prompts (behind the scenes
+     * otherwise).
+     */
+    NEEDS_CONNECTION,
+
+    /** No key was installed; nothing to do. */
+    NO_KEY,
+}
+
+/**
+ * Remove-key, server first (Kristin 2026-12-18): [release]
+ * asks the server to release the claim and [removeLocal]
+ * runs only after that acknowledgement. Pure ordering, so
+ * the requires-ack rule is unit-tested without Android.
+ */
+suspend fun removeKeyWithRelease(
+    release: suspend () -> ActivationOutcome,
+    removeLocal: () -> Unit,
+): RemoveKeyResult {
+    if (!releaseAcknowledged(release())) {
+        return RemoveKeyResult.NEEDS_CONNECTION
+    }
+    removeLocal()
+    return RemoveKeyResult.REMOVED
 }
 
 /** The request body. Hand-built: flat JSON, no dependency. */
@@ -154,6 +305,12 @@ fun activationRequestJson(request: ActivationRequest): String {
     )
     if (request.deviceCount != null) {
         fields += "\"device_count\":${request.deviceCount}"
+    }
+    if (request.syncVersion != null) {
+        fields += "\"sync_version\":${request.syncVersion}"
+    }
+    if (request.changeId != null) {
+        fields += "\"change_id\":${jsonString(request.changeId)}"
     }
     fields += "\"intent\":${jsonString(request.intent.wire)}"
     return fields.joinToString(",", "{", "}")
@@ -180,11 +337,14 @@ private fun jsonString(value: String): String = buildString {
 
 /**
  * Reads one verify response. The endpoint answers 200 with
- * `{valid, plan, status, expires_at, tier, reason?,
- * refreshed_key?}` for both accepts and refusals; transport
- * failures, 429 and 5xx are [ActivationOutcome.Unavailable]
- * so an offline or rate-limited phone keeps whatever it had.
- * An expired record may arrive as `status:"expired"` with no
+ * `{valid, plan, status, expires_at, tier, sync_version?,
+ * reason?, refreshed_key?}` for both accepts and refusals;
+ * transport failures, 429 and 5xx are
+ * [ActivationOutcome.Unavailable] so an offline or
+ * rate-limited phone keeps whatever it had — a settled claim
+ * keeps working offline between checks, and only a server
+ * verdict (refunded / revoked / …) ever blocks it. An
+ * expired record may arrive as `status:"expired"` with no
  * reason field, so status is read as a reason too.
  */
 fun parseActivationResponse(statusCode: Int?, body: String?): ActivationOutcome {
@@ -199,8 +359,16 @@ fun parseActivationResponse(statusCode: Int?, body: String?): ActivationOutcome 
     val reason = jsonField(body, "reason")
     val status = jsonField(body, "status")
     val blocking = listOfNotNull(reason, status).firstOrNull { it in BLOCKED_REASONS }
+    val pendingChange = parsePendingChange(body)
+    val changeResult = parseChangeResult(body)
+    val syncVersion = Regex(""""sync_version"\s*:\s*(\d+)""")
+        .find(body)?.groupValues?.get(1)?.toLongOrNull()
     return when {
-        blocking != null -> ActivationOutcome.Blocked(blocking)
+        blocking != null -> ActivationOutcome.Blocked(
+            blocking,
+            syncVersion = syncVersion,
+            changeResult = changeResult,
+        )
         valid == true -> ActivationOutcome.Claimed(
             refreshedKey = jsonField(body, "refreshed_key"),
             serverExpiresAtMs = jsonField(body, "expires_at")
@@ -208,6 +376,14 @@ fun parseActivationResponse(statusCode: Int?, body: String?): ActivationOutcome 
             grace = status == "grace",
             plan = jsonField(body, "plan")
                 ?.takeIf { it in com.relay.sms.domain.licensing.LICENSE_PLANS },
+            tier = jsonField(body, "tier")?.takeIf {
+                it == com.relay.sms.domain.licensing.TIER_PRO ||
+                    it == com.relay.sms.domain.licensing.TIER_CLOUD
+            },
+            status = status,
+            syncVersion = syncVersion,
+            pendingChange = pendingChange,
+            changeResult = changeResult,
         )
         valid == false -> ActivationOutcome.Rejected(reason ?: status)
         // No verdict in the body: a 4xx is a refusal we cannot
@@ -216,6 +392,30 @@ fun parseActivationResponse(statusCode: Int?, body: String?): ActivationOutcome 
         statusCode in 400..499 -> ActivationOutcome.Rejected(reason ?: status)
         else -> ActivationOutcome.Unavailable
     }
+}
+
+private fun nestedJsonField(body: String, objectName: String, name: String): String? {
+    val obj = Regex(""""$objectName"\s*:\s*\{([^}]*)\}""")
+        .find(body)?.groupValues?.get(1) ?: return null
+    return jsonField(obj, name)
+}
+
+private fun parsePendingChange(body: String): PendingLicenseChange? {
+    val id = nestedJsonField(body, "pending_change", "id") ?: return null
+    val action = nestedJsonField(body, "pending_change", "action") ?: return null
+    return PendingLicenseChange(
+        id = id,
+        action = action,
+        requiresDeactivation = Regex(
+            """"requires_deactivation"\s*:\s*true""",
+        ).containsMatchIn(body) || action == "refund",
+    )
+}
+
+private fun parseChangeResult(body: String): LicenseChangeResult? {
+    val id = nestedJsonField(body, "change_result", "id") ?: return null
+    val status = nestedJsonField(body, "change_result", "status") ?: return null
+    return LicenseChangeResult(id, status)
 }
 
 private fun jsonField(body: String, name: String): String? =

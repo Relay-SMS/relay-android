@@ -8,6 +8,12 @@
 package com.relay.sms.e2e
 
 import com.relay.sms.core.ext.canonicalPhone
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -70,6 +76,30 @@ class PresenceSender @Inject constructor(
      * (CI MissingBinding, 2026-12-12).
      */
     internal var nowMs: () -> Long = System::currentTimeMillis
+
+    // Flap-grace STOPs held by this singleton (2026-12-18):
+    // the grace used to live in ThreadViewModel, but leaving a
+    // thread pops it and onCleared sent STOP at once, so a
+    // quick re-enter paid STOP + VIEWING. Held here, the STOP
+    // survives navigation; a VIEWING inside the grace cancels
+    // it and coalesces into the signal the peer already holds.
+    internal var stopGraceMs: Long = PresencePolicy.STOP_GRACE_MS
+    private val pendingStopScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingStops = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    private fun schedulePendingStop(key: String, action: suspend () -> Unit) {
+        pendingStops.computeIfAbsent(key) {
+            pendingStopScope.launch {
+                delay(stopGraceMs)
+                pendingStops.remove(key)
+                action()
+            }
+        }
+    }
+
+    private fun cancelPendingStop(key: String) {
+        pendingStops.remove(key)?.cancel()
+    }
 
     // VIEWING coalescing (2026-12-12): last accepted VIEWING per
     // signal key (1:1 peer, or group + member — a group VIEWING
@@ -152,12 +182,27 @@ class PresenceSender @Inject constructor(
         subId: Int?,
         viewing: Boolean,
         linkedOrigin: Boolean = false,
+        stopGrace: Boolean = false,
     ): Boolean {
         if (carrierBlockStore?.isSignalBlocked() == true) return false
         val key = "peer:${address.canonicalPhone()}"
-        if (viewing && isCoalescedViewing(key, linkedOrigin)) return true
-        if (!viewing && isDuplicateStop(key)) return true
-        if (!viewing) clearViewing(key)
+        if (viewing) cancelPendingStop(key)
+        val coalesced = if (viewing) {
+            isCoalescedViewing(key, linkedOrigin)
+        } else {
+            isDuplicateStop(key)
+        }
+        if (coalesced) return true
+        if (!viewing && stopGrace) {
+            schedulePendingStop(key) {
+                sendPresence(address, subId, viewing = false, linkedOrigin = linkedOrigin)
+            }
+            return true
+        }
+        if (!viewing) {
+            cancelPendingStop(key)
+            clearViewing(key)
+        }
         val sent = dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
@@ -168,6 +213,27 @@ class PresenceSender @Inject constructor(
         if (viewing && sent) recordViewing(key)
         if (!viewing && sent) recordStop(key)
         return sent
+    }
+
+    private fun groupPendingKey(memberAddresses: List<String>): String =
+        "group-members:" + memberAddresses.map { it.canonicalPhone() }.sorted().joinToString(",")
+
+    /** Cancels a held group STOP (quick return to the group). */
+    fun cancelPendingGroupStop(memberAddresses: List<String>) {
+        cancelPendingStop(groupPendingKey(memberAddresses))
+    }
+
+    /**
+     * Holds a group STOP for the flap grace in this singleton,
+     * synchronously — the caller's ViewModel may clear before
+     * an async send could even schedule it.
+     */
+    fun scheduleGroupPresenceStop(memberAddresses: List<String>, subId: Int?): Boolean {
+        if (memberAddresses.isEmpty()) return false
+        schedulePendingStop(groupPendingKey(memberAddresses)) {
+            sendGroupPresence(memberAddresses, subId, viewing = false)
+        }
+        return true
     }
 
     /**
@@ -189,6 +255,7 @@ class PresenceSender @Inject constructor(
         linkedOrigin: Boolean = false,
     ): Boolean {
         if (memberAddresses.isEmpty()) return false
+        if (viewing) cancelPendingGroupStop(memberAddresses)
         val full = runCatching { groupSessions.resolveMemberList(memberAddresses) }.getOrNull()
             ?: return false
         val groupIdHex = E2eGroupWireFormat.deriveGroupIdHex(full)

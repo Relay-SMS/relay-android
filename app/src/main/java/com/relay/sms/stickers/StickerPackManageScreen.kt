@@ -63,9 +63,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -554,8 +558,12 @@ private fun StickerPackHelpDialog(onDismiss: () -> Unit) {
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
+            // Neutral how-to, NOT the install-failure body: this
+            // dialog opens with no download attempted, so reusing
+            // sticker_pack_install_telegram_body here read as an
+            // error ("Relay couldn't download this pack...").
             Text(
-                text = stringResource(R.string.sticker_pack_install_telegram_body),
+                text = stringResource(R.string.sticker_pack_help_telegram_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1904,48 +1912,21 @@ private fun DiscoverSection(
             )
         }
         is CatalogUiState.Loaded -> {
-            if (state.packs.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.sticker_pack_catalog_empty),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 16.dp),
-                )
-            }
-            // Featured packs get their own section above the
-            // rest and are not repeated below (Kristin
-            // 2026-12-16, matching the sticker store page).
+            // Discover shows only the packs Kristin selects
+            // (Featured in Admin, Kristin 2026-12-18): no
+            // Featured/All packs headings, and the full
+            // user-submitted catalog lives on the sticker
+            // site behind the Browse card below.
             val featured = state.packs.filter { it.featured }
-            val rest = state.packs.filter { !it.featured }
             Column(verticalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp)) {
-                if (featured.isNotEmpty()) {
+                if (featured.isEmpty()) {
                     Text(
-                        text = stringResource(
-                            R.string.sticker_pack_catalog_featured,
-                        ),
-                        style = RelayText.SectionHeader,
+                        text = stringResource(R.string.sticker_pack_catalog_empty),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 16.dp),
                     )
-                    featured.forEach { pack ->
-                        DiscoverPackRow(
-                            pack = pack,
-                            installed = pack.title.lowercase() in installedTitles ||
-                                (pack.slug == RELAY_MIX_SLUG && builtinRelayMixInstalled),
-                            installing = state.installingSlug == pack.slug,
-                            onInstall = { onInstall(pack) },
-                        )
-                    }
-                    if (rest.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = stringResource(
-                                R.string.sticker_pack_catalog_all,
-                            ),
-                            style = RelayText.SectionHeader,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
-                rest.forEach { pack ->
+                featured.forEach { pack ->
                     DiscoverPackRow(
                         pack = pack,
                         installed = pack.title.lowercase() in installedTitles ||
@@ -1954,7 +1935,63 @@ private fun DiscoverSection(
                         onInstall = { onInstall(pack) },
                     )
                 }
+                BrowseMoreStickersCard()
             }
+        }
+    }
+}
+
+/**
+ * Bottom of Discover (Kristin's mockup, 2026-12-18): a
+ * dashed card opening the full sticker site, where every
+ * user-submitted pack can be browsed. Discover itself
+ * only carries the admin-selected packs above it.
+ */
+@Composable
+private fun BrowseMoreStickersCard() {
+    val cs = MaterialTheme.colorScheme
+    val uriHandler = LocalUriHandler.current
+    val dashColor = cs.onSurfaceVariant
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(ROW_HEIGHT_DP.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .drawBehind {
+                drawRoundRect(
+                    color = dashColor,
+                    cornerRadius = CornerRadius(24.dp.toPx()),
+                    style = Stroke(
+                        width = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(10.dp.toPx(), 7.dp.toPx()),
+                        ),
+                    ),
+                )
+            }
+            .clickable(role = Role.Button) {
+                uriHandler.openUri("https://stickers.getrelaysms.com/")
+            }
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_add_circle_outline),
+            contentDescription = null,
+            tint = cs.onSurfaceVariant,
+            modifier = Modifier.size(36.dp),
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.sticker_pack_catalog_browse_more),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+            )
+            Text(
+                text = "stickers.getrelaysms.com",
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+            )
         }
     }
 }

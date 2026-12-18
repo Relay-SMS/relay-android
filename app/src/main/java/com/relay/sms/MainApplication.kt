@@ -233,6 +233,10 @@ class MainApplication : Application(), Configuration.Provider {
                     .getOrNull()
             },
         )
+        // License sync — a network coming back re-checks the
+        // claim (floored, hub-only inside), so a site-side
+        // upgrade/refund reaches an offline phone on reconnect.
+        com.relay.sms.licensing.LicenseNetworkWatcher.start(this)
         // Session marker — a death without a Java exception
         // (freeze, ANR-kill, native crash, OOM, system kill) leaves
         // no crash report, so the marker records the previous
