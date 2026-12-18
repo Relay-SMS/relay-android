@@ -664,7 +664,17 @@ class TelephonySyncManager @Inject constructor(
                 settings.update { s ->
                     s.copy(
                         advanced = s.advanced.copy(
-                            awaySmsWatermark = null,
+                            // Keep the SMS watermark until
+                            // missed-encrypted repair has
+                            // consumed it: return import can
+                            // finish first, and repair must
+                            // still know which rows are new.
+                            awaySmsWatermark =
+                            if (s.advanced.missedEncryptedRepairedV62) {
+                                null
+                            } else {
+                                s.advanced.awaySmsWatermark
+                            },
                             awayMmsWatermark = null,
                         ),
                     )

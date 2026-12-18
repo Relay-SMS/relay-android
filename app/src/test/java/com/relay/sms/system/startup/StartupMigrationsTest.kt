@@ -98,7 +98,7 @@ class StartupMigrationsTest {
         coEvery { attachmentDao.countKeylessPendingMediaSince(any()) } returns 0
         coEvery { groupRepair.repair() } returns GroupConversationRepair.Result(0, 0, true)
         coEvery { missingMmsRepair.repair() } returns MissingMmsRepair.Result(0, true)
-        coEvery { missedEncryptedRepair.repair() } returns MissedEncryptedRepair.Result(0, true)
+        coEvery { missedEncryptedRepair.repair(any()) } returns MissedEncryptedRepair.Result(0, true)
         every { defaultSmsAppChecker.isDefault() } returns true
     }
 
@@ -491,7 +491,7 @@ class StartupMigrationsTest {
     // ──────── Round 60 — missing-MMS repair ────────
 
     private fun importedSettings(): AppSettings = AppSettings().copy(
-        advanced = AppSettings().advanced.copy(mmsImportCompleted = true),
+        advanced = AppSettings().advanced.copy(mmsImportCompleted = true, awaySmsWatermark = 0L),
     )
 
     /** A decrypt-failed text placeholder row, as the round-62 repair wrote it. */
@@ -582,24 +582,24 @@ class StartupMigrationsTest {
     @Test
     fun missedEncryptedRepairRunsOnce_andRecordsItsFlagOnACompletePass() = runTest {
         coEvery { mirror.dedupeSameNumberConversations() } returns false
-        coEvery { missedEncryptedRepair.repair() } returns MissedEncryptedRepair.Result(2, true)
+        coEvery { missedEncryptedRepair.repair(any()) } returns MissedEncryptedRepair.Result(2, true)
         val (settings, state) = fakeSettings(importedSettings())
 
         migrations(settings).run()
 
-        coVerify(exactly = 1) { missedEncryptedRepair.repair() }
+        coVerify(exactly = 1) { missedEncryptedRepair.repair(any()) }
         assertThat(state.first().advanced.missedEncryptedRepairedV62).isTrue()
     }
 
     @Test
     fun missedEncryptedRepairIncomplete_doesNotRecordItsFlag_soItRetriesNextColdStart() = runTest {
         coEvery { mirror.dedupeSameNumberConversations() } returns false
-        coEvery { missedEncryptedRepair.repair() } returns MissedEncryptedRepair.Result(0, false)
+        coEvery { missedEncryptedRepair.repair(any()) } returns MissedEncryptedRepair.Result(0, false)
         val (settings, state) = fakeSettings(importedSettings())
 
         migrations(settings).run()
 
-        coVerify(exactly = 1) { missedEncryptedRepair.repair() }
+        coVerify(exactly = 1) { missedEncryptedRepair.repair(any()) }
         assertThat(state.first().advanced.missedEncryptedRepairedV62).isFalse()
     }
 
@@ -613,7 +613,7 @@ class StartupMigrationsTest {
 
         migrations(settings).run()
 
-        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        coVerify(exactly = 0) { missedEncryptedRepair.repair(any()) }
         assertThat(state.first().advanced.missedEncryptedRepairedV62).isFalse()
     }
 
@@ -628,7 +628,7 @@ class StartupMigrationsTest {
         // The scenario IS the regain: while Google Messages (or any
         // other app) is default, nothing is recovered — the pass
         // runs on the first cold start after the user switches back.
-        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        coVerify(exactly = 0) { missedEncryptedRepair.repair(any()) }
         assertThat(state.first().advanced.missedEncryptedRepairedV62).isFalse()
     }
 
@@ -643,7 +643,7 @@ class StartupMigrationsTest {
 
         // A linked device must never hold an E2E identity; the
         // live path drops fragments there anyway.
-        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        coVerify(exactly = 0) { missedEncryptedRepair.repair(any()) }
         assertThat(state.first().advanced.missedEncryptedRepairedV62).isFalse()
     }
 
@@ -658,7 +658,22 @@ class StartupMigrationsTest {
 
         migrations(settings).run()
 
-        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        coVerify(exactly = 0) { missedEncryptedRepair.repair(any()) }
+    }
+
+    @Test
+    fun missedEncryptedRepairNoAwayWatermark_seedsWithoutScanningHistory() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        val (settings, state) = fakeSettings(
+            importedSettings().copy(
+                advanced = importedSettings().advanced.copy(awaySmsWatermark = null),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 0) { missedEncryptedRepair.repair(any()) }
+        assertThat(state.first().advanced.missedEncryptedRepairedV62).isTrue()
     }
 
     // 2026-12-17 (Kristin) — exactly one repair per observed
@@ -677,7 +692,7 @@ class StartupMigrationsTest {
 
         migrations(settings).run()
 
-        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        coVerify(exactly = 0) { missedEncryptedRepair.repair(any()) }
         assertThat(state.first().advanced.missedEncryptedRepairedV62).isTrue()
     }
 
@@ -691,7 +706,7 @@ class StartupMigrationsTest {
 
         migrations(settings).repairMissedEncryptedIfOwed()
 
-        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        coVerify(exactly = 0) { missedEncryptedRepair.repair(any()) }
     }
 
     // Round 63 — one-shot purge of the decrypt-failed text
@@ -751,7 +766,7 @@ class StartupMigrationsTest {
         migrations(settings).run()
 
         coVerify(exactly = 1) { messageDao.delete(101L) }
-        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        coVerify(exactly = 0) { missedEncryptedRepair.repair(any()) }
         assertThat(state.first().advanced.decryptFailedPlaceholdersPurgedV63).isTrue()
     }
 

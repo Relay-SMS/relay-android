@@ -110,6 +110,19 @@ class PresenceSender @Inject constructor(
             "presence-viewing:$key",
             AutomaticSignalClock.Entry(nowMs()),
         )
+        clock.remove("presence-stop:$key")
+    }
+
+    private fun isDuplicateStop(key: String): Boolean {
+        val last = clock.get("presence-stop:$key")?.atMs ?: return false
+        return nowMs() - last < PresencePolicy.STOP_GRACE_MS
+    }
+
+    private fun recordStop(key: String) {
+        clock.put(
+            "presence-stop:$key",
+            AutomaticSignalClock.Entry(nowMs()),
+        )
     }
 
     /** Explicit Carrier-safe-off override for signals only. */
@@ -143,6 +156,7 @@ class PresenceSender @Inject constructor(
         if (carrierBlockStore?.isSignalBlocked() == true) return false
         val key = "peer:${address.canonicalPhone()}"
         if (viewing && isCoalescedViewing(key, linkedOrigin)) return true
+        if (!viewing && isDuplicateStop(key)) return true
         if (!viewing) clearViewing(key)
         val sent = dataSmsSender.sendDataMessage(
             address = address,
@@ -152,6 +166,7 @@ class PresenceSender @Inject constructor(
             kind = DataSmsKind.PRESENCE,
         )
         if (viewing && sent) recordViewing(key)
+        if (!viewing && sent) recordStop(key)
         return sent
     }
 
@@ -201,6 +216,7 @@ class PresenceSender @Inject constructor(
         if (carrierBlockStore?.isSignalBlocked() == true) return false
         val key = "group:$groupIdHex:${address.canonicalPhone()}"
         if (viewing && isCoalescedViewing(key, linkedOrigin)) return true
+        if (!viewing && isDuplicateStop(key)) return true
         if (!viewing) clearViewing(key)
         val sent = dataSmsSender.sendDataMessage(
             address = address,
@@ -210,6 +226,7 @@ class PresenceSender @Inject constructor(
             kind = DataSmsKind.PRESENCE,
         )
         if (viewing && sent) recordViewing(key)
+        if (!viewing && sent) recordStop(key)
         return sent
     }
 }

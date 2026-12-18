@@ -159,10 +159,25 @@ fun MessagingDiagnosticsContent(
         // breakdown existed) shows only while it holds some.
         for (bucket in com.relay.sms.data.carrier.InternalSignalBucket.entries) {
             val count = snapshot.internalSegments(bucket)
-            if (bucket == com.relay.sms.data.carrier.InternalSignalBucket.OTHER &&
-                count == 0L
-            ) {
+            val hiddenWhenZero =
+                bucket == com.relay.sms.data.carrier.InternalSignalBucket.OTHER ||
+                    bucket == com.relay.sms.data.carrier.InternalSignalBucket.HANDSHAKE_LEGACY
+            if (count == 0L && hiddenWhenZero) {
                 continue
+            }
+            // Handshake & keys aggregate row, then its detailed
+            // sub-rows indented one level deeper (2026-12-17:
+            // the single 161 row could not name its culprit).
+            if (bucket == com.relay.sms.data.carrier.InternalSignalBucket.PROBES) {
+                item {
+                    RelaySettingRow(
+                        title = stringResource(
+                            R.string.diagnostics_automatic_handshake_keys,
+                        ),
+                        subtitle = numberFormat.format(snapshot.handshakeKeySegments),
+                        modifier = Modifier.padding(start = 16.dp),
+                    )
+                }
             }
             item {
                 RelaySettingRow(
@@ -176,8 +191,20 @@ fun MessagingDiagnosticsContent(
                                 R.string.diagnostics_automatic_read_receipts
                             com.relay.sms.data.carrier.InternalSignalBucket.PROFILE_AVATAR ->
                                 R.string.diagnostics_automatic_profile_avatar
-                            com.relay.sms.data.carrier.InternalSignalBucket.HANDSHAKE_KEYS ->
-                                R.string.diagnostics_automatic_handshake_keys
+                            com.relay.sms.data.carrier.InternalSignalBucket.PROBES ->
+                                R.string.diagnostics_automatic_probes
+                            com.relay.sms.data.carrier.InternalSignalBucket.BUNDLES ->
+                                R.string.diagnostics_automatic_bundles
+                            com.relay.sms.data.carrier.InternalSignalBucket.CAPABILITY ->
+                                R.string.diagnostics_automatic_capability
+                            com.relay.sms.data.carrier.InternalSignalBucket.GROUP_KEYS ->
+                                R.string.diagnostics_automatic_group_keys
+                            com.relay.sms.data.carrier.InternalSignalBucket.KEY_REQUESTS ->
+                                R.string.diagnostics_automatic_key_requests
+                            com.relay.sms.data.carrier.InternalSignalBucket.STATUS_REQUESTS ->
+                                R.string.diagnostics_automatic_status_requests
+                            com.relay.sms.data.carrier.InternalSignalBucket.HANDSHAKE_LEGACY ->
+                                R.string.diagnostics_automatic_handshake_legacy
                             com.relay.sms.data.carrier.InternalSignalBucket.MUTATIONS ->
                                 R.string.diagnostics_automatic_mutations
                             com.relay.sms.data.carrier.InternalSignalBucket.OTHER ->
@@ -185,7 +212,16 @@ fun MessagingDiagnosticsContent(
                         },
                     ),
                     subtitle = numberFormat.format(count),
-                    modifier = Modifier.padding(start = 16.dp),
+                    modifier = Modifier.padding(
+                        start = if (
+                            bucket in com.relay.sms.data.carrier
+                                .EncryptedSmsSnapshot.HANDSHAKE_BUCKETS
+                        ) {
+                            32.dp
+                        } else {
+                            16.dp
+                        },
+                    ),
                 )
             }
         }
@@ -193,6 +229,13 @@ fun MessagingDiagnosticsContent(
             RelaySettingRow(
                 title = stringResource(R.string.diagnostics_media_key_segments),
                 subtitle = numberFormat.format(snapshot.mediaKeySegments),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_avatar_mms),
+                subtitle = numberFormat.format(snapshot.avatarMmsDispatched),
+                modifier = Modifier.padding(start = 16.dp),
             )
         }
         // Missed-encrypted repair activity (2026-12-17):

@@ -140,15 +140,21 @@ internal class E2eHandshakeSessionHandler(
         // spam. The limit is still CONSUMED on a successful manual
         // bundle send (recordBundleReply below), so the next
         // automatic probe is still gated.
-        if (!probe.manual && !E2eProbePolicy.canReplyWithBundle(peer?.lastBundleReplyAt, now)) {
-            Timber.i("E2E: bundle reply rate-limited (one per sender per day)")
+        val bundleGateReason = when {
+            probe.manual && manualBundleCapReached(address, now) ->
+                "Manual-flagged bundle reply capped for $address " +
+                    "(max $MAX_MANUAL_BUNDLE_REPLIES_PER_DAY per sender per day)."
+            !probe.manual &&
+                !E2eProbePolicy.canReplyWithBundle(peer?.lastBundleReplyAt, now) ->
+                "Bundle reply rate-limited for $address (one per sender per day)."
+            else -> null
+        }
+        if (bundleGateReason != null) {
+            Timber.i("E2E: bundle reply gated")
             // Without this entry, "probe received but no
             // bundle-sent and no failure" is ambiguous — with it,
             // every outcome is separable.
-            recorder.recordEvent(
-                "e2e-bundle-rate-limited",
-                "Bundle reply rate-limited for $address (one per sender per day).",
-            )
+            recorder.recordEvent("e2e-bundle-rate-limited", bundleGateReason)
             return true
         }
         val account = accountManager.get()
@@ -193,6 +199,7 @@ internal class E2eHandshakeSessionHandler(
         // failed send must not consume the day's reply.
         if (!sent) return false
         peers.recordBundleReply(address, now)
+        if (probe.manual) recordManualBundleReply(address, now)
         // Round 58 — the automatic fallback: a bundle reply means
         // their probe reached us and we answered, so if the session
         // never establishes (their data SMS drop), the fallback
@@ -207,6 +214,40 @@ internal class E2eHandshakeSessionHandler(
         recorder.recordEvent("e2e-bundle-sent", "Bundle reply sent to $address.")
         return true
     }
+
+    /**
+     * Manual-flagged bundle cap (2026-12-17): the manual flag
+     * bypasses the one-per-day automatic limit (user Retry,
+     * rescue, evidence, fallback all carry it), which left
+     * bundle replies unbounded if manual-flagged probes kept
+     * arriving. At most [MAX_MANUAL_BUNDLE_REPLIES_PER_DAY]
+     * per sender per rolling day, persisted in [signalClock]
+     * (entry stamp = window start, count = replies in it).
+     * No clock wired (hand-built tests) = no cap, as before.
+     */
+    private fun manualBundleCapReached(address: String, now: Long): Boolean {
+        val entry = signalClock?.get(manualBundleKey(address)) ?: return false
+        return now - entry.stamp < MANUAL_BUNDLE_WINDOW_MS &&
+            entry.count >= MAX_MANUAL_BUNDLE_REPLIES_PER_DAY
+    }
+
+    private fun recordManualBundleReply(address: String, now: Long) {
+        val clock = signalClock ?: return
+        val key = manualBundleKey(address)
+        val entry = clock.get(key)
+        val inWindow = entry != null && now - entry.stamp < MANUAL_BUNDLE_WINDOW_MS
+        clock.put(
+            key,
+            AutomaticSignalClock.Entry(
+                atMs = now,
+                count = if (inWindow) entry.count + 1 else 1,
+                stamp = if (inWindow) entry.stamp else now,
+            ),
+        )
+    }
+
+    private fun manualBundleKey(address: String): String =
+        "bundle-manual:" + address.canonicalPhone()
 
     suspend fun handleBundle(
         address: String,
@@ -530,5 +571,11 @@ internal class E2eHandshakeSessionHandler(
          * decrypt failure re-arms the rescue if it lapses.
          */
         const val RESCUE_BUNDLE_WINDOW_MS: Long = 10 * 60 * 1000L
+
+        /** Manual-flagged bundle replies per sender per day. */
+        const val MAX_MANUAL_BUNDLE_REPLIES_PER_DAY: Int = 5
+
+        /** Rolling window for the manual bundle cap. */
+        const val MANUAL_BUNDLE_WINDOW_MS: Long = 24 * 60 * 60 * 1000L
     }
 }

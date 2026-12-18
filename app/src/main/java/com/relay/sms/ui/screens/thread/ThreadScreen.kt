@@ -191,6 +191,7 @@ import com.relay.sms.ui.components.AttachmentPickerSheet
 import com.relay.sms.ui.components.AudioMessageBubble
 import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.BurstPosition
+import com.relay.sms.ui.components.CarrierCooldownBanner
 import com.relay.sms.ui.components.ComposerReplyChip
 import com.relay.sms.ui.components.ContactIntents
 import com.relay.sms.ui.components.E2eDecryptFailedRow
@@ -3248,14 +3249,8 @@ fun ThreadScreen(
                         }
                         if (blockedUntil > nowMs) {
                             var showCooldown by remember { mutableStateOf(false) }
-                            Text(
-                                text = stringResource(
-                                    R.string.carrier_cooldown_banner_automatic,
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showCooldown = true }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            CarrierCooldownBanner(
+                                onDetails = { showCooldown = true },
                             )
                             if (showCooldown) {
                                 com.relay.sms.ui.components

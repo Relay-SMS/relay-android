@@ -387,6 +387,7 @@ class ProfileSenderTest {
         val recording = RecordingSender()
         val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, null, null)
         val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        sender.nowMs = { 456L + 60_000L }
         assertThat(sender.announceIfChanged("5551234567", null)).isTrue()
         assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
         assertThat(recording.sent).hasSize(1)
@@ -461,6 +462,7 @@ class ProfileSenderTest {
         val own = mockk<OwnProfileRepository>()
         coEvery { own.snapshot() } answers { snapshot }
         val sender = ProfileSender(recording, peers, own)
+        sender.nowMs = { 789L + 60_000L }
         assertThat(sender.announceIfChanged("5551234567", null)).isTrue()
         assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
         // A real edit stamps past the announced stamp: the
@@ -476,7 +478,12 @@ class ProfileSenderTest {
         val recording = RecordingSender()
         val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
         val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
-        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot(
+            "Kristin",
+            1_700_000_000_000L - 60_000L,
+            hash,
+            thumbnail,
+        )
         val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
         sender.chunkPacingMs = 0
         // Keep the scheduled ack-retry job out of the test;

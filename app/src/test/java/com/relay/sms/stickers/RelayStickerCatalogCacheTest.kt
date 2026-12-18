@@ -108,6 +108,28 @@ class RelayStickerCatalogCacheTest {
     }
 
     @Test
+    fun `cover cache key is stable and version sensitive`() {
+        val url = "https://getrelaysms.com/api/stickers/packs/x/cover?v=abc"
+        assertThat(catalogCoverCacheKey(url)).isEqualTo(catalogCoverCacheKey(url))
+        assertThat(catalogCoverCacheKey(url))
+            .isNotEqualTo(catalogCoverCacheKey(url.replace("abc", "def")))
+        assertThat(catalogCoverCacheKey(url)).hasLength(64)
+    }
+
+    @Test
+    fun `cover is fresh for 24 hours then revalidates`() {
+        assertThat(catalogCoverIsFresh(1_000L, 1_000L)).isTrue()
+        assertThat(
+            catalogCoverIsFresh(1_000L, 1_000L + CATALOG_CACHE_TTL_MS - 1),
+        ).isTrue()
+        assertThat(
+            catalogCoverIsFresh(1_000L, 1_000L + CATALOG_CACHE_TTL_MS),
+        ).isFalse()
+        assertThat(catalogCoverIsFresh(0L, 1_000L)).isFalse()
+        assertThat(catalogCoverIsFresh(2_000L, 1_000L)).isFalse()
+    }
+
+    @Test
     fun `304 refreshes the cached body and 200 replaces it`() {
         assertThat(catalogResponseAction(304))
             .isEqualTo(CatalogResponseAction.REFRESH_CACHED)

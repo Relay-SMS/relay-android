@@ -44,7 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -301,24 +300,27 @@ fun StickerGrid(
     var builtinMenuOpen by remember { mutableStateOf(false) }
     var renamePack by remember { mutableStateOf<StickerPack?>(null) }
     // Backdrop blur for the fixed bottom pack bar (Kristin
-    // 2026-12-15): the bar used to be only 80% opacity, so the
-    // stickers scrolling under it showed through sharp. Compose
-    // has no backdrop-blur modifier, so the grid records itself
-    // into [backdropLayer] each draw, [blurredBackdropLayer]
-    // records that layer with a blur render effect, and the bar
-    // draws the blurred copy clipped to itself under its usual
-    // translucent panel colour. The radius matches the picker
-    // overlay's blur (EmojiPickerPanel). Below Android 12 the
-    // render effect is a no-op and the bar looks exactly as it
-    // did before — translucent, stickers dimmed under it.
+    // 2026-12-15, still sharp 2026-12-17): the bar is 80%
+    // opacity over a blurred copy of the grid scrolling under
+    // it. Compose has no backdrop-blur modifier, so the grid
+    // records itself into [backdropLayer] each draw and draws
+    // that layer sharp; the bar then draws the SAME layer with
+    // a blur render effect toggled on only for its own draw
+    // (the platform backdrop-blur recipe). The earlier
+    // two-layer version — a second layer recording the first,
+    // render effect set in a SideEffect — never showed the
+    // blur on device: the bar kept painting the sharp grid
+    // through its translucent panel. The radius matches the
+    // picker overlay's blur (EmojiPickerPanel). Below
+    // Android 12 the render effect is a no-op and the bar
+    // looks exactly as it did before — translucent, stickers
+    // dimmed under it.
     val backdropLayer = rememberGraphicsLayer()
-    val blurredBackdropLayer = rememberGraphicsLayer()
     val density = LocalDensity.current
     val packBarBlurEffect = remember(density) {
         val radiusPx = with(density) { PACK_BAR_BLUR_DP.dp.toPx() }
         BlurEffect(radiusPx, radiusPx)
     }
-    SideEffect { blurredBackdropLayer.renderEffect = packBarBlurEffect }
     BoxWithConstraints(modifier = modifier) {
         // Same header alignment as the emoji grid: the section titles
         // sit on the same vertical line as the first cell of each row.
@@ -337,9 +339,6 @@ fun StickerGrid(
                     val layerSize = IntSize(size.width.toInt(), size.height.toInt())
                     backdropLayer.record(this, layoutDirection, layerSize) {
                         this@drawWithContent.drawContent()
-                    }
-                    blurredBackdropLayer.record(this, layoutDirection, layerSize) {
-                        drawLayer(backdropLayer)
                     }
                     drawLayer(backdropLayer)
                 },
@@ -580,7 +579,9 @@ fun StickerGrid(
             sections = sections,
             builtinTitle = builtinTitle,
             activeSection = activeSection,
-            blurredBackdropLayer = blurredBackdropLayer,
+            backdropLayer = backdropLayer,
+            packBarBlurEffect = packBarBlurEffect,
+            gridState = gridState,
             containerHeight = maxHeight,
             onAddPackClick = onAddPackClick,
             onPackTap = { index ->
@@ -739,7 +740,7 @@ private fun CustomStickerCell(
  * blurred copy of the grid scrolling under it (Kristin
  * 2026-12-15 — it was opacity only before, stickers showed
  * through sharp; the capture lives in [StickerGrid], this bar
- * draws [blurredBackdropLayer] clipped to itself, shifted so
+ * draws [backdropLayer] blurred, clipped to itself, shifted so
  * the slice behind the bar lines up with the grid). The
  * install plus is FIXED at the left; the
  * pack icons beside it scroll horizontally when more packs
@@ -757,7 +758,9 @@ private fun StickerPackBar(
     sections: List<StickerPack?>,
     builtinTitle: String,
     activeSection: Int,
-    blurredBackdropLayer: GraphicsLayer,
+    backdropLayer: GraphicsLayer,
+    packBarBlurEffect: BlurEffect,
+    gridState: LazyGridState,
     containerHeight: Dp,
     onAddPackClick: (() -> Unit)?,
     onPackTap: (Int) -> Unit,
@@ -777,9 +780,22 @@ private fun StickerPackBar(
             // translucent panel colour then veils it as before.
             .clipToBounds()
             .drawBehind {
+                // Read the grid's scroll position so this bar
+                // redraws (and re-blurs the new slice) on every
+                // scroll frame; the recorded layer alone is not
+                // snapshot state and would leave a stale slice.
+                gridState.firstVisibleItemIndex
+                gridState.firstVisibleItemScrollOffset
                 val shiftPx = containerHeight.toPx() - size.height
-                withTransform({ translate(left = 0f, top = -shiftPx) }) {
-                    drawLayer(blurredBackdropLayer)
+                backdropLayer.renderEffect = packBarBlurEffect
+                try {
+                    withTransform({ translate(left = 0f, top = -shiftPx) }) {
+                        drawLayer(backdropLayer)
+                    }
+                } finally {
+                    // The grid draws this same layer sharp on
+                    // the next frame; never leave the blur on.
+                    backdropLayer.renderEffect = null
                 }
             }
             .background(pickerPanelColor(cs).copy(alpha = 0.8f))

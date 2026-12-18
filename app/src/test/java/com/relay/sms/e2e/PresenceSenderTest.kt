@@ -138,6 +138,20 @@ class PresenceSenderTest {
     }
 
     @Test
+    fun `duplicate STOP inside grace sends once`() {
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
+
+        presence.sendPresence(address, subId = null, viewing = true)
+        now += 5_000L
+        presence.sendPresence(address, subId = null, viewing = false)
+        now += 1_000L
+        assertThat(presence.sendPresence(address, subId = null, viewing = false)).isTrue()
+        assertThat(sender.sent).hasSize(2)
+    }
+
+    @Test
     fun `linked VIEWING collapses into the phone stream for 5 minutes`() {
         var now = 1_000_000L
         val sender = RecordingDataSmsSender()

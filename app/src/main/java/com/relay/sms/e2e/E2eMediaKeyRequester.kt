@@ -208,8 +208,12 @@ class E2eMediaKeyRequester @Inject constructor(
         fileId: String,
         now: Long,
     ): Boolean {
-        val last = clock.get("$prefix:$address:$fileId")?.atMs ?: return false
-        return now - last < KEY_REQUEST_INTERVAL_MS
+        val entry = clock.get("$prefix:$address:$fileId") ?: return false
+        // Finite cap (2026-12-17): hourly forever meant a
+        // permanently keyless part could spend a request (and
+        // draw a re-send) every hour indefinitely.
+        return entry.count >= MAX_KEY_REQUESTS ||
+            now - entry.atMs < KEY_REQUEST_INTERVAL_MS
     }
 
     private fun markRequested(
@@ -218,11 +222,16 @@ class E2eMediaKeyRequester @Inject constructor(
         fileId: String,
         now: Long,
     ) {
-        clock.put("$prefix:$address:$fileId", AutomaticSignalClock.Entry(now))
+        val key = "$prefix:$address:$fileId"
+        val count = (clock.get(key)?.count ?: 0) + 1
+        clock.put(key, AutomaticSignalClock.Entry(now, count = count))
     }
 
     companion object {
         /** Requester- and responder-side limit: one per (peer, file) per hour. */
         const val KEY_REQUEST_INTERVAL_MS: Long = 3_600_000L
+
+        /** Requests/re-sends per (peer, file), ever. */
+        const val MAX_KEY_REQUESTS: Int = 6
     }
 }

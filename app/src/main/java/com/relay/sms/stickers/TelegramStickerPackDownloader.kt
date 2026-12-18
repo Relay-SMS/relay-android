@@ -81,11 +81,17 @@ class TelegramStickerPackDownloader internal constructor(
     /** Outcome of a Telegram pack download (before import). */
     sealed interface DownloadResult {
         /** The merged pack ZIP bytes, ready for the importer. */
-        data class Ready(val zipBytes: ByteArray) : DownloadResult {
+        data class Ready(
+            val zipBytes: ByteArray,
+            /** Video stickers the proxy skipped (mixed pack). */
+            val skippedVideo: Int = 0,
+        ) : DownloadResult {
             override fun equals(other: Any?): Boolean =
-                other is Ready && zipBytes.contentEquals(other.zipBytes)
+                other is Ready && zipBytes.contentEquals(other.zipBytes) &&
+                    skippedVideo == other.skippedVideo
 
-            override fun hashCode(): Int = zipBytes.contentHashCode()
+            override fun hashCode(): Int =
+                31 * zipBytes.contentHashCode() + skippedVideo
         }
 
         /**
@@ -132,7 +138,7 @@ class TelegramStickerPackDownloader internal constructor(
         }
         val zip = buildPackZip(name, meta, entries)
             ?: return DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED)
-        return DownloadResult.Ready(zip)
+        return DownloadResult.Ready(zip, meta.skippedVideo.coerceAtLeast(0))
     }
 
     /** The meta request, parsed and validated, or the honest failure. */
@@ -143,7 +149,9 @@ class TelegramStickerPackDownloader internal constructor(
             maxBytes = MAX_META_BYTES,
         )
         val body = response.body
-            ?: return MetaResult.Failed(telegramFailureFor(response.status))
+            ?: return MetaResult.Failed(
+                telegramFailureFor(response.status, response.errorCode),
+            )
         val meta = parseTelegramMeta(body)
             ?: return MetaResult.Failed(
                 DownloadResult.Rejected(InstallRejection.DOWNLOAD_FAILED),
@@ -175,7 +183,9 @@ class TelegramStickerPackDownloader internal constructor(
                 maxBytes = telegramBatchCapBytes(batchCount),
             )
             val body = response.body
-                ?: return BatchesResult.Failed(telegramFailureFor(response.status))
+                ?: return BatchesResult.Failed(
+                    telegramFailureFor(response.status, response.errorCode),
+                )
             when (val merged = mergeBatch(body, start, batchCount, entries)) {
                 is MergeResult.Failed -> return BatchesResult.Failed(merged.result)
                 is MergeResult.Ok -> totalBytes += merged.addedBytes
@@ -460,6 +470,7 @@ internal data class TelegramMeta(
     val setName: String = "",
     val title: String = "",
     val count: Int = 0,
+    val skippedVideo: Int = 0,
     val batchSize: Int = 0,
     val batches: Int? = null,
     val stickers: List<TelegramMetaSticker> = emptyList(),
@@ -484,6 +495,8 @@ internal data class TelegramFetchResponse(
     val status: Int?,
     val body: ByteArray?,
     val retryAfter: String?,
+    /** The proxy's machine-readable error code, when it sent one. */
+    val errorCode: String? = null,
 ) {
     override fun equals(other: Any?): Boolean =
         other is TelegramFetchResponse && status == other.status &&
@@ -506,6 +519,7 @@ private object HttpTelegramTransport : TelegramTransport {
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
     private const val BUFFER_BYTES = 16 * 1024
+    private const val MAX_ERROR_BYTES = 4 * 1024
     private const val USER_AGENT = "Relay/1.0 (Android)"
 
     override fun fetch(
@@ -532,11 +546,37 @@ private object HttpTelegramTransport : TelegramTransport {
                 status = status,
                 body = body,
                 retryAfter = connection.getHeaderField("Retry-After"),
+                errorCode = if (body == null) {
+                    readErrorCode(connection)
+                } else {
+                    null
+                },
             )
         } finally {
             connection.disconnect()
         }
     }
+
+    /**
+     * The proxy's `{"error": "<code>"}` from an error body,
+     * read under a small cap; null when absent or unreadable.
+     * This is what lets a refused pack say why (video stickers,
+     * unknown set, too large) instead of blaming the connection.
+     */
+    private fun readErrorCode(connection: HttpURLConnection): String? =
+        runCatching {
+            val stream = connection.errorStream ?: return null
+            stream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(BUFFER_BYTES)
+                while (out.size() <= MAX_ERROR_BYTES) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                }
+                parseTelegramErrorCode(out.toByteArray())
+            }
+        }.getOrNull()
 
     /** The response body, or null when empty or past [maxBytes]. */
     private fun readCapped(connection: HttpURLConnection, maxBytes: Int): ByteArray? =
@@ -578,14 +618,32 @@ internal fun telegramRetryDelayMs(response: TelegramFetchResponse): Long {
  */
 internal fun telegramFailureFor(
     status: Int?,
+    errorCode: String? = null,
 ): TelegramStickerPackDownloader.DownloadResult = when {
     status == null || status == 401 || status == 403 || status == 429 ||
         status in 500..599 ->
         TelegramStickerPackDownloader.DownloadResult.Unavailable
     else -> TelegramStickerPackDownloader.DownloadResult.Rejected(
-        InstallRejection.DOWNLOAD_FAILED,
+        when (errorCode) {
+            // An all-video pack: say so, never "check your connection".
+            "unsupported_sticker_format" -> InstallRejection.UNSUPPORTED_WEBM
+            "telegram_set_not_found" -> InstallRejection.PACK_NOT_FOUND
+            "telegram_set_empty" -> InstallRejection.EMPTY_PACK
+            "telegram_pack_too_large" -> InstallRejection.PACK_TOO_LARGE
+            "invalid_telegram_set_name" -> InstallRejection.INVALID_MANIFEST
+            else -> InstallRejection.DOWNLOAD_FAILED
+        },
     )
 }
+
+/** The `error` code from a proxy error body, or null. */
+internal fun parseTelegramErrorCode(bytes: ByteArray): String? =
+    runCatching {
+        metaJson.decodeFromString<TelegramErrorBody>(bytes.decodeToString()).error
+    }.getOrNull()?.takeIf { it.isNotBlank() && it.length <= 64 }
+
+@Serializable
+internal data class TelegramErrorBody(val error: String = "")
 
 /** A batch response cap: every sticker at its cap, plus ZIP overhead. */
 internal fun telegramBatchCapBytes(batchCount: Int): Int =

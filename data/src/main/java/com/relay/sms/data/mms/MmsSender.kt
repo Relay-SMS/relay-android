@@ -185,7 +185,7 @@ class MmsSender @Inject constructor(
             try {
                 subscriptionAwareManager(subId)
                     .sendMultimediaMessage(context, pduUri, null, null, buildSentIntent(-1L, pduFile, -1L))
-                smsCounter?.recordMms()
+                smsCounter?.recordMms(avatar = true)
                 Outcome.Success(Unit)
             } catch (t: Throwable) {
                 Timber.w(t, "Invisible MMS dispatch failed")

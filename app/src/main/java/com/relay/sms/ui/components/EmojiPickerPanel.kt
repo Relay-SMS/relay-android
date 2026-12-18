@@ -487,8 +487,12 @@ fun EmojiPickerPanel(
 
 /**
  * Free with more than three installed sticker packs (Kristin
- * 2026-12-13): a 90%-opacity overlay over the whole sticker
- * drawer, the grid blurred behind it. No pack toggles/swaps —
+ * 2026-12-13): a 90%-opacity overlay over the sticker
+ * drawer's content — grid and bottom pack bar blurred behind
+ * it, drag handle and search bar above staying clear (the
+ * compact mockup keeps search visible; Kristin 2026-12-17
+ * flagged the blur reading as the whole overlay). No pack
+ * toggles/swaps —
  * the way out is removing packs down to three, or Relay Pro.
  * Spacing/sizing match Kristin's compact mockup
  * (2026-12-16): a larger version of the sticker icon (not the

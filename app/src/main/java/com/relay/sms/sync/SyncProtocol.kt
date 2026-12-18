@@ -3192,12 +3192,32 @@ object SyncProtocol {
         val internalProfileAvatarSegments: Long = 0L,
         @SerialName("internal_handshake_key_segments")
         val internalHandshakeKeySegments: Long = 0L,
+        // Handshake & keys sub-breakdown (2026-12-17): which
+        // handshake traffic is spending. Defaults keep older
+        // hubs parseable; their aggregate above still shows.
+        @SerialName("internal_probe_segments")
+        val internalProbeSegments: Long = 0L,
+        @SerialName("internal_bundle_segments")
+        val internalBundleSegments: Long = 0L,
+        @SerialName("internal_capability_segments")
+        val internalCapabilitySegments: Long = 0L,
+        @SerialName("internal_group_key_segments")
+        val internalGroupKeySegments: Long = 0L,
+        @SerialName("internal_key_request_segments")
+        val internalKeyRequestSegments: Long = 0L,
+        @SerialName("internal_status_request_segments")
+        val internalStatusRequestSegments: Long = 0L,
+        @SerialName("internal_handshake_legacy_segments")
+        val internalHandshakeLegacySegments: Long = 0L,
         @SerialName("internal_mutation_segments")
         val internalMutationSegments: Long = 0L,
         @SerialName("internal_other_segments")
         val internalOtherSegments: Long = 0L,
         @SerialName("media_key_segments") val mediaKeySegments: Long,
         @SerialName("mms_dispatched") val mmsDispatched: Long,
+        // Of mmsDispatched, invisible avatar MMS (attribution).
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("avatar_mms_dispatched") val avatarMmsDispatched: Long = 0L,
         @SerialName("encrypted_messages_sent") val encryptedMessagesSent: Long,
         @SerialName("cycle_start") val cycleStart: String,
         @SerialName("next_reset") val nextReset: String,
@@ -3240,8 +3260,15 @@ object SyncProtocol {
                 internalReadReceiptSegments >= 0 &&
                 internalProfileAvatarSegments >= 0 &&
                 internalHandshakeKeySegments >= 0 &&
+                internalProbeSegments >= 0 && internalBundleSegments >= 0 &&
+                internalCapabilitySegments >= 0 &&
+                internalGroupKeySegments >= 0 &&
+                internalKeyRequestSegments >= 0 &&
+                internalStatusRequestSegments >= 0 &&
+                internalHandshakeLegacySegments >= 0 &&
                 internalMutationSegments >= 0 && internalOtherSegments >= 0 &&
                 mediaKeySegments >= 0 && mmsDispatched >= 0 &&
+                avatarMmsDispatched >= 0 && avatarMmsDispatched <= mmsDispatched &&
                 encryptedMessagesSent >= 0 && resetDay in 1..31 &&
                 repairRuns >= 0 && repairAttempted >= 0 &&
                 repairRecovered >= 0 && repairFailed >= 0 &&

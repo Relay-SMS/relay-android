@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
@@ -103,7 +104,13 @@ class BootStatusRequester @Inject constructor(
     // Carrier cooldown: boot/profile pings are automatic
     // traffic and must not draw fresh blocking notices.
     private val carrierBlockStore: com.relay.sms.system.carrier.CarrierBlockStore? = null,
+    // Persisted boot fan-out cap (2026-12-17): one status
+    // request per peer per day across 1:1 + groups, surviving
+    // reboots/process restarts. Nullable for hand-built tests.
+    signalClock: AutomaticSignalClock? = null,
 ) {
+    private val clock: AutomaticSignalClock =
+        signalClock ?: AutomaticSignalClock(null as java.io.File?)
     private val lock = Any()
 
     /** Set once a boot's requests have gone out (see the class KDoc). Guarded by [lock]. */
@@ -199,7 +206,10 @@ class BootStatusRequester @Inject constructor(
             }
         var sent = 0
         for ((address, conversationId) in targets) {
-            if (isBlocked(address) || carrierBlockStore?.isAutomaticBlocked() == true) {
+            if (isBlocked(address) ||
+                carrierBlockStore?.isAutomaticBlocked() == true ||
+                !claimBootRequest(address)
+            ) {
                 continue
             }
             if (sendRequest(address, packet, subId)) {
@@ -265,7 +275,10 @@ class BootStatusRequester @Inject constructor(
         }.getOrNull() ?: return 0
         var sent = 0
         for (address in thread) {
-            if (isBlocked(address) || carrierBlockStore?.isAutomaticBlocked() == true) {
+            if (isBlocked(address) ||
+                carrierBlockStore?.isAutomaticBlocked() == true ||
+                !claimBootRequest(address)
+            ) {
                 continue
             }
             if (sendGroupRequest(address, packet, subId)) {
@@ -330,6 +343,20 @@ class BootStatusRequester @Inject constructor(
     }
 
     /** One status-request data SMS on the handshake port; `true` when the radio accepted it. */
+    /**
+     * One boot status request per peer per day, across the
+     * 1:1 and group passes and across reboots (2026-12-17
+     * Handshake & keys audit): repeated test reboots fanned
+     * out to every recent peer and every group member each
+     * time. Read state is durable; a day-old answer is fine.
+     */
+    private fun claimBootRequest(address: String): Boolean =
+        clock.tryAcquire(
+            "boot-status:" + address.canonicalPhone(),
+            System.currentTimeMillis(),
+            BOOT_REQUEST_INTERVAL_MS,
+        )
+
     private fun sendRequest(address: String, packet: ByteArray, subId: Int?): Boolean =
         runCatching {
             dataSmsSender.sendDataMessage(
@@ -362,5 +389,8 @@ class BootStatusRequester @Inject constructor(
     private companion object {
         /** Boot pings only for threads active within this window. */
         const val RECENT_WINDOW_MS: Long = 30L * 24 * 60 * 60 * 1000L
+
+        /** One boot status request per peer per day. */
+        const val BOOT_REQUEST_INTERVAL_MS: Long = 24 * 60 * 60 * 1000L
     }
 }

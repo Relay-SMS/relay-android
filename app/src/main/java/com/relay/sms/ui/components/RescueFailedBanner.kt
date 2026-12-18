@@ -50,6 +50,36 @@ fun RescueFailedBanner(
     onOpenDetails: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    BlueThreadBanner(
+        text = stringResource(R.string.e2e_rescue_failed_banner),
+        onDetails = onOpenDetails,
+        onDismiss = onDismiss,
+    )
+}
+
+/**
+ * Carrier-cooldown banner (Kristin 2026-12-17): same blue
+ * card as the rescue banner instead of plain text. No X:
+ * cooldown is an ongoing state, so the card stays until it
+ * clears; Details opens the explanation dialog.
+ */
+@Composable
+fun CarrierCooldownBanner(onDetails: () -> Unit) {
+    BlueThreadBanner(
+        text = stringResource(
+            R.string.carrier_cooldown_banner_automatic,
+        ),
+        onDetails = onDetails,
+        onDismiss = null,
+    )
+}
+
+@Composable
+private fun BlueThreadBanner(
+    text: String,
+    onDetails: () -> Unit,
+    onDismiss: (() -> Unit)?,
+) {
     val bannerContent = onBrandBlue()
     Box(
         modifier = Modifier
@@ -60,29 +90,31 @@ fun RescueFailedBanner(
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
     ) {
         Column {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onDismiss)
-                    .semantics { role = Role.Button },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(
-                        R.drawable.ic_close_circle_outline,
-                    ),
-                    contentDescription = stringResource(
-                        R.string.conversations_contacts_banner_dismiss,
-                    ),
-                    tint = bannerContent,
-                    modifier = Modifier.size(24.dp),
-                )
+            if (onDismiss != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss)
+                        .semantics { role = Role.Button },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            R.drawable.ic_close_circle_outline,
+                        ),
+                        contentDescription = stringResource(
+                            R.string.conversations_contacts_banner_dismiss,
+                        ),
+                        tint = bannerContent,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = stringResource(R.string.e2e_rescue_failed_banner),
+                    text = text,
                     style = RelayText.MessageBody,
                     color = bannerContent,
                     modifier = Modifier
@@ -90,7 +122,7 @@ fun RescueFailedBanner(
                         .padding(end = 12.dp),
                 )
                 Button(
-                    onClick = onOpenDetails,
+                    onClick = onDetails,
                     modifier = Modifier.heightIn(min = 40.dp),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(

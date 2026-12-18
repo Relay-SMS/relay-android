@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -1714,6 +1715,10 @@ private fun rejectionMessage(reason: StickerPackRepository.InstallRejection): St
                 R.string.sticker_pack_error_io
             StickerPackRepository.InstallRejection.UNSUPPORTED_WEBM ->
                 R.string.sticker_pack_error_webm_unsupported
+            StickerPackRepository.InstallRejection.PACK_NOT_FOUND ->
+                R.string.sticker_pack_error_not_found
+            StickerPackRepository.InstallRejection.PACK_TOO_LARGE ->
+                R.string.sticker_pack_error_too_large
         },
     )
 
@@ -1975,8 +1980,8 @@ private fun DiscoverPackRow(
         // even while art loads or if a pack has none.
         Box(modifier = Modifier.size(52.dp)) {
             if (pack.coverUrl != null) {
-                StickerImage(
-                    model = Uri.parse(pack.coverUrl),
+                CatalogCoverImage(
+                    url = pack.coverUrl,
                     contentDescription = pack.title,
                     modifier = Modifier.size(52.dp),
                 )
@@ -2010,6 +2015,39 @@ private fun DiscoverPackRow(
             installed = installed,
             installing = installing,
             onInstall = onInstall,
+        )
+    }
+}
+
+/**
+ * Discover cover art from Relay's persistent cover cache:
+ * a cached file paints immediately on reopen/scroll, fresh
+ * entries make no network request, and stale entries
+ * revalidate conditionally in the background. The remote
+ * URL is never handed to Coil (its sticker disk cache is
+ * disabled for local/decrypted art), so covers cannot
+ * silently re-download on every process start.
+ */
+@Composable
+private fun CatalogCoverImage(
+    url: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val coverFile by produceState<File?>(
+        initialValue = RelayStickerCatalog.cachedCoverFile(context, url),
+        url,
+    ) {
+        value = RelayStickerCatalog.cachedCoverFile(context, url)
+        value = RelayStickerCatalog.fetchCoverFile(context, url) ?: value
+    }
+    val file = coverFile
+    if (file != null) {
+        StickerImage(
+            model = file,
+            contentDescription = contentDescription,
+            modifier = modifier,
         )
     }
 }

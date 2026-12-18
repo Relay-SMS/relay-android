@@ -1318,6 +1318,8 @@
     <string name="sticker_pack_rename_placeholder">Paketname</string>
     <string name="sticker_pack_remove_short">Entfernen</string>
     <string name="sticker_pack_error_webm_unsupported">Dieses Pack enthält Video-Sticker (.webm), die Relay noch nicht verwenden kann.</string>
+    <string name="sticker_pack_error_not_found">Dieses Pack wurde nicht gefunden. Prüfen Sie den Link und versuchen Sie es erneut.</string>
+    <string name="sticker_pack_error_too_large">Dieses Pack ist zu groß zum Importieren.</string>
     <string name="sticker_pack_send_title">Pack senden</string>
     <string name="sticker_pack_send_relay_only">Packs können nur an Relay-Kontakte gesendet werden.</string>
     <string name="sticker_pack_send_not_relay">%1$s · nicht bei Relay</string>
@@ -1346,8 +1348,8 @@
     <string name="carrier_blocked_send_paused">Ihr Mobilfunkanbieter blockiert gerade Nachrichten an diesen Kontakt — versuchen Sie es später erneut.</string>
     <string name="carrier_cooldown_title">Anbieter-Abkühlphase</string>
     <string name="carrier_cooldown_body">Ihr Anbieter hat eine Blockierung für %1$s gemeldet. Das heißt meist, Ihre Leitung wurde wegen schneller oder großer Sendungen markiert. Die Sperre ist vorübergehend, kann aber 24–48 Stunden oder länger dauern.\n\nRelay pausiert nur seinen automatischen Datenverkehr — Anwesenheit, Tippen, Lesebestätigungen und ähnliche Signale — für 24 Stunden. Der anbietersichere Modus schaltet HD-Fotos &amp; -Videos oder von Ihnen Gesendetes nicht aus, Ihr Anbieter kann diese aber während der Sperre ebenfalls blockieren.\n\nDer Modus schaltet sich selbst aus, wenn das Senden wieder funktioniert oder die Pause endet. Zum früheren Ausschalten: Einstellungen → Senden → Anbietersicherer Modus.</string>
-    <string name="carrier_cooldown_banner">Anbieter-Abkühlphase — automatische Relay-Signale pausiert; Ihre Texte und HD-Medien werden weiterhin gesendet. Tippen für mehr.</string>
-    <string name="carrier_cooldown_banner_automatic">Anbieter-Abkühlphase — automatische Relay-Signale pausiert; Ihre Texte und HD-Medien werden weiterhin gesendet. Tippen für mehr.</string>
+    <string name="carrier_cooldown_banner">Anbieter-Abkühlphase — automatische Relay-Signale pausiert; Ihre Texte und HD-Medien werden weiterhin gesendet.</string>
+    <string name="carrier_cooldown_banner_automatic">Anbieter-Abkühlphase — automatische Relay-Signale pausiert; Ihre Texte und HD-Medien werden weiterhin gesendet.</string>
     <string name="sticker_send_failed">Dieser Sticker konnte nicht gesendet werden.</string>
     <string name="sticker_too_large">Dieser Sticker ist zu groß zum Senden. Hätte die Person Relay, könnte er in Teilen gesendet werden.</string>
     <string name="sticker_over_parts_cap">Dieser Sticker ist zu groß zum Senden, selbst in Teilen.</string>
@@ -2027,9 +2029,17 @@
     <string name="diagnostics_automatic_read_receipts">Lesebestätigungen</string>
     <string name="diagnostics_automatic_profile_avatar">Profil &amp; Avatar</string>
     <string name="diagnostics_automatic_handshake_keys">Handshake &amp; Schlüssel</string>
+    <string name="diagnostics_automatic_probes">Probes</string>
+    <string name="diagnostics_automatic_bundles">Bundle-Antworten</string>
+    <string name="diagnostics_automatic_capability">Fähigkeitsmeldungen</string>
+    <string name="diagnostics_automatic_group_keys">Gruppenschlüssel</string>
+    <string name="diagnostics_automatic_key_requests">Schlüssel- &amp; Chunk-Anfragen</string>
+    <string name="diagnostics_automatic_status_requests">Statusanfragen</string>
+    <string name="diagnostics_automatic_handshake_legacy">Vor der Aufschlüsselung</string>
     <string name="diagnostics_automatic_mutations">Bearbeitungen &amp; Löschungen</string>
     <string name="diagnostics_automatic_other">Sonstige / vor der Aufschlüsselung</string>
     <string name="diagnostics_media_key_segments">Medienschlüsselsegmente</string>
+    <string name="diagnostics_avatar_mms">Gesendete Avatar-MMS</string>
     <string name="diagnostics_month">Monat</string>
     <string name="diagnostics_note">Zählt jedes SMS-Segment, das Relay in diesem Zyklus an das Funkmodul übergeben hat: normale SMS, verschlüsselte Nachrichten, automatische Signale und Medienschlüssel. MMS werden separat gezeigt und nicht zur SMS-Gesamtzahl addiert. Nur auf diesem Gerät gespeichert.</string>
     <string name="settings_relay_only">Nur Relay</string>

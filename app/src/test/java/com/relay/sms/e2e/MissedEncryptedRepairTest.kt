@@ -392,9 +392,10 @@ class MissedEncryptedRepairTest {
         }
     }
 
-    @Test fun `no new relay message records a run with nothing attempted`() = runTest {
+    @Test fun `no new relay message records no repair run`() = runTest {
         // Switchback with nothing new: the set Room already
-        // handled is not attempted, nothing is fed, no SMS.
+        // handled is not attempted, nothing is fed, no SMS,
+        // and Diagnostics does not count a repair run.
         coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns
             listOf("content://sms/11")
         stubReader(listOf(row(11L, fragmentBody("abcdef", 1, 1))))
@@ -406,19 +407,46 @@ class MissedEncryptedRepairTest {
         coVerify(exactly = 0) {
             receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
         }
-        verify(exactly = 1) {
-            smsCounter.recordRepairRun(
-                attempted = 0L,
-                recovered = 0L,
-                failed = 0L,
-                smsSegments = 0L,
-            )
+        verify(exactly = 0) { smsCounter.recordRepairRun(any(), any(), any(), any()) }
+    }
+
+    @Test fun `only sets after the away watermark are attempted`() = runTest {
+        coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns emptyList()
+        stubReader(
+            listOf(
+                row(11L, fragmentBody("abcdef", 1, 1)),
+                row(12L, fragmentBody("123456", 1, 1)),
+            ),
+        )
+        coEvery { sessions.sessionsCount(any()) } returns 1
+        coEvery {
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
+        } just Runs
+        every { receiveManager.isSetProcessed(any(), any()) } returns true
+
+        val result = repair().repair(afterTelephonyId = 11L)
+
+        assertThat(result.repaired).isEqualTo(1)
+        coVerify(exactly = 1) {
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), true)
         }
     }
 
-    @Test fun `segments dispatched while feeding are attributed to repair`() = runTest {
-        // The canary: if a future change makes repair send,
-        // the delta across the feed loop shows it.
+    @Test fun `a no-session set is stamped once and never recounted`() = runTest {
+        coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns emptyList()
+        stubReader(listOf(row(11L, fragmentBody("abcdef", 1, 1))))
+        coEvery { sessions.sessionsCount(any()) } returns 0
+
+        repair().repair()
+        repair().repair()
+
+        coVerify(exactly = 0) {
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
+        }
+        verify(exactly = 0) { smsCounter.recordRepairRun(any(), any(), any(), any()) }
+    }
+
+    @Test fun `feed is wrapped in the repair sms canary`() = runTest {
         coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns emptyList()
         stubReader(listOf(row(11L, fragmentBody("abcdef", 1, 1))))
         coEvery { sessions.sessionsCount(any()) } returns 1
@@ -426,32 +454,10 @@ class MissedEncryptedRepairTest {
             receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
         } just Runs
         every { receiveManager.isSetProcessed(any(), any()) } returns true
-        every { smsCounter.snapshot() } returnsMany listOf(
-            EncryptedSmsSnapshot(
-                month = "2026-12",
-                userMessageSegments = 625,
-                internalSegments = 0,
-                mediaKeySegments = 0,
-                mmsDispatched = 0,
-            ),
-            EncryptedSmsSnapshot(
-                month = "2026-12",
-                userMessageSegments = 626,
-                internalSegments = 0,
-                mediaKeySegments = 0,
-                mmsDispatched = 0,
-            ),
-        )
 
         repair().repair()
 
-        verify(exactly = 1) {
-            smsCounter.recordRepairRun(
-                attempted = 1L,
-                recovered = 1L,
-                failed = 0L,
-                smsSegments = 1L,
-            )
-        }
+        verify(exactly = 1) { smsCounter.beginRepairFeed() }
+        verify(exactly = 1) { smsCounter.endRepairFeed() }
     }
 }

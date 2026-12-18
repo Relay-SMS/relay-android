@@ -1324,6 +1324,8 @@
     <string name="sticker_pack_rename_placeholder">Nombre del paquete</string>
     <string name="sticker_pack_remove_short">Eliminar</string>
     <string name="sticker_pack_error_webm_unsupported">Este paquete contiene pegatinas de vídeo (.webm), que Relay aún no puede usar.</string>
+    <string name="sticker_pack_error_not_found">No se encontró ese paquete. Compruebe el enlace e inténtelo de nuevo.</string>
+    <string name="sticker_pack_error_too_large">Este paquete es demasiado grande para importarlo.</string>
     <string name="sticker_pack_send_title">Enviar paquete</string>
     <string name="sticker_pack_send_relay_only">Los paquetes solo se pueden enviar a contactos de Relay.</string>
     <string name="sticker_pack_send_not_relay">%1$s · no está en Relay</string>
@@ -1352,8 +1354,8 @@
     <string name="carrier_blocked_send_paused">Tu operador está bloqueando los mensajes a este contacto ahora mismo: inténtalo de nuevo más tarde.</string>
     <string name="carrier_cooldown_title">Pausa del operador</string>
     <string name="carrier_cooldown_body">Tu operador envió un aviso de bloqueo para %1$s. Suele significar que tu línea fue marcada por envíos rápidos o grandes. Es temporal, pero puede durar de 24 a 48 horas o más.\n\nRelay ha pausado solo su tráfico automático —presencia, escritura, confirmaciones de lectura y señales similares— durante 24 horas. El modo seguro para el operador no desactiva las fotos y vídeos HD ni nada que envíes tú, aunque tu operador puede bloquearlos mientras dure la marca.\n\nEl modo se desactiva solo cuando los mensajes vuelven a funcionar o termina la pausa. Para desactivarlo antes: Ajustes → Envío → Modo seguro para el operador.</string>
-    <string name="carrier_cooldown_banner">Pausa del operador: señales automáticas de Relay en pausa; tus textos y multimedia HD se siguen enviando. Toca para saber más.</string>
-    <string name="carrier_cooldown_banner_automatic">Pausa del operador: señales automáticas de Relay en pausa; tus textos y multimedia HD se siguen enviando. Toca para saber más.</string>
+    <string name="carrier_cooldown_banner">Pausa del operador: señales automáticas de Relay en pausa; tus textos y multimedia HD se siguen enviando.</string>
+    <string name="carrier_cooldown_banner_automatic">Pausa del operador: señales automáticas de Relay en pausa; tus textos y multimedia HD se siguen enviando.</string>
     <string name="sticker_send_failed">No se ha podido enviar esta pegatina.</string>
     <string name="sticker_too_large">Esta pegatina es demasiado grande para enviarla. Si tuvieran Relay, podría enviarse por partes.</string>
     <string name="sticker_over_parts_cap">Esta pegatina es demasiado grande para enviarla, incluso por partes.</string>
@@ -2057,9 +2059,17 @@
     <string name="diagnostics_automatic_read_receipts">Recibos de lectura</string>
     <string name="diagnostics_automatic_profile_avatar">Perfil y avatar</string>
     <string name="diagnostics_automatic_handshake_keys">Intercambio y claves</string>
+    <string name="diagnostics_automatic_probes">Sondas</string>
+    <string name="diagnostics_automatic_bundles">Respuestas de paquete</string>
+    <string name="diagnostics_automatic_capability">Declaraciones de capacidad</string>
+    <string name="diagnostics_automatic_group_keys">Claves de grupo</string>
+    <string name="diagnostics_automatic_key_requests">Solicitudes de clave y fragmentos</string>
+    <string name="diagnostics_automatic_status_requests">Solicitudes de estado</string>
+    <string name="diagnostics_automatic_handshake_legacy">Antes del desglose</string>
     <string name="diagnostics_automatic_mutations">Ediciones y eliminaciones</string>
     <string name="diagnostics_automatic_other">Otros / antes del desglose</string>
     <string name="diagnostics_media_key_segments">Segmentos de claves de medios</string>
+    <string name="diagnostics_avatar_mms">MMS de avatar enviados</string>
     <string name="diagnostics_month">Mes</string>
     <string name="diagnostics_note">Cuenta cada segmento SMS entregado a la radio en este ciclo: SMS normales, mensajes cifrados, señales automáticas y claves de medios. Los MMS se muestran por separado y no se suman al total SMS. Guardado solo en este dispositivo.</string>
     <string name="settings_relay_only">Solo Relay</string>

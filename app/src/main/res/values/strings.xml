@@ -1754,6 +1754,8 @@
     <string name="sticker_pack_limit_upgrade">Upgrade to Pro</string>
     <string name="sticker_pack_remove_short">Remove</string>
     <string name="sticker_pack_error_webm_unsupported">This pack contains video stickers (.webm), which Relay can\'t use yet.</string>
+    <string name="sticker_pack_error_not_found">Couldn\'t find that pack. Check the link and try again.</string>
+    <string name="sticker_pack_error_too_large">This pack is too large to import.</string>
     <string name="sticker_pack_send_title">Send pack</string>
     <string name="sticker_pack_send_relay_only">Packs can only be sent to Relay contacts.</string>
     <string name="sticker_pack_send_not_relay">%1$s · not on Relay</string>
@@ -1782,8 +1784,8 @@
     <string name="carrier_blocked_send_paused">Your carrier is blocking messages to this contact right now — try again later.</string>
     <string name="carrier_cooldown_title">Carrier cooldown</string>
     <string name="carrier_cooldown_body">Your carrier sent a message-blocking notice for %1$s. This usually means your line was flagged for rapid or large sending. It is temporary, but can last 24–48 hours or longer.\n\nRelay has paused only its automatic traffic — presence, typing, read receipts and similar signals — for 24 hours. Carrier-safe mode does not turn off HD photos &amp; videos or anything you send yourself, though your carrier may block those too while the flag lasts.\n\nCarrier-safe mode turns itself off when texting works again or the cooldown ends. To turn it off sooner, go to Settings → Sending → Carrier-safe mode.</string>
-    <string name="carrier_cooldown_banner">Carrier cooldown — automatic Relay signals paused; your texts and HD media still send. Tap to learn more.</string>
-    <string name="carrier_cooldown_banner_automatic">Carrier cooldown — automatic Relay signals paused; your texts and HD media still send. Tap to learn more.</string>
+    <string name="carrier_cooldown_banner">Carrier cooldown — automatic Relay signals paused; your texts and HD media still send.</string>
+    <string name="carrier_cooldown_banner_automatic">Carrier cooldown — automatic Relay signals paused; your texts and HD media still send.</string>
     <string name="sticker_too_large">This sticker is too large to send. If they had Relay, it could send in parts.</string>
     <string name="sticker_over_parts_cap">This sticker is too large to send, even in parts.</string>
     <string name="media_lower_quality_note">This is large, so it will be sent in lower quality — still better than a normal MMS.</string>
@@ -2049,9 +2051,17 @@
     <string name="diagnostics_automatic_read_receipts">Read receipts</string>
     <string name="diagnostics_automatic_profile_avatar">Profile &amp; avatar</string>
     <string name="diagnostics_automatic_handshake_keys">Handshake &amp; keys</string>
+    <string name="diagnostics_automatic_probes">Probes</string>
+    <string name="diagnostics_automatic_bundles">Bundle replies</string>
+    <string name="diagnostics_automatic_capability">Capability declarations</string>
+    <string name="diagnostics_automatic_group_keys">Group keys</string>
+    <string name="diagnostics_automatic_key_requests">Key &amp; chunk requests</string>
+    <string name="diagnostics_automatic_status_requests">Status requests</string>
+    <string name="diagnostics_automatic_handshake_legacy">Before sub-breakdown</string>
     <string name="diagnostics_automatic_mutations">Edits &amp; deletes</string>
     <string name="diagnostics_automatic_other">Other / before breakdown</string>
     <string name="diagnostics_media_key_segments">Media key segments</string>
+    <string name="diagnostics_avatar_mms">Avatar MMS sent</string>
     <string name="diagnostics_month">Month</string>
     <string name="diagnostics_note">Counts every SMS segment Relay handed to the radio this cycle: plain SMS, encrypted messages, automatic signals, and media keys. MMS is shown separately and is not added to the SMS total. Stored only on this device.</string>
     <string name="settings_relay_only">Relay only</string>

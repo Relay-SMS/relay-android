@@ -51,13 +51,30 @@ enum class InternalSignalBucket {
     /** Profile packets and avatar thumbnail chunks. */
     PROFILE_AVATAR,
 
+    /** Probes and automatic fallback probes. */
+    PROBES,
+
+    /** Bundle replies to probes. */
+    BUNDLES,
+
+    /** Capability declarations. */
+    CAPABILITY,
+
+    /** Group sender-key distributions/requests and group leave. */
+    GROUP_KEYS,
+
+    /** Media-key and missing-chunk requests. */
+    KEY_REQUESTS,
+
+    /** Boot/profile status requests and group-name packets. */
+    STATUS_REQUESTS,
+
     /**
-     * Handshake and key traffic: probes, bundles, capability,
-     * sender/group key distributions and requests, group
-     * leave/name, media-key and chunk requests, boot status
-     * requests.
+     * Handshake/key counts from before the detailed
+     * sub-breakdown existed (the old HANDSHAKE_KEYS bucket,
+     * migrated on load so the aggregate row stays exact).
      */
-    HANDSHAKE_KEYS,
+    HANDSHAKE_LEGACY,
 
     /** Edit/delete mutation fragments. */
     MUTATIONS,
@@ -79,6 +96,8 @@ data class EncryptedSmsSnapshot(
     val internalSegments: Long,
     val mediaKeySegments: Long,
     val mmsDispatched: Long,
+    /** Of [mmsDispatched], invisible avatar MMS (attribution, not addition). */
+    val avatarMmsDispatched: Long = 0L,
     val encryptedMessagesSent: Long = 0L,
     /** Automatic segments by signal kind; sums to [internalSegments]. */
     val internalBreakdown: Map<InternalSignalBucket, Long> = emptyMap(),
@@ -99,8 +118,8 @@ data class EncryptedSmsSnapshot(
     /**
      * Missed-encrypted repair activity this cycle (Kristin,
      * 2026-12-17): how many repair passes ran, how many
-     * message sets they attempted (fed to decrypt, or skipped
-     * for no session / a failed session lookup), how many
+     * message sets they attempted (actually fed to decrypt;
+     * no-session / lookup skips are not attempts), how many
      * recovered, how many failed, and how many SMS segments
      * were sent while a pass fed its sets. Repair is local
      * decrypt only, so [repairSmsSegments] must stay 0 — it
@@ -124,6 +143,25 @@ data class EncryptedSmsSnapshot(
     /** Automatic segments of one [bucket] kind (0 when none). */
     fun internalSegments(bucket: InternalSignalBucket): Long =
         internalBreakdown[bucket] ?: 0L
+
+    /** Handshake & keys aggregate: every detailed sub-bucket. */
+    val handshakeKeySegments: Long
+        get() = InternalSignalBucket.entries
+            .filter { it in HANDSHAKE_BUCKETS }
+            .sumOf { internalSegments(it) }
+
+    companion object {
+        /** Sub-buckets summed into the Handshake & keys row. */
+        val HANDSHAKE_BUCKETS: Set<InternalSignalBucket> = setOf(
+            InternalSignalBucket.PROBES,
+            InternalSignalBucket.BUNDLES,
+            InternalSignalBucket.CAPABILITY,
+            InternalSignalBucket.GROUP_KEYS,
+            InternalSignalBucket.KEY_REQUESTS,
+            InternalSignalBucket.STATUS_REQUESTS,
+            InternalSignalBucket.HANDSHAKE_LEGACY,
+        )
+    }
 
     /**
      * Encrypted MESSAGE segments per encrypted message sent (0
@@ -205,6 +243,7 @@ class EncryptedSmsCounter internal constructor(
     private var internalSegments = 0L
     private var mediaKeySegments = 0L
     private var mmsDispatched = 0L
+    private var avatarMmsDispatched = 0L
     private var encryptedMessagesSent = 0L
     private val internalByBucket = mutableMapOf<InternalSignalBucket, Long>()
     private val perAddress = mutableMapOf<String, Long>()
@@ -213,6 +252,7 @@ class EncryptedSmsCounter internal constructor(
     private var repairRecovered = 0L
     private var repairFailed = 0L
     private var repairSmsSegments = 0L
+    private var repairFeedDepth = 0
 
     init {
         load()
@@ -245,6 +285,12 @@ class EncryptedSmsCounter internal constructor(
         }
         val key = address.canonicalPhone()
         if (key.isNotEmpty()) perAddress[key] = (perAddress[key] ?: 0L) + 1L
+        // Causal canary: only a segment dispatched while a
+        // repair feed call is executing is attributed to
+        // repair. The old whole-pass total delta blamed
+        // unrelated presence/profile sends that happened
+        // during a long historical scan.
+        if (repairFeedDepth > 0) repairSmsSegments++
         persist()
     }
 
@@ -258,6 +304,18 @@ class EncryptedSmsCounter internal constructor(
         rollCycleIfNeeded()
         encryptedMessagesSent++
         persist()
+    }
+
+    /** Marks entry into one repair-fed decrypt call. */
+    @Synchronized
+    fun beginRepairFeed() {
+        repairFeedDepth++
+    }
+
+    /** Marks exit from one repair-fed decrypt call. */
+    @Synchronized
+    fun endRepairFeed() {
+        repairFeedDepth = (repairFeedDepth - 1).coerceAtLeast(0)
     }
 
     /**
@@ -285,9 +343,10 @@ class EncryptedSmsCounter internal constructor(
 
     /** Counts one dispatched MMS (kept apart from the SMS segment total). */
     @Synchronized
-    fun recordMms() {
+    fun recordMms(avatar: Boolean = false) {
         rollCycleIfNeeded()
         mmsDispatched++
+        if (avatar) avatarMmsDispatched++
         persist()
     }
 
@@ -302,6 +361,7 @@ class EncryptedSmsCounter internal constructor(
             internalSegments = internalSegments,
             mediaKeySegments = mediaKeySegments,
             mmsDispatched = mmsDispatched,
+            avatarMmsDispatched = avatarMmsDispatched,
             encryptedMessagesSent = encryptedMessagesSent,
             internalBreakdown = InternalSignalBucket.entries.associateWith {
                 internalByBucket[it] ?: 0L
@@ -406,6 +466,7 @@ class EncryptedSmsCounter internal constructor(
         internalSegments = 0L
         mediaKeySegments = 0L
         mmsDispatched = 0L
+        avatarMmsDispatched = 0L
         encryptedMessagesSent = 0L
         internalByBucket.clear()
         perAddress.clear()
@@ -435,10 +496,15 @@ class EncryptedSmsCounter internal constructor(
                 "internal" -> internalSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "mediaKey" -> mediaKeySegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "mms" -> mmsDispatched = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+                "avatarMms" -> avatarMmsDispatched = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "messages" -> encryptedMessagesSent = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "internalKind" -> {
                     val bucket = parts.getOrNull(1)?.let { name ->
-                        InternalSignalBucket.entries.firstOrNull { it.name == name }
+                        if (name == "HANDSHAKE_KEYS") {
+                            InternalSignalBucket.HANDSHAKE_LEGACY
+                        } else {
+                            InternalSignalBucket.entries.firstOrNull { it.name == name }
+                        }
                     }
                     val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
                     if (bucket != null && count > 0L) internalByBucket[bucket] = count
@@ -495,6 +561,7 @@ class EncryptedSmsCounter internal constructor(
                 append("internal\t").append(internalSegments).append('\n')
                 append("mediaKey\t").append(mediaKeySegments).append('\n')
                 append("mms\t").append(mmsDispatched).append('\n')
+                append("avatarMms\t").append(avatarMmsDispatched).append('\n')
                 append("messages\t").append(encryptedMessagesSent).append('\n')
                 append("repairRuns\t").append(repairRuns).append('\n')
                 append("repairAttempted\t").append(repairAttempted).append('\n')

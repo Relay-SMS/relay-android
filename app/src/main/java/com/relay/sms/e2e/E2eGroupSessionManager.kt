@@ -250,7 +250,8 @@ class E2eGroupSessionManager @Inject constructor(
         val failed = mutableListOf<String>()
         val skipped = mutableListOf<String>()
         val already = groupKeys.distributedMembers(key.groupId, key.keyId)
-        for (member in members) {
+            .map { it.canonicalPhone() }.toSet()
+        for (member in members.map { it.canonicalPhone() }.distinct()) {
             when {
                 member == key.senderAddress -> Unit // Our own address is never distributed to.
                 member in already -> skipped += member
@@ -842,7 +843,11 @@ class E2eGroupSessionManager @Inject constructor(
         now: Long,
     ) {
         val ownKey = ensureOwnKey(members, now) ?: return
-        if (sender in groupKeys.distributedMembers(ownKey.groupId, ownKey.keyId)) return
+        if (sender.canonicalPhone() in groupKeys.distributedMembers(ownKey.groupId, ownKey.keyId)
+                .map { it.canonicalPhone() }
+        ) {
+            return
+        }
         sendKeyToMember(ownKey, sender, subId, now)
     }
 

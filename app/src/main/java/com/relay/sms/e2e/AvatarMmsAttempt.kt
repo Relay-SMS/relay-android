@@ -50,6 +50,7 @@ internal class AvatarMmsAttempt(
         address: String,
         subId: Int?,
         snapshot: OwnProfileRepository.Snapshot,
+        force: Boolean = false,
     ): Boolean {
         val capable = runCatching {
             peerRepository.laterCapabilityFlags(address).avatarMmsCapable
@@ -70,7 +71,22 @@ internal class AvatarMmsAttempt(
         // it replaces — a failed dispatch still counts as the
         // attempt, and the caller falls back to SMS chunks.
         val attemptKey = "avatar-mms:$canonical:$hash:${snapshot.updatedAtMs}"
-        if (!clock.tryAcquire(attemptKey, now, dedupeWindowMs)) {
+        // Permanent per peer+hash+stamp (state prefix, never
+        // pruned): the old 6-hour window re-sent the same
+        // unchanged avatar MMS whenever any later profile
+        // send landed after it expired. Only an explicit
+        // mismatch request (force: peer lacks the file)
+        // re-attempts, bounded by the responder cap.
+        if (!force && clock.get(attemptKey) != null) {
+            recorder?.recordEvent(
+                "avatar-mms-fallback",
+                "Avatar MMS already attempted for this profile; SMS fallback.",
+            )
+            return false
+        }
+        if (force) {
+            clock.put(attemptKey, AutomaticSignalClock.Entry(now))
+        } else if (!clock.tryAcquire(attemptKey, now, dedupeWindowMs)) {
             recorder?.recordEvent(
                 "avatar-mms-fallback",
                 "Avatar MMS already attempted for this profile; SMS fallback.",

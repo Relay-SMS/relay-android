@@ -227,6 +227,9 @@ class AutomaticSignalClock @Inject constructor(
             "rescue-incident:",
             "manual-retry:",
             "rescue-banner-dismissed:",
+            "avatar-mms:",
+            "profile-pending:",
+            "repair-set:",
         )
     }
 }

@@ -58,12 +58,14 @@ class TelegramStickerPackDownloaderTest {
         batchSize: Int = 8,
         batches: Int = 2,
         title: String = "Cats",
+        skippedVideo: Int = 0,
     ): ByteArray {
         val stickers = (0 until count).joinToString(",") {
             """{"index":$it,"emoji":"🐱"}"""
         }
         return (
             """{"setName":"Cats_By_Example","title":"$title","count":$count,""" +
+                """"skippedVideo":$skippedVideo,""" +
                 """"batchSize":$batchSize,"batches":$batches,"stickers":[$stickers],""" +
                 """"session":"sess-1"}"""
             ).toByteArray()
@@ -295,5 +297,61 @@ class TelegramStickerPackDownloaderTest {
             ),
         )
         assertThat(harness.calls).isEmpty()
+    }
+
+    @Test
+    fun `an all-video pack refusal says webm not download failed`() {
+        val harness = Harness {
+            TelegramFetchResponse(
+                status = 422,
+                body = null,
+                retryAfter = null,
+                errorCode = "unsupported_sticker_format",
+            )
+        }
+        assertThat(harness.download()).isEqualTo(
+            TelegramStickerPackDownloader.DownloadResult.Rejected(
+                InstallRejection.UNSUPPORTED_WEBM,
+            ),
+        )
+        assertThat(harness.calls).hasSize(1)
+    }
+
+    @Test
+    fun `proxy error codes map to their honest rejection`() {
+        assertThat(
+            telegramFailureFor(404, "telegram_set_not_found"),
+        ).isEqualTo(
+            TelegramStickerPackDownloader.DownloadResult.Rejected(
+                InstallRejection.PACK_NOT_FOUND,
+            ),
+        )
+        assertThat(
+            telegramFailureFor(413, "telegram_pack_too_large"),
+        ).isEqualTo(
+            TelegramStickerPackDownloader.DownloadResult.Rejected(
+                InstallRejection.PACK_TOO_LARGE,
+            ),
+        )
+        assertThat(
+            parseTelegramErrorCode(
+                """{"error":"unsupported_sticker_format","videoCount":30}"""
+                    .toByteArray(),
+            ),
+        ).isEqualTo("unsupported_sticker_format")
+    }
+
+    @Test
+    fun `skipped video count rides along on a mixed pack`() {
+        val harness = Harness { call ->
+            when {
+                call.url.endsWith("/meta") ->
+                    ok(metaJson(count = 2, batches = 1, skippedVideo = 3))
+                else -> ok(batchZip(0..1))
+            }
+        }
+        val ready = harness.download()
+            as TelegramStickerPackDownloader.DownloadResult.Ready
+        assertThat(ready.skippedVideo).isEqualTo(3)
     }
 }

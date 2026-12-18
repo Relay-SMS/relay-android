@@ -1309,6 +1309,8 @@
     <string name="sticker_pack_rename_placeholder">Nom du pack</string>
     <string name="sticker_pack_remove_short">Supprimer</string>
     <string name="sticker_pack_error_webm_unsupported">Ce pack contient des autocollants vidéo (.webm), que Relay ne peut pas encore utiliser.</string>
+    <string name="sticker_pack_error_not_found">Pack introuvable. Vérifiez le lien et réessayez.</string>
+    <string name="sticker_pack_error_too_large">Ce pack est trop volumineux pour être importé.</string>
     <string name="sticker_pack_send_title">Envoyer le pack</string>
     <string name="sticker_pack_send_relay_only">Les packs ne peuvent être envoyés qu\'à des contacts Relay.</string>
     <string name="sticker_pack_send_not_relay">%1$s · pas sur Relay</string>
@@ -1337,8 +1339,8 @@
     <string name="carrier_blocked_send_paused">Votre opérateur bloque actuellement les messages vers ce contact — réessayez plus tard.</string>
     <string name="carrier_cooldown_title">Pause opérateur</string>
     <string name="carrier_cooldown_body">Votre opérateur a signalé un blocage pour %1$s. Cela signifie généralement que votre ligne a été signalée pour des envois rapides ou volumineux. C’est temporaire, mais cela peut durer de 24 à 48 heures, voire plus.\n\nRelay a mis en pause uniquement son trafic automatique — présence, saisie, accusés de lecture et signaux similaires — pendant 24 heures. Le mode sûr pour l’opérateur ne désactive ni les photos et vidéos HD ni ce que vous envoyez vous-même, mais votre opérateur peut les bloquer tant que le signalement dure.\n\nLe mode se désactive tout seul quand les messages refonctionnent ou à la fin de la pause. Pour le désactiver plus tôt : Réglages → Envoi → Mode sûr pour l’opérateur.</string>
-    <string name="carrier_cooldown_banner">Pause opérateur — signaux automatiques de Relay en pause ; vos textes et médias HD s’envoient toujours. Touchez pour en savoir plus.</string>
-    <string name="carrier_cooldown_banner_automatic">Pause opérateur — signaux automatiques de Relay en pause ; vos textes et médias HD s’envoient toujours. Touchez pour en savoir plus.</string>
+    <string name="carrier_cooldown_banner">Pause opérateur — signaux automatiques de Relay en pause ; vos textes et médias HD s’envoient toujours.</string>
+    <string name="carrier_cooldown_banner_automatic">Pause opérateur — signaux automatiques de Relay en pause ; vos textes et médias HD s’envoient toujours.</string>
     <string name="sticker_send_failed">Impossible d\'envoyer cet autocollant.</string>
     <string name="sticker_too_large">Cet autocollant est trop volumineux pour être envoyé. Si la personne avait Relay, il pourrait être envoyé en plusieurs parties.</string>
     <string name="sticker_over_parts_cap">Cet autocollant est trop volumineux pour être envoyé, même en plusieurs parties.</string>
@@ -2032,9 +2034,17 @@
     <string name="diagnostics_automatic_read_receipts">Accusés de lecture</string>
     <string name="diagnostics_automatic_profile_avatar">Profil et avatar</string>
     <string name="diagnostics_automatic_handshake_keys">Échange et clés</string>
+    <string name="diagnostics_automatic_probes">Sondes</string>
+    <string name="diagnostics_automatic_bundles">Réponses de bundle</string>
+    <string name="diagnostics_automatic_capability">Déclarations de capacité</string>
+    <string name="diagnostics_automatic_group_keys">Clés de groupe</string>
+    <string name="diagnostics_automatic_key_requests">Demandes de clé et de fragments</string>
+    <string name="diagnostics_automatic_status_requests">Demandes de statut</string>
+    <string name="diagnostics_automatic_handshake_legacy">Avant le détail</string>
     <string name="diagnostics_automatic_mutations">Modifications et suppressions</string>
     <string name="diagnostics_automatic_other">Autres / avant le détail</string>
     <string name="diagnostics_media_key_segments">Segments de clés média</string>
+    <string name="diagnostics_avatar_mms">MMS d\'avatar envoyés</string>
     <string name="diagnostics_month">Mois</string>
     <string name="diagnostics_note">Compte chaque segment SMS transmis à la radio pendant ce cycle : SMS ordinaires, messages chiffrés, signaux automatiques et clés média. Les MMS sont affichés séparément et ne sont pas ajoutés au total SMS. Stocké uniquement sur cet appareil.</string>
     <string name="settings_relay_only">Relay uniquement</string>

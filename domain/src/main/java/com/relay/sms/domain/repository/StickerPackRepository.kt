@@ -106,6 +106,8 @@ interface StickerPackRepository : StickerPackSyncRepository {
         NOT_TRANSPARENT,
         UNSUPPORTED_FORMAT,
         UNSUPPORTED_WEBM,
+        PACK_NOT_FOUND,
+        PACK_TOO_LARGE,
         DOWNLOAD_FAILED,
         DECRYPT_FAILED,
         IO_ERROR,

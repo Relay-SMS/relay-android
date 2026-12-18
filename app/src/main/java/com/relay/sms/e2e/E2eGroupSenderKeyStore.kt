@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.E2eGroupDistributionDao
 import com.relay.sms.data.local.db.dao.E2eGroupKeyDao
 import com.relay.sms.data.local.db.entity.E2eGroupDistributionEntity
@@ -276,7 +277,7 @@ class E2eGroupSenderKeyStore @Inject constructor(
         distributionDao.insert(
             E2eGroupDistributionEntity(
                 groupId = groupId,
-                memberAddress = memberAddress,
+                memberAddress = memberAddress.canonicalPhone(),
                 keyId = keyId,
                 distributedAt = now,
             ),
@@ -285,7 +286,7 @@ class E2eGroupSenderKeyStore @Inject constructor(
 
     /** When we last sent this key to this member, or null when never sent. */
     suspend fun distributionAt(groupId: String, memberAddress: String, keyId: String): Long? =
-        distributionDao.find(groupId, memberAddress, keyId)?.distributedAt
+        distributionDao.find(groupId, memberAddress.canonicalPhone(), keyId)?.distributedAt
 
     /** The members we already sent this key to (the send-path ensure skips them). */
     suspend fun distributedMembers(groupId: String, keyId: String): Set<String> =

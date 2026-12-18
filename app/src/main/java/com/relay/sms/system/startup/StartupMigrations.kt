@@ -653,9 +653,20 @@ class StartupMigrations @Inject constructor(
             return
         }
         val mode = runCatching { settings.flow.first().mode }.getOrNull() ?: return
-        if (mode != DeviceMode.HUB) return
-        if (advanced.missedEncryptedRepairedV62) return
-        val result = missedEncryptedRepair.get().repair()
+        if (mode != DeviceMode.HUB || advanced.missedEncryptedRepairedV62) return
+        val afterId = advanced.awaySmsWatermark
+        if (afterId == null) {
+            // No observed away period: merely being default
+            // is not a repair trigger, and historical sets
+            // must not be scanned/attempted. Seed complete;
+            // losing the role later clears the flag and
+            // snapshots a watermark for that away period.
+            settings.update { s ->
+                s.copy(advanced = s.advanced.copy(missedEncryptedRepairedV62 = true))
+            }
+            return
+        }
+        val result = missedEncryptedRepair.get().repair(afterId)
         if (result.complete) {
             settings.update { s ->
                 s.copy(advanced = s.advanced.copy(missedEncryptedRepairedV62 = true))

@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.carrier.EncryptedSmsCounter
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.sms.TelephonyReader
@@ -182,7 +183,7 @@ class MissedEncryptedRepair @Inject constructor(
         val fragment: E2eWireFormat.Fragment,
     )
 
-    suspend fun repair(): Result = withContext(io) {
+    suspend fun repair(afterTelephonyId: Long? = null): Result = withContext(io) {
         val mirrored = runCatching {
             messageDao.listMirroredTelephonyUrisIncludingVault()
         }.onFailure {
@@ -200,6 +201,18 @@ class MissedEncryptedRepair @Inject constructor(
                     if (!row.body.startsWith(E2eWireFormat.MAGIC)) return@forEach
                     val fragment = E2eWireFormat.parseFragment(row.body) ?: return@forEach
                     val uri = row.telephonyUri ?: return@forEach
+                    // Strict switch-back rule (Kristin,
+                    // 2026-12-17): only provider rows that
+                    // landed after Relay lost the default role
+                    // are new. Historical RLY1 sets are never
+                    // re-attempted merely because Relay became
+                    // default again.
+                    val telephonyId = uri.substringAfterLast('/').toLongOrNull()
+                    if (afterTelephonyId != null &&
+                        (telephonyId == null || telephonyId <= afterTelephonyId)
+                    ) {
+                        return@forEach
+                    }
                     candidates += Candidate(row.address, uri, row.date, row.subId, fragment)
                 }
             }
@@ -209,11 +222,6 @@ class MissedEncryptedRepair @Inject constructor(
         if (!walked) return@withContext incompleteResult()
         var repaired = 0
         var fed = 0
-        // SMS total before feeding: the delta across the feed
-        // loop is what Diagnostics attributes to repair. The
-        // provider walk above sends nothing, so the window is
-        // only the decrypt feeds themselves.
-        val segmentsBeforeFeed = smsCounter?.snapshot()?.totalSegments ?: 0L
         var skippedNoSession = 0
         var skippedLookupFailed = 0
         // One session lookup per sender, cached for the run: the
@@ -226,40 +234,45 @@ class MissedEncryptedRepair @Inject constructor(
         val sessionByAddress = HashMap<String, Boolean>()
         for (rows in candidates.groupBy { it.address to it.fragment.messageId }.values) {
             val sorted = rows.sortedBy { it.fragment.index }
-            when (decideFeed(sorted, mirroredSet, sessionByAddress)) {
+            val decision = decideFeed(sorted, mirroredSet, sessionByAddress)
+            // One repair decision per set, ever. Stamp skips
+            // as well as feeds: no-session and lookup-failed
+            // sets previously had no stamp, so every pass
+            // recounted the same historical sets as attempted
+            // and failed (1,015 attempts, 0 recovered).
+            if (decision != FeedDecision.ALREADY_HANDLED &&
+                decision != FeedDecision.SKIP_ALREADY_ATTEMPTED
+            ) {
+                clock.put(
+                    repairAttemptKey(sorted.first()),
+                    AutomaticSignalClock.Entry(System.currentTimeMillis()),
+                )
+            }
+            when (decision) {
                 FeedDecision.ALREADY_HANDLED -> Unit
                 FeedDecision.SKIP_NO_SESSION -> skippedNoSession++
                 FeedDecision.SKIP_LOOKUP_FAILED -> skippedLookupFailed++
-                FeedDecision.SKIP_RECENTLY_ATTEMPTED -> Unit
+                FeedDecision.SKIP_ALREADY_ATTEMPTED -> Unit
                 FeedDecision.FEED -> {
                     fed++
                     val first = sorted.first()
-                    sorted.forEach { row ->
-                        receiveManager.handleFragment(
-                            address = row.address,
-                            fragment = row.fragment,
-                            telephonyUri = row.telephonyUri,
-                            dateMs = row.dateMs,
-                            subId = row.subId,
-                            // Round 70 — a repair-fed decrypt failure
-                            // mints no placeholder (the set is old,
-                            // not a new message). 2026-12-17 — and
-                            // fires no rescue re-probe: background
-                            // repair of old sets never emits
-                            // automatic traffic.
-                            fromRepair = true,
-                        )
+                    smsCounter?.beginRepairFeed()
+                    try {
+                        sorted.forEach { row ->
+                            receiveManager.handleFragment(
+                                address = row.address,
+                                fragment = row.fragment,
+                                telephonyUri = row.telephonyUri,
+                                dateMs = row.dateMs,
+                                subId = row.subId,
+                                fromRepair = true,
+                            )
+                        }
+                    } finally {
+                        smsCounter?.endRepairFeed()
                     }
                     if (receiveManager.isSetProcessed(first.address, first.fragment.messageId)) {
                         repaired++
-                    } else {
-                        // Stamp the failed attempt so the next
-                        // pass does not re-feed this set for a
-                        // day (see [decideFeed]).
-                        clock.put(
-                            repairAttemptKey(first),
-                            AutomaticSignalClock.Entry(System.currentTimeMillis()),
-                        )
                     }
                 }
             }
@@ -276,31 +289,25 @@ class MissedEncryptedRepair @Inject constructor(
                 skippedLookupFailed,
             )
         }
-        val attempted = fed + skippedNoSession + skippedLookupFailed
-        smsCounter?.recordRepairRun(
-            attempted = attempted.toLong(),
-            recovered = repaired.toLong(),
-            failed = (attempted - repaired).toLong(),
-            smsSegments = (smsCounter.snapshot().totalSegments - segmentsBeforeFeed)
-                .coerceAtLeast(0L),
-        )
+        // Attempted means actually fed to decrypt. Sets
+        // skipped for no session / lookup failure were never
+        // attempted; counting them made historical sets read
+        // as 1,015 failed repairs. A pass with nothing new
+        // fed is not a Diagnostics repair run at all.
+        if (fed > 0) {
+            smsCounter?.recordRepairRun(
+                attempted = fed.toLong(),
+                recovered = repaired.toLong(),
+                failed = (fed - repaired).toLong(),
+                smsSegments = 0L,
+            )
+        }
         Result(repaired = repaired, complete = true)
     }
 
-    /**
-     * A pass that could not read the provider/Room still
-     * counts as a repair run in Diagnostics (attempted
-     * nothing, sent nothing) before reporting incomplete.
-     */
-    private fun incompleteResult(): Result {
-        smsCounter?.recordRepairRun(
-            attempted = 0L,
-            recovered = 0L,
-            failed = 0L,
-            smsSegments = 0L,
-        )
-        return Result(repaired = 0, complete = false)
-    }
+    /** A failed read attempted nothing and records no run. */
+    private fun incompleteResult(): Result =
+        Result(repaired = 0, complete = false)
 
     /**
      * Round 63 — whether a candidate set is fed through the live
@@ -328,20 +335,12 @@ class MissedEncryptedRepair @Inject constructor(
         /** Feed the set through [E2eReceiveManager.handleFragment]. */
         FEED,
 
-        /**
-         * The set's repair feed failed within the day: skip
-         * until [REPAIR_RETRY_INTERVAL_MS] elapses (2026-12-17).
-         */
-        SKIP_RECENTLY_ATTEMPTED,
+        /** This set already had its one repair decision. */
+        SKIP_ALREADY_ATTEMPTED,
     }
 
     private fun repairAttemptKey(first: Candidate): String =
-        "repair-set:${first.address}:${first.fragment.messageId}"
-
-    private companion object {
-        /** One repair re-feed per failed set per day at most. */
-        const val REPAIR_RETRY_INTERVAL_MS: Long = 24 * 60 * 60 * 1000L
-    }
+        "repair-set:${first.address.canonicalPhone()}:${first.fragment.messageId}"
 
     private suspend fun decideFeed(
         sorted: List<Candidate>,
@@ -361,11 +360,8 @@ class MissedEncryptedRepair @Inject constructor(
         // per peer per pass. A session that heals later is
         // picked up by the next day's pass or the thread-open
         // kept-ciphertext retry.
-        val lastAttempt = clock.get(repairAttemptKey(first))?.atMs
-        if (lastAttempt != null &&
-            System.currentTimeMillis() - lastAttempt < REPAIR_RETRY_INTERVAL_MS
-        ) {
-            return FeedDecision.SKIP_RECENTLY_ATTEMPTED
+        if (clock.get(repairAttemptKey(first)) != null) {
+            return FeedDecision.SKIP_ALREADY_ATTEMPTED
         }
         // Session lookup, cached per sender for the run (see the
         // cache comment in [repair]).

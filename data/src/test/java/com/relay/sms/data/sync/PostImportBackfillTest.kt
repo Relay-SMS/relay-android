@@ -189,6 +189,7 @@ class PostImportBackfillTest {
                         lastSyncedMmsId = 4L,
                         awaySmsWatermark = 3L,
                         awayMmsWatermark = 2L,
+                        missedEncryptedRepairedV62 = true,
                     ),
             ),
         )

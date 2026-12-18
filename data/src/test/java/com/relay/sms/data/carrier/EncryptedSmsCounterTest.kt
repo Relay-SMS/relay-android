@@ -287,4 +287,57 @@ class EncryptedSmsCounterTest {
         assertThat(rolled.repairRuns).isEqualTo(0L)
         assertThat(rolled.repairRecovered).isEqualTo(0L)
     }
+
+    @Test
+    fun `repair sms canary only counts sends during a repair feed`() {
+        val counter = counter { LocalDate.of(2026, 12, 17) }
+        counter.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+15551234567",
+            InternalSignalBucket.PRESENCE,
+        )
+        assertThat(counter.snapshot().repairSmsSegments).isEqualTo(0L)
+        counter.beginRepairFeed()
+        counter.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+15551234567",
+            InternalSignalBucket.PROBES,
+        )
+        counter.endRepairFeed()
+        assertThat(counter.snapshot().repairSmsSegments).isEqualTo(1L)
+    }
+
+    @Test
+    fun `legacy handshake bucket migrates into sub-breakdown aggregate`() {
+        File(dir, "counter.tsv").writeText(
+            "month\t2026-12\n" +
+                "resetDay\t1\n" +
+                "cycleStart\t2026-12-01\n" +
+                "internal\t161\n" +
+                "internalKind\tHANDSHAKE_KEYS\t161\n",
+        )
+        val counter = counter { LocalDate.of(2026, 12, 17) }
+        assertThat(counter.snapshot().handshakeKeySegments).isEqualTo(161L)
+        assertThat(
+            counter.snapshot().internalSegments(
+                InternalSignalBucket.HANDSHAKE_LEGACY,
+            ),
+        ).isEqualTo(161L)
+        counter.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+15551234567",
+            InternalSignalBucket.PROBES,
+        )
+        counter.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+15551234567",
+            InternalSignalBucket.BUNDLES,
+        )
+        val after = counter.snapshot()
+        assertThat(after.handshakeKeySegments).isEqualTo(163L)
+        assertThat(after.internalSegments(InternalSignalBucket.PROBES)).isEqualTo(1L)
+        assertThat(after.internalSegments(InternalSignalBucket.BUNDLES)).isEqualTo(1L)
+        assertThat(after.internalBreakdown.values.sum())
+            .isEqualTo(after.internalSegments)
+    }
 }

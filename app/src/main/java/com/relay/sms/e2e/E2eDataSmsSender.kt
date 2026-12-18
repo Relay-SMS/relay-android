@@ -500,13 +500,20 @@ class E2eDataSmsSenderImpl @Inject constructor(
         DataSmsKind.MESSAGE_MUTATION ->
             com.relay.sms.data.carrier.InternalSignalBucket.MUTATIONS
         DataSmsKind.MEDIA_KEY, DataSmsKind.GROUP_MEDIA_KEY -> null
-        DataSmsKind.PROBE, DataSmsKind.BUNDLE, DataSmsKind.AUTO_FALLBACK,
-        DataSmsKind.CAPABILITY, DataSmsKind.SENDER_KEY,
-        DataSmsKind.GROUP_KEY_REQUEST, DataSmsKind.GROUP_LEAVE,
-        DataSmsKind.MEDIA_KEY_REQUEST, DataSmsKind.CHUNK_REQUEST,
-        DataSmsKind.BOOT_STATUS_REQUEST, DataSmsKind.GROUP_BOOT_STATUS_REQUEST,
-        DataSmsKind.GROUP_NAME,
-        -> com.relay.sms.data.carrier.InternalSignalBucket.HANDSHAKE_KEYS
+        DataSmsKind.PROBE, DataSmsKind.AUTO_FALLBACK ->
+            com.relay.sms.data.carrier.InternalSignalBucket.PROBES
+        DataSmsKind.BUNDLE ->
+            com.relay.sms.data.carrier.InternalSignalBucket.BUNDLES
+        DataSmsKind.CAPABILITY ->
+            com.relay.sms.data.carrier.InternalSignalBucket.CAPABILITY
+        DataSmsKind.SENDER_KEY, DataSmsKind.GROUP_KEY_REQUEST,
+        DataSmsKind.GROUP_LEAVE ->
+            com.relay.sms.data.carrier.InternalSignalBucket.GROUP_KEYS
+        DataSmsKind.MEDIA_KEY_REQUEST, DataSmsKind.CHUNK_REQUEST ->
+            com.relay.sms.data.carrier.InternalSignalBucket.KEY_REQUESTS
+        DataSmsKind.BOOT_STATUS_REQUEST,
+        DataSmsKind.GROUP_BOOT_STATUS_REQUEST, DataSmsKind.GROUP_NAME ->
+            com.relay.sms.data.carrier.InternalSignalBucket.STATUS_REQUESTS
     }
 
     private companion object {

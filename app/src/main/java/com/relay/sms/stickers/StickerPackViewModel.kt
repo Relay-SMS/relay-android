@@ -405,7 +405,7 @@ class StickerPackViewModel @Inject constructor(
                             when (assembled) {
                                 is StickerPackImporter.AssembleResult.Ready ->
                                     installOrPromptName(
-                                        assembled,
+                                        assembled.withSkippedVideo(downloaded.skippedVideo),
                                         StickerPackInstallSource.TELEGRAM_LINK,
                                     )
                                 is StickerPackImporter.AssembleResult.Rejected ->
@@ -1019,4 +1019,29 @@ sealed interface PackSendResult {
 
     /** Multi-message pack held while the carrier cooldown runs. */
     data object CarrierPaused : PackSendResult
+}
+
+/**
+ * This assembled pack with the proxy's skipped video stickers
+ * folded into its import summary, so the Pack added box says
+ * how many were left out instead of silently importing fewer.
+ */
+private fun StickerPackImporter.AssembleResult.Ready.withSkippedVideo(
+    skippedVideo: Int,
+): StickerPackImporter.AssembleResult.Ready {
+    if (skippedVideo <= 0) return this
+    val summary = pack.importSummary
+    return copy(
+        pack = pack.copy(
+            importSummary = summary.copy(
+                kept = if (summary.kept > 0) summary.kept else pack.pack.stickerCount,
+                skipped = summary.skipped + List(skippedVideo) {
+                    StickerImportSummary.SkippedSticker(
+                        name = "video",
+                        reason = "video stickers aren't supported yet",
+                    )
+                },
+            ),
+        ),
+    )
 }

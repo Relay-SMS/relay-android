@@ -215,6 +215,21 @@ class ProfileSender @Inject constructor(
         if (state != E2ePeerState.ENCRYPTED) return false
         val snapshot = runCatching { ownProfileRepository.snapshot() }.getOrNull()
             ?: return false
+        // Already announced to / acked by this peer at this
+        // stamp: establishment/rescue is not a change, and an
+        // unchanged profile must not re-send packet + avatar
+        // MMS (Kristin 2026-12-17, MMS 9->10 with no edit).
+        // First connect has neither record and sends in full;
+        // an explicit mismatch request uses sendProfile.
+        val canonical = address.canonicalPhone()
+        val announced = clock.get(
+            AutomaticSignalClock.PROFILE_ANNOUNCE_PREFIX + canonical,
+        )?.stamp
+        val alreadyHeld = announced == snapshot.updatedAtMs ||
+            ackedStamp(canonical) >= snapshot.updatedAtMs
+        if (snapshot.updatedAtMs != 0L && alreadyHeld) {
+            return false
+        }
         val sendable = if (snapshot.updatedAtMs == 0L) {
             snapshot.copy(updatedAtMs = System.currentTimeMillis())
         } else {
@@ -351,15 +366,27 @@ class ProfileSender @Inject constructor(
         snapshot: OwnProfileRepository.Snapshot,
     ) {
         val canonical = address.canonicalPhone()
+        // Peer already acked this stamp: no pending entry, no
+        // retry loop re-sending an unchanged profile.
+        if (ackedStamp(canonical) >= snapshot.updatedAtMs &&
+            snapshot.updatedAtMs != 0L
+        ) {
+            return
+        }
         synchronized(pendingAckByPeer) {
             val existing = pendingAckByPeer[canonical]
-            val attempts = if (existing != null &&
-                existing.updatedAtMs == snapshot.updatedAtMs &&
-                existing.avatarHashHex == snapshot.avatarHashHex
-            ) {
-                existing.attempts
-            } else {
-                1
+            // Persisted pending record: a restart must not
+            // reset the attempt count and restart the retry
+            // cycle for the same unchanged profile.
+            val persisted = clock.get("profile-pending:$canonical")
+            val attempts = when {
+                existing != null &&
+                    existing.updatedAtMs == snapshot.updatedAtMs &&
+                    existing.avatarHashHex == snapshot.avatarHashHex ->
+                    existing.attempts
+                persisted != null && persisted.stamp == snapshot.updatedAtMs ->
+                    persisted.count.coerceAtLeast(1)
+                else -> 1
             }
             pendingAckByPeer[canonical] = PendingAck(
                 updatedAtMs = snapshot.updatedAtMs,
@@ -369,6 +396,14 @@ class ProfileSender @Inject constructor(
                 lastSentAtMs = nowMs(),
             )
         }
+        clock.put(
+            "profile-pending:$canonical",
+            AutomaticSignalClock.Entry(
+                nowMs(),
+                count = pendingAttempt(address),
+                stamp = snapshot.updatedAtMs,
+            ),
+        )
         recorder?.recordEvent(
             "avatar-profile-send",
             "Profile sent; attempt=${pendingAttempt(address)}; " +
@@ -411,13 +446,24 @@ class ProfileSender @Inject constructor(
     internal suspend fun retryPendingAck(address: String) {
         val canonical = address.canonicalPhone()
         val pending = synchronized(pendingAckByPeer) { pendingAckByPeer[canonical] }
-            ?: return
+            ?: clock.get("profile-pending:$canonical")?.let { entry ->
+                PendingAck(entry.stamp, null, null, entry.count, entry.atMs)
+            } ?: return
+        if (ackedStamp(canonical) >= pending.updatedAtMs &&
+            pending.updatedAtMs != 0L
+        ) {
+            synchronized(pendingAckByPeer) { pendingAckByPeer.remove(canonical) }
+            clock.remove("profile-pending:$canonical")
+            return
+        }
         val snapshot = runCatching { ownProfileRepository.snapshot() }.getOrNull()
+        val hashMatches = pending.avatarHashHex == null ||
+            snapshot?.avatarHashHex == pending.avatarHashHex
         val stillCurrent = snapshot != null &&
-            snapshot.updatedAtMs == pending.updatedAtMs &&
-            snapshot.avatarHashHex == pending.avatarHashHex
+            snapshot.updatedAtMs == pending.updatedAtMs && hashMatches
         if (!stillCurrent || snapshot == null) {
             synchronized(pendingAckByPeer) { pendingAckByPeer.remove(canonical) }
+            clock.remove("profile-pending:$canonical")
             return
         }
         synchronized(pendingAckByPeer) {
@@ -461,6 +507,9 @@ class ProfileSender @Inject constructor(
             } else {
                 false
             }
+        }
+        if (ack.updatedAtMs >= (clock.get("profile-pending:$canonical")?.stamp ?: Long.MAX_VALUE)) {
+            clock.remove("profile-pending:$canonical")
         }
         // A stale ack must not cancel the live retry job.
         if (cleared) {
@@ -606,7 +655,10 @@ class ProfileSender @Inject constructor(
         // 2026-12-15): no SMS chunk burst. The profile packet
         // already went out; the peer keeps its old avatar
         // until an MMS lands or the user opts in.
-        if (!avatarSmsFallbackEnabled()) return
+        // An explicit mismatch request (force: peer lacks
+        // the file) still heals via chunks — never a second
+        // avatar MMS for the same profile.
+        if (!avatarSmsFallbackEnabled() && !force) return
         sendChunksAndRepeat(address, subId, snapshot, packet, force)
     }
 
@@ -615,7 +667,8 @@ class ProfileSender @Inject constructor(
         address: String,
         subId: Int?,
         snapshot: OwnProfileRepository.Snapshot,
-    ): Boolean = avatarMmsAttempt.trySend(address, subId, snapshot)
+        force: Boolean = false,
+    ): Boolean = avatarMmsAttempt.trySend(address, subId, snapshot, force)
 
     /**
      * The avatar chunk burst for [address], then the profile
@@ -850,6 +903,27 @@ class ProfileSender @Inject constructor(
         val last = clock.get(
             AutomaticSignalClock.PROFILE_ANNOUNCE_PREFIX + canonical,
         )
+        // No announce record for an already-encrypted peer
+        // whose profile is NOT a recent change: the record
+        // system is newer than the connection, so absence
+        // proves nothing changed — seed silently instead of
+        // sending packet + avatar MMS for an unchanged
+        // profile (Kristin 2026-12-17). A recent edit with
+        // no record (fan-out missed this peer) still
+        // announces; first connect sends via
+        // sendCurrentProfile; mismatch via explicit request.
+        if (last == null && snapshot.updatedAtMs != 0L &&
+            nowMs() - snapshot.updatedAtMs > RECENT_CHANGE_MS
+        ) {
+            recordAnnounced(address, snapshot.updatedAtMs)
+            return false
+        }
+        if (snapshot.updatedAtMs != 0L &&
+            ackedStamp(canonical) >= snapshot.updatedAtMs
+        ) {
+            recordAnnounced(address, snapshot.updatedAtMs)
+            return false
+        }
         // Entry existence + equal stamp = already announced,
         // including a never-edited profile at stamp 0: no
         // entry means never announced, an entry stamped 0
@@ -861,8 +935,13 @@ class ProfileSender @Inject constructor(
             // unacknowledged profile re-sends on re-enter once
             // the first retry interval has passed.
             val pending = synchronized(pendingAckByPeer) { pendingAckByPeer[canonical] }
+            // Bounded like the scheduled cycle: once the ack
+            // retries are exhausted, re-entering the thread
+            // must not mint another packet every entry for a
+            // peer whose ack never lands (inactive Relay).
             val retryDue = pending != null &&
                 pending.updatedAtMs == snapshot.updatedAtMs &&
+                pending.attempts <= ACK_RETRY_DELAYS_MS.size &&
                 nowMs() - pending.lastSentAtMs >= ACK_RETRY_DELAYS_MS.first()
             val state = if (retryDue) {
                 runCatching { peerRepository.state(address) }.getOrNull()
@@ -870,9 +949,14 @@ class ProfileSender @Inject constructor(
                 null
             }
             if (retryDue && state == E2ePeerState.ENCRYPTED) {
-                // Packet-only: re-entering a thread must never
-                // re-burst avatar chunks (see retryPendingAck).
-                sendProfile(address, subId, snapshot, includeChunks = false)
+                // Packet-only, through the bounded retry path
+                // so the attempt count actually increments:
+                // a direct sendProfile here kept attempts at
+                // 1 forever, so every re-entry past 5 minutes
+                // minted another packet for a peer whose ack
+                // never lands.
+                retryPendingAck(address)
+                true
             } else {
                 false
             }
@@ -1163,6 +1247,21 @@ class ProfileSender @Inject constructor(
 
         /** One missing-chunk repair ask per identical request inside this window. */
         const val REPAIR_ASK_DEDUPE_MS: Long = 60_000L
+
+        /**
+         * A profile edit this young counts as a recent change
+         * for the no-record seed in [announceIfChanged]: an
+         * edit fan-out that missed a peer heals on thread
+         * entry inside this window. Older than this, absence
+         * of a record seeds silently — the peer either holds
+         * the profile already (the common case: the record
+         * system is newer than the connection) or pulls it
+         * with its own profile request. 30 days here meant a
+         * week-old unchanged avatar still sent packet +
+         * avatar MMS on first thread entry after the record
+         * system shipped (Kristin 2026-12-17).
+         */
+        const val RECENT_CHANGE_MS: Long = 48L * 60 * 60 * 1000
 
         /** Duplicate-burst coalescing window per peer + avatar. */
         const val BURST_DEDUPE_MS: Long = 6 * 60 * 60 * 1000L
