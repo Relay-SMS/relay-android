@@ -343,9 +343,7 @@ class BootStatusRequesterTest {
         assertThat(sent).isEqualTo(2)
         assertThat(harness.sender.sent.filter { it.kind == DataSmsKind.BOOT_STATUS_REQUEST })
             .hasSize(2)
-        assertThat(harness.sender.sent.filter {
-            it.kind == DataSmsKind.GROUP_BOOT_STATUS_REQUEST
-        }).isEmpty()
+        assertThat(harness.sender.sent.filter { it.kind == DataSmsKind.GROUP_BOOT_STATUS_REQUEST }).isEmpty()
     }
 
     @Test
