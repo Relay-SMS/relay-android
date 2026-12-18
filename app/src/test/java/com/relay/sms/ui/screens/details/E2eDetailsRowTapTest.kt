@@ -47,14 +47,14 @@ class E2eDetailsRowTapTest {
     }
 
     @Test
-    fun `encrypted peer opens the sheet directly even with expanded actions`() {
+    fun `broken encrypted peer expands to its retries`() {
         assertThat(
             e2eDetailsRowTap(
                 peerState = E2ePeerState.ENCRYPTED,
                 hasOpenVerification = true,
                 hasExpandedActions = true,
             ),
-        ).isEqualTo(E2eDetailsRowTap.OpenVerification)
+        ).isEqualTo(E2eDetailsRowTap.Expand)
     }
 
     @Test

@@ -92,6 +92,7 @@ internal class E2eHandshakeSessionHandler(
     private val activatedNotifier: com.relay.sms.system.notifications.E2eActivatedNotifier? = null,
     private val autoFallback: E2eAutoFallback? = null,
     private val profileSender: ProfileSender? = null,
+    private val signalClock: AutomaticSignalClock? = null,
 ) {
 
     suspend fun handleProbe(
@@ -396,6 +397,14 @@ internal class E2eHandshakeSessionHandler(
             retried++
         }
         if (retried > 0) Timber.i("E2E: %d kept ciphertext(s) decrypted on retry", retried)
+        // Incident over (2026-12-17): every placeholder
+        // recovered, so a future break earns its one
+        // automatic rescue again.
+        if (rows.isNotEmpty() && retried == rows.size) {
+            signalClock?.remove(
+                AutomaticSignalClock.RESCUE_INCIDENT_PREFIX + address.canonicalPhone(),
+            )
+        }
         return retried
     }
 

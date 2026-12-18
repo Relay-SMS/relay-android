@@ -491,35 +491,76 @@ class E2eProbeManagerTest {
     }
 
     @Test
-    fun `the rescue re-probe fires once then waits a full day`() = runTest {
-        // 2026-12-17 (Kristin): one rescue probe per decrypt
-        // incident. A probe two hours ago still blocks an
-        // automatic repeat; after a day one more may go out.
+    fun `the rescue re-probe fires once per incident, never daily`() = runTest {
+        // 2026-12-17 (Kristin): one automatic rescue per
+        // incident. Days later a still-broken session earns
+        // no second automatic probe.
         val harness = Harness(scope = this)
         harness.seedPeer(
             state = E2ePeerState.ENCRYPTED,
             lastProbeAt = NOW - 2 * 60 * 60 * 1000L,
         )
 
-        val tooSoon = harness.manager.probeAddress(
+        val first = harness.manager.probeAddress(
             ALICE,
             null,
             allowEncrypted = true,
             now = NOW,
             rescue = true,
         )
-        assertThat(tooSoon).isFalse()
-        assertThat(harness.sender.sent).isEmpty()
+        assertThat(first).isTrue()
+        assertThat(harness.sender.sent).hasSize(1)
 
-        val afterDay = harness.manager.probeAddress(
+        val daysLater = harness.manager.probeAddress(
             ALICE,
             null,
             allowEncrypted = true,
-            now = NOW + 23 * 60 * 60 * 1000L,
+            now = NOW + 3 * MS_PER_DAY,
             rescue = true,
         )
-        assertThat(afterDay).isTrue()
+        assertThat(daysLater).isFalse()
         assertThat(harness.sender.sent).hasSize(1)
+    }
+
+    @Test
+    fun `manual retry bypasses the incident and resets it, with a cooldown`() = runTest {
+        val harness = Harness(scope = this)
+        harness.seedPeer(state = E2ePeerState.ENCRYPTED)
+        coEvery { harness.conversationDao.findById(11L) } returns
+            harness.conversationWith(ALICE)
+
+        // The one automatic rescue goes out.
+        assertThat(
+            harness.manager.probeAddress(
+                ALICE,
+                null,
+                allowEncrypted = true,
+                now = NOW,
+                rescue = true,
+            ),
+        ).isTrue()
+        // Manual Retry on the encrypted-but-broken peer is
+        // not refused as already-encrypted and resets the
+        // incident.
+        val manual = harness.manager.retryProbeDetailed(11L)
+        assertThat(manual).isInstanceOf(ProbeResult.Sent::class.java)
+        // Hammering Retry inside the cooldown sends nothing.
+        val hammered = harness.manager.retryProbeDetailed(11L)
+        assertThat(hammered)
+            .isEqualTo(ProbeResult.Gated(ProbeGate.ProbeTooSoon))
+        assertThat(harness.sender.sent).hasSize(2)
+        // Incident reset: a fresh failure may auto-rescue once
+        // (after the recent-probe spacing from the manual tap).
+        assertThat(
+            harness.manager.probeAddress(
+                ALICE,
+                null,
+                allowEncrypted = true,
+                now = NOW + 61_000L,
+                rescue = true,
+            ),
+        ).isTrue()
+        assertThat(harness.sender.sent).hasSize(3)
     }
 
     @Test

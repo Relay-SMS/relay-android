@@ -236,6 +236,8 @@
     <string name="e2e_details_group_blocked">%1$s ist blockiert</string>
     <string name="e2e_details_auto_start">Die Verschlüsselung startet automatisch, sobald %1$s Relay nutzt</string>
     <string name="e2e_details_retry_encryption">Verschlüsselung erneut versuchen</string>
+    <string name="e2e_rescue_failed_banner">Die Verschlüsselung konnte nicht automatisch repariert werden. Öffnen Sie Details und tippen Sie auf Verschlüsselung erneut versuchen.</string>
+    <string name="e2e_rescue_failed_open_details">Details öffnen</string>
     <string name="e2e_details_retry_via_sms">Anders erneut versuchen</string>
     <string name="e2e_details_retrying">Wird erneut versucht…</string>
     <string name="e2e_retry_no_conversation">Unterhaltung nicht gefunden.</string>
@@ -2031,6 +2033,11 @@
     <string name="diagnostics_month">Monat</string>
     <string name="diagnostics_note">Zählt jedes SMS-Segment, das Relay in diesem Zyklus an das Funkmodul übergeben hat: normale SMS, verschlüsselte Nachrichten, automatische Signale und Medienschlüssel. MMS werden separat gezeigt und nicht zur SMS-Gesamtzahl addiert. Nur auf diesem Gerät gespeichert.</string>
     <string name="settings_relay_only">Nur Relay</string>
+    <string name="diagnostics_repair_runs">Läufe zur Reparatur verpasster Nachrichten</string>
+    <string name="diagnostics_repair_attempted">Reparaturnachrichten versucht</string>
+    <string name="diagnostics_repair_recovered">Reparaturnachrichten wiederhergestellt</string>
+    <string name="diagnostics_repair_failed">Reparaturnachrichten fehlgeschlagen</string>
+    <string name="diagnostics_repair_sms_segments">Von Reparatur gesendete SMS-Segmente</string>
     <string name="diagnostics_cycle_started">Zyklusbeginn</string>
     <string name="diagnostics_next_reset">Nächste Zurücksetzung</string>
     <string name="diagnostics_reset_day">Zurücksetzungstag</string>

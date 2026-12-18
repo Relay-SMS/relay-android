@@ -238,6 +238,8 @@
     <string name="e2e_details_group_blocked">%1$s está bloqueado</string>
     <string name="e2e_details_auto_start">El cifrado empezará automáticamente cuando %1$s use Relay</string>
     <string name="e2e_details_retry_encryption">Reintentar el cifrado</string>
+    <string name="e2e_rescue_failed_banner">El cifrado no pudo repararse automáticamente. Abre Detalles y toca Reintentar cifrado.</string>
+    <string name="e2e_rescue_failed_open_details">Abrir detalles</string>
     <string name="e2e_details_retry_via_sms">Reintentar de otra manera</string>
     <string name="e2e_details_retrying">Reintentando…</string>
     <string name="e2e_retry_no_conversation">Conversación no encontrada.</string>
@@ -2061,6 +2063,11 @@
     <string name="diagnostics_month">Mes</string>
     <string name="diagnostics_note">Cuenta cada segmento SMS entregado a la radio en este ciclo: SMS normales, mensajes cifrados, señales automáticas y claves de medios. Los MMS se muestran por separado y no se suman al total SMS. Guardado solo en este dispositivo.</string>
     <string name="settings_relay_only">Solo Relay</string>
+    <string name="diagnostics_repair_runs">Ejecuciones de reparación de mensajes perdidos</string>
+    <string name="diagnostics_repair_attempted">Mensajes de reparación intentados</string>
+    <string name="diagnostics_repair_recovered">Mensajes de reparación recuperados</string>
+    <string name="diagnostics_repair_failed">Mensajes de reparación fallidos</string>
+    <string name="diagnostics_repair_sms_segments">Segmentos SMS enviados por la reparación</string>
     <string name="diagnostics_cycle_started">Inicio del ciclo</string>
     <string name="diagnostics_next_reset">Próximo reinicio</string>
     <string name="diagnostics_reset_day">Día de reinicio</string>

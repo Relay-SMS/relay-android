@@ -179,6 +179,12 @@ data class ConversationDetailsActions(
      */
     val onRetryE2eProbeViaSms: (() -> Unit)? = null,
     /**
+     * 2026-12-17 — the thread holds a decrypt-failed
+     * placeholder: an ENCRYPTED-but-broken peer earns the
+     * Retry rows in Details (normally encrypted has none).
+     */
+    val hasDecryptFailed: Boolean = false,
+    /**
      * Round 49 — E2E groups (design §13): this group's encryption
      * state. Null = no group encryption row (1:1 threads use the
      * peer-state row; a linked device holds no identity keys).
@@ -1414,10 +1420,23 @@ internal fun e2eDetailsExpandedActions(
     peerState: E2ePeerState,
     hasRetryProbe: Boolean,
     hasRetryViaSms: Boolean,
+    hasDecryptFailed: Boolean = false,
+    hasOpenVerification: Boolean = false,
 ): List<E2eDetailsExpandedAction> = when (peerState) {
-    // Round 48 — no dropdown for an encrypted peer: the row
-    // itself opens the safety-number sheet.
-    E2ePeerState.ENCRYPTED -> emptyList()
+    // Round 48 — no dropdown for a healthy encrypted peer:
+    // the row itself opens the safety-number sheet.
+    // 2026-12-17 — an encrypted peer with a decrypt-failed
+    // message is broken, not healthy: Retry encryption
+    // lives here in Details, beside the safety number.
+    E2ePeerState.ENCRYPTED -> if (!hasDecryptFailed) {
+        emptyList()
+    } else {
+        buildList {
+            if (hasRetryProbe) add(E2eDetailsExpandedAction.RetryProbe)
+            if (hasRetryViaSms) add(E2eDetailsExpandedAction.RetryViaSms)
+            if (hasOpenVerification) add(E2eDetailsExpandedAction.ViewSafetyNumber)
+        }
+    }
     E2ePeerState.PROBING, E2ePeerState.UNKNOWN, E2ePeerState.NOT_RELAY -> buildList {
         if (hasRetryProbe) add(E2eDetailsExpandedAction.RetryProbe)
         if (hasRetryViaSms) add(E2eDetailsExpandedAction.RetryViaSms)
@@ -1455,9 +1474,11 @@ internal fun e2eDetailsRowTap(
     hasOpenVerification: Boolean,
     hasExpandedActions: Boolean,
 ): E2eDetailsRowTap = when {
+    // Expanded actions (retries for a broken encrypted
+    // peer, 2026-12-17) win over the direct sheet tap.
+    hasExpandedActions -> E2eDetailsRowTap.Expand
     peerState == E2ePeerState.ENCRYPTED && hasOpenVerification ->
         E2eDetailsRowTap.OpenVerification
-    hasExpandedActions -> E2eDetailsRowTap.Expand
     else -> E2eDetailsRowTap.None
 }
 
@@ -1596,6 +1617,7 @@ private fun E2eDetailsEncryptionRow(
     onOpenVerification: (() -> Unit)?,
     onRetryProbe: (() -> Unit)?,
     onRetryProbeViaSms: (() -> Unit)? = null,
+    hasDecryptFailed: Boolean = false,
 ) {
     val encrypted = peerState == E2ePeerState.ENCRYPTED
     val title = when (peerState) {
@@ -1621,6 +1643,8 @@ private fun E2eDetailsEncryptionRow(
         peerState = peerState,
         hasRetryProbe = onRetryProbe != null,
         hasRetryViaSms = onRetryProbeViaSms != null,
+        hasDecryptFailed = hasDecryptFailed,
+        hasOpenVerification = onOpenVerification != null,
     )
     // Round 47 — what a tap on the box does: an encrypted peer
     // opens the safety-number sheet directly (the dropdown is
@@ -1855,6 +1879,7 @@ private fun DetailsActionRows(
                 onOpenVerification = onOpenE2eVerification,
                 onRetryProbe = onRetryE2eProbe,
                 onRetryProbeViaSms = actions.onRetryE2eProbeViaSms,
+                hasDecryptFailed = actions.hasDecryptFailed,
             )
             Spacer(Modifier.height(16.dp))
         } else if (groupDisplay != null) {

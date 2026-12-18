@@ -113,6 +113,10 @@ class E2eHandshakeHandler @Inject constructor(
     // production.
     private val optionalStores: E2eHandlerOptionalStores =
         E2eHandlerOptionalStores(null, null, null),
+    // 2026-12-17 — clears the one-rescue incident marker
+    // when kept ciphertext recovers. Nullable-default like
+    // the other seams; Hilt provides the shared clock.
+    private val signalClock: AutomaticSignalClock? = null,
 ) {
     // The session half ([E2eHandshakeSessionHandler]) and the
     // auxiliary-signal half ([E2eHandshakeSignalHandler]), built
@@ -135,6 +139,7 @@ class E2eHandshakeHandler @Inject constructor(
             activatedNotifier = activatedNotifier,
             autoFallback = autoFallback,
             profileSender = optionalStores.profileSender,
+            signalClock = signalClock,
         )
     }
 

@@ -396,6 +396,24 @@ class E2eProbeManager @Inject constructor(
         const val RESCUE_MIN_INTERVAL_MS: Long = 24 * 60 * 60 * 1000L
 
         /**
+         * A probe sent moments ago is already asking for a
+         * fresh bundle; a rescue inside this spacing would
+         * only duplicate it and spend another SMS.
+         */
+        const val RESCUE_RECENT_PROBE_SPACING_MS: Long = 60_000L
+
+        /**
+         * Manual Retry anti-spam cooldown (2026-12-17,
+         * Kristin): a manual tap bypasses every automatic
+         * limit (budget, discovery, carrier pause, the
+         * one-rescue incident marker, already-encrypted),
+         * but taps are spaced by this much so hammering
+         * Retry cannot become a probe fountain. Persisted
+         * in the signal clock, so it survives restarts.
+         */
+        const val MANUAL_RETRY_COOLDOWN_MS: Long = 5 * 60 * 1000L
+
+        /**
          * Minimum spacing between evidence probes to one peer: an
          * invite link or first-text marker proves Relay, but a
          * repeated (or spoofed) marker must not become a probe
@@ -614,11 +632,9 @@ class E2eProbeManager @Inject constructor(
             .flatMap { dao.findDecryptFailed(it) }
             .distinctBy { it.id }
         if (remaining.isEmpty()) return
-        val now = System.currentTimeMillis()
         val shouldRescue = DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
             newestPlaceholderAtMs = remaining.maxOf { it.date },
             lastProbeAtMs = peers.getPeer(address)?.lastProbeAt,
-            nowMs = now,
         )
         if (shouldRescue) {
             probeAddress(
@@ -1042,6 +1058,10 @@ class E2eProbeManager @Inject constructor(
         return probeAddressDetailed(
             address,
             subId,
+            // A manual Retry on an ENCRYPTED-but-broken peer
+            // is exactly the decrypt-failure case (2026-12-17):
+            // the already-encrypted gate must not refuse it.
+            allowEncrypted = manual,
             now = now,
             manual = manual,
             channel = channel,
@@ -1155,6 +1175,28 @@ class E2eProbeManager @Inject constructor(
         // kind's failure tag.
         if (!sent) return@withLock ProbeResult.SendFailed
         peers.recordProbeSent(address, now)
+        // One automatic rescue per incident (2026-12-17,
+        // Kristin): a sent rescue stamps the persisted
+        // incident marker; gateFor refuses every later
+        // automatic rescue for this peer until the incident
+        // clears (session healed / placeholders recovered)
+        // or the user taps Retry. No daily repeats.
+        if (rescue) {
+            clock.put(
+                AutomaticSignalClock.RESCUE_INCIDENT_PREFIX + address.canonicalPhone(),
+                AutomaticSignalClock.Entry(now),
+            )
+        }
+        if (manual) {
+            clock.put(
+                AutomaticSignalClock.MANUAL_RETRY_PREFIX + address.canonicalPhone(),
+                AutomaticSignalClock.Entry(now),
+            )
+            // A manual Retry resets the incident: if it does
+            // not heal and a fresh failure arrives, one new
+            // automatic rescue is allowed.
+            clock.remove(AutomaticSignalClock.RESCUE_INCIDENT_PREFIX + address.canonicalPhone())
+        }
         // The 3rd unanswered attempt exhausts the budget: the peer
         // becomes NOT_RELAY until the window elapses (state machine
         // `onProbeSent`). Re-read: the repository owns the counting.
@@ -1239,6 +1281,9 @@ class E2eProbeManager @Inject constructor(
             blockedRepo.isBlocked(address) -> ProbeGate.Blocked
             state == StoredPeerState.ENCRYPTED && !allowEncrypted ->
                 ProbeGate.AlreadyEncrypted
+            manual && clock.get(AutomaticSignalClock.MANUAL_RETRY_PREFIX + address.canonicalPhone())
+                ?.let { now - it.atMs < MANUAL_RETRY_COOLDOWN_MS } == true ->
+                ProbeGate.ProbeTooSoon
             manual -> null
             // Carrier blocking (2026-12-11): every automatic
             // probe — thread-open, send, rescue, evidence,
@@ -1247,7 +1292,13 @@ class E2eProbeManager @Inject constructor(
             // Retry tap is the user's call.
             carrierBlockStore?.isAutomaticBlocked(now) == true ->
                 ProbeGate.CarrierBlocked
-            rescue && lastProbeAt != null && now - lastProbeAt < RESCUE_MIN_INTERVAL_MS ->
+            // One automatic rescue per incident, persisted:
+            // the marker, not a clock, is the bound — a
+            // still-broken session never earns a daily probe.
+            rescue && clock.get(AutomaticSignalClock.RESCUE_INCIDENT_PREFIX + address.canonicalPhone()) != null ->
+                ProbeGate.ProbeTooSoon
+            rescue && lastProbeAt != null &&
+                now - lastProbeAt < RESCUE_RECENT_PROBE_SPACING_MS ->
                 ProbeGate.ProbeTooSoon
             rescue -> null
             // Evidence (invite link / first-text marker) proves

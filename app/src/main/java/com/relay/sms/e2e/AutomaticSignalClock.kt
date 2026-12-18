@@ -200,6 +200,12 @@ class AutomaticSignalClock @Inject constructor(
          */
         const val PROFILE_ANNOUNCE_PREFIX: String = "profile-announce:"
 
+        /** One-rescue-per-incident marker (2026-12-17). */
+        const val RESCUE_INCIDENT_PREFIX: String = "rescue-incident:"
+
+        /** Last manual Retry tap, for its cooldown. */
+        const val MANUAL_RETRY_PREFIX: String = "manual-retry:"
+
         /**
          * Key prefixes that are state, not clocks — exempt
          * from [RETENTION_MS] pruning (see the class KDoc):
@@ -214,6 +220,8 @@ class AutomaticSignalClock @Inject constructor(
             PROFILE_ANNOUNCE_PREFIX,
             "profile-acked:",
             "profile-req:",
+            "rescue-incident:",
+            "manual-retry:",
         )
     }
 }

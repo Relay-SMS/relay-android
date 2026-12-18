@@ -37,8 +37,25 @@ package com.relay.sms.e2e
  */
 object DecryptFailureRecoveryPolicy {
 
-    /** One thread-open rescue per peer per day at most. */
-    const val THREAD_OPEN_RESCUE_MIN_INTERVAL_MS: Long = 24 * 60 * 60 * 1000L
+    /**
+     * Grace after a decrypt failure before the thread tells
+     * the user automatic repair did not work (2026-12-17,
+     * Kristin): one automatic rescue probe, then — if the
+     * message is still undecryptable a few minutes later —
+     * one banner pointing at Retry encryption in Details.
+     * No daily automatic repeats, ever.
+     */
+    const val RESCUE_BANNER_GRACE_MS: Long = 5 * 60 * 1000L
+
+    /**
+     * Whether the still-undecryptable banner shows: a
+     * placeholder at least [RESCUE_BANNER_GRACE_MS] old.
+     * Dismissal is per placeholder in the UI, so it shows
+     * once per incident, never repeatedly.
+     */
+    fun showsRescueBanner(newestPlaceholderAtMs: Long?, nowMs: Long): Boolean =
+        newestPlaceholderAtMs != null &&
+            nowMs - newestPlaceholderAtMs >= RESCUE_BANNER_GRACE_MS
 
     /**
      * Whether an undecryptable [payloadType] becomes a visible
@@ -66,11 +83,14 @@ object DecryptFailureRecoveryPolicy {
     fun shouldRescueOnThreadOpen(
         newestPlaceholderAtMs: Long?,
         lastProbeAtMs: Long?,
-        nowMs: Long,
     ): Boolean {
         if (newestPlaceholderAtMs == null) return false
         if (lastProbeAtMs == null) return true
-        if (newestPlaceholderAtMs > lastProbeAtMs) return true
-        return nowMs - lastProbeAtMs >= THREAD_OPEN_RESCUE_MIN_INTERVAL_MS
+        // One automatic rescue per incident (2026-12-17,
+        // Kristin): a failure newer than the last probe may
+        // fire the single rescue (the incident marker in the
+        // probe manager refuses any repeat); an older
+        // placeholder never re-fires on a daily clock.
+        return newestPlaceholderAtMs > lastProbeAtMs
     }
 }

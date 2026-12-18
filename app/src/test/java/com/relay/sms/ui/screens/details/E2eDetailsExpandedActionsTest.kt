@@ -30,7 +30,7 @@ import org.junit.jupiter.api.Test
 class E2eDetailsExpandedActionsTest {
 
     @Test
-    fun `encrypted shows no expanded actions`() {
+    fun `healthy encrypted shows no expanded actions`() {
         assertThat(
             e2eDetailsExpandedActions(
                 peerState = E2ePeerState.ENCRYPTED,
@@ -38,6 +38,25 @@ class E2eDetailsExpandedActionsTest {
                 hasRetryViaSms = true,
             ),
         ).isEmpty()
+    }
+
+    @Test
+    fun `encrypted with decrypt failure shows retries and safety number`() {
+        assertThat(
+            e2eDetailsExpandedActions(
+                peerState = E2ePeerState.ENCRYPTED,
+                hasRetryProbe = true,
+                hasRetryViaSms = true,
+                hasDecryptFailed = true,
+                hasOpenVerification = true,
+            ),
+        ).isEqualTo(
+            listOf(
+                E2eDetailsExpandedAction.RetryProbe,
+                E2eDetailsExpandedAction.RetryViaSms,
+                E2eDetailsExpandedAction.ViewSafetyNumber,
+            ),
+        )
     }
 
     @Test

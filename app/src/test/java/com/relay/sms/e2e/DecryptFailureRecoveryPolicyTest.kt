@@ -42,7 +42,6 @@ class DecryptFailureRecoveryPolicyTest {
             DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
                 newestPlaceholderAtMs = null,
                 lastProbeAtMs = null,
-                nowMs = NOW,
             ),
         ).isFalse()
     }
@@ -56,14 +55,12 @@ class DecryptFailureRecoveryPolicyTest {
             DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
                 newestPlaceholderAtMs = NOW - 1_000L,
                 lastProbeAtMs = NOW - 60_000L,
-                nowMs = NOW,
             ),
         ).isTrue()
         assertThat(
             DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
                 newestPlaceholderAtMs = NOW - 1_000L,
                 lastProbeAtMs = null,
-                nowMs = NOW,
             ),
         ).isTrue()
     }
@@ -71,20 +68,35 @@ class DecryptFailureRecoveryPolicyTest {
     @Test
     fun `an already-rescued placeholder does not probe on every thread open`() {
         // Rescue already went out after the failure and the
-        // bundle has not landed: no probe per open, one retry
-        // a day for a lost bundle.
+        // bundle has not landed: no probe per open and no
+        // daily repeat (2026-12-17, Kristin) — one automatic
+        // rescue per incident, then the banner/manual Retry.
         assertThat(
             DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
                 newestPlaceholderAtMs = NOW - 60_000L,
                 lastProbeAtMs = NOW - 30_000L,
-                nowMs = NOW,
             ),
         ).isFalse()
         assertThat(
             DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
                 newestPlaceholderAtMs = NOW - DAY - 60_000L,
                 lastProbeAtMs = NOW - DAY,
-                nowMs = NOW,
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `banner shows only after the rescue grace`() {
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsRescueBanner(null, NOW),
+        ).isFalse()
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsRescueBanner(NOW - 60_000L, NOW),
+        ).isFalse()
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsRescueBanner(
+                NOW - DecryptFailureRecoveryPolicy.RESCUE_BANNER_GRACE_MS,
+                NOW,
             ),
         ).isTrue()
     }

@@ -3265,6 +3265,68 @@ fun ThreadScreen(
                             }
                         }
                     }
+                    // 2026-12-17 (Kristin) — one automatic rescue,
+                    // then silence: if a message is still
+                    // undecryptable after the grace, say so once
+                    // and point at Retry encryption in Details.
+                    // Dismissal is keyed to the newest placeholder,
+                    // so it never repeats for the same incident.
+                    run {
+                        val newestFailed = state.messages
+                            .filter { it.decryptFailed }
+                            .maxByOrNull { it.date }
+                        var nowMs by remember(newestFailed?.id) {
+                            mutableStateOf(System.currentTimeMillis())
+                        }
+                        LaunchedEffect(newestFailed?.id) {
+                            val at = newestFailed?.date ?: return@LaunchedEffect
+                            val wait = at +
+                                com.relay.sms.e2e.DecryptFailureRecoveryPolicy
+                                    .RESCUE_BANNER_GRACE_MS -
+                                System.currentTimeMillis()
+                            if (wait > 0) {
+                                kotlinx.coroutines.delay(wait)
+                                nowMs = System.currentTimeMillis()
+                            }
+                        }
+                        var dismissedId by remember {
+                            mutableStateOf<Long?>(null)
+                        }
+                        if (newestFailed != null &&
+                            dismissedId != newestFailed.id &&
+                            com.relay.sms.e2e.DecryptFailureRecoveryPolicy
+                                .showsRescueBanner(newestFailed.date, nowMs)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(
+                                    horizontal = 16.dp,
+                                    vertical = 8.dp,
+                                ),
+                                verticalAlignment =
+                                    androidx.compose.ui.Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.e2e_rescue_failed_banner,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                RelayTextButton(
+                                    text = stringResource(
+                                        R.string.e2e_rescue_failed_open_details,
+                                    ),
+                                    onClick = {
+                                        dismissedId = newestFailed.id
+                                        detailsPanelOpen = true
+                                    },
+                                )
+                                RelayTextButton(
+                                    text = stringResource(R.string.conversations_contacts_banner_dismiss),
+                                    onClick = { dismissedId = newestFailed.id },
+                                )
+                            }
+                        }
+                    }
                     state.delayedSend?.let { delayed ->
                         DelayedSendBanner(
                             delayed = delayed,
@@ -4089,6 +4151,7 @@ fun ThreadScreen(
                     // Round 45 — the regular-SMS handshake retry,
                     // in the encryption box's expanded area.
                     onRetryE2eProbeViaSms = { viewModel.retryE2eProbeViaSms() },
+                    hasDecryptFailed = state.messages.any { it.decryptFailed },
                     // Round 49 — the group encryption row (design
                     // §13): group threads only (1:1 threads use
                     // the peer-state row above). Gap 7 — the state
