@@ -282,11 +282,8 @@ class ProfileSender @Inject constructor(
         // conversation (deleted / never started) = no
         // automatic profile packets at all. A new 1:1 or
         // group conversation resumes it automatically.
-        if (snapshot.isAbsent || isBlocked(address) || carrierPaused() ||
-            !hasActiveConversation(address)
-        ) {
-            return false
-        }
+        if (snapshot.isAbsent || isBlocked(address)) return false
+        if (carrierPaused() || !hasActiveConversation(address)) return false
         val packet = encodePacket(snapshot) ?: return false
         // Off the main thread: SmsManager.sendDataMessage can
         // block, and the avatar chunks multiply that by ~30.
