@@ -325,8 +325,11 @@ class BootStatusRequesterTest {
         assertThat(harness.sender.sent).isEmpty()
     }
 
+    // Persisted cap (2026-12-17): one boot status request per
+    // peer per day across 1:1 + groups — the 1:1 pass claims
+    // each member first, so the group pass sends nothing more.
     @Test
-    fun `a member with a 1-1 thread gets both a 1-1 and a group request`() = runTest {
+    fun `a member with a 1-1 thread gets one request total, not both`() = runTest {
         val harness = Harness()
         harness.addPeer(BOB, E2ePeerState.ENCRYPTED, groupCapable = true)
         harness.addPeer(CAROL, E2ePeerState.ENCRYPTED, groupCapable = true)
@@ -337,16 +340,12 @@ class BootStatusRequesterTest {
 
         val sent = harness.requester.requestOnBoot()
 
-        assertThat(sent).isEqualTo(4)
+        assertThat(sent).isEqualTo(2)
         assertThat(harness.sender.sent.filter { it.kind == DataSmsKind.BOOT_STATUS_REQUEST })
             .hasSize(2)
-        val groupSends = harness.sender.sent.filter {
+        assertThat(harness.sender.sent.filter {
             it.kind == DataSmsKind.GROUP_BOOT_STATUS_REQUEST
-        }
-        assertThat(groupSends).hasSize(2)
-        val expectedGroupId = E2eGroupWireFormat.deriveGroupIdHex(listOf(BOB, CAROL, OWN))
-        assertThat(groupSends.map { GroupBootStatusRequestPacket.decode(it.data)?.groupIdHex })
-            .containsExactly(expectedGroupId, expectedGroupId)
+        }).isEmpty()
     }
 
     @Test

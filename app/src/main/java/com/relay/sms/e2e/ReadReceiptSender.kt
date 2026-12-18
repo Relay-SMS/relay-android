@@ -81,17 +81,19 @@ class ReadReceiptSender @Inject constructor(
     // (signal, address) lives here — persisted in [clock]
     // since 2026-12-17 ("read-receipt:<key>", stamp =
     // watermark), so a restart does not re-arm it: a repeat
-    // at or below it inside [DEDUPE_WINDOW_MS] is answered
-    // `true` without spending a segment. The window (not
-    // forever) keeps the boot-answer re-send working after a
-    // peer restart, and a genuinely newer watermark always
-    // goes out at once.
+    // at or below it is answered `true` without spending a
+    // segment, forever (2026-12-18: the old 10-minute window
+    // let re-opening a thread later re-send the same receipt
+    // — enter VIEWING + receipt + leave STOP, 3 segments for
+    // already-read mail). A genuinely newer watermark always
+    // goes out at once. The one re-send that remains is the
+    // boot answer, where the peer explicitly asked after a
+    // restart: it passes `force`, never the thread paths.
 
-    /** True when [readUpToMs] was already receipted to [key] inside the window. */
+    /** True when [readUpToMs] was already receipted to [key]. */
     private fun isDuplicate(key: String, readUpToMs: Long): Boolean {
         val previous = clock.get("read-receipt:$key") ?: return false
-        return readUpToMs <= previous.stamp &&
-            nowMs() - previous.atMs < DEDUPE_WINDOW_MS
+        return readUpToMs <= previous.stamp
     }
 
     /** Records an accepted receipt for [key]. */
@@ -111,9 +113,14 @@ class ReadReceiptSender @Inject constructor(
      * subscription [subId] (`null` = the system default).
      * Returns `true` when the radio accepted the send.
      */
-    fun sendReadReceipt(address: String, subId: Int?, readUpToMs: Long): Boolean {
+    fun sendReadReceipt(
+        address: String,
+        subId: Int?,
+        readUpToMs: Long,
+        force: Boolean = false,
+    ): Boolean {
         val key = "peer:${address.canonicalPhone()}"
-        if (isDuplicate(key, readUpToMs)) return true
+        if (!force && isDuplicate(key, readUpToMs)) return true
         val sent = sendData(address, subId, ReadReceiptPacket.encode(readUpToMs))
         if (sent) recordSent(key, readUpToMs)
         return sent
@@ -134,6 +141,7 @@ class ReadReceiptSender @Inject constructor(
         memberAddresses: List<String>,
         subId: Int?,
         readUpToMs: Long,
+        force: Boolean = false,
     ): Boolean {
         if (memberAddresses.isEmpty()) return false
         val full = runCatching { groupSessions.resolveMemberList(memberAddresses) }.getOrNull()
@@ -145,7 +153,7 @@ class ReadReceiptSender @Inject constructor(
         var anySent = false
         for (address in memberAddresses) {
             val key = "group:$groupId:${address.canonicalPhone()}"
-            if (isDuplicate(key, readUpToMs)) {
+            if (!force && isDuplicate(key, readUpToMs)) {
                 anySent = true
             } else if (sendData(address, subId, packet)) {
                 recordSent(key, readUpToMs)
@@ -153,11 +161,6 @@ class ReadReceiptSender @Inject constructor(
             }
         }
         return anySent
-    }
-
-    companion object {
-        /** How long an identical receipt is a duplicate (see the dedupe note above). */
-        const val DEDUPE_WINDOW_MS: Long = 10 * 60_000L
     }
 
     /** One data SMS on the handshake port, under the read-receipt kind; `true` when accepted. */

@@ -8,6 +8,9 @@
 package com.relay.sms.ui.screens.license
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.domain.licensing.Entitlement
+import com.relay.sms.domain.licensing.EntitlementSource
+import com.relay.sms.domain.licensing.PLAN_TRIAL
 import com.relay.sms.domain.licensing.TRIAL_LENGTH_MS
 import org.junit.jupiter.api.Test
 
@@ -28,5 +31,34 @@ class TrialCardTest {
         assertThat(trialProgress(TRIAL_LENGTH_MS, TRIAL_LENGTH_MS / 2)).isEqualTo(0.5f)
         assertThat(trialProgress(TRIAL_LENGTH_MS, TRIAL_LENGTH_MS)).isEqualTo(1f)
         assertThat(trialProgress(null, 0L)).isEqualTo(0f)
+    }
+
+    @Test fun `manage account copy kind matches plan state`() {
+        assertThat(ACCOUNT_LICENSES_URL)
+            .isEqualTo("https://getrelaysms.com/account.html?tab=licenses")
+        assertThat(
+            manageAccountKind(Entitlement(pro = true, plan = "monthly", expiresAtMs = 1L)),
+        ).isEqualTo(ManageAccountKind.SUBSCRIPTION)
+        assertThat(
+            manageAccountKind(Entitlement(pro = true, plan = "lifetime")),
+        ).isEqualTo(ManageAccountKind.LIFETIME)
+        assertThat(
+            manageAccountKind(
+                Entitlement(pro = true, source = EntitlementSource.TRIAL, plan = PLAN_TRIAL),
+            ),
+        ).isEqualTo(ManageAccountKind.TRIAL)
+        assertThat(manageAccountKind(Entitlement()))
+            .isEqualTo(ManageAccountKind.FREE)
+        val monthly = Entitlement(pro = true, plan = "monthly", expiresAtMs = 1L)
+        assertThat(manageAccountUrl(monthly, playInstalled = true))
+            .isEqualTo(PLAY_SUBSCRIPTIONS_URL)
+        assertThat(manageAccountUrl(monthly, playInstalled = false))
+            .isEqualTo(ACCOUNT_LICENSES_URL)
+        assertThat(
+            manageAccountUrl(
+                Entitlement(pro = true, plan = "lifetime"),
+                playInstalled = true,
+            ),
+        ).isEqualTo(ACCOUNT_LICENSES_URL)
     }
 }

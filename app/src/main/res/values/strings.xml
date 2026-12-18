@@ -1918,8 +1918,8 @@
     <string name="pro_key_label">License key</string>
     <string name="pro_key_hint">Enter your key</string>
     <string name="pro_key_activate">Activate</string>
-    <string name="pro_key_remove">Remove license key</string>
-    <string name="pro_key_installed">License key: %1$s</string>
+    <string name="pro_key_remove">Remove</string>
+    <string name="pro_key_installed">License key installed: %1$s</string>
     <string name="pro_key_invalid">That key is not valid. Check it and try again.</string>
     <string name="pro_key_unavailable">License activation is not available yet. Buying Pro is coming soon — the free trial works now.</string>
     <string name="pro_key_scan_invalid">That QR code isn\'t a Relay license key.</string>
@@ -1937,6 +1937,14 @@
     <string name="pro_cloud_title">Relay Cloud</string>
     <string name="pro_cloud_body">Cloud sync between your devices over the internet.</string>
     <string name="pro_cloud_button">Coming soon</string>
+    <string name="pro_remove_confirm_title">Remove license key?</string>
+    <string name="pro_remove_confirm_body">Relay Pro will be removed from this phone. Your key stays in your Relay account under Licenses &amp; orders if you need it again.</string>
+    <string name="pro_remove_action">Remove</string>
+    <string name="pro_manage">Manage</string>
+    <string name="pro_manage_subscription_subtitle">Cancel or resume renewal, or get your license key again</string>
+    <string name="pro_manage_lifetime_subtitle">Get your license key or QR code again, or request a refund within 14 days</string>
+    <string name="pro_manage_trial_subtitle">No subscription to cancel during your trial — open your account to get Pro or your license key</string>
+    <string name="pro_manage_free_subtitle">Get your license key or QR code again, or manage your orders</string>
     <string name="custom_filters_title">Custom filters</string>
     <string name="custom_filters_subtitle">File conversations automatically</string>
     <string name="custom_filters_description">File conversations automatically: when a rule matches, the conversation moves to the category you chose instead of the one Relay picks. Conversations you filed by hand never move.</string>

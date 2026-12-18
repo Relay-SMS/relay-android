@@ -1896,8 +1896,8 @@
     <string name="pro_key_label">Lizenzschlüssel</string>
     <string name="pro_key_hint">Geben Sie Ihren Schlüssel ein</string>
     <string name="pro_key_activate">Aktivieren</string>
-    <string name="pro_key_remove">Lizenzschlüssel entfernen</string>
-    <string name="pro_key_installed">Lizenzschlüssel: %1$s</string>
+    <string name="pro_key_remove">Entfernen</string>
+    <string name="pro_key_installed">Lizenzschlüssel installiert: %1$s</string>
     <string name="pro_key_invalid">Dieser Schlüssel ist nicht gültig. Prüfen Sie ihn und versuchen Sie es erneut.</string>
     <string name="pro_key_unavailable">Die Lizenzaktivierung ist noch nicht verfügbar. Pro kaufen kommt bald — die kostenlose Testphase funktioniert schon jetzt.</string>
     <string name="pro_key_scan_invalid">Dieser QR-Code ist kein Relay-Lizenzschlüssel.</string>
@@ -1915,6 +1915,14 @@
     <string name="pro_cloud_title">Relay Cloud</string>
     <string name="pro_cloud_body">Cloud-Synchronisierung zwischen Ihren Geräten über das Internet.</string>
     <string name="pro_cloud_button">Demnächst</string>
+    <string name="pro_remove_confirm_title">Lizenzschlüssel entfernen?</string>
+    <string name="pro_remove_confirm_body">Relay Pro wird von diesem Handy entfernt. Dein Schlüssel bleibt in deinem Relay-Konto unter Lizenzen &amp; Bestellungen, falls du ihn erneut brauchst.</string>
+    <string name="pro_remove_action">Entfernen</string>
+    <string name="pro_manage">Verwalten</string>
+    <string name="pro_manage_subscription_subtitle">Verlängerung kündigen oder fortsetzen oder Lizenzschlüssel erneut abrufen</string>
+    <string name="pro_manage_lifetime_subtitle">Lizenzschlüssel oder QR-Code erneut abrufen oder innerhalb von 14 Tagen eine Rückerstattung anfordern</string>
+    <string name="pro_manage_trial_subtitle">Während der Testphase gibt es kein Abo zu kündigen — öffne dein Konto für Pro oder deinen Lizenzschlüssel</string>
+    <string name="pro_manage_free_subtitle">Lizenzschlüssel oder QR-Code erneut abrufen oder Bestellungen verwalten</string>
     <string name="custom_filters_title">Eigene Filter</string>
     <string name="custom_filters_subtitle">Unterhaltungen automatisch einsortieren</string>
     <string name="custom_filters_description">Unterhaltungen automatisch einsortieren: Passt eine Regel, wandert die Unterhaltung in die gewählte Kategorie statt in die von Relay gewählte. Von Hand einsortierte Unterhaltungen wandern nie.</string>

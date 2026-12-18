@@ -135,7 +135,7 @@ class ReadReceiptSenderTest {
     }
 
     @Test
-    fun `a duplicate receipt inside the window spends no segment`() {
+    fun `a duplicate receipt spends no segment, however much later`() {
         val sender = RecordingDataSmsSender()
         val receipts = senderWithGroups(sender)
         var now = 1_000_000L
@@ -152,10 +152,17 @@ class ReadReceiptSenderTest {
         assertThat(receipts.sendReadReceipt(address, subId = null, readUpToMs + 1)).isTrue()
         assertThat(sender.sent).hasSize(2)
 
-        // Past the window the same watermark re-sends (the
-        // boot-answer path after a peer restart).
-        now += ReadReceiptSender.DEDUPE_WINDOW_MS
+        // Hours later the same watermark still spends nothing:
+        // re-opening an already-read thread is VIEWING alone.
+        now += 24 * 60 * 60_000L
         assertThat(receipts.sendReadReceipt(address, subId = null, readUpToMs + 1)).isTrue()
+        assertThat(sender.sent).hasSize(2)
+
+        // The boot answer (peer explicitly asked after a
+        // restart) is the one forced re-send.
+        assertThat(
+            receipts.sendReadReceipt(address, subId = null, readUpToMs + 1, force = true),
+        ).isTrue()
         assertThat(sender.sent).hasSize(3)
     }
 

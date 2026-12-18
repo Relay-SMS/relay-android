@@ -7,6 +7,10 @@
 
 package com.relay.sms.ui.screens.license
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +72,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -93,10 +99,13 @@ import com.relay.sms.licensing.LicenseKey
 import com.relay.sms.licensing.LicenseStore
 import com.relay.sms.licensing.OTHER_PHONE_REASONS
 import com.relay.sms.ui.components.QrScannerScreen
+import com.relay.sms.ui.components.RelayDestructiveButton
+import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayHint
 import com.relay.sms.ui.components.RelaySectionLabel
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
+import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
@@ -129,6 +138,7 @@ fun RelayProScreen(onBack: () -> Unit) {
     var keyText by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var scannerOpen by remember { mutableStateOf(false) }
+    var removeConfirmOpen by remember { mutableStateOf(false) }
     var scanError by remember { mutableStateOf<String?>(null) }
     // The analyzer decodes the same code frame after frame; only a
     // new payload is acted on, so an invalid code shows its error
@@ -143,6 +153,7 @@ fun RelayProScreen(onBack: () -> Unit) {
     val expiredText = stringResource(R.string.pro_status_expired)
     val clientModeText = stringResource(R.string.pro_key_client_mode)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     // A linked device inherits Pro from the hub phone and
     // never activates a key of its own. Unknown until read;
     // activation waits for the answer rather than guessing.
@@ -241,17 +252,21 @@ fun RelayProScreen(onBack: () -> Unit) {
             ProCard(
                 entitlement = entitlement,
                 maskedKey = LicenseStore.maskedKey(),
-                onRemoveKey = {
-                    // Local removal is immediate; the server
-                    // release is best-effort behind it.
-                    LicenseActivationSync.removeKey()
-                    message = null
-                },
+                onRemoveKey = { removeConfirmOpen = true },
                 onStartTrial = { LicenseStore.startTrial() },
                 onUpgrade = {
                     scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
                 },
+                onManage = { openManageAccount(context, entitlement) },
             )
+
+            if (manageAccountKind(entitlement) == ManageAccountKind.TRIAL ||
+                manageAccountKind(entitlement) == ManageAccountKind.FREE
+            ) {
+                ManageAccountRow(entitlement) {
+                    openManageAccount(context, entitlement)
+                }
+            }
 
             // License key (Kristin, 2026-12-15): a group of two —
             // a "Scan QR code" row like the Devices "Link a device"
@@ -379,12 +394,7 @@ fun RelayProScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(
-                    onClick = {
-                        // Local removal is immediate; the server
-                        // release is best-effort behind it.
-                        LicenseActivationSync.removeKey()
-                        message = null
-                    },
+                    onClick = { removeConfirmOpen = true },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
@@ -423,6 +433,18 @@ fun RelayProScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+    if (removeConfirmOpen) {
+        RemoveKeyConfirmDialog(
+            onDismiss = { removeConfirmOpen = false },
+            onRemove = {
+                removeConfirmOpen = false
+                // Local removal is immediate; the server
+                // release is best-effort behind it.
+                LicenseActivationSync.removeKey()
+                message = null
+            },
+        )
     }
     if (scannerOpen) {
         BackHandler { scannerOpen = false }
@@ -480,6 +502,7 @@ private fun ProCard(
     onRemoveKey: () -> Unit,
     onStartTrial: () -> Unit,
     onUpgrade: () -> Unit,
+    onManage: () -> Unit,
 ) {
     val nowMs = System.currentTimeMillis()
     val onCard = onBrandBlue()
@@ -533,6 +556,7 @@ private fun ProCard(
                 entitlement = entitlement,
                 maskedKey = maskedKey,
                 onRemoveKey = onRemoveKey,
+                onManage = onManage,
             )
             return@Column
         }
@@ -761,6 +785,7 @@ private fun ActivatedCardBody(
     entitlement: Entitlement,
     maskedKey: String?,
     onRemoveKey: () -> Unit,
+    onManage: () -> Unit,
 ) {
     val onCard = onBrandBlue()
     val localKey = entitlement.source == EntitlementSource.LICENSE_KEY &&
@@ -772,8 +797,8 @@ private fun ActivatedCardBody(
             .fillMaxWidth()
             .height(48.dp)
             .clip(RoundedCornerShape(24.dp))
-            // Kristin's exact pill fill: #1A3BA6 at 50%.
-            .background(Color(0xFF1A3BA6).copy(alpha = 0.5f))
+            // Kristin's pill fill (updated mockup 2026-12-18): darker #1A3BA6 at 85%.
+            .background(Color(0xFF1A3BA6).copy(alpha = 0.85f))
             .padding(horizontal = 18.dp),
     ) {
         Icon(
@@ -782,6 +807,7 @@ private fun ActivatedCardBody(
             tint = onCard,
             modifier = Modifier.size(22.dp),
         )
+        var pillFontSize by remember(maskedKey, localKey) { mutableStateOf(13f) }
         Text(
             text = if (localKey) {
                 stringResource(R.string.pro_key_installed, maskedKey)
@@ -790,23 +816,29 @@ private fun ActivatedCardBody(
             },
             // Kristin's exact pill text: white at 75%.
             color = onCard.copy(alpha = 0.75f),
-            fontSize = 15.sp,
-            // One line inside the 48dp pill: the shortened
-            // "License key:" wording fits beside the masked key;
-            // ellipsis is only the large-font/narrow fallback.
+            // One line inside the 48dp pill, auto-fit: shrink
+            // until the whole line fits (floor 11sp), ellipsis
+            // only beyond that.
+            fontSize = pillFontSize.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            onTextLayout = { layout ->
+                if (layout.hasVisualOverflow && pillFontSize > 11f) {
+                    pillFontSize = (pillFontSize - 1f).coerceAtLeast(11f)
+                }
+            },
             modifier = Modifier
                 .weight(1f)
                 .padding(start = 12.dp),
         )
     }
-    if (localKey) {
-        Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(16.dp))
+    Row(modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(
-            onClick = onRemoveKey,
+            onClick = onManage,
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .height(48.dp),
             shape = RoundedCornerShape(50),
             border = BorderStroke(1.dp, onCard),
@@ -815,10 +847,32 @@ private fun ActivatedCardBody(
             ),
         ) {
             Text(
-                text = stringResource(R.string.pro_key_remove),
+                text = stringResource(R.string.pro_manage),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
             )
+        }
+        if (localKey) {
+            Spacer(Modifier.width(12.dp))
+            Button(
+                onClick = onRemoveKey,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = onCard,
+                    contentColor = brandBlue(),
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.pro_key_remove),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
         }
     }
     Spacer(Modifier.height(14.dp))
@@ -830,6 +884,113 @@ private fun ActivatedCardBody(
         textAlign = TextAlign.Center,
     )
 }
+
+/** Manage row for trial/free states (activated uses the card). */
+@Composable
+private fun ManageAccountRow(entitlement: Entitlement, onManage: () -> Unit) {
+    Spacer(Modifier.height(20.dp))
+    RelaySettingsGroup {
+        item(onClick = onManage) {
+            RelaySettingRow(
+                icon = Icons.Outlined.PersonOutline,
+                title = stringResource(R.string.pro_manage),
+                subtitle = stringResource(manageAccountSubtitle(entitlement)),
+                chevron = true,
+            )
+        }
+    }
+}
+
+/** Remove-key confirmation: Cancel left, Remove right. */
+@Composable
+private fun RemoveKeyConfirmDialog(onDismiss: () -> Unit, onRemove: () -> Unit) {
+    RelayDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.pro_remove_confirm_title),
+        content = {
+            Text(stringResource(R.string.pro_remove_confirm_body))
+        },
+        confirmButton = {
+            RelayDestructiveButton(
+                text = stringResource(R.string.pro_remove_action),
+                onClick = onRemove,
+            )
+        },
+        dismissButton = {
+            RelayTextButton(
+                text = stringResource(R.string.action_cancel),
+                onClick = onDismiss,
+            )
+        },
+    )
+}
+
+/** Licenses & orders in the Relay account on the website. */
+internal const val ACCOUNT_LICENSES_URL =
+    "https://getrelaysms.com/account.html?tab=licenses"
+
+internal enum class ManageAccountKind { SUBSCRIPTION, LIFETIME, TRIAL, FREE }
+
+/** Which account-management copy the current state gets. */
+internal fun manageAccountKind(entitlement: Entitlement): ManageAccountKind {
+    val trial = entitlement.onTrial ||
+        (entitlement.pro && entitlement.plan == PLAN_TRIAL)
+    return when {
+        trial -> ManageAccountKind.TRIAL
+        entitlement.pro && (
+            entitlement.plan == "monthly" ||
+                entitlement.plan == "annual" ||
+                entitlement.expiresAtMs != null
+            ) ->
+            ManageAccountKind.SUBSCRIPTION
+        entitlement.pro -> ManageAccountKind.LIFETIME
+        else -> ManageAccountKind.FREE
+    }
+}
+
+/** Google Play subscription management for Play-bought plans. */
+internal const val PLAY_SUBSCRIPTIONS_URL =
+    "https://play.google.com/store/account/subscriptions?package=com.relay.sms"
+
+/**
+ * Manage routing, same UI either way: a subscription installed
+ * from Google Play is managed in Play; F-Droid/website installs
+ * (and Lifetime, for the key/QR and 14-day refund) go to the
+ * Relay account's Licenses & orders.
+ */
+internal fun manageAccountUrl(entitlement: Entitlement, playInstalled: Boolean): String =
+    if (playInstalled &&
+        manageAccountKind(entitlement) == ManageAccountKind.SUBSCRIPTION
+    ) {
+        PLAY_SUBSCRIPTIONS_URL
+    } else {
+        ACCOUNT_LICENSES_URL
+    }
+
+private fun openManageAccount(context: Context, entitlement: Entitlement) {
+    val installer = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.packageManager
+                .getInstallSourceInfo(context.packageName)
+                .installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getInstallerPackageName(context.packageName)
+        }
+    }.getOrNull()
+    val url = manageAccountUrl(entitlement, installer == "com.android.vending")
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+}
+
+private fun manageAccountSubtitle(entitlement: Entitlement): Int =
+    when (manageAccountKind(entitlement)) {
+        ManageAccountKind.SUBSCRIPTION -> R.string.pro_manage_subscription_subtitle
+        ManageAccountKind.LIFETIME -> R.string.pro_manage_lifetime_subtitle
+        ManageAccountKind.TRIAL -> R.string.pro_manage_trial_subtitle
+        ManageAccountKind.FREE -> R.string.pro_manage_free_subtitle
+    }
 
 /** Whole days of trial remaining, rounded up; 0 once it has ended. */
 internal fun trialDaysLeft(trialEndsAtMs: Long?, nowMs: Long): Int {

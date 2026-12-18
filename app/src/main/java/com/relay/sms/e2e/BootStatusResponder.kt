@@ -338,7 +338,7 @@ class BootStatusResponder @Inject constructor(
             }.getOrDefault(0L)
             if (readUpTo > 0L) {
                 val sent = runCatching {
-                    readReceiptSender.sendReadReceipt(address, subId, readUpTo)
+                    readReceiptSender.sendReadReceipt(address, subId, readUpTo, force = true)
                 }.getOrDefault(false)
                 if (sent) answered = true
             }
@@ -448,7 +448,7 @@ class BootStatusResponder @Inject constructor(
             }.getOrDefault(0L)
             if (readUpTo > 0L) {
                 val sent = runCatching {
-                    readReceiptSender.sendGroupReadReceipt(target.members, subId, readUpTo)
+                    readReceiptSender.sendGroupReadReceipt(target.members, subId, readUpTo, force = true)
                 }.getOrDefault(false)
                 if (sent) answered = true
             }

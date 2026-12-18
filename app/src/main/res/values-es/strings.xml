@@ -1926,8 +1926,8 @@
     <string name="pro_key_label">Clave de licencia</string>
     <string name="pro_key_hint">Introduce tu clave</string>
     <string name="pro_key_activate">Activar</string>
-    <string name="pro_key_remove">Quitar clave de licencia</string>
-    <string name="pro_key_installed">Clave de licencia: %1$s</string>
+    <string name="pro_key_remove">Quitar</string>
+    <string name="pro_key_installed">Clave de licencia instalada: %1$s</string>
     <string name="pro_key_invalid">Esa clave no es válida. Revísala e inténtalo de nuevo.</string>
     <string name="pro_key_unavailable">La activación de licencias aún no está disponible. Comprar Pro llegará pronto — la prueba gratuita ya funciona.</string>
     <string name="pro_key_scan_invalid">Ese código QR no es una clave de licencia de Relay.</string>
@@ -1945,6 +1945,14 @@
     <string name="pro_cloud_title">Relay Cloud</string>
     <string name="pro_cloud_body">La sincronización en la nube entre tus dispositivos por internet.</string>
     <string name="pro_cloud_button">Próximamente</string>
+    <string name="pro_remove_confirm_title">¿Quitar la clave de licencia?</string>
+    <string name="pro_remove_confirm_body">Relay Pro se quitará de este teléfono. Tu clave permanece en tu cuenta de Relay, en Licencias y pedidos, si la necesitas de nuevo.</string>
+    <string name="pro_remove_action">Quitar</string>
+    <string name="pro_manage">Gestionar</string>
+    <string name="pro_manage_subscription_subtitle">Cancela o reanuda la renovación, o recupera tu clave de licencia</string>
+    <string name="pro_manage_lifetime_subtitle">Recupera tu clave de licencia o código QR, o solicita un reembolso en 14 días</string>
+    <string name="pro_manage_trial_subtitle">No hay suscripción que cancelar durante la prueba: abre tu cuenta para obtener Pro o tu clave</string>
+    <string name="pro_manage_free_subtitle">Recupera tu clave de licencia o código QR, o gestiona tus pedidos</string>
     <string name="custom_filters_title">Filtros personalizados</string>
     <string name="custom_filters_subtitle">Clasifica las conversaciones automáticamente</string>
     <string name="custom_filters_description">Clasifica las conversaciones automáticamente: cuando una regla coincide, la conversación pasa a la categoría que elegiste en lugar de la que elige Relay. Las conversaciones que clasificaste a mano nunca se mueven.</string>
