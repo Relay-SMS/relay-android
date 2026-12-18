@@ -523,7 +523,14 @@ class ThreadViewModelReadReceiptTest {
             every { groupActiveSendersFor(any()) } returns emptySet()
         }
         val presenceSender: PresenceSender = mockk {
-            every { sendPresence(any(), any(), any()) } returns true
+            every { sendPresence(any(), any(), any(), any(), any()) } returns true
+            // Hub group presence (quick re-enter grace): entering
+            // cancels a held group STOP synchronously, leaving
+            // schedules one, and the VIEWING itself rides the
+            // suspend group send.
+            every { cancelPendingGroupStop(any()) } returns Unit
+            every { scheduleGroupPresenceStop(any(), any()) } returns true
+            coEvery { sendGroupPresence(any(), any(), any(), any()) } returns true
         }
         val presence: PresenceEntryPoint = mockk(relaxed = true) {
             every { presenceManager() } returns presenceManager
