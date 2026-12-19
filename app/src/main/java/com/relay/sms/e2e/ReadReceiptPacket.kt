@@ -115,21 +115,22 @@ object ReadReceiptPacket {
 
     /** Full decode: legacy v1 (watermark only) and v2 (+ message UUID). */
     fun decodePacket(bytes: ByteArray): Decoded? {
-        if (bytes.size < HEADER_SIZE ||
-            !bytes.copyOfRange(0, 4).contentEquals(MAGIC) ||
-            bytes[5] != TYPE_READ_RECEIPT
-        ) {
-            return null
-        }
+        // Length/version first: reading the timestamp before the
+        // size check threw on a truncated frame instead of
+        // returning null (never throws on input).
+        val legacy = bytes.size == READ_RECEIPT_SIZE && bytes[4] == VERSION
+        val withId = bytes.size == READ_RECEIPT_ID_SIZE && bytes[4] == VERSION_ID
+        val isReceipt = (legacy || withId) &&
+            bytes.copyOfRange(0, 4).contentEquals(MAGIC) &&
+            bytes[5] == TYPE_READ_RECEIPT
+        if (!isReceipt) return null
         val readUpToMs = ByteBuffer.wrap(bytes, HEADER_SIZE, Long.SIZE_BYTES).long
-        return when {
-            bytes.size == READ_RECEIPT_SIZE && bytes[4] == VERSION ->
-                Decoded(readUpToMs)
-            bytes.size == READ_RECEIPT_ID_SIZE && bytes[4] == VERSION_ID -> {
-                val buffer = ByteBuffer.wrap(bytes, HEADER_SIZE + Long.SIZE_BYTES, 16)
-                Decoded(readUpToMs, UUID(buffer.long, buffer.long).toString())
-            }
-            else -> null
+        val uuid = if (withId) {
+            val buffer = ByteBuffer.wrap(bytes, HEADER_SIZE + Long.SIZE_BYTES, 16)
+            UUID(buffer.long, buffer.long).toString()
+        } else {
+            null
         }
+        return Decoded(readUpToMs, uuid)
     }
 }

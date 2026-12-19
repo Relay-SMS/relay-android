@@ -58,6 +58,17 @@ class ReadReceiptPacketTest {
         val bytes = ReadReceiptPacket.encode(1_800_000_000_000L)
         assertThat(ReadReceiptPacket.decode(bytes.copyOf(13))).isNull()
         assertThat(ReadReceiptPacket.decode(bytes + 0x00.toByte())).isNull()
+        // V2 (with message id): truncated, extended, and a v1
+        // version byte stretched to the v2 length are all null,
+        // never a throw on the truncated timestamp read.
+        val withId = ReadReceiptPacket.encode(
+            1_800_000_000_000L,
+            "123e4567-e89b-12d3-a456-426614174000",
+        )
+        assertThat(withId.size).isEqualTo(ReadReceiptPacket.READ_RECEIPT_ID_SIZE)
+        assertThat(ReadReceiptPacket.decodePacket(withId.copyOf(29))).isNull()
+        assertThat(ReadReceiptPacket.decodePacket(withId + 0x00.toByte())).isNull()
+        assertThat(ReadReceiptPacket.decodePacket(bytes.copyOf(30))).isNull()
     }
 
     @Test
