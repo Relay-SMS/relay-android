@@ -14,9 +14,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.model.Attachment
+import com.relay.sms.domain.model.Message
 import com.relay.sms.stickers.stickerContentScale
 import com.relay.sms.stickers.stickerModelCacheKey
 import com.relay.sms.stickers.videoFrameCacheKey
+import com.relay.sms.ui.screens.thread.mediaSendingProgressVisible
 import org.junit.jupiter.api.Test
 import java.io.File
 
@@ -102,6 +104,80 @@ class MediaAttachmentBubbleTest {
                 hasBottomAvatar = true,
             ),
         ).isEqualTo(32.dp)
+    }
+
+    @Test
+    fun `sending bar shows only on a pending outgoing photo or video`() {
+        fun attachment(mime: String, name: String? = "photo.jpg") = Attachment(
+            id = 1L,
+            messageId = 1L,
+            mimeType = mime,
+            fileName = name,
+            sizeBytes = 0L,
+            localUri = "file",
+            width = 800,
+            height = 600,
+            durationMs = null,
+        )
+        fun message(
+            direction: Message.Direction = Message.Direction.OUTGOING,
+            status: Message.Status = Message.Status.PENDING,
+        ) = Message(
+            id = 1L,
+            conversationId = 1L,
+            address = "+33611111111",
+            body = "",
+            type = Message.Type.MMS,
+            direction = direction,
+            date = 0L,
+            dateSent = null,
+            read = true,
+            starred = false,
+            status = status,
+            errorCode = null,
+            attachmentsCount = 1,
+            subId = null,
+            scheduledAt = null,
+        )
+        val photo = listOf(attachment("image/jpeg"))
+        assertThat(mediaSendingProgressVisible(message(), photo)).isTrue()
+        assertThat(
+            mediaSendingProgressVisible(
+                message(),
+                listOf(attachment("video/mp4", "clip.mp4")),
+            ),
+        ).isTrue()
+        // Sent, scheduled, incoming, sticker and file rows: no bar.
+        assertThat(
+            mediaSendingProgressVisible(
+                message(status = Message.Status.SENT),
+                photo,
+            ),
+        ).isFalse()
+        assertThat(
+            mediaSendingProgressVisible(
+                message(status = Message.Status.SCHEDULED),
+                photo,
+            ),
+        ).isFalse()
+        assertThat(
+            mediaSendingProgressVisible(
+                message(direction = Message.Direction.INCOMING),
+                photo,
+            ),
+        ).isFalse()
+        assertThat(
+            mediaSendingProgressVisible(
+                message(),
+                listOf(attachment("image/webp", "sticker-cat.webp")),
+            ),
+        ).isFalse()
+        assertThat(
+            mediaSendingProgressVisible(
+                message(),
+                listOf(attachment("application/pdf", "doc.pdf")),
+            ),
+        ).isFalse()
     }
 
     @Test

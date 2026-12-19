@@ -1296,7 +1296,7 @@
     <string name="sticker_pack_catalog_browse_more">Weitere Sticker entdecken</string>
     <string name="sticker_pack_help_title">Stickerpacks hinzufügen</string>
     <string name="sticker_pack_help_body">Füge oben einen Signal- oder Telegram-Pack-Link ein. Ein eigenes Pack aus einer ZIP-Datei oder Bildern zu erstellen, ist Relay Pro. Packs findest du hier:</string>
-    <string name="sticker_pack_help_telegram_body">Füge oben einen Telegram-Link ein und Relay fügt das Pack hinzu. Falls ein Pack so nicht hinzugefügt werden kann, konvertiere es auf z.tools oder ConvertStickers.com, lade die ZIP-Datei herunter und wähle diese ZIP-Datei dann hier aus.</string>
+    <string name="sticker_pack_help_telegram_body">Falls ein Telegram-Pack so nicht hinzugefügt werden kann, konvertiere es auf z.tools oder ConvertStickers.com, lade die ZIP-Datei herunter und wähle diese ZIP-Datei dann hier aus.</string>
     <string name="sticker_pack_name_your_pack">Gib deinem Pack einen Namen…</string>
     <string name="sticker_pack_tap_change">Tippen, um Emoji zu ändern oder umzubenennen</string>
     <string name="sticker_pack_remove_sticker_title">Diesen Sticker entfernen?</string>
@@ -1875,6 +1875,7 @@
     <string name="pro_plan_monthly">Monatlich</string>
     <string name="pro_plan_subscription">Abonnement</string>
     <string name="pro_key_installed_phone">Lizenzschlüssel auf Ihrem Telefon</string>
+    <string name="pro_cancelled_active_pill">Gekündigt · Pro aktiv bis Periodenende</string>
     <string name="pro_status_trial_until">Ihre kostenlose Pro-Testphase läuft bis %1$s</string>
     <string name="pro_status_trial_ended">Ihre kostenlose Pro-Testphase ist beendet.</string>
     <string name="pro_status_synced">Pro ist über Ihr Telefon aktiv.</string>
@@ -1918,10 +1919,12 @@
     <string name="pro_cloud_button">Demnächst</string>
     <string name="pro_remove_confirm_title">Lizenzschlüssel entfernen?</string>
     <string name="pro_remove_confirm_body">Relay Pro wird von diesem Handy entfernt. Dein Schlüssel bleibt in deinem Relay-Konto unter Lizenzen &amp; Bestellungen, falls du ihn erneut brauchst.</string>
+    <string name="pro_remove_confirm_body_subscription">Wenn du die Kündigung auf der Website begonnen hast, bestätigt das Entfernen deines Schlüssels die Kündigung: Der Schlüssel und seine Aktivierung werden von diesem Handy entfernt, und Relay Pro bleibt bis zum Ende deines bezahlten Zeitraums aktiv. Du kannst verlängern, indem du deinen Schlüssel erneut hinzufügst. Wenn du keine Kündigung begonnen hast, wird Relay Pro jetzt entfernt. Dein Schlüssel bleibt in deinem Relay-Konto unter Lizenzen &amp; Bestellungen, falls du ihn erneut brauchst.</string>
     <string name="pro_remove_action">Entfernen</string>
     <string name="pro_remove_offline_title">Verbinde dich, um deinen Schlüssel zu entfernen</string>
     <string name="pro_remove_offline_body">Relay konnte getrelaysms.com nicht erreichen, dein Schlüssel ist auf diesem Handy also noch aktiv. Schalte das Internet ein oder öffne eine Verbindung und versuche es erneut — so bleiben dein Konto und dieses Handy synchron.</string>
     <string name="pro_manage">Verwalten</string>
+    <string name="pro_renew">Verlängern</string>
     <string name="pro_manage_subscription_subtitle">Verlängerung kündigen oder fortsetzen oder Lizenzschlüssel erneut abrufen</string>
     <string name="pro_manage_lifetime_subtitle">Lizenzschlüssel oder QR-Code erneut abrufen oder innerhalb von 14 Tagen eine Rückerstattung anfordern</string>
     <string name="pro_manage_trial_subtitle">Während der Testphase gibt es kein Abo zu kündigen — öffne dein Konto für Pro oder deinen Lizenzschlüssel</string>

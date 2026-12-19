@@ -8,6 +8,7 @@
 package com.relay.sms.licensing
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.domain.licensing.EntitlementSource
 import com.relay.sms.domain.licensing.LicenseFacts
 import com.relay.sms.domain.licensing.evaluateEntitlement
 import kotlinx.coroutines.runBlocking
@@ -31,6 +32,9 @@ class LicenseSyncFlowTest {
     @AfterEach
     fun cleanUp() {
         LicenseActivationSync.poster = LicenseActivationClient::post
+        // A free synced grant clears any retained cancelled
+        // grant; removeKey alone deliberately keeps one.
+        LicenseStore.applySynced(pro = false, cloud = false, expiresAtMs = null)
         LicenseStore.removeKey()
     }
 
@@ -76,7 +80,7 @@ class LicenseSyncFlowTest {
             ActivationOutcome.Blocked("refunded"),
             legacyKey,
         )
-        assertThat(LicenseStore.blockedReason()).isEqualTo("refunded")
+        assertThat(LicenseStore.blockedReason).isEqualTo("refunded")
         assertThat(LicenseStore.entitlement.value.pro).isFalse()
         assertThat(LicenseStore.entitlement.value.keyBlockedReason)
             .isEqualTo("refunded")
@@ -111,7 +115,7 @@ class LicenseSyncFlowTest {
             legacyKey,
         )
         assertThat(LicenseStore.syncVersion).isEqualTo(7L)
-        assertThat(LicenseStore.blockedReason()).isNull()
+        assertThat(LicenseStore.blockedReason).isNull()
         // An older answer never rewinds the version.
         LicenseStore.applyActivationOutcome(
             ActivationOutcome.Claimed(
@@ -145,36 +149,172 @@ class LicenseSyncFlowTest {
     }
 
     @Test
-    fun `pending refund deactivates before explicit ack`() {
+    fun `a check seeing a pending cancel or refund acks nothing`() {
+        // Opening Relay Pro / checking must not confirm a
+        // website cancellation or refund (Kristin
+        // 2026-12-19): only Remove does. Seeing one stores
+        // no ack and deactivates nothing.
         LicenseStore.activate(legacyKey)
+        for (action in listOf("cancel", "refund")) {
+            LicenseStore.applyActivationOutcome(
+                ActivationOutcome.Claimed(
+                    refreshedKey = null,
+                    serverExpiresAtMs = null,
+                    grace = false,
+                    pendingChange = PendingLicenseChange(
+                        "chg_$action",
+                        action,
+                        requiresDeactivation = true,
+                    ),
+                ),
+                legacyKey,
+            )
+            assertThat(LicenseStore.pendingChangeAck).isNull()
+            assertThat(LicenseStore.blockedReason).isNull()
+        }
+        // Every other prepared action still records its ack.
         LicenseStore.applyActivationOutcome(
             ActivationOutcome.Claimed(
                 refreshedKey = null,
                 serverExpiresAtMs = null,
                 grace = false,
                 pendingChange = PendingLicenseChange(
-                    "chg_refund",
-                    "refund",
-                    requiresDeactivation = true,
+                    "chg_plan",
+                    "plan_change",
+                    requiresDeactivation = false,
                 ),
             ),
             legacyKey,
         )
-        // Pro is off locally before any ack can finalize money.
-        assertThat(LicenseStore.blockedReason()).isEqualTo("refunded")
-        assertThat(LicenseStore.pendingChangeAck?.id)
-            .isEqualTo("chg_refund")
-        // Timeout/cancel result undoes the preparatory block.
+        assertThat(LicenseStore.pendingChangeAck?.id).isEqualTo("chg_plan")
+        // Its result clears the ack owed.
         LicenseStore.applyActivationOutcome(
             ActivationOutcome.Claimed(
                 refreshedKey = null,
                 serverExpiresAtMs = null,
                 grace = false,
-                changeResult = LicenseChangeResult("chg_refund", "expired"),
+                changeResult = LicenseChangeResult("chg_plan", "applied"),
             ),
             legacyKey,
         )
-        assertThat(LicenseStore.blockedReason()).isNull()
         assertThat(LicenseStore.pendingChangeAck).isNull()
+    }
+
+    private fun claimedRemoveOutcome(
+        cancel: Boolean?,
+        changeResult: LicenseChangeResult? = null,
+    ) = ActivationOutcome.Claimed(
+        refreshedKey = null,
+        serverExpiresAtMs = System.currentTimeMillis() + 86_400_000L,
+        grace = false,
+        plan = "monthly",
+        tier = "pro",
+        status = "active",
+        cancelAtPeriodEnd = cancel,
+        changeResult = changeResult,
+    )
+
+    @Test
+    fun `remove confirming a cancellation keeps pro without the key`() = runBlocking {
+        LicenseStore.activate(legacyKey)
+        LicenseActivationSync.poster = {
+            claimedRemoveOutcome(
+                cancel = true,
+                changeResult = LicenseChangeResult(
+                    "chg_cancel",
+                    "applied",
+                    "cancel",
+                ),
+            )
+        }
+        assertThat(LicenseActivationSync.removeKeyNow())
+            .isEqualTo(RemoveKeyResult.REMOVED)
+        // Key and activation gone; the paid period retained.
+        assertThat(LicenseStore.installedKey()).isNull()
+        val entitlement = LicenseStore.entitlement.value
+        assertThat(entitlement.pro).isTrue()
+        assertThat(entitlement.source)
+            .isEqualTo(EntitlementSource.CANCELLED_SUBSCRIPTION)
+        assertThat(entitlement.plan).isEqualTo("monthly")
+        assertThat(entitlement.cancelAtPeriodEnd).isTrue()
+        // The hub frame carries this same entitlement to
+        // tablet/desktop: pro, plan, expiry, cancel flag
+        // (LicenseSync.currentFrame reads it directly).
+    }
+
+    @Test
+    fun `normal remove and refund remove retain nothing`() = runBlocking {
+        LicenseStore.activate(legacyKey)
+        LicenseActivationSync.poster = { claimedRemoveOutcome(cancel = false) }
+        assertThat(LicenseActivationSync.removeKeyNow())
+            .isEqualTo(RemoveKeyResult.REMOVED)
+        assertThat(LicenseStore.installedKey()).isNull()
+        assertThat(LicenseStore.entitlement.value.pro).isFalse()
+        // Refund confirmed by Remove: also nothing retained.
+        LicenseStore.activate(legacyKey)
+        LicenseActivationSync.poster = {
+            ActivationOutcome.Blocked("refunded")
+        }
+        assertThat(LicenseActivationSync.removeKeyNow())
+            .isEqualTo(RemoveKeyResult.REMOVED)
+        assertThat(LicenseStore.entitlement.value.pro).isFalse()
+    }
+
+    @Test
+    fun `re-adding the key renews or keeps the countdown`() = runBlocking {
+        LicenseStore.activate(legacyKey)
+        LicenseActivationSync.poster = { claimedRemoveOutcome(cancel = true) }
+        LicenseActivationSync.removeKeyNow()
+        assertThat(LicenseStore.entitlement.value.source)
+            .isEqualTo(EntitlementSource.CANCELLED_SUBSCRIPTION)
+        // Still cancelled on re-add: the countdown stays.
+        LicenseStore.activate(legacyKey)
+        LicenseStore.applyActivationOutcome(
+            claimedRemoveOutcome(cancel = true),
+            legacyKey,
+        )
+        assertThat(LicenseStore.entitlement.value.pro).isTrue()
+        assertThat(LicenseStore.entitlement.value.cancelAtPeriodEnd).isTrue()
+        // Renewed on the website, then re-added: the claimed
+        // cancel=false clears the retained grant outright.
+        LicenseStore.applyActivationOutcome(
+            claimedRemoveOutcome(cancel = false),
+            legacyKey,
+        )
+        assertThat(LicenseStore.entitlement.value.source)
+            .isNotEqualTo(EntitlementSource.CANCELLED_SUBSCRIPTION)
+        assertThat(LicenseStore.entitlement.value.cancelAtPeriodEnd).isFalse()
+    }
+
+    @Test
+    fun `synced cancelled grant shows on a linked device then clears`() {
+        val expires = System.currentTimeMillis() + 86_400_000L
+        LicenseStore.applySynced(
+            pro = true,
+            cloud = false,
+            expiresAtMs = expires,
+            plan = "annual",
+            grantSource = "paid",
+            cancelAtPeriodEnd = true,
+        )
+        val entitlement = LicenseStore.entitlement.value
+        assertThat(entitlement.pro).isTrue()
+        assertThat(entitlement.source)
+            .isEqualTo(EntitlementSource.SYNCED_FROM_PHONE)
+        assertThat(entitlement.plan).isEqualTo("annual")
+        assertThat(entitlement.cancelAtPeriodEnd).isTrue()
+        // Renewed on the hub: cancel=false clears the flag.
+        LicenseStore.applySynced(
+            pro = true,
+            cloud = false,
+            expiresAtMs = expires,
+            plan = "annual",
+            grantSource = "paid",
+            cancelAtPeriodEnd = false,
+        )
+        assertThat(LicenseStore.entitlement.value.cancelAtPeriodEnd).isFalse()
+        // Expired / free on the hub clears the grant here.
+        LicenseStore.applySynced(pro = false, cloud = false, expiresAtMs = null)
+        assertThat(LicenseStore.entitlement.value.pro).isFalse()
     }
 }

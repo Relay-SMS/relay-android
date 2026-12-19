@@ -2520,6 +2520,8 @@ sticker set is not a pack and never syncs.
 | Client → server | `remove_sticker_pack` | `{"type":"remove_sticker_pack","pack_id":"3f2a…"}` |
 | Client → server | `reorder_sticker_packs` | `{"type":"reorder_sticker_packs","order":["3f2a…","9b1c…"]}` |
 | Client → server | `set_active_sticker_packs` | `{"type":"set_active_sticker_packs","active_pack_ids":["3f2a…"]}` |
+| Server → client | `sticker_recents` | `{"type":"sticker_recents","recents":[{"pack_id":"3f2a…","file":"0.webp","emoji":"😀"},{"pack_id":null,"file":null,"emoji":"🔥"}],"updated_at":1732800000000}` |
+| Client → server | `set_sticker_recents` | `{"type":"set_sticker_recents","recents":[{"pack_id":"3f2a…","file":"0.webp","emoji":"😀"}],"updated_at":1732800000000}` |
 
 **Snapshot.** `sticker_packs` is the hub's FULL custom-pack set,
 metadata only, sent after every snapshot (last, after the chat
@@ -2715,14 +2717,37 @@ never JPEG-compressed — transparency is the point. The staged
 upload must exist either way: a missing staging file is
 `upload_expired`, exactly like a photo.
 
+**Recently used row.** `sticker_recents` is the hub's full
+Recently used sticker row (at most 16 entries, most recent
+first; a built-in sticker is its emoji alone with
+`pack_id`/`file` null, a pack sticker is pack + file + emoji),
+sent after every snapshot (right after `sticker_packs`) and
+live on any change, with `updated_at`, the row's last-write
+marker. Last write wins, like the maps provider: a receiver
+applies a frame whose marker is newer than its own, the hub
+wins a tie (a list written before recents synced carries
+marker 0, so the phone's row lands on tablet/desktop at first
+sync), and a receiver holding a newer list — recorded there
+while offline — pushes it back with `set_sticker_recents`. A
+linked device sends `set_sticker_recents` after a local
+send/clear; the hub applies it only when its marker is newer
+than the hub's, answers `action_result`
+(`action: "set_sticker_recents"`, code `stale` when refused),
+and re-broadcasts `sticker_recents` to every linked device.
+An empty list is a real state (cleared). Emoji and GIF recents
+do not sync. An older hub never sends `sticker_recents` and
+answers `set_sticker_recents` as an unknown type; the row
+stays local, exactly as before.
+
 Desktop note: the `SYNC_MESSAGE_TYPES` allowlist in
 `channel.rs` must include `sticker_packs`,
 `sticker_pack_file_chunk`, `sticker_pack_file_error`,
-`sticker_pack_file_request` (the hub's upload pull) and
-`sticker_pack_upload_result` — a missing type is silently
-dropped. The client→server pack frames travel through the
-desktop's own `send_sticker_pack_frame` command (type-checked
-in Rust), not the allowlist.
+`sticker_pack_file_request` (the hub's upload pull),
+`sticker_pack_upload_result` and `sticker_recents` — a
+missing type is silently dropped. The client→server pack
+frames travel through the desktop's own
+`send_sticker_pack_frame` command (type-checked in Rust),
+not the allowlist.
 
 ## VPN / tunnel (protocol version 1)
 

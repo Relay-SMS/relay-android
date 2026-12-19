@@ -79,21 +79,26 @@ object LicenseActivationSync {
 
     /**
      * The user opened the Relay Pro screen: re-check the
-     * claim now, so a website cancel / renew / plan change
-     * they just started is confirmed, a claim owed from an
-     * offline install lands, and a renewal or upgrade is
-     * picked up. Floored by [ACTIVATION_MIN_INTERVAL_MS]
-     * inside [activationDue] so re-entering the screen
-     * repeatedly cannot hammer the endpoint -- but a
-     * floored open retries once when the floor expires
-     * instead of silently doing nothing: opening this
-     * screen is the confirmation step the website tells
-     * the user to take, and a check that ran moments
-     * before they clicked Cancel there must not swallow
-     * it (Kristin 2026-12-19: cancel never confirmed).
-     * This explicit screen, adding a key, removing a key,
-     * and the 30-day check while a key is installed are
-     * the only moments Relay talks to the license server.
+     * claim now, so a website renew / plan change they
+     * just started is picked up (renewing with the key
+     * still installed clears the cancelled countdown), a
+     * claim owed from an offline install lands, and an
+     * already-cancelled state is shown. A pending
+     * cancellation or refund is NOT confirmed here —
+     * only Remove confirms those (Kristin 2026-12-19),
+     * exactly as the website instructs. Floored by
+     * [ACTIVATION_MIN_INTERVAL_MS] inside [activationDue]
+     * so re-entering the screen repeatedly cannot hammer
+     * the endpoint -- but a floored open retries once when
+     * the floor expires instead of silently doing nothing:
+     * a check that ran moments before they acted on the
+     * website must not swallow the change they came here
+     * to see. This explicit screen, adding a key,
+     * removing a key, and the 30-day check while a key is
+     * installed are the only moments Relay talks to the
+     * license server. With no key installed (a retained
+     * cancelled grant, say) this contacts nothing:
+     * renewing then means re-adding the key.
      */
     fun onProScreenOpened() {
         val scope = scope ?: return
@@ -102,7 +107,7 @@ object LicenseActivationSync {
                 LicenseStore.lastAttemptMs()
             val waitMs = ACTIVATION_MIN_INTERVAL_MS - sinceAttemptMs
             val checkable = LicenseStore.installedKey() != null &&
-                LicenseStore.blockedReason() == null &&
+                LicenseStore.blockedReason == null &&
                 LicenseStore.pendingChangeAck == null
             if (waitMs > 0 && checkable) delay(waitMs)
             runDue(explicit = true)
@@ -112,9 +117,9 @@ object LicenseActivationSync {
     /**
      * App resume / network regain: NOT a routine check.
      * Contacts the server only when an ack is owed for a
-     * two-phase change the user started (a refund already
-     * turned Pro off here and the server is waiting to
-     * finalize), or when a key is installed and its 30-day
+     * two-phase change this phone already applied (never
+     * a cancellation or refund — only Remove confirms
+     * those), or when a key is installed and its 30-day
      * check is due; otherwise a no-op that sends nothing.
      * No key installed means this never contacts the
      * server.
@@ -151,7 +156,14 @@ object LicenseActivationSync {
      * the release is attempted now and the key is removed
      * locally only after the server acknowledges, so the
      * site never keeps showing this phone as the active hub
-     * after the user removed the key here. Unavailable
+     * after the user removed the key here. This round is
+     * also the confirmation for a website cancellation or
+     * refund (Kristin 2026-12-19): when the verdict says a
+     * monthly/annual cancellation applies, the key and
+     * activation are removed but the paid period is
+     * retained, so Pro stays until expiry (and syncs to
+     * linked devices as a cancelled grant). A normal
+     * remove or a refund retains nothing. Unavailable
      * answers [RemoveKeyResult.NEEDS_CONNECTION] and removes
      * nothing — the screen prompts to turn the internet on /
      * open a connection and retry. That prompt is the only
@@ -162,6 +174,10 @@ object LicenseActivationSync {
         if (LicenseStore.installedKey() == null) {
             return RemoveKeyResult.NO_KEY
         }
+        // Asked before the lock: on the hub a synced grant
+        // can only be stale and must not resurrect Pro after
+        // removal; a linked device keeps its hub's grant.
+        val hub = isHubDevice()
         return mutex.withLock {
             // Re-read inside the lock: a check landing while
             // waiting may have swapped in a refreshed key —
@@ -176,13 +192,15 @@ object LicenseActivationSync {
                         applyOutcome = false,
                     )
                 },
-                removeLocal = {
+                removeLocal = { outcome ->
                     // Only if it is still the key we released:
                     // a different key installed mid-flight is
                     // not ours to remove.
-                    if (LicenseStore.installedKey() == current) {
-                        LicenseStore.removeKey()
-                    }
+                    LicenseStore.removeKeyAfterRelease(
+                        outcome = outcome,
+                        forKey = current,
+                        clearSyncedGrant = hub,
+                    )
                 },
             )
         }
@@ -191,7 +209,7 @@ object LicenseActivationSync {
     private suspend fun runDue(explicit: Boolean) {
         activationDue(
             hasKey = LicenseStore.installedKey() != null,
-            blockedReason = LicenseStore.blockedReason(),
+            blockedReason = LicenseStore.blockedReason,
             claimPending = LicenseStore.claimPending(),
             lastAttemptMs = LicenseStore.lastAttemptMs(),
             lastCheckMs = LicenseStore.lastCheckMs(),
@@ -206,7 +224,7 @@ object LicenseActivationSync {
             val key = LicenseStore.installedKey() ?: return@withLock
             val stillDue = activationDue(
                 hasKey = true,
-                blockedReason = LicenseStore.blockedReason(),
+                blockedReason = LicenseStore.blockedReason,
                 claimPending = LicenseStore.claimPending(),
                 lastAttemptMs = LicenseStore.lastAttemptMs(),
                 lastCheckMs = LicenseStore.lastCheckMs(),
@@ -240,17 +258,23 @@ object LicenseActivationSync {
         )
         val outcome = withContext(Dispatchers.IO) { poster(request) }
         if (applyOutcome) LicenseStore.applyActivationOutcome(outcome, key)
-        // Prepared two-phase change: this phone has now applied
-        // its side (a refund already turned Pro off in the store
-        // above), so ack explicitly at once. Only that ack lets
-        // the server finalize / send a refund. If it is lost,
-        // the persisted pending ack retries on app resume /
-        // network regain, only until that ack lands.
+        // Prepared two-phase change: this phone has now
+        // applied its side in the store above, so ack
+        // explicitly at once; only that ack lets the server
+        // finalize it. A pending cancellation or refund is
+        // the exception (Kristin 2026-12-19): opening the
+        // Pro screen / checking must never ack one — only
+        // the Remove round confirms those, and the store
+        // does not even record them as acks owed. If an ack
+        // is lost, the persisted pending ack retries on app
+        // resume / network regain, only until it lands.
         val prepared = (outcome as? ActivationOutcome.Claimed)
             ?.pendingChange
         val shouldAck = applyOutcome &&
             intent != ActivationIntent.ACK_CHANGE &&
+            intent != ActivationIntent.REMOVE &&
             prepared != null &&
+            !isRemoveConfirmedAction(prepared.action) &&
             LicenseStore.pendingChangeAck?.id == prepared.id
         if (shouldAck) {
             return post(key, ActivationIntent.ACK_CHANGE)
@@ -266,7 +290,7 @@ object LicenseActivationSync {
  * polling, no new permission (`ACCESS_NETWORK_STATE` is
  * already held via the WorkManager manifest merge). With
  * no ack owed and no 30-day check due the callback sends
- * nothing; it exists so a refund ack lost offline lands
+ * nothing; it exists so an ack lost offline lands
  * when the network returns instead of timing out. A failed
  * registration only loses this retry — app resume and the
  * Pro screen still apply.

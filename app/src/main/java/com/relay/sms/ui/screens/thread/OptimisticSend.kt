@@ -43,6 +43,7 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.relay.sms.R
+import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.stickers.HD_MEDIA_TILE_HEIGHT_DP
 import com.relay.sms.stickers.HD_MEDIA_TILE_WIDTH_DP
@@ -51,6 +52,7 @@ import com.relay.sms.stickers.HdDimScrim
 import com.relay.sms.stickers.IndeterminateTransferProgress
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.stickers.hdTileCacheKey
+import com.relay.sms.ui.components.isStickerAttachment
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
 import java.io.File
@@ -190,6 +192,23 @@ internal fun pruneLandedOptimisticSends(
         }
     }
 }
+
+/**
+ * Kristin 2026-12-19 — a single-MMS photo/video send shows the
+ * same loading bar as a chunked HD transfer while it is sending,
+ * just without the close/cancel button (one MMS already handed
+ * to Android cannot be recalled). The optimistic tile carries
+ * the bar until the real row lands; this keeps it on the real
+ * bubble while the row is still PENDING, so the bar never
+ * vanishes mid-send. Stickers, files and audio keep their own
+ * sending surfaces; scheduled rows are not sending yet.
+ */
+internal fun mediaSendingProgressVisible(
+    message: Message,
+    attachments: List<Attachment>,
+): Boolean = message.isOutgoing &&
+    message.status == Message.Status.PENDING &&
+    attachments.any { (it.isImage || it.isVideo) && !it.isStickerAttachment() }
 
 /**
  * The instant bubble itself: the media / sticker preview at the

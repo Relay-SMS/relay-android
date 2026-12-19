@@ -8,6 +8,7 @@
 package com.relay.sms.sync
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Sticker Round B — the seam between the sync engine and the
@@ -139,13 +140,37 @@ interface StickerPackSyncSource {
      * applied on the hub (unknown ids dropped, unnamed packs
      * keep their relative order after the named ones).
      */
-    suspend fun reorderStickerPacks(order: List<String>): Boolean = false
+    suspend fun reorderStickerPacks(
+        order: List<String>,
+        builtinAfterPackId: String? = null,
+    ): Boolean = false
 
     /**
      * A linked device's active pack set, applied on the hub
      * (unknown ids dropped, Free cap enforced).
      */
     suspend fun setActiveStickerPacks(ids: List<String>): Boolean = false
+
+    /**
+     * Sticker recents sync — the hub's Recently used sticker
+     * row with its write marker, the snapshot source for
+     * `sticker_recents`. The default is an empty pre-sync row
+     * (tests without a recents store).
+     */
+    suspend fun stickerRecents(): SyncProtocol.StickerRecents =
+        SyncProtocol.StickerRecents()
+
+    /** Live [stickerRecents]: re-emits on any phone-side record/clear. */
+    fun observeStickerRecents(): Flow<SyncProtocol.StickerRecents> =
+        flowOf(SyncProtocol.StickerRecents())
+
+    /**
+     * A linked device's recents write-back, applied on the hub
+     * only when its marker is newer than the hub's (the phone
+     * wins a tie). False when stale/refused.
+     */
+    suspend fun applyStickerRecents(value: SyncProtocol.SetStickerRecents): Boolean =
+        false
 
     /** The hub's decision on one upload announcement. */
     sealed interface UploadPlan {

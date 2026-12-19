@@ -76,11 +76,13 @@ import com.relay.sms.R
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
+import com.relay.sms.stickers.IndeterminateTransferProgress
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.stickers.rememberStickerImageLoader
 import com.relay.sms.stickers.rememberVideoImageLoader
 import com.relay.sms.stickers.videoFrameCacheKey
 import com.relay.sms.sync.client.ClientDownloadState
+import com.relay.sms.ui.screens.thread.mediaSendingProgressVisible
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.bubbleIncomingColor
 import com.relay.sms.ui.theme.onBrandBlue
@@ -678,6 +680,20 @@ fun MediaAttachmentBubble(
                         outgoingTextColor = outgoingTextColor,
                         naturalImageAspect = naturalImageAspect,
                     )
+                    if (mediaSendingProgressVisible(
+                            message,
+                            listOf(attachment) + autres,
+                        )
+                    ) {
+                        Box(modifier = Modifier.align(Alignment.Center)) {
+                            IndeterminateTransferProgress(
+                                contentDescription = stringResource(
+                                    R.string.thread_status_pending,
+                                ),
+                                barWidth = 160.dp,
+                            )
+                        }
+                    }
                 }
                 // X-04 — les pièces jointes suivantes, empilées sous la première, chacune avec son
                 // propre tap-to-view. La réaction et la légende restent celles du message.
@@ -1163,6 +1179,26 @@ fun ImageGroupStackBubble(
                                     .background(Color.Black.copy(alpha = 0.45f))
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                             )
+                            // Sending bar, no close button: a
+                            // pending member is one MMS in
+                            // flight (see
+                            // [mediaSendingProgressVisible]).
+                            if (members.any { member ->
+                                    mediaSendingProgressVisible(
+                                        member,
+                                        member.attachments,
+                                    )
+                                }
+                            ) {
+                                Box(modifier = Modifier.align(Alignment.Center)) {
+                                    IndeterminateTransferProgress(
+                                        contentDescription = stringResource(
+                                            R.string.thread_status_pending,
+                                        ),
+                                        barWidth = 160.dp,
+                                    )
+                                }
+                            }
                             // Timestamp pill, bottom-end of the
                             // front photo (the mockup's right
                             // side: the pill's right edge ~16dp

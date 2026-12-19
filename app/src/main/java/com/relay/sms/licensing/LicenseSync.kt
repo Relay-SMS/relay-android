@@ -22,28 +22,37 @@ import kotlinx.coroutines.flow.map
  * expiry). The frame carries only the grant — never the license key —
  * over the already authenticated, encrypted link. A free grant is a
  * real state: it clears a previous grant on the receiver.
+ *
+ * A retained cancelled grant (key removed to confirm a
+ * website cancellation, paid period still running) rides
+ * the same frame as any paid grant: pro, plan, expiry and
+ * `cancel_at_period_end` true, so tablet/desktop show the
+ * same Monthly/Annual days-left card until expiry.
  */
 object LicenseSync {
 
-    /** The frame for this device's current grant. */
+    /**
+     * The frame for this device's current grant: its own
+     * Pro/Cloud state and when it ends, plus the hub trial
+     * identity. A trial on the phone grants Pro to linked
+     * devices too — the trial is of the whole product.
+     */
     fun currentFrame(): String {
-        val (pro, cloud, expiresAtMs) = LicenseStore.syncedGrant()
-        val (trialUsed, trialEndsAtMs) = LicenseStore.trialIdentity()
         val current = ProEntitlement.current
         return SyncProtocol.encodeLicenseEntitlement(
             SyncProtocol.LicenseEntitlement(
-                pro = pro,
-                cloud = cloud,
-                expiresAtMs = expiresAtMs,
-                trialUsed = trialUsed,
-                trialEndsAtMs = trialEndsAtMs,
+                pro = current.pro,
+                cloud = current.cloud,
+                expiresAtMs = current.expiresAtMs,
+                trialUsed = current.trialUsed,
+                trialEndsAtMs = current.trialEndsAtMs,
                 plan = current.plan,
                 grantSource = when {
-                    !pro -> null
+                    !current.pro -> null
                     current.source == EntitlementSource.TRIAL -> "trial"
                     else -> "paid"
                 },
-                cancelAtPeriodEnd = pro && current.cancelAtPeriodEnd,
+                cancelAtPeriodEnd = current.pro && current.cancelAtPeriodEnd,
             ),
         )
     }

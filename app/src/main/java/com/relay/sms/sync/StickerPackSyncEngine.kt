@@ -86,6 +86,7 @@ class StickerPackSyncEngine(
         if (started) return
         started = true
         scope.launch { collectStickerPacks() }
+        scope.launch { collectStickerRecents() }
     }
 
     /** Cancels the collector and any in-flight file stream. Called when the session ends. */
@@ -109,6 +110,16 @@ class StickerPackSyncEngine(
             throw e
         } catch (t: Throwable) {
             Timber.w(t, "StickerPackSyncEngine: sticker packs unreadable, skipping")
+        }
+        // The Recently used row rides the same snapshot: the
+        // phone's row lands on tablet/desktop at first sync
+        // (pre-sync lists carry marker 0 and the hub wins ties).
+        try {
+            send(SyncProtocol.encodeStickerRecents(source.stickerRecents()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "StickerPackSyncEngine: sticker recents unreadable, skipping")
         }
     }
 
@@ -471,7 +482,7 @@ class StickerPackSyncEngine(
     fun onReorderStickerPacks(request: SyncProtocol.ReorderStickerPacks) {
         scope.launch {
             val ok = runCatching {
-                source.reorderStickerPacks(request.order)
+                source.reorderStickerPacks(request.order, request.builtinAfterPackId)
             }.getOrDefault(false)
             send(
                 SyncProtocol.encodeActionResult(
@@ -506,6 +517,35 @@ class StickerPackSyncEngine(
                             null
                         } else {
                             "The active sticker packs couldn't be saved."
+                        },
+                    ),
+                ),
+            )
+        }
+    }
+
+    /**
+     * A linked device's Recently used row, applied on the hub
+     * when its write marker is newer (the phone wins a tie)
+     * and answered with `action_result` (`stale` when refused).
+     * The recents collector re-broadcasts an applied list to
+     * every linked device, including the one that sent it.
+     */
+    fun onSetStickerRecents(request: SyncProtocol.SetStickerRecents) {
+        scope.launch {
+            val ok = runCatching {
+                source.applyStickerRecents(request)
+            }.getOrDefault(false)
+            send(
+                SyncProtocol.encodeActionResult(
+                    SyncProtocol.ActionResult(
+                        action = "set_sticker_recents",
+                        ok = ok,
+                        code = if (ok) null else "stale",
+                        message = if (ok) {
+                            null
+                        } else {
+                            "The phone's recently used stickers are newer."
                         },
                     ),
                 ),
@@ -636,6 +676,18 @@ class StickerPackSyncEngine(
     private suspend fun collectStickerPacks() {
         source.observeStickerPacks().drop(1).distinctUntilChanged().collect { packs ->
             send(SyncProtocol.encodeStickerPacks(packs))
+        }
+    }
+
+    /**
+     * Sticker recents collector: baseline silent (the snapshot
+     * sends the row), every later phone-side record/clear — or
+     * an applied linked-device write-back — pushes the full
+     * row to this session.
+     */
+    private suspend fun collectStickerRecents() {
+        source.observeStickerRecents().drop(1).distinctUntilChanged().collect { recents ->
+            send(SyncProtocol.encodeStickerRecents(recents))
         }
     }
 }

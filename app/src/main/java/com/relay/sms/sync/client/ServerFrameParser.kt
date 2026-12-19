@@ -175,6 +175,9 @@ sealed interface ServerFrame {
      */
     data class StickerPacks(val value: SyncProtocol.StickerPacks) : ServerFrame
 
+    /** Sticker recents sync — the hub's Recently used sticker row. */
+    data class StickerRecents(val value: SyncProtocol.StickerRecents) : ServerFrame
+
     /** Sticker Round B — one chunk of a synced pack file the tablet requested. */
     data class StickerPackFileChunk(val value: SyncProtocol.StickerPackFileChunk) : ServerFrame
 
@@ -466,6 +469,9 @@ object ServerFrameParser {
         "sticker_packs" -> decode<SyncProtocol.StickerPacks>(obj)
             ?.takeIf { it.isValid() }
             ?.let(ServerFrame::StickerPacks) ?: ServerFrame.Malformed
+        "sticker_recents" -> decode<SyncProtocol.StickerRecents>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(ServerFrame::StickerRecents) ?: ServerFrame.Malformed
         "sticker_pack_file_chunk" -> decode<SyncProtocol.StickerPackFileChunk>(obj)
             ?.takeIf { it.isValid() }
             ?.let(ServerFrame::StickerPackFileChunk) ?: ServerFrame.Malformed
@@ -826,6 +832,11 @@ object ClientFrames {
     fun encodeSetActiveStickerPacks(
         value: SyncProtocol.SetActiveStickerPacks,
     ): String = withType(value, "set_active_sticker_packs").toString()
+
+    /** Encodes a `set_sticker_recents` write-back. */
+    fun encodeSetStickerRecents(
+        value: SyncProtocol.SetStickerRecents,
+    ): String = withType(value, "set_sticker_recents").toString()
 
     /** Client mode C5 — encodes an `attachment_upload_start` (begin an upload). */
     fun encodeAttachmentUploadStart(value: SyncProtocol.AttachmentUploadStart): String =

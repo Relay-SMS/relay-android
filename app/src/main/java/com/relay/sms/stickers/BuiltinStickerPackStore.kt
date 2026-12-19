@@ -8,9 +8,12 @@
 package com.relay.sms.stickers
 
 import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /** Catalog slug of the built-in Relay Mix pack (Kristin 2026-12-14). */
 internal const val RELAY_MIX_SLUG = "relay-mix"
@@ -84,16 +87,21 @@ internal fun relayMixInsertIndex(
  * of their three pack slots, and reinstallable from the
  * Discover tab's Relay Mix entry — restoring it is a local
  * state flip, never a download, because the artwork ships
- * in the app. Local UI state only, its own small
- * SharedPreferences file; never synced (a linked tablet
- * keeps its own choice).
+ * in the app. Its own small SharedPreferences file. The
+ * installed on/off choice stays per-device (a linked tablet
+ * keeps its own); the drag-reordered position syncs with
+ * the installed pack order, so moving Relay Mix on the
+ * desktop or tablet moves it on the phone too.
  *
  * The flow is process-wide (companion), so the picker grid,
  * the manage screen, and the ViewModel all observe the same
  * value whichever instance they built; the first instance
  * seeds it from disk.
  */
-internal class BuiltinStickerPackStore(context: Context) {
+@Singleton
+class BuiltinStickerPackStore @Inject constructor(
+    @ApplicationContext context: Context,
+) {
 
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

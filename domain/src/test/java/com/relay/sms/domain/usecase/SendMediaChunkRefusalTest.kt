@@ -155,6 +155,36 @@ class SendMediaChunkRefusalTest {
     }
 
     @Test
+    fun `requireEncrypted media refuses plain like a chunk`(@TempDir dir: File) {
+        // HD media that fits one MMS carries no chunk wire name,
+        // but it was staged for an encrypted thread: a Plain gate
+        // outcome must refuse, never dispatch the photo plain.
+        val mirror = NoopMirror()
+        val dispatcher = RecordingMmsDispatcher()
+        val uc = mediaUseCase(mirror, dispatcher, FakeMediaGate())
+
+        val out = runBlocking {
+            uc.invoke(
+                recipients = listOf(PhoneAddress.of(ALICE)),
+                attachments = listOf(
+                    SendMediaMmsUseCase.AttachmentPayload(
+                        fichier(dir, "photo.jpg"),
+                        "image/jpeg",
+                        displayName = "photo.jpg",
+                    ),
+                ),
+                requireEncrypted = true,
+            )
+        }
+
+        assertThat(out).isInstanceOf(Outcome.Failure::class.java)
+        assertThat(((out as Outcome.Failure).error as AppError.Validation).message)
+            .isEqualTo(CHUNK_ENCRYPTION_REFUSED)
+        assertThat(dispatcher.appels).isEqualTo(0)
+        assertThat(mirror.lignes).isEmpty()
+    }
+
+    @Test
     fun `a chunk refuses instead of falling back to plain`(@TempDir dir: File) {
         val mirror = NoopMirror()
         val dispatcher = RecordingMmsDispatcher()

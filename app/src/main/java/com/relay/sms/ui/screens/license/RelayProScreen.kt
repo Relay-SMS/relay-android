@@ -138,19 +138,26 @@ import kotlin.math.ceil
  * Removing the key releases the server claim first and
  * only removes locally after the acknowledgement; offline
  * it prompts to connect and retry instead of removing
- * silently (Kristin 2026-12-18).
+ * silently (Kristin 2026-12-18). Remove is also how a
+ * website cancellation or refund is confirmed (Kristin
+ * 2026-12-19): a confirmed monthly/annual cancellation
+ * removes the key and activation but keeps Pro until the
+ * paid period ends, with the days-left card, Manage and
+ * Renew, and the key entry / scan below to re-add the key
+ * when renewing.
  * There is no onboarding and no purchase flow in this
  * barebones version.
  */
 /**
  * Returning to the Pro screen already open -- unlock or
  * app-switch landing back here -- is the same explicit
- * moment as opening it: the website tells the user to
- * open Relay Pro to confirm a cancel, and if the screen
- * was already open when they clicked there, the open
- * check never re-runs (Kristin 2026-12-19). The first
- * resume is the open itself, already checked by the
- * screen; only later resumes re-check, floored inside.
+ * moment as opening it: if the screen was already open
+ * when they renewed or changed plan on the website, the
+ * open check never re-runs (Kristin 2026-12-19). The
+ * first resume is the open itself, already checked by
+ * the screen; only later resumes re-check, floored
+ * inside. The check never confirms a pending website
+ * cancellation or refund — only Remove does.
  */
 @Composable
 private fun ProScreenLicenseCheck(onClientKnown: (Boolean) -> Unit) {
@@ -490,6 +497,8 @@ fun RelayProScreen(onBack: () -> Unit) {
     }
     RemoveKeyDialogs(
         state = removeState,
+        isSubscription = manageAccountKind(entitlement) ==
+            ManageAccountKind.SUBSCRIPTION,
         onDismiss = { removeState = RemoveUiState.HIDDEN },
         onAttemptRemove = attemptRemove,
     )
@@ -541,10 +550,17 @@ fun RelayProScreen(onBack: () -> Unit) {
  * not a countdown. A cancelled monthly/annual plan is the one
  * exception (Kristin 2026-12-19): it reuses the trial card's bar,
  * with Monthly/Annual left and days left right, because the paid
- * period is now finite. Cancellation does not remove the key;
- * Pro stays until expiry and Remove remains transfer/refund. A linked tablet inherits the grant, so its
- * pill says the key is installed on the phone and there is no
- * Remove button (removing is the hub phone's action).
+ * period is now finite. Confirming the cancellation removes
+ * the key and activation (Remove, as the website instructs)
+ * while Pro stays until expiry; a legacy key still installed
+ * shows the same card with its Remove button. The
+ * cancelled card also carries a full-width Renew pill (Kristin
+ * 2026-12-19) opening Licenses & orders (or Play subscriptions),
+ * where renewal resumes. With no local key the pill says the
+ * plan is cancelled and active until period end — never that
+ * a key is installed on the phone — Manage and Renew stay,
+ * and there is no Remove button. A linked tablet inherits
+ * the same cancelled grant from the hub.
  */
 @Composable
 private fun ProCard(
@@ -564,8 +580,7 @@ private fun ProCard(
         (entitlement.pro && entitlement.plan == PLAN_TRIAL)
     val activated = entitlement.pro && !trial
     val cancelledSubscription = activated &&
-        entitlement.cancelAtPeriodEnd &&
-        entitlement.expiresAtMs != null
+        showsRenewButton(entitlement)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -870,12 +885,23 @@ private fun ActivatedCardBody(
             tint = onCard,
             modifier = Modifier.size(22.dp),
         )
-        var pillFontSize by remember(maskedKey, localKey) { mutableStateOf(13f) }
+        var pillFontSize by remember(
+            maskedKey,
+            localKey,
+            entitlement.cancelAtPeriodEnd,
+        ) { mutableStateOf(13f) }
         Text(
-            text = if (localKey) {
-                stringResource(R.string.pro_key_installed, maskedKey)
-            } else {
-                stringResource(R.string.pro_key_installed_phone)
+            text = when {
+                localKey ->
+                    stringResource(R.string.pro_key_installed, maskedKey)
+                // Cancelled with no local key (the key was
+                // removed to confirm the cancellation, here
+                // or on the hub): never claim a key is
+                // installed on the phone.
+                showsRenewButton(entitlement) ->
+                    stringResource(R.string.pro_cancelled_active_pill)
+                else ->
+                    stringResource(R.string.pro_key_installed_phone)
             },
             // Kristin's exact pill text: white at 75%.
             color = onCard.copy(alpha = 0.75f),
@@ -938,6 +964,27 @@ private fun ActivatedCardBody(
             }
         }
     }
+    if (showsRenewButton(entitlement)) {
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = onManage,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = onCard,
+                contentColor = brandBlue(),
+            ),
+        ) {
+            Text(
+                text = stringResource(R.string.pro_renew),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
     Spacer(Modifier.height(14.dp))
     Text(
         text = statusText(entitlement),
@@ -947,6 +994,20 @@ private fun ActivatedCardBody(
         textAlign = TextAlign.Center,
     )
 }
+
+/**
+ * A cancelled monthly/annual plan still in its paid period: the
+ * blue card shows the days-left progress bar and a Renew pill.
+ * Renew opens the same destination as Manage (Licenses & orders,
+ * or Play subscriptions for Play-bought plans), where renewal
+ * resumes and the key/QR is available to re-add below if the key
+ * was removed to confirm the cancellation; the button itself
+ * never contacts the license server.
+ */
+internal fun showsRenewButton(entitlement: Entitlement): Boolean =
+    entitlement.pro &&
+        entitlement.cancelAtPeriodEnd &&
+        entitlement.expiresAtMs != null
 
 /** Manage row for trial/free states (activated uses the card). */
 @Composable
@@ -996,6 +1057,7 @@ private enum class RemoveUiState { HIDDEN, CONFIRM, BUSY, NEEDS_CONNECTION }
 @Composable
 private fun RemoveKeyDialogs(
     state: RemoveUiState,
+    isSubscription: Boolean,
     onDismiss: () -> Unit,
     onAttemptRemove: () -> Unit,
 ) {
@@ -1004,6 +1066,7 @@ private fun RemoveKeyDialogs(
         RemoveUiState.CONFIRM, RemoveUiState.BUSY ->
             RemoveKeyConfirmDialog(
                 busy = state == RemoveUiState.BUSY,
+                isSubscription = isSubscription,
                 onDismiss = onDismiss,
                 onRemove = onAttemptRemove,
             )
@@ -1017,13 +1080,18 @@ private fun RemoveKeyDialogs(
 
 /**
  * Remove-key confirmation: Cancel left, Remove right.
- * While [busy] the release is in flight: spinner in the
- * body, both buttons disabled, and the dialog cannot be
- * dismissed out from under the attempt.
+ * A subscription gets the cancellation wording (Kristin
+ * 2026-12-19): if cancelling was started on the website,
+ * Remove confirms it and Pro stays until period end;
+ * otherwise Pro is removed now — no false promise either
+ * way. While [busy] the release is in flight: spinner in
+ * the body, both buttons disabled, and the dialog cannot
+ * be dismissed out from under the attempt.
  */
 @Composable
 private fun RemoveKeyConfirmDialog(
     busy: Boolean,
+    isSubscription: Boolean,
     onDismiss: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -1031,7 +1099,15 @@ private fun RemoveKeyConfirmDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = stringResource(R.string.pro_remove_confirm_title),
         content = {
-            Text(stringResource(R.string.pro_remove_confirm_body))
+            Text(
+                stringResource(
+                    if (isSubscription) {
+                        R.string.pro_remove_confirm_body_subscription
+                    } else {
+                        R.string.pro_remove_confirm_body
+                    },
+                ),
+            )
             if (busy) {
                 Spacer(Modifier.height(16.dp))
                 CircularProgressIndicator(

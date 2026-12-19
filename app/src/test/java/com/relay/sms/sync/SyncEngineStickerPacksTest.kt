@@ -66,8 +66,9 @@ class SyncEngineStickerPacksTest {
             advanceUntilIdle()
             val types = sent.map { it.frameType() }
             assertThat(types).contains("sticker_packs")
-            assertThat(types.last()).isEqualTo("sticker_packs")
-            val frame = sent.last().asObject()
+            assertThat(types.takeLast(2))
+                .containsExactly("sticker_packs", "sticker_recents")
+            val frame = sent[sent.lastIndex - 1].asObject()
             assertThat(frame["packs"]!!.jsonArray).hasSize(1)
         }
     }
@@ -79,6 +80,8 @@ class SyncEngineStickerPacksTest {
             engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
             advanceUntilIdle()
             assertThat(sent.map { it.frameType() }).doesNotContain("sticker_packs")
+            assertThat(sent.map { it.frameType() })
+                .doesNotContain("sticker_recents")
         }
     }
 

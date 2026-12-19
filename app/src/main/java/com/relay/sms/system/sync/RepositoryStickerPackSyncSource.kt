@@ -16,14 +16,19 @@ import com.relay.sms.domain.stickers.SyncedStickerPack
 import com.relay.sms.domain.stickers.SyncedStickerPackItem
 import com.relay.sms.domain.stickers.validRelayCatalogSlug
 import com.relay.sms.domain.stickers.validTelegramSetName
+import com.relay.sms.stickers.BuiltinStickerPackStore
 import com.relay.sms.sync.AttachmentData
 import com.relay.sms.sync.AttachmentOpenResult
 import com.relay.sms.sync.StickerPackSyncSource
 import com.relay.sms.sync.SyncProtocol
+import com.relay.sms.ui.components.PickerRecentsStore
+import com.relay.sms.ui.components.StickerRecent
+import com.relay.sms.ui.components.StickerRecentsState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -71,6 +76,8 @@ import javax.inject.Singleton
 class RepositoryStickerPackSyncSource @Inject constructor(
     @ApplicationContext private val context: Context,
     private val stickerPackRepository: StickerPackRepository,
+    private val builtinStore: BuiltinStickerPackStore,
+    private val pickerRecentsStore: PickerRecentsStore,
 ) : StickerPackSyncSource {
 
     /** SHA-256 cache keyed by path; the value pins the length + mtime it was computed for. */
@@ -80,7 +87,13 @@ class RepositoryStickerPackSyncSource @Inject constructor(
         toWire(stickerPackRepository.observeAll().first())
 
     override fun observeStickerPacks(): Flow<SyncProtocol.StickerPacks> =
-        stickerPackRepository.observeAll().map { packs -> toWire(packs) }
+        // Relay Mix's spot is part of the order: a drag on
+        // the phone re-broadcasts even though no pack row
+        // changed.
+        combine(
+            stickerPackRepository.observeAll(),
+            builtinStore.position,
+        ) { packs, _ -> toWire(packs) }
 
     override suspend fun openStickerPackFile(
         packId: String,
@@ -130,6 +143,7 @@ class RepositoryStickerPackSyncSource @Inject constructor(
                 packs = wirePacks,
                 order = wirePacks.map { it.id },
                 activePackIds = packs.filter { it.active }.map { it.id },
+                builtinAfterPackId = builtinStore.position.value,
             )
         }
 
@@ -186,8 +200,16 @@ class RepositoryStickerPackSyncSource @Inject constructor(
     override suspend fun removeStickerPack(packId: String): Boolean =
         stickerPackRepository.removePackFromSync(packId)
 
-    override suspend fun reorderStickerPacks(order: List<String>): Boolean {
+    override suspend fun reorderStickerPacks(
+        order: List<String>,
+        builtinAfterPackId: String?,
+    ): Boolean {
         stickerPackRepository.reorderPacksFromSync(order)
+        // Null = an older linked device that does not carry
+        // Relay Mix's spot; the hub keeps its own.
+        if (builtinAfterPackId != null) {
+            builtinStore.setPosition(builtinAfterPackId)
+        }
         return true
     }
 
@@ -195,6 +217,34 @@ class RepositoryStickerPackSyncSource @Inject constructor(
         stickerPackRepository.setActivePacksFromSync(ids)
         return true
     }
+
+    override suspend fun stickerRecents(): SyncProtocol.StickerRecents =
+        pickerRecentsStore.stickerRecentsState.first().toWire()
+
+    override fun observeStickerRecents(): Flow<SyncProtocol.StickerRecents> =
+        pickerRecentsStore.stickerRecentsState.map { it.toWire() }
+
+    override suspend fun applyStickerRecents(
+        value: SyncProtocol.SetStickerRecents,
+    ): Boolean = pickerRecentsStore.replaceStickersFromSync(
+        recents = value.recents.map {
+            StickerRecent(packId = it.packId, file = it.file, emoji = it.emoji)
+        },
+        updatedAt = value.updatedAt,
+        hubWinsTie = false,
+    )
+
+    private fun StickerRecentsState.toWire(): SyncProtocol.StickerRecents =
+        SyncProtocol.StickerRecents(
+            recents = recents.map {
+                SyncProtocol.SyncedStickerRecent(
+                    packId = it.packId,
+                    file = it.file,
+                    emoji = it.emoji,
+                )
+            },
+            updatedAt = updatedAt,
+        )
 
     /** Wire pack → domain pack (the upload announcement). */
     private fun SyncProtocol.SyncedStickerPack.toDomain(): SyncedStickerPack =

@@ -6817,16 +6817,7 @@ class ThreadViewModel @Inject constructor(
     ) {
         // The staged bar already cleared at send; a failure puts
         // the attachment back so the user can retry from it.
-        fun restage() {
-            if (!restageOnFailure) return
-            _state.update {
-                if (pending in it.pendingAttachments) {
-                    it
-                } else {
-                    it.copy(pendingAttachments = it.pendingAttachments + pending)
-                }
-            }
-        }
+        fun restage() = restagePendingAttachment(pending, restageOnFailure)
         val conv = _state.value.conversation ?: run {
             finishOptimisticSend(optimisticSendId, success = false)
             restage()
@@ -6905,6 +6896,33 @@ class ThreadViewModel @Inject constructor(
                 }
                 val bytes = runCatching { sendFile.readBytes() }.getOrNull()
                     ?: return@withContext false
+                // One MMS first (Kristin 2026-12-19): when the
+                // FINAL bytes (compressed photo / transcoded
+                // video) plus caption fit the sending carrier's
+                // MMS budget — the biggest size Android reports
+                // for the carrier, within the conservative cap,
+                // safe fallback when unreported — send a single
+                // MMS instead of pieces. Only over that budget
+                // does the chunked transfer below run. The send
+                // requires encryption exactly like a chunk: it
+                // was staged for an encrypted thread and must
+                // never fall back to a plain MMS. No cancel
+                // button rides this send (the optimistic tile
+                // and the pending bubble show the loading bar
+                // only); a cancel tapped during compression
+                // still stops it before dispatch.
+                val singleOutcome = tryDispatchSingleHdMms(
+                    pending = pending,
+                    caption = caption,
+                    transferId = transferId,
+                    sendFile = sendFile,
+                    ext = ext,
+                    bytes = bytes,
+                    addresses = conv.addresses,
+                    onCancelled = { cancelledByUser = true },
+                    onEncryptRefused = { encryptRefused = true },
+                )
+                if (singleOutcome != null) return@withContext singleOutcome
                 if (sendFile != pending.file) runCatching { sendFile.delete() }
                 val chunks = com.relay.sms.data.stickers.splitMediaChunks(bytes, ext)
                     ?: return@withContext false
@@ -7070,6 +7088,100 @@ class ThreadViewModel @Inject constructor(
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached(), isError = true))
         }
         finishOptimisticSend(optimisticSendId, ok)
+    }
+
+    /**
+     * One MMS first (Kristin 2026-12-19): when the FINAL bytes
+     * (compressed photo / transcoded video) plus caption fit
+     * the sending carrier's MMS budget — the biggest size
+     * Android reports for the carrier, within the conservative
+     * cap, safe fallback when unreported — send a single MMS
+     * instead of pieces. Only over that budget does the
+     * chunked transfer run. The send requires encryption
+     * exactly like a chunk: it was staged for an encrypted
+     * thread and must never fall back to a plain MMS. No
+     * cancel button rides this send (the optimistic tile and
+     * the pending bubble show the loading bar only); a cancel
+     * tapped during compression still stops it before
+     * dispatch. Null when the single-MMS path does not apply.
+     */
+    @Suppress("LongParameterList")
+    private suspend fun tryDispatchSingleHdMms(
+        pending: PendingAttachment,
+        caption: String,
+        transferId: String,
+        sendFile: File,
+        ext: String,
+        bytes: ByteArray,
+        addresses: List<com.relay.sms.domain.model.PhoneAddress>,
+        onCancelled: () -> Unit,
+        onEncryptRefused: () -> Unit,
+    ): Boolean? {
+        if (_state.value.isClientMode ||
+            !com.relay.sms.data.stickers.hdMediaFitsSingleMms(
+                sizeBytes = bytes.size.toLong(),
+                captionBytes = caption.toByteArray(Charsets.UTF_8).size.toLong(),
+                payloadBudgetBytes = carrierPayloadCapBytes(),
+            )
+        ) {
+            return null
+        }
+        if (hdCancelStore.isCancelled(transferId)) {
+            onCancelled()
+            if (sendFile != pending.file) runCatching { sendFile.delete() }
+            return false
+        }
+        _state.update { state ->
+            if (state.compressingVideo?.file == pending.file) {
+                state.copy(compressingVideo = null)
+            } else {
+                state
+            }
+        }
+        val singleName = pending.displayName
+            .substringBeforeLast('.', pending.displayName) + "." + ext
+        val singleFile = if (sendFile == pending.file) {
+            pending.file
+        } else {
+            File(
+                File(context.cacheDir, "media_chunk_send/$transferId")
+                    .apply { mkdirs() },
+                singleName,
+            ).apply { writeBytes(bytes) }
+        }
+        val outcome = envoyer.invoke(
+            addresses,
+            caption,
+            attachments = listOf(
+                SendMediaMmsUseCase.AttachmentPayload(
+                    file = singleFile,
+                    mimeType = pending.mimeType,
+                    displayName = singleName,
+                ),
+            ),
+            conversationId = conversationId,
+            requireEncrypted = true,
+        )
+        if (sendFile != pending.file) {
+            runCatching { sendFile.delete() }
+            runCatching { singleFile.delete() }
+        }
+        if (outcome is com.relay.sms.core.result.Outcome.Failure) {
+            if (isChunkEncryptRefusal(outcome)) onEncryptRefused()
+            return false
+        }
+        return true
+    }
+
+    private fun restagePendingAttachment(pending: PendingAttachment, restageOnFailure: Boolean) {
+        if (!restageOnFailure) return
+        _state.update {
+            if (pending in it.pendingAttachments) {
+                it
+            } else {
+                it.copy(pendingAttachments = it.pendingAttachments + pending)
+            }
+        }
     }
 
     private fun isThreadEncryptedNow(): Boolean =

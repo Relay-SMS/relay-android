@@ -262,6 +262,14 @@ import kotlinx.serialization.serializer
  * the source of truth: every applied change re-broadcasts in
  * the next `sticker_packs` snapshot to all linked devices.
  * The protocol version stays 1.
+ *
+ * Sticker recents sync adds `sticker_recents` (hub → client)
+ * and `set_sticker_recents` (client → hub) in the same
+ * envelope: the Recently used sticker row, full list plus a
+ * last-write marker, newest write wins and the hub wins a
+ * tie — so tablet and desktop show the phone's row, and a
+ * sticker sent from any linked device updates every row.
+ * The protocol version stays 1.
  */
 object SyncProtocol {
 
@@ -366,6 +374,9 @@ object SyncProtocol {
 
     /** Sticker Round B — the longest synced pack title a receiver accepts. */
     const val MAX_SYNCED_STICKER_PACK_TITLE_CHARS = 200
+
+    /** Sticker recents sync — the most entries one recents frame may list (the row cap). */
+    const val MAX_SYNCED_STICKER_RECENTS = 16
 
     /**
      * Tablet pack upload — the largest whole pack a linked
@@ -1450,6 +1461,14 @@ object SyncProtocol {
          * older hub: the receiver keeps its local choice.
          */
         @SerialName("active_pack_ids") val activePackIds: List<String>? = null,
+        /**
+         * Where the built-in Relay Mix row sits in the
+         * installed order: empty = top, otherwise the pack id
+         * above it. Null (never dragged on the hub, or an
+         * older hub) keeps the receiver's local spot.
+         */
+        @SerialName("builtin_after_pack_id")
+        val builtinAfterPackId: String? = null,
     ) {
         /**
          * Whether this frame is well-formed: a bounded pack
@@ -1467,7 +1486,13 @@ object SyncProtocol {
                 order.size <= MAX_SYNCED_STICKER_PACKS &&
                 order.all { isSafePackComponent(it) } &&
                 order.distinct().size == order.size &&
-                activeIdsValid()
+                activeIdsValid() &&
+                builtinAfterValid()
+
+        private fun builtinAfterValid(): Boolean {
+            val after = builtinAfterPackId ?: return true
+            return after.isEmpty() || isSafePackComponent(after)
+        }
 
         private fun activeIdsValid(): Boolean {
             val ids = activePackIds ?: return true
@@ -1830,12 +1855,24 @@ object SyncProtocol {
     @Serializable
     data class ReorderStickerPacks(
         @SerialName("order") val order: List<String> = emptyList(),
+        /**
+         * Relay Mix's spot in the order: empty = top,
+         * otherwise the pack id above it. Null from an older
+         * linked device: the hub keeps its own spot.
+         */
+        @SerialName("builtin_after_pack_id")
+        val builtinAfterPackId: String? = null,
     ) {
         /** Bounded, safe, duplicate-free ids. */
         fun isValid(): Boolean =
             order.size <= MAX_SYNCED_STICKER_PACKS &&
                 order.all { isSafePackComponent(it) } &&
-                order.distinct().size == order.size
+                order.distinct().size == order.size &&
+                (
+                    builtinAfterPackId == null ||
+                        builtinAfterPackId.isEmpty() ||
+                        isSafePackComponent(builtinAfterPackId)
+                    )
     }
 
     /**
@@ -1855,6 +1892,81 @@ object SyncProtocol {
             activePackIds.size <= MAX_SYNCED_STICKER_PACKS &&
                 activePackIds.all { isSafePackComponent(it) } &&
                 activePackIds.distinct().size == activePackIds.size
+    }
+
+    /**
+     * Sticker recents sync (Kristin 2026-12-19) — one entry of
+     * the Recently used sticker row: a built-in sticker is its
+     * emoji alone ([packId]/[file] null); a pack sticker is its
+     * pack + file, with the emoji kept for the label.
+     */
+    @Serializable
+    data class SyncedStickerRecent(
+        @SerialName("pack_id") val packId: String? = null,
+        @SerialName("file") val file: String? = null,
+        @SerialName("emoji") val emoji: String,
+    ) {
+        /** Identity key, mirroring the picker's own. */
+        val key: String
+            get() = if (packId == null) "builtin:$emoji" else "$packId/$file"
+
+        /** Emoji present and bounded; pack/file both set (safe names) or both absent. */
+        fun isValid(): Boolean =
+            emoji.isNotBlank() &&
+                emoji.length <= 64 &&
+                (
+                    (packId == null && file == null) ||
+                        (
+                            packId != null && file != null &&
+                                isSafePackComponent(packId) && isSafePackComponent(file)
+                            )
+                    )
+    }
+
+    /**
+     * Sticker recents sync — server → client: the hub's full
+     * Recently used sticker row (`sticker_recents`, after every
+     * snapshot and live on any change), with its last-write
+     * marker. Last write wins (the maps-provider rule): a
+     * receiver applies a frame whose [updatedAt] is newer than
+     * its own, the hub wins a tie (a pre-sync list carries
+     * marker 0, so the phone's row lands on tablet/desktop at
+     * first sync), and a receiver holding a NEWER list pushes
+     * it back with [SetStickerRecents]. An empty list is a real
+     * state (cleared), so the frame always goes out.
+     */
+    @Serializable
+    data class StickerRecents(
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("recents") val recents: List<SyncedStickerRecent> = emptyList(),
+        @SerialName("updated_at") val updatedAt: Long = 0L,
+    ) {
+        /** Bounded, valid, duplicate-free entries; a sane marker. */
+        fun isValid(): Boolean =
+            updatedAt >= 0L &&
+                recents.size <= MAX_SYNCED_STICKER_RECENTS &&
+                recents.all { it.isValid() } &&
+                recents.distinctBy { it.key }.size == recents.size
+    }
+
+    /**
+     * Sticker recents sync — client → server: a linked device's
+     * Recently used sticker row after a local send/clear (or a
+     * newer-than-hub list pushed back on snapshot). The hub
+     * applies it only when its marker is newer than the hub's
+     * (a tie keeps the phone's row), answers `action_result`
+     * (`action: "set_sticker_recents"`, code `stale` when
+     * refused), and re-broadcasts [StickerRecents] to every
+     * linked device.
+     */
+    @Serializable
+    data class SetStickerRecents(
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("recents") val recents: List<SyncedStickerRecent> = emptyList(),
+        @SerialName("updated_at") val updatedAt: Long = 0L,
+    ) {
+        /** Same shape rules as [StickerRecents]. */
+        fun isValid(): Boolean = StickerRecents(recents, updatedAt).isValid()
     }
 
     // -- Phase 2: scheduled sends (SYNC_PROTOCOL.md, Phase 2) ----------
@@ -4119,6 +4231,9 @@ object SyncProtocol {
         data class SetActiveStickerPacks(
             val value: SyncProtocol.SetActiveStickerPacks,
         ) : StickerPackCommand
+        data class SetStickerRecents(
+            val value: SyncProtocol.SetStickerRecents,
+        ) : StickerPackCommand
         data class Unknown(val type: String?) : Parsed
         data object Malformed : Parsed
     }
@@ -4318,6 +4433,9 @@ object SyncProtocol {
         "set_active_sticker_packs" -> decode<SetActiveStickerPacks>(obj)
             ?.takeIf { it.isValid() }
             ?.let(Parsed::SetActiveStickerPacks) ?: Parsed.Malformed
+        "set_sticker_recents" -> decode<SetStickerRecents>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(Parsed::SetStickerRecents) ?: Parsed.Malformed
         else -> Parsed.Unknown(type)
     }
 
@@ -4559,6 +4677,10 @@ object SyncProtocol {
     /** Sticker Round B — encodes a `sticker_packs` frame (hub → client). */
     fun encodeStickerPacks(value: StickerPacks): String =
         withType(value, "sticker_packs").toString()
+
+    /** Sticker recents sync — encodes a `sticker_recents` frame (hub → client). */
+    fun encodeStickerRecents(value: StickerRecents): String =
+        withType(value, "sticker_recents").toString()
 
     /** Sticker Round B — encodes a `sticker_pack_file_chunk` frame (hub → client). */
     fun encodeStickerPackFileChunk(value: StickerPackFileChunk): String =

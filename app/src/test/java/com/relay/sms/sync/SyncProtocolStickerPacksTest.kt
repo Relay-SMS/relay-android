@@ -438,6 +438,18 @@ class SyncProtocolStickerPacksTest {
                 """{"type":"reorder_sticker_packs","order":["pack-1","pack-1"]}""",
             ),
         ).isEqualTo(SyncProtocol.Parsed.Malformed)
+        val reorderBuiltin = SyncProtocol.parse(
+            """{"type":"reorder_sticker_packs","order":["pack-2","pack-1"],""" +
+                """"builtin_after_pack_id":"pack-2"}""",
+        ) as SyncProtocol.Parsed.ReorderStickerPacks
+        assertThat(reorderBuiltin.value.builtinAfterPackId)
+            .isEqualTo("pack-2")
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"reorder_sticker_packs","order":["pack-1"],""" +
+                    """"builtin_after_pack_id":"../x"}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
     }
 
     @Test fun `reversed chunk and error frames parse as upload answers`() {
@@ -479,5 +491,50 @@ class SyncProtocolStickerPacksTest {
         ).jsonObject
         assertThat(pull["type"]?.jsonPrimitive?.content)
             .isEqualTo("sticker_pack_file_request")
+    }
+
+    @Test fun `sticker recents encode, parse and validate`() {
+        val frame = Json.parseToJsonElement(
+            SyncProtocol.encodeStickerRecents(
+                SyncProtocol.StickerRecents(
+                    recents = listOf(
+                        SyncProtocol.SyncedStickerRecent("pack-1", "0.webp", "😀"),
+                        SyncProtocol.SyncedStickerRecent(emoji = "🔥"),
+                    ),
+                    updatedAt = 42L,
+                ),
+            ),
+        ).jsonObject
+        assertThat(frame["type"]?.jsonPrimitive?.content)
+            .isEqualTo("sticker_recents")
+        assertThat(frame["updated_at"]?.jsonPrimitive?.content).isEqualTo("42")
+
+        val parsed = SyncProtocol.parse(
+            """{"type":"set_sticker_recents","recents":[""" +
+                """{"pack_id":"pack-1","file":"0.webp","emoji":"😀"},""" +
+                """{"pack_id":null,"file":null,"emoji":"🔥"}],"updated_at":42}""",
+        ) as SyncProtocol.Parsed.SetStickerRecents
+        assertThat(parsed.value.recents).hasSize(2)
+        assertThat(parsed.value.updatedAt).isEqualTo(42L)
+
+        // Unsafe pack name, half-set pack/file, duplicate, negative marker.
+        for (bad in listOf(
+            """{"type":"set_sticker_recents","recents":[{"pack_id":"../x",""" +
+                """ "file":"0.webp","emoji":"😀"}],"updated_at":1}""",
+            """{"type":"set_sticker_recents","recents":[{"pack_id":"pack-1",""" +
+                """ "emoji":"😀"}],"updated_at":1}""",
+            """{"type":"set_sticker_recents","recents":[{"emoji":"🔥"},""" +
+                """ {"emoji":"🔥"}],"updated_at":1}""",
+            """{"type":"set_sticker_recents","recents":[],"updated_at":-1}""",
+        )) {
+            assertThat(SyncProtocol.parse(bad))
+                .isEqualTo(SyncProtocol.Parsed.Malformed)
+        }
+        // An empty row is a real state (cleared).
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_sticker_recents","recents":[],"updated_at":7}""",
+            ),
+        ).isInstanceOf(SyncProtocol.Parsed.SetStickerRecents::class.java)
     }
 }

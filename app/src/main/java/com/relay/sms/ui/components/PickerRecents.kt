@@ -33,20 +33,29 @@ import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.relay.sms.R
 import com.relay.sms.ui.theme.RelayText
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Recently used emoji / stickers / GIFs in the composer picker
  * (Kristin 2026-12-13): one row at the top of each tab, most recent
  * first, capped per kind, with a 3-dot menu whose single item
- * clears the row. Local UI state only — its own small DataStore,
- * the same pattern as [EmojiPickerTabStore]; never synced.
+ * clears the row. Its own small DataStore, the same pattern as
+ * [EmojiPickerTabStore]. Emoji/GIF recents stay local; STICKER
+ * recents sync through the hub (Kristin 2026-12-19: tablet and
+ * desktop show the phone's row) — the list carries a write
+ * marker ([StickerRecentsState.updatedAt]) and the newest write
+ * wins, like the maps-provider sync. A pre-sync list has marker
+ * 0, so the hub's row wins the first sync on every device.
  *
  * GIFs store SLUGS ONLY, never media URLs: Klipy's rules forbid
  * storing media URLs or caching media, so the row re-fetches fresh
@@ -64,7 +73,7 @@ internal const val MAX_RECENT_GIFS = 12
  * (the emoji alone identifies it); a custom sticker is identified
  * by its pack + file, with the emoji kept for the label.
  */
-internal data class StickerRecent(
+data class StickerRecent(
     val packId: String?,
     val file: String?,
     val emoji: String,
@@ -72,6 +81,18 @@ internal data class StickerRecent(
     val key: String
         get() = if (packId == null) "builtin:$emoji" else "$packId/$file"
 }
+
+/**
+ * The sticker-recents list plus its last-write marker (epoch
+ * millis; 0 for a list written before recents synced). The
+ * marker is the sync rule: a frame with a newer marker replaces
+ * the list, an older one is stale and dropped, and the hub wins
+ * a tie.
+ */
+data class StickerRecentsState(
+    val recents: List<StickerRecent> = emptyList(),
+    val updatedAt: Long = 0L,
+)
 
 /** Move [item] to the front, deduped by [keyOf], capped. Pure. */
 internal fun <T> prependRecent(
@@ -83,7 +104,10 @@ internal fun <T> prependRecent(
 
 private val Context.pickerRecentsDataStore by preferencesDataStore(name = "picker_recents")
 
-internal class PickerRecentsStore(context: Context) {
+@Singleton
+class PickerRecentsStore @Inject constructor(
+    @ApplicationContext context: Context,
+) {
     private val dataStore: DataStore<Preferences> = context.pickerRecentsDataStore
 
     val emojiRecents: Flow<List<String>> = dataStore.data
@@ -94,13 +118,21 @@ internal class PickerRecentsStore(context: Context) {
         }
         .catch { emit(emptyList()) }
 
-    val stickerRecents: Flow<List<StickerRecent>> = dataStore.data
+    /** The sticker list with its sync write marker. */
+    val stickerRecentsState: Flow<StickerRecentsState> = dataStore.data
         .map { prefs ->
-            prefs[KEY_STICKER].decodeLines()
-                .mapNotNull { decodeStickerRecent(it) }
-                .take(MAX_RECENT_STICKERS)
+            StickerRecentsState(
+                recents = prefs[KEY_STICKER].decodeLines()
+                    .mapNotNull { decodeStickerRecent(it) }
+                    .distinctBy { it.key }
+                    .take(MAX_RECENT_STICKERS),
+                updatedAt = prefs[KEY_STICKER_UPDATED_AT] ?: 0L,
+            )
         }
-        .catch { emit(emptyList()) }
+        .catch { emit(StickerRecentsState()) }
+
+    val stickerRecents: Flow<List<StickerRecent>> =
+        stickerRecentsState.map { it.recents }
 
     /** Recent GIF slugs only — never URLs (see the header note). */
     val gifRecents: Flow<List<String>> = dataStore.data
@@ -125,8 +157,46 @@ internal class PickerRecentsStore(context: Context) {
                     .mapNotNull { decodeStickerRecent(it) }
                 val updated = prependRecent(current, recent, MAX_RECENT_STICKERS) { it.key }
                 prefs[KEY_STICKER] = updated.joinToString(DELIMITER) { encodeStickerRecent(it) }
+                prefs[KEY_STICKER_UPDATED_AT] = nextMarker(prefs[KEY_STICKER_UPDATED_AT])
             }
         }
+    }
+
+    /**
+     * Applies a synced sticker-recents list (hub → this device,
+     * or a linked device's write-back on the hub). Last write
+     * wins: a marker older than the stored one is stale and
+     * refused; [hubWinsTie] decides an equal marker (true when
+     * the frame came FROM the hub, false on the hub itself, so a
+     * linked device's pre-sync list can never clear the phone's
+     * row). Returns whether the list landed.
+     */
+    suspend fun replaceStickersFromSync(
+        recents: List<StickerRecent>,
+        updatedAt: Long,
+        hubWinsTie: Boolean,
+    ): Boolean {
+        var applied = false
+        runCatching {
+            dataStore.edit { prefs ->
+                val localMarker = prefs[KEY_STICKER_UPDATED_AT] ?: 0L
+                val local = prefs[KEY_STICKER].decodeLines()
+                    .mapNotNull { decodeStickerRecent(it) }
+                val incoming = recents.distinctBy { it.key }.take(MAX_RECENT_STICKERS)
+                applied = when {
+                    updatedAt > localMarker -> true
+                    updatedAt == localMarker && hubWinsTie -> true
+                    updatedAt == localMarker && incoming == local -> true
+                    else -> false
+                }
+                if (applied) {
+                    prefs[KEY_STICKER] =
+                        incoming.joinToString(DELIMITER) { encodeStickerRecent(it) }
+                    prefs[KEY_STICKER_UPDATED_AT] = updatedAt
+                }
+            }
+        }
+        return applied
     }
 
     suspend fun recordGif(slug: String) {
@@ -137,7 +207,14 @@ internal class PickerRecentsStore(context: Context) {
 
     suspend fun clearEmojis() = editList(KEY_EMOJI) { emptyList() }
 
-    suspend fun clearStickers() = editList(KEY_STICKER) { emptyList() }
+    suspend fun clearStickers() {
+        runCatching {
+            dataStore.edit { prefs ->
+                prefs[KEY_STICKER] = ""
+                prefs[KEY_STICKER_UPDATED_AT] = nextMarker(prefs[KEY_STICKER_UPDATED_AT])
+            }
+        }
+    }
 
     suspend fun clearGifs() = editList(KEY_GIF) { emptyList() }
 
@@ -155,8 +232,14 @@ internal class PickerRecentsStore(context: Context) {
     companion object {
         private val KEY_EMOJI = stringPreferencesKey("recents.emoji")
         private val KEY_STICKER = stringPreferencesKey("recents.sticker")
+        private val KEY_STICKER_UPDATED_AT =
+            longPreferencesKey("recents.sticker.updated_at")
         private val KEY_GIF = stringPreferencesKey("recents.gif")
         private const val DELIMITER = "\n"
+
+        /** A write marker strictly newer than [previous], even within one millisecond. */
+        private fun nextMarker(previous: Long?): Long =
+            maxOf(System.currentTimeMillis(), (previous ?: 0L) + 1L)
     }
 }
 

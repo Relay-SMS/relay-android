@@ -258,6 +258,15 @@ class SyncSessionHandler(
                         ),
                     ),
                 )
+                is SyncProtocol.Parsed.SetStickerRecents -> send(
+                    SyncProtocol.encodeActionResult(
+                        SyncProtocol.ActionResult(
+                            action = "set_sticker_recents",
+                            ok = false,
+                            code = "internal",
+                        ),
+                    ),
+                )
                 // Chunk / error answers for a pull that never
                 // started: nothing to abort.
                 is SyncProtocol.Parsed.StickerPackFileChunk,
@@ -281,6 +290,8 @@ class SyncSessionHandler(
                 packEngine.onReorderStickerPacks(parsed.value)
             is SyncProtocol.Parsed.SetActiveStickerPacks ->
                 packEngine.onSetActiveStickerPacks(parsed.value)
+            is SyncProtocol.Parsed.SetStickerRecents ->
+                packEngine.onSetStickerRecents(parsed.value)
         }
     }
 

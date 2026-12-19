@@ -490,6 +490,24 @@ class ServerFrameParserTest {
         assertThat(frame).isEqualTo(ServerFrame.Malformed)
     }
 
+    @Test fun `sticker_recents parses and an unsafe entry is Malformed`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"sticker_recents","recents":[""" +
+                """{"pack_id":"pack-1","file":"0.webp","emoji":"😀"},""" +
+                """{"pack_id":null,"file":null,"emoji":"🔥"}],"updated_at":42}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.StickerRecents::class.java)
+        val value = (frame as ServerFrame.StickerRecents).value
+        assertThat(value.recents).hasSize(2)
+        assertThat(value.updatedAt).isEqualTo(42L)
+        val bad = ServerFrameParser.parse(
+            """{"type":"sticker_recents","recents":[""" +
+                """{"pack_id":"../escape","file":"0.webp","emoji":"😀"}],""" +
+                """"updated_at":42}""",
+        )
+        assertThat(bad).isEqualTo(ServerFrame.Malformed)
+    }
+
     @Test fun `sticker_pack_file_chunk parses`() {
         val frame = ServerFrameParser.parse(
             """{"type":"sticker_pack_file_chunk","pack_id":"pack-1","file":"0.webp",

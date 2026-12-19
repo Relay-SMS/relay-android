@@ -16,9 +16,11 @@ import com.relay.sms.domain.stickers.StickerPackSource
 import com.relay.sms.domain.stickers.StickerPackUploadStatus
 import com.relay.sms.domain.stickers.SyncedStickerPack
 import com.relay.sms.domain.stickers.SyncedStickerPackItem
+import com.relay.sms.stickers.BuiltinStickerPackStore
 import com.relay.sms.sync.AttachmentOpenResult
 import com.relay.sms.sync.StickerPackSyncSource
 import com.relay.sms.sync.SyncProtocol
+import com.relay.sms.ui.components.PickerRecentsStore
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -46,11 +48,20 @@ class RepositoryStickerPackSyncSourceTest {
 
     private val context = mockk<Context>()
     private val repository = mockk<StickerPackRepository>()
-    private val source = RepositoryStickerPackSyncSource(context, repository)
+    private val builtinStore = mockk<BuiltinStickerPackStore>()
+    private val recentsStore = mockk<PickerRecentsStore>()
+    private val source = RepositoryStickerPackSyncSource(
+        context,
+        repository,
+        builtinStore,
+        recentsStore,
+    )
 
     @BeforeEach
     fun stubFilesDir() {
         every { context.filesDir } returns tempDir
+        every { builtinStore.position } returns
+            kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     }
 
     private fun pack(
@@ -225,7 +236,11 @@ class RepositoryStickerPackSyncSourceTest {
         assertThat(source.installUploadedStickerPack(wirePack(), bytes)).isTrue()
         assertThat(source.renameStickerPack("pack-1", "Dogs")).isTrue()
         assertThat(source.removeStickerPack("pack-1")).isTrue()
-        assertThat(source.reorderStickerPacks(listOf("pack-2", "pack-1"))).isTrue()
+        every { builtinStore.setPosition("pack-2") } returns Unit
+        assertThat(
+            source.reorderStickerPacks(listOf("pack-2", "pack-1"), "pack-2"),
+        ).isTrue()
+        io.mockk.verify(exactly = 1) { builtinStore.setPosition("pack-2") }
         coVerify(exactly = 1) { repository.installUploadedPack(domainPack(), bytes, false) }
         coVerify(exactly = 1) { repository.renamePackFromSync("pack-1", "Dogs") }
         coVerify(exactly = 1) { repository.removePackFromSync("pack-1") }

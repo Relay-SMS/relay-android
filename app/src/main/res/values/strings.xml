@@ -1699,7 +1699,7 @@
     <string name="sticker_pack_catalog_browse_more">Browse for more stickers</string>
     <string name="sticker_pack_help_title">Adding sticker packs</string>
     <string name="sticker_pack_help_body">Paste a Signal or Telegram pack link above. Making your own pack from a ZIP or images is Relay Pro. Find packs at:</string>
-    <string name="sticker_pack_help_telegram_body">Paste a Telegram link above and Relay adds the pack. If a pack can\'t be added that way, convert it at z.tools or ConvertStickers.com, download the ZIP, then choose that ZIP here.</string>
+    <string name="sticker_pack_help_telegram_body">If a Telegram pack can\'t be added that way, convert it at z.tools or ConvertStickers.com, download the ZIP, then choose that ZIP here.</string>
     <string name="sticker_pack_name_your_pack">Name your pack…</string>
     <string name="sticker_pack_tap_change">Tap to change emoji or rename</string>
     <string name="sticker_pack_remove_sticker_title">Remove this sticker?</string>
@@ -1897,6 +1897,7 @@
     <string name="pro_plan_monthly">Monthly</string>
     <string name="pro_plan_subscription">Subscription</string>
     <string name="pro_key_installed_phone">License key on your phone</string>
+    <string name="pro_cancelled_active_pill">Cancelled · Pro active until period end</string>
     <string name="pro_status_trial_until">Your free Pro trial runs until %1$s</string>
     <string name="pro_status_trial_ended">Your free Pro trial has ended.</string>
     <string name="pro_status_synced">Pro is active from your phone.</string>
@@ -1940,10 +1941,12 @@
     <string name="pro_cloud_button">Coming soon</string>
     <string name="pro_remove_confirm_title">Remove license key?</string>
     <string name="pro_remove_confirm_body">Relay Pro will be removed from this phone. Your key stays in your Relay account under Licenses &amp; orders if you need it again.</string>
+    <string name="pro_remove_confirm_body_subscription">If you started cancelling on the website, removing your key confirms the cancellation: the key and its activation are removed from this phone, and Relay Pro stays active until the end of your paid period. You can renew by adding your key again. If you did not start a cancellation, Relay Pro will be removed now. Your key stays in your Relay account under Licenses &amp; orders if you need it again.</string>
     <string name="pro_remove_action">Remove</string>
     <string name="pro_remove_offline_title">Connect to remove your key</string>
     <string name="pro_remove_offline_body">Relay couldn’t reach getrelaysms.com, so your key is still active on this phone. Turn the internet on or open a connection, then try again — that way your account and this phone stay in sync.</string>
     <string name="pro_manage">Manage</string>
+    <string name="pro_renew">Renew</string>
     <string name="pro_manage_subscription_subtitle">Cancel or resume renewal, or get your license key again</string>
     <string name="pro_manage_lifetime_subtitle">Get your license key or QR code again, or request a refund within 14 days</string>
     <string name="pro_manage_trial_subtitle">No subscription to cancel during your trial — open your account to get Pro or your license key</string>

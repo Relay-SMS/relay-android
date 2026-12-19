@@ -124,6 +124,14 @@ class EnvoyerMessageUseCase @Inject constructor(
          * ignores it.
          */
         conversationId: Long? = null,
+        /**
+         * HD media that fits one MMS (see
+         * [SendMediaMmsUseCase.invoke]): refuse instead of
+         * dispatching plain when encryption cannot happen.
+         * Hub only — the client wire branch cannot carry the
+         * mark yet, so linked devices keep chunked HD sends.
+         */
+        requireEncrypted: Boolean = false,
     ): Outcome<SendReport> {
         // Client mode C3 — the wire branch sits ABOVE the hub router AND
         // above the own-number guard: a linked device sends via the hub
@@ -207,6 +215,7 @@ class EnvoyerMessageUseCase @Inject constructor(
                 clientMessageId = clientMessageId,
                 replyToMessageId = replyToMessageId,
                 replyQuote = replyQuote,
+                requireEncrypted = requireEncrypted,
             )
             attachments.isNotEmpty() -> sendMediaMms.invoke(
                 recipients,
@@ -217,6 +226,7 @@ class EnvoyerMessageUseCase @Inject constructor(
                 clientMessageId = clientMessageId,
                 replyToMessageId = replyToMessageId,
                 replyQuote = replyQuote,
+                requireEncrypted = requireEncrypted,
             )
             else -> sendSms.invoke(
                 recipients,

@@ -66,6 +66,15 @@ enum class EntitlementSource {
     TRIAL,
     LICENSE_KEY,
     SYNCED_FROM_PHONE,
+
+    /**
+     * A monthly/annual subscription whose cancellation was
+     * confirmed by removing the key (Kristin 2026-12-19):
+     * the key and activation are gone from this device, but
+     * the paid period still runs, so Pro stays until expiry.
+     * Re-adding the key (renewing) replaces this grant.
+     */
+    CANCELLED_SUBSCRIPTION,
 }
 
 /**
@@ -96,10 +105,14 @@ data class Entitlement(
     val keyBlockedReason: String? = null,
     /**
      * Monthly/annual renewal was cancelled, but the paid
-     * period is still running (Kristin 2026-12-19). This is
-     * display/state only: Pro remains active until
-     * [expiresAtMs], the key stays installed, and Remove is
-     * still the separate transfer/refund action.
+     * period is still running (Kristin 2026-12-19). Pro
+     * remains active until [expiresAtMs]. The key may still
+     * be installed (a legacy state, renewed by opening this
+     * screen after renewing on the website) or may already
+     * have been removed to confirm the cancellation, in
+     * which case the source is
+     * [EntitlementSource.CANCELLED_SUBSCRIPTION] and
+     * renewing means re-adding the key.
      */
     val cancelAtPeriodEnd: Boolean = false,
 ) {
@@ -198,6 +211,21 @@ data class LicenseFacts(
     /** Hub said its paid grant is cancelled at period end. */
     val syncedCancelAtPeriodEnd: Boolean = false,
     /**
+     * Retained cancelled-subscription grant (Kristin
+     * 2026-12-19): the server confirmed, on the Remove
+     * round, that a monthly/annual cancellation applies
+     * and the paid period runs to [cancelledGrantExpiresAtMs].
+     * Independent of any installed key — the key and its
+     * activation were removed to confirm the cancellation,
+     * yet Pro (and Cloud, when [cancelledGrantTier] is
+     * [TIER_CLOUD]) stays until expiry. Null plan / expiry
+     * = no such grant. A normal remove, a refund, or a
+     * blocked verdict never creates one.
+     */
+    val cancelledGrantPlan: String? = null,
+    val cancelledGrantTier: String? = null,
+    val cancelledGrantExpiresAtMs: Long? = null,
+    /**
      * The largest wall-clock time ever observed. Evaluation never uses a
      * time before this, so winding the device clock back cannot stretch
      * a trial or a subscription.
@@ -212,7 +240,11 @@ data class LicenseFacts(
  * Evaluates [facts] at [nowMs] into the effective [Entitlement]. Pure, so
  * the trial / expiry / clock-rollback rules are unit-tested directly.
  *
- * Precedence: a valid key wins, then a synced grant, then the trial.
+ * Precedence: a valid key wins, then a retained cancelled
+ * grant, then a synced grant, then the trial. The retained
+ * grant outranks a synced one because it is this hub's own
+ * server-confirmed state, while a synced grant on a hub can
+ * only be stale from a former client-mode life.
  * Cloud requires Pro — a cloud key grants both (the add-on includes Pro),
  * and a synced cloud flag without pro is ignored rather than trusted.
  */
@@ -227,8 +259,16 @@ fun evaluateEntitlement(facts: LicenseFacts, nowMs: Long): Entitlement {
     }
     val keyValid = facts.keyTier != null && facts.keyBlockedReason == null &&
         (keyExpiresAtMs == null || now < keyExpiresAtMs)
-    if (keyValid) {
-        return Entitlement(
+    val cancelledGrantPlanValid =
+        facts.cancelledGrantPlan == "monthly" ||
+            facts.cancelledGrantPlan == "annual"
+    val cancelledGrantValid = cancelledGrantPlanValid &&
+        facts.cancelledGrantExpiresAtMs != null &&
+        now < facts.cancelledGrantExpiresAtMs
+    val syncedValid = facts.syncedPro &&
+        (facts.syncedExpiresAtMs == null || now < facts.syncedExpiresAtMs)
+    return when {
+        keyValid -> Entitlement(
             pro = true,
             cloud = facts.keyTier == TIER_CLOUD,
             source = EntitlementSource.LICENSE_KEY,
@@ -241,11 +281,18 @@ fun evaluateEntitlement(facts: LicenseFacts, nowMs: Long): Entitlement {
                 (facts.keyPlan == "monthly" || facts.keyPlan == "annual") &&
                 keyExpiresAtMs != null,
         )
-    }
-    val syncedValid = facts.syncedPro &&
-        (facts.syncedExpiresAtMs == null || now < facts.syncedExpiresAtMs)
-    if (syncedValid) {
-        return Entitlement(
+        cancelledGrantValid -> Entitlement(
+            pro = true,
+            cloud = facts.cancelledGrantTier == TIER_CLOUD,
+            source = EntitlementSource.CANCELLED_SUBSCRIPTION,
+            plan = facts.cancelledGrantPlan,
+            expiresAtMs = facts.cancelledGrantExpiresAtMs,
+            trialEndsAtMs = trialEnds,
+            trialUsed = trialUsed,
+            keyBlockedReason = facts.keyBlockedReason,
+            cancelAtPeriodEnd = true,
+        )
+        syncedValid -> Entitlement(
             pro = true,
             cloud = facts.syncedCloud,
             source = EntitlementSource.SYNCED_FROM_PHONE,
@@ -258,9 +305,7 @@ fun evaluateEntitlement(facts: LicenseFacts, nowMs: Long): Entitlement {
                 (facts.syncedPlan == "monthly" || facts.syncedPlan == "annual") &&
                 facts.syncedExpiresAtMs != null,
         )
-    }
-    if (trialEnds != null && now < trialEnds) {
-        return Entitlement(
+        trialEnds != null && now < trialEnds -> Entitlement(
             pro = true,
             cloud = false,
             source = EntitlementSource.TRIAL,
@@ -270,12 +315,12 @@ fun evaluateEntitlement(facts: LicenseFacts, nowMs: Long): Entitlement {
             trialUsed = true,
             keyBlockedReason = facts.keyBlockedReason,
         )
+        else -> Entitlement(
+            trialEndsAtMs = trialEnds,
+            trialUsed = trialUsed,
+            keyBlockedReason = facts.keyBlockedReason,
+        )
     }
-    return Entitlement(
-        trialEndsAtMs = trialEnds,
-        trialUsed = trialUsed,
-        keyBlockedReason = facts.keyBlockedReason,
-    )
 }
 
 /** Plan labels the server may name; anything else is not shown. */

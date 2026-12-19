@@ -133,6 +133,19 @@ class StickerPackOfferTest {
     }
 
     @Test
+    fun `hd media fitting the carrier budget sends as one mms, over it chunks`() {
+        // Compressed HD photo (~450 KB) inside a factual 600 KiB
+        // carrier budget: one MMS, no pieces.
+        assertThat(hdMediaFitsSingleMms(450L * 1024, 0L, 600L * 1024)).isTrue()
+        // Same photo at the 280 KiB fallback budget: chunked.
+        assertThat(hdMediaFitsSingleMms(450L * 1024, 0L, 280L * 1024)).isFalse()
+        // Caption counts toward the payload; exact fit passes.
+        assertThat(hdMediaFitsSingleMms(590L * 1024, 10L * 1024, 600L * 1024)).isTrue()
+        assertThat(hdMediaFitsSingleMms(590L * 1024, 11L * 1024, 600L * 1024)).isFalse()
+        assertThat(hdMediaFitsSingleMms(0L, 0L, 600L * 1024)).isFalse()
+    }
+
+    @Test
     fun `one media chunk alone already names kind and total for the placeholder`() {
         val messages = listOf(
             message(1, attachments = listOf(10L to mediaChunkFileName(transfer, 1, 40, "mp4"))),

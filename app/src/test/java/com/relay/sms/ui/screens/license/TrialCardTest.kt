@@ -33,6 +33,30 @@ class TrialCardTest {
         assertThat(trialProgress(null, 0L)).isEqualTo(0f)
     }
 
+    @Test fun `renew button shows only for a cancelled paid period`() {
+        val cancelled = Entitlement(
+            pro = true,
+            plan = "monthly",
+            expiresAtMs = 30 * day,
+            cancelAtPeriodEnd = true,
+        )
+        assertThat(showsRenewButton(cancelled)).isTrue()
+        assertThat(
+            showsRenewButton(cancelled.copy(plan = "annual")),
+        ).isTrue()
+        // Auto-renewing, lifetime, free, and a cancelled flag with
+        // no expiry never show Renew.
+        assertThat(
+            showsRenewButton(cancelled.copy(cancelAtPeriodEnd = false)),
+        ).isFalse()
+        assertThat(
+            showsRenewButton(cancelled.copy(expiresAtMs = null)),
+        ).isFalse()
+        assertThat(showsRenewButton(Entitlement(pro = true, plan = "lifetime")))
+            .isFalse()
+        assertThat(showsRenewButton(Entitlement())).isFalse()
+    }
+
     @Test fun `manage account copy kind matches plan state`() {
         assertThat(ACCOUNT_LICENSES_URL)
             .isEqualTo("https://getrelaysms.com/account.html?tab=licenses")

@@ -1302,7 +1302,7 @@
     <string name="sticker_pack_catalog_browse_more">Explorar más stickers</string>
     <string name="sticker_pack_help_title">Añadir paquetes de stickers</string>
     <string name="sticker_pack_help_body">Pega arriba un enlace de un paquete de Signal o Telegram. Crear tu propio paquete desde un ZIP o imágenes es Relay Pro. Encuentra paquetes en:</string>
-    <string name="sticker_pack_help_telegram_body">Pega arriba un enlace de Telegram y Relay añade el paquete. Si un paquete no se puede añadir así, conviértelo en z.tools o ConvertStickers.com, descarga el ZIP y luego elige ese ZIP aquí.</string>
+    <string name="sticker_pack_help_telegram_body">Si un paquete de Telegram no se puede añadir así, conviértelo en z.tools o ConvertStickers.com, descarga el ZIP y luego elige ese ZIP aquí.</string>
     <string name="sticker_pack_name_your_pack">Pon nombre a tu paquete…</string>
     <string name="sticker_pack_tap_change">Toca para cambiar el emoji o renombrar</string>
     <string name="sticker_pack_remove_sticker_title">¿Quitar este sticker?</string>
@@ -1905,6 +1905,7 @@
     <string name="pro_plan_monthly">Mensual</string>
     <string name="pro_plan_subscription">Suscripción</string>
     <string name="pro_key_installed_phone">Clave de licencia en tu teléfono</string>
+    <string name="pro_cancelled_active_pill">Cancelado · Pro activo hasta el fin del periodo</string>
     <string name="pro_status_trial_until">Tu prueba gratuita de Pro dura hasta el %1$s</string>
     <string name="pro_status_trial_ended">Tu prueba gratuita de Pro ha terminado.</string>
     <string name="pro_status_synced">Pro está activo desde tu teléfono.</string>
@@ -1948,10 +1949,12 @@
     <string name="pro_cloud_button">Próximamente</string>
     <string name="pro_remove_confirm_title">¿Quitar la clave de licencia?</string>
     <string name="pro_remove_confirm_body">Relay Pro se quitará de este teléfono. Tu clave permanece en tu cuenta de Relay, en Licencias y pedidos, si la necesitas de nuevo.</string>
+    <string name="pro_remove_confirm_body_subscription">Si empezaste a cancelar en el sitio web, quitar tu clave confirma la cancelación: la clave y su activación se quitan de este teléfono, y Relay Pro sigue activo hasta el final de tu periodo pagado. Puedes renovar añadiendo tu clave de nuevo. Si no empezaste una cancelación, Relay Pro se quitará ahora. Tu clave permanece en tu cuenta de Relay, en Licencias y pedidos, si la necesitas de nuevo.</string>
     <string name="pro_remove_action">Quitar</string>
     <string name="pro_remove_offline_title">Conéctate para quitar tu clave</string>
     <string name="pro_remove_offline_body">Relay no pudo contactar con getrelaysms.com, así que tu clave sigue activa en este teléfono. Activa internet o abre una conexión e inténtalo de nuevo: así tu cuenta y este teléfono se mantienen sincronizados.</string>
     <string name="pro_manage">Gestionar</string>
+    <string name="pro_renew">Renovar</string>
     <string name="pro_manage_subscription_subtitle">Cancela o reanuda la renovación, o recupera tu clave de licencia</string>
     <string name="pro_manage_lifetime_subtitle">Recupera tu clave de licencia o código QR, o solicita un reembolso en 14 días</string>
     <string name="pro_manage_trial_subtitle">No hay suscripción que cancelar durante la prueba: abre tu cuenta para obtener Pro o tu clave</string>

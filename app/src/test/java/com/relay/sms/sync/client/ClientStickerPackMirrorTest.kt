@@ -16,7 +16,10 @@ import com.relay.sms.domain.stickers.StickerPackFileRef
 import com.relay.sms.domain.stickers.StickerPackItem
 import com.relay.sms.domain.stickers.StickerPackSource
 import com.relay.sms.domain.stickers.SyncedStickerPack
+import com.relay.sms.stickers.BuiltinStickerPackStore
 import com.relay.sms.sync.SyncProtocol
+import com.relay.sms.ui.components.PickerRecentsStore
+import com.relay.sms.ui.components.StickerRecentsState
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -40,7 +43,18 @@ import java.util.Base64
 class ClientStickerPackMirrorTest {
 
     private val repository = mockk<StickerPackRepository>()
-    private val mirror = ClientStickerPackMirror(repository)
+    private val builtinStore = mockk<BuiltinStickerPackStore>()
+    private val recentsStore = mockk<PickerRecentsStore>()
+    private val mirror =
+        ClientStickerPackMirror(repository, builtinStore, recentsStore)
+
+    init {
+        every { builtinStore.position } returns
+            kotlinx.coroutines.flow.MutableStateFlow<String?>("pack-1")
+        every { builtinStore.setPosition(any()) } returns Unit
+        every { recentsStore.stickerRecentsState } returns
+            flowOf(StickerRecentsState())
+    }
 
     /** Stubs the reconcile reads: nothing pending, no local packs. */
     private fun stubReconcile(
@@ -365,6 +379,38 @@ class ClientStickerPackMirrorTest {
         }
     }
 
+    @Test fun `pending reorder replays before uploads and carries Relay Mix spot`() =
+        runTest {
+            // A locally installed pack will announce (upload in
+            // flight, hub may never answer) — the reorder must
+            // still go out first, with Relay Mix's spot.
+            stubReconcile(
+                pending = PendingStickerPackChanges(
+                    packOrder = listOf("pack-2", "pack-1"),
+                ),
+                packs = listOf(localPack()),
+            )
+            coEvery { repository.readPackFile("pack-1", "0.webp") } returns
+                ByteArray(100) { 1 }
+            val sent = mutableListOf<String>()
+            mirror.onConnected { text ->
+                sent += text
+                true
+            }
+            val frames = sent.map {
+                SyncProtocol.json.parseToJsonElement(it).jsonObject
+            }
+            assertThat(
+                frames.map { it["type"]?.jsonPrimitive?.content },
+            ).containsExactly(
+                "reorder_sticker_packs",
+                "sticker_pack_upload",
+            ).inOrder()
+            assertThat(
+                frames[0]["builtin_after_pack_id"]?.jsonPrimitive?.content,
+            ).isEqualTo("pack-1")
+        }
+
     @Test fun `a conflicted pack is never announced and a refusal records the conflict`() =
         runTest {
             stubReconcile(
@@ -425,5 +471,55 @@ class ClientStickerPackMirrorTest {
             true
         }
         assertThat(sent).isEmpty()
+    }
+
+    @Test fun `hub sticker recents apply with the hub winning ties`() = runTest {
+        coEvery {
+            recentsStore.replaceStickersFromSync(any(), any(), any())
+        } returns true
+        mirror.onStickerRecents(
+            SyncProtocol.StickerRecents(
+                recents = listOf(
+                    SyncProtocol.SyncedStickerRecent("pack-1", "0.webp", "😀"),
+                ),
+                updatedAt = 0L,
+            ),
+        )
+        coVerify(exactly = 1) {
+            recentsStore.replaceStickersFromSync(
+                match { it.size == 1 && it[0].packId == "pack-1" },
+                0L,
+                true,
+            )
+        }
+    }
+
+    @Test fun `a newer local recents row pushes back to the hub`() = runTest {
+        stubReconcile()
+        coEvery {
+            recentsStore.replaceStickersFromSync(any(), any(), any())
+        } returns false
+        every { recentsStore.stickerRecentsState } returns flowOf(
+            StickerRecentsState(
+                recents = listOf(
+                    com.relay.sms.ui.components.StickerRecent(null, null, "🔥"),
+                ),
+                updatedAt = 99L,
+            ),
+        )
+        val sent = mutableListOf<String>()
+        mirror.onConnected { text ->
+            sent += text
+            true
+        }
+        sent.clear()
+        mirror.onStickerRecents(
+            SyncProtocol.StickerRecents(recents = emptyList(), updatedAt = 10L),
+        )
+        assertThat(sent).hasSize(1)
+        val frame = SyncProtocol.json.parseToJsonElement(sent[0]).jsonObject
+        assertThat(frame["type"]?.jsonPrimitive?.content)
+            .isEqualTo("set_sticker_recents")
+        assertThat(frame["updated_at"]?.jsonPrimitive?.content).isEqualTo("99")
     }
 }

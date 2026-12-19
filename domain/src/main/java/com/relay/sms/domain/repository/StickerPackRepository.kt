@@ -285,6 +285,16 @@ interface StickerPackSyncRepository {
     suspend fun clearPendingStickerPackOrder(order: List<String>)
 
     /**
+     * Re-queues the current manual pack order as pending, if
+     * one exists. A linked device calls this after a locally
+     * installed pack finishes uploading to the hub: an
+     * earlier reorder may have named the pack before the hub
+     * held it (the hub drops unknown ids), so the full order
+     * replays once the hub holds every named pack.
+     */
+    suspend fun requeueManualPackOrder() {}
+
+    /**
      * The hub confirmed this device's upload of [id]: the pack
      * becomes a PHONE pack (the hub owns it now, like a pack
      * mirrored down) and any conflict record clears. A no-op

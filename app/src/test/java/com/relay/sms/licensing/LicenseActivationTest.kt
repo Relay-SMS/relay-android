@@ -387,6 +387,171 @@ class LicenseActivationTest {
     }
 
     @Test
+    fun `remove response change result action and record are parsed`() {
+        // Pending cancellation applied by the Remove round.
+        val outcome = parseActivationResponse(
+            200,
+            """{"change_result":{"id":"chg_9","action":"cancel",""" +
+                """"status":"applied"},"valid":true,"plan":"monthly",""" +
+                """"status":"active","tier":"cloud",""" +
+                """"expires_at":"2027-01-01T00:00:00.000Z",""" +
+                """"cancel_at_period_end":true}""",
+        ) as ActivationOutcome.Claimed
+        assertThat(outcome.changeResult).isEqualTo(
+            LicenseChangeResult("chg_9", "applied", "cancel"),
+        )
+        // The nested status never masquerades as the record's.
+        assertThat(outcome.status).isEqualTo("active")
+        assertThat(outcome.plan).isEqualTo("monthly")
+        assertThat(outcome.tier).isEqualTo("cloud")
+        assertThat(outcome.cancelAtPeriodEnd).isTrue()
+        // A remove that confirms a cancellation may answer
+        // valid:false (activation gone) with the retained
+        // period named on the rejection.
+        val rejected = parseActivationResponse(
+            200,
+            """{"valid":false,"reason":"deactivated","plan":"annual",""" +
+                """"tier":"pro","expires_at":"2027-01-01T00:00:00.000Z",""" +
+                """"cancel_at_period_end":true,""" +
+                """"change_result":{"id":"chg_10","action":"cancel",""" +
+                """"status":"applied"}}""",
+        ) as ActivationOutcome.Rejected
+        assertThat(rejected.plan).isEqualTo("annual")
+        assertThat(rejected.serverExpiresAtMs).isEqualTo(1798761600000L)
+        assertThat(rejected.cancelAtPeriodEnd).isTrue()
+        assertThat(rejected.changeResult?.action).isEqualTo("cancel")
+    }
+
+    @Test
+    fun `only remove confirms a pending cancel or refund`() {
+        assertThat(isRemoveConfirmedAction("cancel")).isTrue()
+        assertThat(isRemoveConfirmedAction("cancellation")).isTrue()
+        assertThat(isRemoveConfirmedAction("refund")).isTrue()
+        assertThat(isRemoveConfirmedAction("plan_change")).isFalse()
+        assertThat(isRemoveConfirmedAction("upgrade")).isFalse()
+        assertThat(isRemoveConfirmedAction(null)).isFalse()
+    }
+
+    private fun removeGrant(
+        outcome: ActivationOutcome,
+        fallbackPlan: String? = null,
+        fallbackTier: String? = null,
+        fallbackExpiresAtMs: Long? = null,
+        fallbackCancel: Boolean = false,
+    ) = cancelledGrantFromRemove(
+        outcome = outcome,
+        nowMs = 1_000_000L,
+        fallbackPlan = fallbackPlan,
+        fallbackTier = fallbackTier,
+        fallbackExpiresAtMs = fallbackExpiresAtMs,
+        fallbackCancelAtPeriodEnd = fallbackCancel,
+    )
+
+    private fun claimedRemove(
+        plan: String? = "monthly",
+        tier: String? = "pro",
+        expiresAtMs: Long? = 2_000_000L,
+        cancel: Boolean? = true,
+        changeResult: LicenseChangeResult? = null,
+    ) = ActivationOutcome.Claimed(
+        refreshedKey = null,
+        serverExpiresAtMs = expiresAtMs,
+        grace = false,
+        plan = plan,
+        tier = tier,
+        status = "active",
+        cancelAtPeriodEnd = cancel,
+        changeResult = changeResult,
+    )
+
+    @Test
+    fun `remove confirming a cancellation retains the paid period`() {
+        // Pending cancel applied by this Remove round.
+        assertThat(
+            removeGrant(
+                claimedRemove(
+                    cancel = null,
+                    changeResult = LicenseChangeResult(
+                        "chg_1",
+                        "applied",
+                        "cancel",
+                    ),
+                ),
+            ),
+        ).isEqualTo(CancelledSubscriptionGrant("monthly", "pro", 2_000_000L))
+        // Already cancelled before Remove.
+        assertThat(removeGrant(claimedRemove(tier = "cloud")))
+            .isEqualTo(CancelledSubscriptionGrant("monthly", "cloud", 2_000_000L))
+        // valid:false shape, annual.
+        assertThat(
+            removeGrant(
+                ActivationOutcome.Rejected(
+                    reason = "deactivated",
+                    plan = "annual",
+                    tier = "pro",
+                    serverExpiresAtMs = 3_000_000L,
+                    cancelAtPeriodEnd = true,
+                ),
+            ),
+        ).isEqualTo(CancelledSubscriptionGrant("annual", "pro", 3_000_000L))
+        // Server silent, but this phone already knew the
+        // renewal was cancelled: fallbacks carry the period.
+        assertThat(
+            removeGrant(
+                claimedRemove(plan = null, tier = null, expiresAtMs = null, cancel = null),
+                fallbackPlan = "annual",
+                fallbackTier = "cloud",
+                fallbackExpiresAtMs = 4_000_000L,
+                fallbackCancel = true,
+            ),
+        ).isEqualTo(CancelledSubscriptionGrant("annual", "cloud", 4_000_000L))
+    }
+
+    @Test
+    fun `normal remove refund and blocked retain nothing`() {
+        // Normal remove of an auto-renewing subscription.
+        assertThat(removeGrant(claimedRemove(cancel = false))).isNull()
+        // Server silence with no known cancellation: no guess.
+        assertThat(removeGrant(claimedRemove(cancel = null))).isNull()
+        // Refund applied by the Remove round.
+        assertThat(
+            removeGrant(
+                claimedRemove(
+                    changeResult = LicenseChangeResult(
+                        "chg_2",
+                        "applied",
+                        "refund",
+                    ),
+                ),
+            ),
+        ).isNull()
+        // Blocked verdicts (refunded / revoked / expired).
+        for (reason in BLOCKED_REASONS) {
+            assertThat(removeGrant(ActivationOutcome.Blocked(reason))).isNull()
+        }
+        // A change result that expired / was itself cancelled
+        // applied nothing.
+        for (status in listOf("expired", "cancelled", "failed")) {
+            assertThat(
+                removeGrant(
+                    claimedRemove(
+                        cancel = null,
+                        changeResult = LicenseChangeResult(
+                            "chg_3",
+                            status,
+                            "cancel",
+                        ),
+                    ),
+                ),
+            ).isNull()
+        }
+        // Lifetime, and a period already over, retain nothing.
+        assertThat(removeGrant(claimedRemove(plan = "lifetime"))).isNull()
+        assertThat(removeGrant(claimedRemove(expiresAtMs = 999_999L))).isNull()
+        assertThat(removeGrant(ActivationOutcome.Unavailable)).isNull()
+    }
+
+    @Test
     fun `remove requires the server acknowledgement`() = runBlocking {
         var removedLocally = false
         val offline = removeKeyWithRelease(

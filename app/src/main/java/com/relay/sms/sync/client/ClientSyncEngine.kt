@@ -1427,6 +1427,7 @@ class ClientSyncEngine @Inject constructor(
             // complexity cap); the split lives in
             // [onStickerPackFrame].
             is ServerFrame.StickerPacks,
+            is ServerFrame.StickerRecents,
             is ServerFrame.StickerPackFileChunk,
             is ServerFrame.StickerPackFileError,
             is ServerFrame.StickerPackFileRequest,
@@ -2617,6 +2618,7 @@ class ClientSyncEngine @Inject constructor(
             is ServerFrame.StickerPacks -> mirror.onStickerPacks(frame.value) { text ->
                 channel.send(text)
             }
+            is ServerFrame.StickerRecents -> mirror.onStickerRecents(frame.value)
             is ServerFrame.StickerPackFileChunk -> mirror.onStickerPackFileChunk(frame.value)
             is ServerFrame.StickerPackFileError -> mirror.onStickerPackFileError(frame.value)
             is ServerFrame.StickerPackFileRequest -> mirror.onStickerPackFileRequest(

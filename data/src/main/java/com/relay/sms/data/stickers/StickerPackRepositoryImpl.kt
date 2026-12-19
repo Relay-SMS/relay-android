@@ -498,37 +498,10 @@ class StickerPackRepositoryImpl @Inject constructor(
         // if it ever conflicts again, and a queued replace
         // for a gone conflict must never fire.
         packsDir().pruneConflictRecords(standingConflicts)
-        applySnapshotOrder(order, snapshotIds, localAfter.keys)
+        applySnapshotOrder(order, snapshotIds, localAfter.keys, packsDir(), orderStore)
         applySyncedActivePackIds(activePackIds)
         pendingVersion.value += 1
         needs
-    }
-
-    /**
-     * The hub's display order into the local manual order. A
-     * pending local reorder wins until the snapshot carries
-     * exactly that order (the hub confirmed it); local-only
-     * packs (not yet uploaded, or conflicted) keep their
-     * relative place in the merged order. An empty [order] is
-     * an older hub that sends none: the local order stands.
-     */
-    private fun applySnapshotOrder(
-        order: List<String>,
-        snapshotIds: Set<String>,
-        localIds: Set<String>,
-    ) {
-        val cleanOrder = order.distinct().filter { it in snapshotIds }
-        if (cleanOrder.isEmpty()) return
-        val pendingOrder = packsDir().readPendingOrder()
-        if (pendingOrder != null) {
-            if (pendingOrder == cleanOrder) {
-                packsDir().clearPendingOrderFile()
-            } else {
-                return
-            }
-        }
-        val localOnly = localIds - snapshotIds
-        orderStore.write(mergeSnapshotOrder(orderStore.read(), cleanOrder, localOnly))
     }
 
     override suspend fun storeSyncedStickerFile(
@@ -624,6 +597,16 @@ class StickerPackRepositoryImpl @Inject constructor(
     override suspend fun clearPendingStickerPackOrder(order: List<String>) {
         withContext(io) {
             if (packsDir().readPendingOrder() == order) packsDir().clearPendingOrderFile()
+        }
+    }
+
+    override suspend fun requeueManualPackOrder() {
+        withContext(io) {
+            val manual = orderStore.read()
+            if (manual.isNotEmpty()) {
+                writeIdList(packsDir().pendingOrderFile(), manual)
+                pendingVersion.value += 1
+            }
         }
     }
 
@@ -833,7 +816,7 @@ internal fun File.pendingOrderFile(): File =
 internal fun File.readPendingOrder(): List<String>? =
     readIdList(pendingOrderFile()).takeIf { it.isNotEmpty() }
 
-private fun File.clearPendingOrderFile() {
+internal fun File.clearPendingOrderFile() {
     runCatching { pendingOrderFile().delete() }
 }
 
@@ -1232,28 +1215,3 @@ private fun isSha256Hex(value: String): Boolean =
 internal fun sha256Hex(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-
-/**
- * Merges the hub's snapshot order with this device's
- * local-only packs: the snapshot order stands, and each
- * local-only pack keeps the place it held in the previous
- * local order (clamped to the merged list), so a pack that
- * has not uploaded yet does not jump to the end on the first
- * snapshot after linking. Pure, unit-tested.
- */
-internal fun mergeSnapshotOrder(
-    previousOrder: List<String>,
-    snapshotOrder: List<String>,
-    localOnlyIds: Set<String>,
-): List<String> {
-    val merged = snapshotOrder.distinct().toMutableList()
-    for ((index, id) in previousOrder.withIndex()) {
-        if (id in localOnlyIds && id !in merged) {
-            merged.add(minOf(index, merged.size), id)
-        }
-    }
-    for (id in localOnlyIds.sorted()) {
-        if (id !in merged) merged += id
-    }
-    return merged
-}

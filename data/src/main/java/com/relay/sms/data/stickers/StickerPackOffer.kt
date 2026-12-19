@@ -191,6 +191,23 @@ fun fitsMediaChunkCap(sizeBytes: Long, extension: String): Boolean {
     return sizeBytes in 1..cap
 }
 
+/**
+ * Kristin 2026-12-19 — one MMS first: HD media whose FINAL bytes
+ * (after photo compression / video transcode) plus its caption fit
+ * the sending carrier's dynamic MMS payload budget
+ * ([com.relay.sms.core.mms.MmsSizePolicy]: Android-reported carrier
+ * limit within a conservative cap, safe fallback when unreported)
+ * sends as a single MMS instead of chunked pieces. Only media over
+ * that budget falls back to the chunked transfer. The budget
+ * already reserves PDU/encryption overhead.
+ */
+fun hdMediaFitsSingleMms(
+    sizeBytes: Long,
+    captionBytes: Long,
+    payloadBudgetBytes: Long,
+): Boolean = sizeBytes > 0L && captionBytes >= 0L &&
+    sizeBytes + captionBytes <= payloadBudgetBytes
+
 /** Splits HD media bytes at the wire ceiling (retained re-sends included). */
 fun splitMediaChunks(bytes: ByteArray, extension: String): List<ByteArray>? {
     if (bytes.isEmpty()) return null

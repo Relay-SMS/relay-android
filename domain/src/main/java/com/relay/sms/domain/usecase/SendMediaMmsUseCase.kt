@@ -74,6 +74,10 @@ import javax.inject.Inject
  * gateless multi-recipient echo path — REFUSES the send visibly
  * ([CHUNK_ENCRYPTION_REFUSED]) before anything is mirrored, so the
  * user sees the failure and can retry. Normal media is unchanged.
+ * The same refusal applies to a non-chunk send the caller marks
+ * `requireEncrypted` (HD media that fits one MMS: it was staged
+ * for an encrypted thread, so it must not fall back to plain
+ * just because it no longer travels as chunks).
  *
  * Round 69 — encrypted media captions: the text caption rides
  * the FIRST file's key message, encrypted with that file's key
@@ -136,6 +140,14 @@ class SendMediaMmsUseCase @Inject constructor(
          */
         replyToMessageId: Long? = null,
         replyQuote: ReplyQuote? = null,
+        /**
+         * Refuse visibly instead of dispatching plain when
+         * encryption cannot happen, like a chunked-transfer chunk
+         * (see the class KDoc). For HD media that fits a single
+         * MMS: staged only for an encrypted thread, so a plain
+         * fallback would silently downgrade it.
+         */
+        requireEncrypted: Boolean = false,
     ): Outcome<SendReport> {
         val s = settings.hydratedOrNull() ?: AppSettings()
         val effectiveSubId = subId ?: s.sending.defaultSubId
@@ -148,7 +160,14 @@ class SendMediaMmsUseCase @Inject constructor(
             MAX_PAYLOAD_BYTES,
             payloadBudget.payloadBudgetBytes(effectiveSubId),
         )
-        refusPrealable(recipients, attachments, textBody, groupMms, attachmentCapBytes)
+        refusPrealable(
+            recipients,
+            attachments,
+            textBody,
+            groupMms,
+            attachmentCapBytes,
+            requireEncrypted,
+        )
             ?.let { return Outcome.Failure(it) }
 
         // Promote the UI-staged cache files into durable storage BEFORE mirroring/dispatch so the
@@ -207,7 +226,7 @@ class SendMediaMmsUseCase @Inject constructor(
         // A chunked-transfer chunk must never dispatch plain (see
         // the class KDoc): recognized by its wire name, carried as
         // the display name (the file name as fallback).
-        val chunked = attachments.any {
+        val chunked = requireEncrypted || attachments.any {
             isChunkedTransferName(it.displayName ?: it.file.name)
         }
 
@@ -480,6 +499,7 @@ class SendMediaMmsUseCase @Inject constructor(
         textBody: String,
         groupMms: Boolean,
         attachmentCapBytes: Long = MAX_PAYLOAD_BYTES,
+        requireEncrypted: Boolean = false,
     ): AppError? {
         val totalBytes = attachments.sumOf { it.file.length() }
         return when {
@@ -493,7 +513,8 @@ class SendMediaMmsUseCase @Inject constructor(
             // The multi-recipient echo path consults no gate, so
             // it can only dispatch plain — a chunk refuses instead
             // (the group-MMS path is gated, so it is exempt here).
-            attachments.any { isChunkedTransferName(it.displayName ?: it.file.name) } &&
+            (requireEncrypted ||
+                attachments.any { isChunkedTransferName(it.displayName ?: it.file.name) }) &&
                 recipients.size > 1 && !groupMms ->
                 AppError.Validation(CHUNK_ENCRYPTION_REFUSED)
             else -> null

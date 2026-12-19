@@ -16,7 +16,11 @@ import com.relay.sms.domain.stickers.SyncedStickerPack
 import com.relay.sms.domain.stickers.SyncedStickerPackItem
 import com.relay.sms.domain.stickers.validRelayCatalogSlug
 import com.relay.sms.domain.stickers.validTelegramSetName
+import com.relay.sms.stickers.BuiltinStickerPackStore
 import com.relay.sms.sync.SyncProtocol
+import com.relay.sms.ui.components.PickerRecentsStore
+import com.relay.sms.ui.components.StickerRecent
+import com.relay.sms.ui.components.StickerRecentsState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -66,6 +70,8 @@ import javax.inject.Singleton
 @Singleton
 class ClientStickerPackMirror @Inject constructor(
     private val stickerPackRepository: StickerPackRepository,
+    private val builtinStore: BuiltinStickerPackStore,
+    private val pickerRecentsStore: PickerRecentsStore,
 ) {
 
     /** In-flight pack-file assemblies by `<packId>/<file>`. */
@@ -98,6 +104,15 @@ class ClientStickerPackMirror @Inject constructor(
     /** The pack order sent and awaiting `action_result`. */
     private var sentOrder: List<String>? = null
 
+    /**
+     * The recents state last applied FROM the hub: the local
+     * observer skips exactly this state, so a hub frame never
+     * echoes back as a write-back. A local record/clear always
+     * carries a newer marker, so it never matches.
+     */
+    @Volatile
+    private var hubRecents: StickerRecentsState? = null
+
     private var observing = false
 
     /**
@@ -121,6 +136,13 @@ class ClientStickerPackMirror @Inject constructor(
                 .distinctUntilChanged()
                 .collect { reconcile() }
         }
+        // Relay Mix's spot is part of the installed order:
+        // dragging only it changes no pack row, so watch it
+        // too or the reorder never replays while connected.
+        scope.launch {
+            // StateFlow already conflates equal values.
+            builtinStore.position.collect { reconcile() }
+        }
         // A queued replace resolution is a pending change,
         // not a pack change: watch it too, so choosing
         // "replace" while connected announces at once
@@ -134,13 +156,86 @@ class ClientStickerPackMirror @Inject constructor(
                 .distinctUntilChanged()
                 .collect { reconcile() }
         }
+        // Sticker recents sync: a local record/clear while
+        // connected writes back at once. The baseline emission
+        // and hub-applied states never send (marker 0 is a
+        // pre-sync list — the phone's row wins first sync);
+        // an offline change replays on connect.
+        scope.launch {
+            var baseline = true
+            pickerRecentsStore.stickerRecentsState
+                .distinctUntilChanged()
+                .collect { state ->
+                    if (baseline) {
+                        baseline = false
+                    } else if (state.updatedAt > 0L && state != hubRecents) {
+                        sendStickerRecents(state)
+                    }
+                }
+        }
     }
 
     /** The session is live: replay the offline queue. */
     suspend fun onConnected(send: suspend (String) -> Boolean) {
         sendFrame = send
         failedUploadIds.clear()
+        // A recents change made offline (marker past 0, not the
+        // hub's own state) replays now; the hub applies it only
+        // if it is newer than the phone's row.
+        runCatching { pickerRecentsStore.stickerRecentsState.first() }
+            .getOrNull()
+            ?.takeIf { it.updatedAt > 0L && it != hubRecents }
+            ?.let { sendStickerRecents(it) }
         reconcile()
+    }
+
+    /**
+     * One `sticker_recents` frame: the hub's Recently used row
+     * replaces the tablet's when its marker is newer, and the
+     * hub wins a tie — so the phone's row shows here at first
+     * sync. A tablet list NEWER than the hub's (sent from here
+     * while offline) is kept and pushed back instead.
+     */
+    suspend fun onStickerRecents(value: SyncProtocol.StickerRecents) {
+        val incoming = StickerRecentsState(
+            recents = value.recents.map {
+                StickerRecent(packId = it.packId, file = it.file, emoji = it.emoji)
+            },
+            updatedAt = value.updatedAt,
+        )
+        val applied = runCatching {
+            pickerRecentsStore.replaceStickersFromSync(
+                recents = incoming.recents,
+                updatedAt = incoming.updatedAt,
+                hubWinsTie = true,
+            )
+        }.getOrDefault(false)
+        if (applied) {
+            hubRecents = incoming
+        } else {
+            runCatching { pickerRecentsStore.stickerRecentsState.first() }
+                .getOrNull()
+                ?.takeIf { it.updatedAt > value.updatedAt }
+                ?.let { sendStickerRecents(it) }
+        }
+    }
+
+    private suspend fun sendStickerRecents(state: StickerRecentsState) {
+        val send = sendFrame ?: return
+        send(
+            ClientFrames.encodeSetStickerRecents(
+                SyncProtocol.SetStickerRecents(
+                    recents = state.recents.map {
+                        SyncProtocol.SyncedStickerRecent(
+                            packId = it.packId,
+                            file = it.file,
+                            emoji = it.emoji,
+                        )
+                    },
+                    updatedAt = state.updatedAt,
+                ),
+            ),
+        )
     }
 
     /**
@@ -166,6 +261,16 @@ class ClientStickerPackMirror @Inject constructor(
         value: SyncProtocol.StickerPacks,
         send: suspend (String) -> Boolean,
     ) {
+        // Relay Mix's spot syncs like the order: the hub's
+        // spot wins unless this tablet's reorder is still
+        // pending. Null (older hub / never dragged there)
+        // keeps the local spot.
+        val pendingOrder = runCatching {
+            stickerPackRepository.pendingStickerPackChanges().packOrder
+        }.getOrNull()
+        if (value.builtinAfterPackId != null && pendingOrder == null) {
+            builtinStore.setPosition(value.builtinAfterPackId)
+        }
         val missing = try {
             stickerPackRepository.applyPhoneSyncedPacks(
                 value.packs.map { it.toDomain() },
@@ -194,11 +299,13 @@ class ClientStickerPackMirror @Inject constructor(
     }
 
     /**
-     * One reconcile pass: replay pending removals and
-     * renames, announce every locally installed pack the hub
-     * does not hold yet, and — once no upload is in flight,
-     * so the hub's order can name the new packs — replay a
-     * pending reorder. Idempotent and offline-safe: with no
+     * One reconcile pass: replay pending removals, renames,
+     * the pack order and the active set, then announce every
+     * locally installed pack the hub does not hold yet. The
+     * order never waits on uploads — one the hub never
+     * answers must not hold a reorder hostage; the hub drops
+     * ids it does not hold yet and the order re-queues when
+     * the last upload lands. Idempotent and offline-safe: with no
      * live session it does nothing, and a failed send stops
      * the pass (the next connect / snapshot / local change
      * retries; the hub dedups every frame).
@@ -231,6 +338,7 @@ class ClientStickerPackMirror @Inject constructor(
             if (!send(frame)) return
             sentRenames[packId] = title
         }
+        if (!replayActiveAndOrder(pending, send)) return
         val packs = stickerPackRepository.observeAll().first()
         for (pack in packs.filter { it.isUploadCandidate(pending) }) {
             val wirePack = pack.toWirePack() ?: continue
@@ -246,9 +354,6 @@ class ClientStickerPackMirror @Inject constructor(
                 inFlightUploads.remove(pack.id)
                 return
             }
-        }
-        if (inFlightUploads.isEmpty()) {
-            replayActiveAndOrder(pending, send)
         }
     }
 
@@ -267,7 +372,10 @@ class ClientStickerPackMirror @Inject constructor(
         val order = pending.packOrder
         if (order != null) {
             val frame = ClientFrames.encodeReorderStickerPacks(
-                SyncProtocol.ReorderStickerPacks(order),
+                SyncProtocol.ReorderStickerPacks(
+                    order,
+                    builtinAfterPackId = builtinStore.position.value,
+                ),
             )
             if (!send(frame)) return false
             sentOrder = order
@@ -436,6 +544,13 @@ class ClientStickerPackMirror @Inject constructor(
         try {
             if (result.ok) {
                 stickerPackRepository.markPackSyncedFromHub(result.packId)
+                // Last upload landed: replay the manual order
+                // so this pack takes its chosen spot on the
+                // hub (an earlier reorder may have named it
+                // before the hub held it).
+                if (inFlightUploads.isEmpty()) {
+                    stickerPackRepository.requeueManualPackOrder()
+                }
             } else {
                 if (result.code == SyncProtocol.StickerPackUploadResult.CONFLICT) {
                     stickerPackRepository.markPackSyncConflict(result.packId)

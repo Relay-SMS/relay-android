@@ -126,6 +126,73 @@ class LicenseEntitlementTest {
     }
 
     @Test
+    fun `retained cancelled grant keeps pro until expiry without a key`() {
+        // Remove confirmed the cancellation: key gone, paid
+        // period retained (Kristin 2026-12-19).
+        val facts = LicenseFacts(
+            cancelledGrantPlan = "monthly",
+            cancelledGrantTier = TIER_CLOUD,
+            cancelledGrantExpiresAtMs = now + 1000,
+        )
+        val during = evaluateEntitlement(facts, now)
+        assertThat(during.pro).isTrue()
+        assertThat(during.cloud).isTrue()
+        assertThat(during.source)
+            .isEqualTo(EntitlementSource.CANCELLED_SUBSCRIPTION)
+        assertThat(during.plan).isEqualTo("monthly")
+        assertThat(during.expiresAtMs).isEqualTo(now + 1000)
+        assertThat(during.cancelAtPeriodEnd).isTrue()
+        assertThat(during.hasActivatedLicense).isTrue()
+        // At expiry it ends; winding the clock back (maxSeen)
+        // cannot stretch it either.
+        assertThat(evaluateEntitlement(facts, now + 1000).pro).isFalse()
+        assertThat(
+            evaluateEntitlement(
+                facts.copy(maxSeenMs = now + 1000),
+                now,
+            ).pro,
+        ).isFalse()
+    }
+
+    @Test
+    fun `cancelled grant precedence and shape guards`() {
+        val grant = LicenseFacts(
+            cancelledGrantPlan = "annual",
+            cancelledGrantTier = TIER_PRO,
+            cancelledGrantExpiresAtMs = now + 1000,
+        )
+        // A valid key (renewed / re-added) wins over the grant.
+        val renewed = evaluateEntitlement(
+            grant.copy(keyTier = TIER_PRO, keyPlan = "annual"),
+            now,
+        )
+        assertThat(renewed.source).isEqualTo(EntitlementSource.LICENSE_KEY)
+        assertThat(renewed.cancelAtPeriodEnd).isFalse()
+        // The hub's own retained grant outranks a stale synced
+        // grant and the trial.
+        val stale = evaluateEntitlement(
+            grant.copy(
+                syncedPro = true,
+                syncedPlan = "lifetime",
+                trialStartedAtMs = now,
+            ),
+            now,
+        )
+        assertThat(stale.source)
+            .isEqualTo(EntitlementSource.CANCELLED_SUBSCRIPTION)
+        // Only monthly/annual with a real expiry can be a
+        // retained grant; anything else grants nothing.
+        for (bad in listOf(
+            grant.copy(cancelledGrantPlan = "lifetime"),
+            grant.copy(cancelledGrantPlan = null),
+            grant.copy(cancelledGrantExpiresAtMs = null),
+            grant.copy(cancelledGrantExpiresAtMs = now - 1),
+        )) {
+            assertThat(evaluateEntitlement(bad, now).pro).isFalse()
+        }
+    }
+
+    @Test
     fun `winding the clock back cannot stretch the trial`() {
         val facts = LicenseFacts(
             trialStartedAtMs = now,

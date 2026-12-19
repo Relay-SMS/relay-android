@@ -50,7 +50,11 @@ class StickerPackSyncEngineTest {
         val renames = mutableListOf<Pair<String, String>>()
         val removals = mutableListOf<String>()
         val reorders = mutableListOf<List<String>>()
+        val builtinAfters = mutableListOf<String?>()
         var renameResult = true
+        val recentsFlow = MutableStateFlow(SyncProtocol.StickerRecents())
+        var recentsApplyResult = true
+        val appliedRecents = mutableListOf<SyncProtocol.SetStickerRecents>()
 
         override suspend fun stickerPacks(): SyncProtocol.StickerPacks {
             packsFailure?.let { throw it }
@@ -58,6 +62,23 @@ class StickerPackSyncEngineTest {
         }
 
         override fun observeStickerPacks(): Flow<SyncProtocol.StickerPacks> = packsFlow
+
+        override suspend fun stickerRecents(): SyncProtocol.StickerRecents =
+            recentsFlow.value
+
+        override fun observeStickerRecents(): Flow<SyncProtocol.StickerRecents> =
+            recentsFlow
+
+        override suspend fun applyStickerRecents(
+            value: SyncProtocol.SetStickerRecents,
+        ): Boolean {
+            appliedRecents += value
+            if (recentsApplyResult) {
+                recentsFlow.value =
+                    SyncProtocol.StickerRecents(value.recents, value.updatedAt)
+            }
+            return recentsApplyResult
+        }
 
         override suspend fun openStickerPackFile(
             packId: String,
@@ -114,8 +135,12 @@ class StickerPackSyncEngineTest {
             return true
         }
 
-        override suspend fun reorderStickerPacks(order: List<String>): Boolean {
+        override suspend fun reorderStickerPacks(
+            order: List<String>,
+            builtinAfterPackId: String?,
+        ): Boolean {
             reorders += order
+            builtinAfters += builtinAfterPackId
             return true
         }
     }
@@ -145,8 +170,9 @@ class StickerPackSyncEngineTest {
         source.packsFlow.value = samplePacks()
         runEngineReal(source) { engine, sent ->
             runBlocking { engine.sendSnapshot() }
-            assertThat(sent.map { it.frameType() }).containsExactly("sticker_packs")
-            val packs = sent.single().asObject()["packs"]!!.jsonArray
+            assertThat(sent.map { it.frameType() })
+                .containsExactly("sticker_packs", "sticker_recents")
+            val packs = sent.first().asObject()["packs"]!!.jsonArray
             assertThat(packs).hasSize(1)
             assertThat(packs[0].jsonObject["id"]?.jsonPrimitive?.content)
                 .isEqualTo("pack-1")
@@ -157,8 +183,9 @@ class StickerPackSyncEngineTest {
         val source = FakeStickerPackSyncSource()
         runEngineReal(source) { engine, sent ->
             runBlocking { engine.sendSnapshot() }
-            assertThat(sent.map { it.frameType() }).containsExactly("sticker_packs")
-            assertThat(sent.single().asObject()["packs"]!!.jsonArray).isEmpty()
+            assertThat(sent.map { it.frameType() })
+                .containsExactly("sticker_packs", "sticker_recents")
+            assertThat(sent.first().asObject()["packs"]!!.jsonArray).isEmpty()
         }
     }
 
@@ -167,7 +194,48 @@ class StickerPackSyncEngineTest {
         source.packsFailure = IllegalStateException("pack store unreadable")
         runEngineReal(source) { engine, sent ->
             runBlocking { engine.sendSnapshot() }
+            // The pack frame is skipped; the recents row still sends.
+            assertThat(sent.map { it.frameType() })
+                .containsExactly("sticker_recents")
+        }
+    }
+
+    @Test fun `recents change pushes the row and a write-back answers`() {
+        val source = FakeStickerPackSyncSource()
+        runEngineReal(source) { engine, sent ->
+            engine.start()
+            Thread.sleep(200)
             assertThat(sent).isEmpty()
+            source.recentsFlow.value = SyncProtocol.StickerRecents(
+                recents = listOf(
+                    SyncProtocol.SyncedStickerRecent(emoji = "🔥"),
+                ),
+                updatedAt = 5L,
+            )
+            sent.awaitFrames(1)
+            assertThat(sent.map { it.frameType() })
+                .containsExactly("sticker_recents")
+            sent.clear()
+            engine.onSetStickerRecents(
+                SyncProtocol.SetStickerRecents(
+                    recents = listOf(
+                        SyncProtocol.SyncedStickerRecent(emoji = "❤️"),
+                    ),
+                    updatedAt = 9L,
+                ),
+            )
+            sent.awaitFrames(2)
+            // The applied row re-broadcasts and the ack lands
+            // (either order: the collector is its own job).
+            assertThat(sent.map { it.frameType() })
+                .containsExactlyElementsIn(
+                    listOf("sticker_recents", "action_result"),
+                )
+            assertThat(source.appliedRecents).hasSize(1)
+            val ack = sent.first { it.frameType() == "action_result" }.asObject()
+            assertThat(ack["action"]?.jsonPrimitive?.content)
+                .isEqualTo("set_sticker_recents")
+            assertThat(ack["ok"]?.jsonPrimitive?.content).isEqualTo("true")
         }
     }
 
@@ -504,7 +572,10 @@ class StickerPackSyncEngineTest {
             engine.onRemoveStickerPack(SyncProtocol.RemoveStickerPack("pack-2"))
             sent.awaitFrames(2)
             engine.onReorderStickerPacks(
-                SyncProtocol.ReorderStickerPacks(listOf("pack-2", "pack-1")),
+                SyncProtocol.ReorderStickerPacks(
+                    listOf("pack-2", "pack-1"),
+                    builtinAfterPackId = "pack-2",
+                ),
             )
             sent.awaitFrames(3)
             val results = sent.map { it.asObject() }
@@ -522,6 +593,7 @@ class StickerPackSyncEngineTest {
             assertThat(source.removals).containsExactly("pack-2")
             assertThat(source.reorders)
                 .containsExactly(listOf("pack-2", "pack-1"))
+            assertThat(source.builtinAfters).containsExactly("pack-2")
         }
     }
 

@@ -54,8 +54,10 @@ enum class ActivationIntent(val wire: String) {
 
     /**
      * Explicit ack of a two-phase license change: this phone
-     * applied its side first (refund deactivates Pro here),
-     * and only this ack lets the server finalize / refund.
+     * applied its side first, and only this ack lets the
+     * server finalize it. Cancellation and refund are never
+     * acked this way — only the Remove round confirms those
+     * (see [isRemoveConfirmedAction]).
      */
     ACK_CHANGE("ack_change"),
 }
@@ -103,7 +105,27 @@ data class PendingLicenseChange(
 data class LicenseChangeResult(
     val id: String,
     val status: String,
+    /** What the change was (`cancel` / `refund` / …); null
+     *  when an older server does not name it. On a Remove
+     *  round this is how the phone tells a confirmed
+     *  cancellation (paid period retained) from a refund
+     *  (nothing retained). */
+    val action: String? = null,
 )
+
+/**
+ * Actions only Remove confirms (Kristin 2026-12-19): a
+ * website cancellation or refund is prepared on the site
+ * and instructed as Settings → Relay Pro → Remove, exactly
+ * like a refund. Opening the Pro screen (or any check /
+ * claim round) must never ack one of these — the explicit
+ * Remove round is the confirmation. Every other prepared
+ * action acks as before.
+ */
+fun isRemoveConfirmedAction(action: String?): Boolean {
+    val normalized = action?.lowercase() ?: return false
+    return normalized.contains("cancel") || normalized.contains("refund")
+}
 
 /** What one verify round means for the installed key. */
 sealed interface ActivationOutcome {
@@ -157,8 +179,20 @@ sealed interface ActivationOutcome {
      * Refused for another reason (unknown key, bad signature).
      * Not persisted as a block: a signed key that verifies
      * offline keeps working, a legacy key simply never grants.
+     * The record fields ride along because a Remove round
+     * that confirms a cancellation may answer `valid:false`
+     * (the activation is gone) while still naming the
+     * cancelled plan and its paid expiry — that retained
+     * period is read from here, never guessed.
      */
-    data class Rejected(val reason: String?) : ActivationOutcome
+    data class Rejected(
+        val reason: String?,
+        val plan: String? = null,
+        val tier: String? = null,
+        val serverExpiresAtMs: Long? = null,
+        val cancelAtPeriodEnd: Boolean? = null,
+        val changeResult: LicenseChangeResult? = null,
+    ) : ActivationOutcome
 
     /** No usable answer (offline, 429, 5xx): change nothing. */
     data object Unavailable : ActivationOutcome
@@ -215,9 +249,11 @@ fun activationDue(
     explicit: Boolean,
     pendingChangeAck: Boolean = false,
 ): ActivationIntent? {
-    // A prepared refund already turned Pro off here; its ack
-    // must retry even though the key now reads blocked, or the
-    // server could time the intent out under a deactivated phone.
+    // An ack owed for a change this phone already applied
+    // must retry even though the key now reads blocked, or
+    // the server could time the intent out under it. (A
+    // pending cancellation / refund is never stored as an
+    // ack owed — only Remove confirms those.)
     return when {
         !hasKey -> null
         pendingChangeAck ->
@@ -288,6 +324,126 @@ fun shouldStoreRefreshedKey(
 fun releaseAcknowledged(outcome: ActivationOutcome): Boolean =
     outcome != ActivationOutcome.Unavailable
 
+/**
+ * The paid period retained after a Remove round confirms a
+ * monthly/annual cancellation (Kristin 2026-12-19): the key
+ * and activation are removed, Pro stays until [expiresAtMs].
+ */
+data class CancelledSubscriptionGrant(
+    val plan: String,
+    val tier: String,
+    val expiresAtMs: Long,
+)
+
+private data class RemoveVerdictFields(
+    val plan: String?,
+    val tier: String?,
+    val expiresAtMs: Long?,
+    val cancelAtPeriodEnd: Boolean?,
+    val changeResult: LicenseChangeResult?,
+)
+
+/** Change-result statuses meaning the change was applied. */
+private val APPLIED_CHANGE_STATUSES: Set<String> = setOf(
+    "applied",
+    "completed",
+    "confirmed",
+    "finalized",
+    "success",
+    "succeeded",
+    "done",
+)
+
+/**
+ * Whether an acknowledged Remove round retains the paid
+ * period, and on what terms (Kristin 2026-12-19). Pure.
+ *
+ * Retained only when the server says this is a cancelled
+ * monthly/annual subscription with a future expiry: a
+ * pending cancellation the Remove just applied
+ * (`change_result` naming a cancel action as applied), an
+ * already-cancelled record (`cancel_at_period_end` true),
+ * or — when the server is silent on both — a cancellation
+ * this phone already knew about from an earlier verdict.
+ * The server's plan / tier / expiry win; the fallbacks are
+ * what this phone last knew about the installed key.
+ *
+ * Never retained for a normal remove (the server names
+ * `cancel_at_period_end` false), a refund (change action
+ * or blocked reason), any blocked verdict, or an expiry
+ * already past. No grant is ever guessed from silence
+ * alone: without a server word or a previously confirmed
+ * cancellation, Remove means Pro is gone now.
+ */
+fun cancelledGrantFromRemove(
+    outcome: ActivationOutcome,
+    nowMs: Long,
+    fallbackPlan: String?,
+    fallbackTier: String?,
+    fallbackExpiresAtMs: Long?,
+    fallbackCancelAtPeriodEnd: Boolean,
+): CancelledSubscriptionGrant? {
+    // The record fields the verdict carries, if any. A
+    // blocked verdict, no answer, or a refund / blocked
+    // reason in rejected clothing retains nothing.
+    val fields = when (outcome) {
+        is ActivationOutcome.Claimed -> RemoveVerdictFields(
+            outcome.plan,
+            outcome.tier,
+            outcome.serverExpiresAtMs,
+            outcome.cancelAtPeriodEnd,
+            outcome.changeResult,
+        )
+        is ActivationOutcome.Rejected ->
+            if (outcome.reason in BLOCKED_REASONS) {
+                null
+            } else {
+                RemoveVerdictFields(
+                    outcome.plan,
+                    outcome.tier,
+                    outcome.serverExpiresAtMs,
+                    outcome.cancelAtPeriodEnd,
+                    outcome.changeResult,
+                )
+            }
+        is ActivationOutcome.Blocked,
+        ActivationOutcome.Unavailable,
+        -> null
+    }
+    val plan = fields?.plan
+    val tier = fields?.tier
+    val expiresAtMs = fields?.expiresAtMs
+    val cancelAtPeriodEnd = fields?.cancelAtPeriodEnd
+    val changeResult = fields?.changeResult
+    val action = changeResult?.action?.lowercase()
+    val pendingCancelApplied = action != null &&
+        action.contains("cancel") &&
+        changeResult?.status?.lowercase() in APPLIED_CHANGE_STATUSES
+    val cancelled = fields != null &&
+        action?.contains("refund") != true &&
+        when {
+            pendingCancelApplied -> true
+            cancelAtPeriodEnd != null -> cancelAtPeriodEnd
+            else -> fallbackCancelAtPeriodEnd
+        }
+    val grantPlan = plan ?: fallbackPlan
+    val grantExpiresAtMs = expiresAtMs ?: fallbackExpiresAtMs
+    val retained = cancelled &&
+        (grantPlan == "monthly" || grantPlan == "annual") &&
+        grantExpiresAtMs != null &&
+        grantExpiresAtMs > nowMs
+    return if (retained && grantPlan != null && grantExpiresAtMs != null) {
+        CancelledSubscriptionGrant(
+            plan = grantPlan,
+            tier = tier ?: fallbackTier
+                ?: com.relay.sms.domain.licensing.TIER_PRO,
+            expiresAtMs = grantExpiresAtMs,
+        )
+    } else {
+        null
+    }
+}
+
 /** How a remove-key attempt ended, for the screen's state. */
 enum class RemoveKeyResult {
     /** Server acknowledged; the key was removed locally. */
@@ -309,17 +465,20 @@ enum class RemoveKeyResult {
 /**
  * Remove-key, server first (Kristin 2026-12-18): [release]
  * asks the server to release the claim and [removeLocal]
- * runs only after that acknowledgement. Pure ordering, so
+ * runs only after that acknowledgement, handed the verdict
+ * so it can retain the paid period when the round confirms
+ * a cancellation (Kristin 2026-12-19). Pure ordering, so
  * the requires-ack rule is unit-tested without Android.
  */
 suspend fun removeKeyWithRelease(
     release: suspend () -> ActivationOutcome,
-    removeLocal: () -> Unit,
+    removeLocal: (ActivationOutcome) -> Unit,
 ): RemoveKeyResult {
-    if (!releaseAcknowledged(release())) {
+    val outcome = release()
+    if (!releaseAcknowledged(outcome)) {
         return RemoveKeyResult.NEEDS_CONNECTION
     }
-    removeLocal()
+    removeLocal(outcome)
     return RemoveKeyResult.REMOVED
 }
 
@@ -382,15 +541,47 @@ fun parseActivationResponse(statusCode: Int?, body: String?): ActivationOutcome 
     ) {
         return ActivationOutcome.Unavailable
     }
-    val valid = Regex(""""valid"\s*:\s*(true|false)""").find(body)
+    // Top-level fields are read with the nested change
+    // objects stripped, so a `change_result` status can
+    // never be mistaken for the record status (or its plan
+    // for the record plan) whatever order the server emits.
+    // A record field the top level omits may still be named
+    // inside `change_result` on a Remove round; that is the
+    // fallback, never the first read.
+    val top = body
+        .replace(Regex(""""pending_change"\s*:\s*\{[^}]*\}"""), "")
+        .replace(Regex(""""change_result"\s*:\s*\{[^}]*\}"""), "")
+    val valid = Regex(""""valid"\s*:\s*(true|false)""").find(top)
         ?.groupValues?.get(1)?.toBooleanStrictOrNull()
-    val reason = jsonField(body, "reason")
-    val status = jsonField(body, "status")
+    val reason = jsonField(top, "reason")
+    val status = jsonField(top, "status")
     val blocking = listOfNotNull(reason, status).firstOrNull { it in BLOCKED_REASONS }
     val pendingChange = parsePendingChange(body)
     val changeResult = parseChangeResult(body)
     val syncVersion = Regex(""""sync_version"\s*:\s*(\d+)""")
-        .find(body)?.groupValues?.get(1)?.toLongOrNull()
+        .find(top)?.groupValues?.get(1)?.toLongOrNull()
+    val rawPlan = jsonField(top, "plan")
+        ?: nestedJsonField(body, "change_result", "plan")
+    val plan = rawPlan
+        ?.takeIf { it in com.relay.sms.domain.licensing.LICENSE_PLANS }
+    val rawTier = jsonField(top, "tier")
+        ?: nestedJsonField(body, "change_result", "tier")
+    val tier = rawTier?.takeIf {
+        it == com.relay.sms.domain.licensing.TIER_PRO ||
+            it == com.relay.sms.domain.licensing.TIER_CLOUD
+    }
+    val rawExpiresAt = jsonField(top, "expires_at")
+        ?: nestedJsonField(body, "change_result", "expires_at")
+    val serverExpiresAtMs = rawExpiresAt
+        ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+    val cancelAtPeriodEnd = Regex(
+        """"cancel_at_period_end"\s*:\s*(true|false)""",
+    ).find(top)?.groupValues?.get(1)?.toBooleanStrictOrNull()
+        ?: Regex(""""cancel_at_period_end"\s*:\s*(true|false)""")
+            .find(
+                Regex(""""change_result"\s*:\s*\{([^}]*)\}""")
+                    .find(body)?.groupValues?.get(1) ?: "",
+            )?.groupValues?.get(1)?.toBooleanStrictOrNull()
     return when {
         blocking != null -> ActivationOutcome.Blocked(
             blocking,
@@ -398,29 +589,36 @@ fun parseActivationResponse(statusCode: Int?, body: String?): ActivationOutcome 
             changeResult = changeResult,
         )
         valid == true -> ActivationOutcome.Claimed(
-            refreshedKey = jsonField(body, "refreshed_key"),
-            serverExpiresAtMs = jsonField(body, "expires_at")
-                ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() },
+            refreshedKey = jsonField(top, "refreshed_key"),
+            serverExpiresAtMs = serverExpiresAtMs,
             grace = status == "grace",
-            plan = jsonField(body, "plan")
-                ?.takeIf { it in com.relay.sms.domain.licensing.LICENSE_PLANS },
-            tier = jsonField(body, "tier")?.takeIf {
-                it == com.relay.sms.domain.licensing.TIER_PRO ||
-                    it == com.relay.sms.domain.licensing.TIER_CLOUD
-            },
+            plan = plan,
+            tier = tier,
             status = status,
             syncVersion = syncVersion,
             pendingChange = pendingChange,
             changeResult = changeResult,
-            cancelAtPeriodEnd = Regex(
-                """"cancel_at_period_end"\s*:\s*(true|false)""",
-            ).find(body)?.groupValues?.get(1)?.toBooleanStrictOrNull(),
+            cancelAtPeriodEnd = cancelAtPeriodEnd,
         )
-        valid == false -> ActivationOutcome.Rejected(reason ?: status)
+        valid == false -> ActivationOutcome.Rejected(
+            reason ?: status,
+            plan = plan,
+            tier = tier,
+            serverExpiresAtMs = serverExpiresAtMs,
+            cancelAtPeriodEnd = cancelAtPeriodEnd,
+            changeResult = changeResult,
+        )
         // No verdict in the body: a 4xx is a refusal we cannot
         // name, anything else is no answer at all. Neither
         // blocks a key that verifies offline.
-        statusCode in 400..499 -> ActivationOutcome.Rejected(reason ?: status)
+        statusCode in 400..499 -> ActivationOutcome.Rejected(
+            reason ?: status,
+            plan = plan,
+            tier = tier,
+            serverExpiresAtMs = serverExpiresAtMs,
+            cancelAtPeriodEnd = cancelAtPeriodEnd,
+            changeResult = changeResult,
+        )
         else -> ActivationOutcome.Unavailable
     }
 }
@@ -446,7 +644,11 @@ private fun parsePendingChange(body: String): PendingLicenseChange? {
 private fun parseChangeResult(body: String): LicenseChangeResult? {
     val id = nestedJsonField(body, "change_result", "id") ?: return null
     val status = nestedJsonField(body, "change_result", "status") ?: return null
-    return LicenseChangeResult(id, status)
+    return LicenseChangeResult(
+        id = id,
+        status = status,
+        action = nestedJsonField(body, "change_result", "action"),
+    )
 }
 
 private fun jsonField(body: String, name: String): String? =
