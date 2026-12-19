@@ -89,8 +89,8 @@ class LicenseSyncFlowTest {
                 claimPending = false,
                 lastAttemptMs = 0L,
                 lastCheckMs = 0L,
-                nowMs = ACTIVATION_CHECK_INTERVAL_MS * 2,
-                force = true,
+                nowMs = 86_400_000L * 30,
+                explicit = true,
             ),
         ).isNull()
     }

@@ -12,6 +12,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,13 +20,12 @@ import kotlinx.coroutines.withContext
 
 /**
  * Drives server activation (see [LicenseActivation]): the
- * claim at the moment a key is activated, the opportunistic
- * retry of a claim owed from an offline install, the
- * re-check on app foreground / network regain / the Pro
- * screen (Kristin 2026-12-18: an upgrade, removal or refund
- * on the site and the phone must talk, behind the scenes —
- * prompt only when they can't), and the server-first
- * release when a key is removed.
+ * claim at the moment a key is added, the server-first
+ * release when a key is removed, the re-check when the
+ * user opens the Relay Pro screen, the retry of an ack
+ * owed for a website change the user started, and, only
+ * while a key is installed, one check every 30 days.
+ * Nothing else contacts the server (Kristin 2026-12-18).
  *
  * Hub only, checked before every claim/check request: a
  * linked tablet / client (client mode) inherits Pro from
@@ -78,27 +78,55 @@ object LicenseActivationSync {
     suspend fun isHubDevice(): Boolean = isHub?.invoke() ?: false
 
     /**
-     * App foreground (start / resume) and Pro screen entry:
-     * re-checks the claim now so a site-side upgrade or
-     * refund lands promptly, floored by
-     * [ACTIVATION_MIN_INTERVAL_MS] inside [activationDue] so
-     * foregrounding repeatedly cannot hammer the endpoint.
-     * Fire-and-forget, behind the scenes; offline changes
-     * nothing and a settled claim keeps working.
+     * The user opened the Relay Pro screen: re-check the
+     * claim now, so a website cancel / renew / plan change
+     * they just started is confirmed, a claim owed from an
+     * offline install lands, and a renewal or upgrade is
+     * picked up. Floored by [ACTIVATION_MIN_INTERVAL_MS]
+     * inside [activationDue] so re-entering the screen
+     * repeatedly cannot hammer the endpoint -- but a
+     * floored open retries once when the floor expires
+     * instead of silently doing nothing: opening this
+     * screen is the confirmation step the website tells
+     * the user to take, and a check that ran moments
+     * before they clicked Cancel there must not swallow
+     * it (Kristin 2026-12-19: cancel never confirmed).
+     * This explicit screen, adding a key, removing a key,
+     * and the 30-day check while a key is installed are
+     * the only moments Relay talks to the license server.
      */
-    fun onForeground(force: Boolean = true) {
+    fun onProScreenOpened() {
         val scope = scope ?: return
-        scope.launch { runDue(force) }
+        scope.launch {
+            val sinceAttemptMs = System.currentTimeMillis() -
+                LicenseStore.lastAttemptMs()
+            val waitMs = ACTIVATION_MIN_INTERVAL_MS - sinceAttemptMs
+            val checkable = LicenseStore.installedKey() != null &&
+                LicenseStore.blockedReason() == null &&
+                LicenseStore.pendingChangeAck == null
+            if (waitMs > 0 && checkable) delay(waitMs)
+            runDue(explicit = true)
+        }
     }
 
     /**
-     * A network came back: same floored re-check as
-     * foreground. This is what lets a phone that was offline
-     * when the plan changed (or the refund landed) catch up
-     * the moment it reconnects, without waiting for the
-     * next foreground or the daily check.
+     * App resume / network regain: NOT a routine check.
+     * Contacts the server only when an ack is owed for a
+     * two-phase change the user started (a refund already
+     * turned Pro off here and the server is waiting to
+     * finalize), or when a key is installed and its 30-day
+     * check is due; otherwise a no-op that sends nothing.
+     * No key installed means this never contacts the
+     * server.
      */
-    fun onNetworkRegained() = onForeground(force = true)
+    fun onResumeCheck() {
+        val monthlyDue = LicenseStore.installedKey() != null &&
+            System.currentTimeMillis() - LicenseStore.lastCheckMs() >=
+            ACTIVATION_MONTHLY_CHECK_INTERVAL_MS
+        if (LicenseStore.pendingChangeAck == null && !monthlyDue) return
+        val scope = scope ?: return
+        scope.launch { runDue(explicit = false) }
+    }
 
     /**
      * The user just activated (or re-activated) a key: claim
@@ -106,8 +134,8 @@ object LicenseActivationSync {
      * for the screen's message, or null when this device is
      * not the hub / no key is installed. Offline answers
      * [ActivationOutcome.Unavailable] and the claim stays
-     * pending for the opportunistic retry — a signed key
-     * already works locally either way.
+     * pending until the Pro screen or 30-day check —
+     * a signed key already works locally either way.
      */
     suspend fun activateNow(): ActivationOutcome? {
         if (LicenseStore.installedKey() == null) return null
@@ -160,7 +188,7 @@ object LicenseActivationSync {
         }
     }
 
-    private suspend fun runDue(force: Boolean) {
+    private suspend fun runDue(explicit: Boolean) {
         activationDue(
             hasKey = LicenseStore.installedKey() != null,
             blockedReason = LicenseStore.blockedReason(),
@@ -168,7 +196,7 @@ object LicenseActivationSync {
             lastAttemptMs = LicenseStore.lastAttemptMs(),
             lastCheckMs = LicenseStore.lastCheckMs(),
             nowMs = System.currentTimeMillis(),
-            force = force,
+            explicit = explicit,
             pendingChangeAck = LicenseStore.pendingChangeAck != null,
         ) ?: return
         if (!isHubDevice()) return
@@ -183,7 +211,7 @@ object LicenseActivationSync {
                 lastAttemptMs = LicenseStore.lastAttemptMs(),
                 lastCheckMs = LicenseStore.lastCheckMs(),
                 nowMs = System.currentTimeMillis(),
-                force = force,
+                explicit = explicit,
                 pendingChangeAck = LicenseStore.pendingChangeAck != null,
             ) ?: return@withLock
             post(key, stillDue)
@@ -216,8 +244,8 @@ object LicenseActivationSync {
         // its side (a refund already turned Pro off in the store
         // above), so ack explicitly at once. Only that ack lets
         // the server finalize / send a refund. If it is lost,
-        // the persisted pending ack retries on foreground /
-        // network regain.
+        // the persisted pending ack retries on app resume /
+        // network regain, only until that ack lands.
         val prepared = (outcome as? ActivationOutcome.Claimed)
             ?.pendingChange
         val shouldAck = applyOutcome &&
@@ -232,16 +260,16 @@ object LicenseActivationSync {
 }
 
 /**
- * Network-regain trigger for the license re-check (Kristin
- * 2026-12-18): `registerDefaultNetworkCallback`, the same
- * mechanism the client reconnect loop uses — no polling,
- * no new permission (`ACCESS_NETWORK_STATE` is already
- * held via the WorkManager manifest merge). `onAvailable`
- * also fires for the network already up at registration;
- * that first echo is harmless because the check it triggers
- * is floored against the foreground check. A failed
- * registration only loses this trigger — foreground, the
- * Pro screen and the daily check still apply.
+ * Network-regain trigger for a pending ack / 30-day check
+ * (Kristin 2026-12-18): `registerDefaultNetworkCallback`,
+ * the same mechanism the client reconnect loop uses — no
+ * polling, no new permission (`ACCESS_NETWORK_STATE` is
+ * already held via the WorkManager manifest merge). With
+ * no ack owed and no 30-day check due the callback sends
+ * nothing; it exists so a refund ack lost offline lands
+ * when the network returns instead of timing out. A failed
+ * registration only loses this retry — app resume and the
+ * Pro screen still apply.
  */
 object LicenseNetworkWatcher {
 
@@ -249,7 +277,7 @@ object LicenseNetworkWatcher {
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            LicenseActivationSync.onNetworkRegained()
+            LicenseActivationSync.onResumeCheck()
         }
     }
 

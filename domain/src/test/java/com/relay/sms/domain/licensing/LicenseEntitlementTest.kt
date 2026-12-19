@@ -90,6 +90,42 @@ class LicenseEntitlementTest {
     }
 
     @Test
+    fun `cancelled subscription keeps pro until expiry`() {
+        val key = evaluateEntitlement(
+            LicenseFacts(
+                keyTier = TIER_PRO,
+                keyExpiresAtMs = now + 1000,
+                keyPlan = "monthly",
+                keyCancelAtPeriodEnd = true,
+            ),
+            now,
+        )
+        assertThat(key.pro).isTrue()
+        assertThat(key.cancelAtPeriodEnd).isTrue()
+        val synced = evaluateEntitlement(
+            LicenseFacts(
+                syncedPro = true,
+                syncedExpiresAtMs = now + 1000,
+                syncedPlan = "annual",
+                syncedCancelAtPeriodEnd = true,
+            ),
+            now,
+        )
+        assertThat(synced.pro).isTrue()
+        assertThat(synced.cancelAtPeriodEnd).isTrue()
+        // Lifetime never reads as a cancelled subscription.
+        val lifetime = evaluateEntitlement(
+            LicenseFacts(
+                keyTier = TIER_PRO,
+                keyPlan = "lifetime",
+                keyCancelAtPeriodEnd = true,
+            ),
+            now,
+        )
+        assertThat(lifetime.cancelAtPeriodEnd).isFalse()
+    }
+
+    @Test
     fun `winding the clock back cannot stretch the trial`() {
         val facts = LicenseFacts(
             trialStartedAtMs = now,

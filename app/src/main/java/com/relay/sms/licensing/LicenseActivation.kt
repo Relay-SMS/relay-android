@@ -12,10 +12,15 @@ import java.net.URL
 
 /**
  * Server activation for the hub phone (Kristin 2026-12-17): the
- * phone connects to getrelaysms.com at the moment a key is
- * activated and claims the license for this install; offline
- * activation of a signed key still works locally and the claim
- * is retried opportunistically. The server is what makes one
+ * phone connects to getrelaysms.com only when the user adds a
+ * key, removes a key, or opens the Relay Pro screen, plus the
+ * retry of an ack owed for a change the user started and,
+ * only while a key is installed, one check every 30 days so
+ * a shared or superseded license is caught (Kristin
+ * 2026-12-18: routine pinging would rightly look bad in a
+ * privacy app; no key installed, no check at all). Offline
+ * activation of a signed key still works locally; the claim
+ * lands on the next Pro-screen open or 30-day check. The server is what makes one
  * license mean one hub — a key claimed on another phone answers
  * `superseded` here, and revoked / refunded / replaced /
  * expired keys are refused even though they still verify
@@ -41,7 +46,7 @@ enum class ActivationIntent(val wire: String) {
     /** Claim this license for this install (may supersede another). */
     ACTIVATE("activate"),
 
-    /** Re-check an existing claim; never steals it back. */
+    /** Re-check (Pro screen or 30-day); never steals it back. */
     CHECK("check"),
 
     /** The user removed the key here; release the claim. */
@@ -135,6 +140,10 @@ sealed interface ActivationOutcome {
          *  the server finalizes it; null when none is waiting. */
         val pendingChange: PendingLicenseChange? = null,
         val changeResult: LicenseChangeResult? = null,
+        /** Renewal cancelled; paid period still runs. Null
+         *  when an older server does not name it, so the last
+         *  known state is kept rather than guessed. */
+        val cancelAtPeriodEnd: Boolean? = null,
     ) : ActivationOutcome
 
     /** Refused for a [BLOCKED_REASONS] reason: persist it. */
@@ -158,31 +167,43 @@ sealed interface ActivationOutcome {
 /** HTTP 429 — no named constant on [HttpURLConnection]. */
 private const val HTTP_TOO_MANY_REQUESTS: Int = 429
 
-/** How long a successful claim is trusted before a re-check. */
-const val ACTIVATION_CHECK_INTERVAL_MS: Long = 24L * 60 * 60 * 1000
+/** Floor between explicit Pro-screen rounds (double-entry guard). */
+const val ACTIVATION_MIN_INTERVAL_MS: Long = 5L * 1000
 
-/** Minimum gap between opportunistic retries of a pending claim. */
-const val ACTIVATION_RETRY_INTERVAL_MS: Long = 15L * 60 * 1000
+/**
+ * The one routine check (Kristin 2026-12-18): while a key is
+ * installed, re-check once every 30 days so a license shared
+ * or claimed on another phone is caught here. No key, no
+ * check.
+ */
+const val ACTIVATION_MONTHLY_CHECK_INTERVAL_MS: Long =
+    30L * 24 * 60 * 60 * 1000
 
-/** Floor between any two rounds, even forced (Pro screen entry). */
-const val ACTIVATION_MIN_INTERVAL_MS: Long = 60L * 1000
+/** Backoff between retries of a due 30-day check that failed. */
+const val ACTIVATION_MONTHLY_RETRY_INTERVAL_MS: Long =
+    24L * 60 * 60 * 1000
 
 /** Floor between retries of a two-phase change ack. */
 const val PENDING_CHANGE_ACK_RETRY_MS: Long = 15L * 1000
 
 /**
- * Whether a foreground moment should contact the server, and
- * with which intent. Pure. A blocked key is never re-checked
- * automatically — only the user re-activating here may claim
- * it back, so a check can never silently steal or unblock.
- * A pending claim (activated offline) retries on the short
- * interval; a settled claim re-checks daily on its own, and
- * [force] — app foreground, network regain, or the Pro
- * screen (Kristin 2026-12-18: an upgrade / refund on the
- * site must reach the phone promptly, behind the scenes) —
- * re-checks now, still floored so foregrounding repeatedly
- * cannot hammer the endpoint. Offline, a settled claim
- * simply keeps working until a check lands.
+ * Whether this moment should contact the server, and with
+ * which intent. Pure. Only three things ever do (Kristin
+ * 2026-12-18): [explicit] — the user opened the Relay Pro
+ * screen (adding and removing a key call the server
+ * directly, not through here); a pending change ack owed
+ * for a change the user started on the website, which may
+ * retry on app resume / network regain until it lands; and
+ * the 30-day check, only while a key is installed, so a
+ * shared, superseded, revoked or refunded license is
+ * caught even if the Pro screen is never opened again. No
+ * key installed means no check at all. A blocked key is
+ * never re-checked — only the user re-activating here may
+ * claim it back, so a check can never silently steal or
+ * unblock. A pending claim (activated offline) claims on
+ * the next explicit or 30-day round. A due 30-day check
+ * that fails (offline) retries at most daily until it
+ * lands, then the month restarts.
  */
 fun activationDue(
     hasKey: Boolean,
@@ -191,7 +212,7 @@ fun activationDue(
     lastAttemptMs: Long,
     lastCheckMs: Long,
     nowMs: Long,
-    force: Boolean,
+    explicit: Boolean,
     pendingChangeAck: Boolean = false,
 ): ActivationIntent? {
     // A prepared refund already turned Pro off here; its ack
@@ -206,13 +227,20 @@ fun activationDue(
                 null
             }
         blockedReason != null -> null
-        nowMs - lastAttemptMs < ACTIVATION_MIN_INTERVAL_MS -> null
-        claimPending && nowMs - lastAttemptMs >= ACTIVATION_RETRY_INTERVAL_MS ->
-            ActivationIntent.ACTIVATE
-        force -> if (claimPending) ActivationIntent.ACTIVATE else ActivationIntent.CHECK
-        nowMs - lastCheckMs >= ACTIVATION_CHECK_INTERVAL_MS ->
-            ActivationIntent.CHECK
-        else -> null
+        explicit && nowMs - lastAttemptMs <
+            ACTIVATION_MIN_INTERVAL_MS -> null
+        explicit ->
+            if (claimPending) {
+                ActivationIntent.ACTIVATE
+            } else {
+                ActivationIntent.CHECK
+            }
+        nowMs - lastCheckMs <
+            ACTIVATION_MONTHLY_CHECK_INTERVAL_MS -> null
+        nowMs - lastAttemptMs <
+            ACTIVATION_MONTHLY_RETRY_INTERVAL_MS -> null
+        claimPending -> ActivationIntent.ACTIVATE
+        else -> ActivationIntent.CHECK
     }
 }
 
@@ -384,6 +412,9 @@ fun parseActivationResponse(statusCode: Int?, body: String?): ActivationOutcome 
             syncVersion = syncVersion,
             pendingChange = pendingChange,
             changeResult = changeResult,
+            cancelAtPeriodEnd = Regex(
+                """"cancel_at_period_end"\s*:\s*(true|false)""",
+            ).find(body)?.groupValues?.get(1)?.toBooleanStrictOrNull(),
         )
         valid == false -> ActivationOutcome.Rejected(reason ?: status)
         // No verdict in the body: a 4xx is a refusal we cannot

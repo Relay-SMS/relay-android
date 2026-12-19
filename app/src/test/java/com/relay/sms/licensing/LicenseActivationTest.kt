@@ -61,6 +61,20 @@ class LicenseActivationTest {
         assertThat(claimed.serverExpiresAtMs).isEqualTo(1798761600000L)
         assertThat(claimed.grace).isFalse()
         assertThat(claimed.plan).isEqualTo("monthly")
+        // Older server silence is unknown, not "not cancelled".
+        assertThat(claimed.cancelAtPeriodEnd).isNull()
+    }
+
+    @Test
+    fun `cancelled renewal verdict is carried`() {
+        val outcome = parseActivationResponse(
+            200,
+            """{"valid":true,"plan":"annual","status":"active",""" +
+                """"cancel_at_period_end":true}""",
+        )
+        assertThat(
+            (outcome as ActivationOutcome.Claimed).cancelAtPeriodEnd,
+        ).isTrue()
     }
 
     @Test
@@ -127,39 +141,90 @@ class LicenseActivationTest {
         lastAttempt: Long = 0L,
         lastCheck: Long = 0L,
         now: Long,
-        force: Boolean = false,
-    ) = activationDue(hasKey, blocked, pending, lastAttempt, lastCheck, now, force)
+        explicit: Boolean = false,
+    ) = activationDue(
+        hasKey,
+        blocked,
+        pending,
+        lastAttempt,
+        lastCheck,
+        now,
+        explicit,
+    )
 
     @Test
     fun `no key or a blocked key never contacts the server`() {
-        val day = ACTIVATION_CHECK_INTERVAL_MS * 2
-        assertThat(due(hasKey = false, now = day)).isNull()
-        assertThat(due(blocked = "superseded", now = day, force = true)).isNull()
+        val later = ACTIVATION_MONTHLY_CHECK_INTERVAL_MS * 2
+        assertThat(due(hasKey = false, now = later, explicit = true)).isNull()
+        assertThat(due(hasKey = false, now = later)).isNull()
+        assertThat(due(blocked = "superseded", now = later, explicit = true)).isNull()
+        assertThat(due(blocked = "superseded", now = later)).isNull()
     }
 
     @Test
-    fun `pending claim retries on the short interval as activate`() {
+    fun `installed key checks once every 30 days and not before`() {
+        // App open / resume / network regain stay silent
+        // until the month is up; then one check (or the
+        // claim owed from an offline install) is due.
         val start = 1_000_000L
+        val month = ACTIVATION_MONTHLY_CHECK_INTERVAL_MS
         assertThat(
-            due(pending = true, lastAttempt = start, now = start + ACTIVATION_RETRY_INTERVAL_MS - 1),
+            due(lastAttempt = start, lastCheck = start, now = start + month - 1),
         ).isNull()
         assertThat(
-            due(pending = true, lastAttempt = start, now = start + ACTIVATION_RETRY_INTERVAL_MS),
+            due(lastAttempt = start, lastCheck = start, now = start + month),
+        ).isEqualTo(ActivationIntent.CHECK)
+        assertThat(
+            due(
+                pending = true,
+                lastAttempt = start,
+                lastCheck = start,
+                now = start + month,
+            ),
         ).isEqualTo(ActivationIntent.ACTIVATE)
+        // A due check that just failed retries at most daily.
+        assertThat(
+            due(
+                lastAttempt = start + month,
+                lastCheck = start,
+                now = start + month + ACTIVATION_MONTHLY_RETRY_INTERVAL_MS - 1,
+            ),
+        ).isNull()
+        assertThat(
+            due(
+                lastAttempt = start + month,
+                lastCheck = start,
+                now = start + month + ACTIVATION_MONTHLY_RETRY_INTERVAL_MS,
+            ),
+        ).isEqualTo(ActivationIntent.CHECK)
     }
 
     @Test
-    fun `settled claim rechecks daily and on the pro screen`() {
+    fun `pro screen checks a settled claim and claims a pending one`() {
         val start = 1_000_000L
         assertThat(
-            due(lastAttempt = start, lastCheck = start, now = start + ACTIVATION_CHECK_INTERVAL_MS - 1),
+            due(
+                lastAttempt = start,
+                now = start + ACTIVATION_MIN_INTERVAL_MS,
+                explicit = true,
+            ),
+        ).isEqualTo(ActivationIntent.CHECK)
+        assertThat(
+            due(
+                pending = true,
+                lastAttempt = start,
+                now = start + ACTIVATION_MIN_INTERVAL_MS,
+                explicit = true,
+            ),
+        ).isEqualTo(ActivationIntent.ACTIVATE)
+        // Re-entering the screen inside the floor is silent.
+        assertThat(
+            due(
+                lastAttempt = start,
+                now = start + ACTIVATION_MIN_INTERVAL_MS - 1,
+                explicit = true,
+            ),
         ).isNull()
-        assertThat(
-            due(lastAttempt = start, lastCheck = start, now = start + ACTIVATION_CHECK_INTERVAL_MS),
-        ).isEqualTo(ActivationIntent.CHECK)
-        assertThat(
-            due(lastAttempt = start, lastCheck = start, now = start + ACTIVATION_MIN_INTERVAL_MS, force = true),
-        ).isEqualTo(ActivationIntent.CHECK)
     }
 
     @Test
@@ -227,7 +292,7 @@ class LicenseActivationTest {
                 lastAttemptMs = 0L,
                 lastCheckMs = 0L,
                 nowMs = PENDING_CHANGE_ACK_RETRY_MS,
-                force = true,
+                explicit = false,
                 pendingChangeAck = true,
             ),
         ).isEqualTo(ActivationIntent.ACK_CHANGE)
@@ -346,13 +411,5 @@ class LicenseActivationTest {
             assertThat(result).isEqualTo(RemoveKeyResult.REMOVED)
             assertThat(removedLocally).isTrue()
         }
-    }
-
-    @Test
-    fun `forced checks are still floored`() {
-        val start = 1_000_000L
-        assertThat(
-            due(lastAttempt = start, lastCheck = start, now = start + 1_000L, force = true),
-        ).isNull()
     }
 }

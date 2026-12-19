@@ -445,7 +445,7 @@ fun EmojiPickerPanel(
                 clearSearchQuery()
                 onTabSelected(tab)
             },
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = Modifier.padding(horizontal = 24.dp),
         )
         Box(modifier = Modifier.weight(1f)) {
             PickerContent(
@@ -468,7 +468,7 @@ fun EmojiPickerPanel(
                     .fillMaxSize()
                     .then(
                         if (packLimitOverlay) {
-                            Modifier.blur(18.dp)
+                            Modifier.blur(22.dp)
                         } else {
                             Modifier
                         },
@@ -487,7 +487,7 @@ fun EmojiPickerPanel(
 
 /**
  * Free with more than three installed sticker packs (Kristin
- * 2026-12-13): a 90%-opacity overlay over the sticker
+ * 2026-12-13): a glass overlay over the sticker
  * drawer's content — grid and bottom pack bar blurred behind
  * it, drag handle and search bar above staying clear (the
  * compact mockup keeps search visible; Kristin 2026-12-17
@@ -495,12 +495,10 @@ fun EmojiPickerPanel(
  * toggles/swaps —
  * the way out is removing packs down to three, or Relay Pro.
  * Spacing/sizing match Kristin's compact mockup
- * (2026-12-16): a larger version of the sticker icon (not the
- * Relay logo — the splash drawable's artwork only fills half
- * its box, so it read as a tiny logo), 20sp title, centred
- * body in the existing [RelayText.Preview] size (15sp/20sp,
- * down from 16sp/24sp — no new font size), two equal pill
- * buttons at the 48dp primary height. The drawer rests at
+ * (2026-12-19): 44dp sticker icon, 17sp title, centred
+ * body in the existing [RelayText.SystemNote] size
+ * (13sp/18sp), two equal 40dp pill buttons with 14sp labels
+ * and extra bottom breathing room. The drawer rests at
  * the compact [PACK_LIMIT_HEIGHT_DP] height for this overlay;
  * the column also scrolls and the buttons grow past 48dp, so
  * a large system font can never smush or clip them.
@@ -514,7 +512,7 @@ private fun StickerPackLimitOverlay(
     val cs = MaterialTheme.colorScheme
     Box(
         modifier = modifier
-            .background(pickerPanelColor(cs).copy(alpha = 0.9f))
+            .background(pickerPanelColor(cs).copy(alpha = 0.78f))
             // Consume every tap so nothing behind the overlay
             // (stickers, pack bar) can be reached.
             .clickable(onClick = {}),
@@ -524,7 +522,7 @@ private fun StickerPackLimitOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(start = 24.dp, top = 20.dp, end = 24.dp, bottom = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -532,26 +530,26 @@ private fun StickerPackLimitOverlay(
                 painter = painterResource(R.drawable.ic_sticker),
                 contentDescription = null,
                 tint = cs.onSurface,
-                modifier = Modifier.size(56.dp),
+                modifier = Modifier.size(44.dp),
             )
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = stringResource(R.string.sticker_pack_limit_title),
                 color = cs.onSurface,
-                fontSize = 20.sp,
-                lineHeight = 24.sp,
+                fontSize = 17.sp,
+                lineHeight = 21.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = stringResource(R.string.sticker_pack_limit_body),
                 color = cs.onSurfaceVariant,
-                style = RelayText.Preview,
+                style = RelayText.SystemNote,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -562,7 +560,7 @@ private fun StickerPackLimitOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(50))
                         .background(cs.surfaceVariant)
                         .clickable(onClick = onRemovePacks),
@@ -571,17 +569,17 @@ private fun StickerPackLimitOverlay(
                     Text(
                         text = stringResource(R.string.sticker_pack_limit_remove),
                         color = cs.onSurface,
-                        style = RelayText.ButtonText,
+                        style = RelayText.ButtonText.copy(fontSize = 14.sp, lineHeight = 14.sp),
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     )
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(50))
                         .background(cs.onSurface)
                         .clickable(onClick = onUpgradeToPro),
@@ -590,10 +588,10 @@ private fun StickerPackLimitOverlay(
                     Text(
                         text = stringResource(R.string.sticker_pack_limit_upgrade),
                         color = com.relay.sms.ui.theme.brandBlue(),
-                        style = RelayText.ButtonText,
+                        style = RelayText.ButtonText.copy(fontSize = 14.sp, lineHeight = 14.sp),
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     )
                 }
             }

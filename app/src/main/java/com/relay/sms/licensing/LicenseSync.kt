@@ -43,6 +43,7 @@ object LicenseSync {
                     current.source == EntitlementSource.TRIAL -> "trial"
                     else -> "paid"
                 },
+                cancelAtPeriodEnd = pro && current.cancelAtPeriodEnd,
             ),
         )
     }
@@ -63,6 +64,7 @@ object LicenseSync {
                     it.trialEndsAtMs,
                     it.plan,
                     it.source,
+                    it.cancelAtPeriodEnd,
                 )
             }
             .distinctUntilChanged()
@@ -80,6 +82,7 @@ object LicenseSync {
             trialEndsAtMs = frame.trialEndsAtMs,
             plan = frame.plan,
             grantSource = frame.grantSource,
+            cancelAtPeriodEnd = frame.cancelAtPeriodEnd,
         )
     }
 }

@@ -65,6 +65,9 @@ object LicenseStore {
     private const val KEY_SERVER_VALID_UNTIL = "key_server_valid_until_ms"
     private const val KEY_PLAN = "key_plan"
     private const val KEY_SYNCED_PLAN = "synced_plan"
+    private const val KEY_CANCEL_AT_PERIOD_END = "key_cancel_at_period_end"
+    private const val KEY_SYNCED_CANCEL_AT_PERIOD_END =
+        "synced_cancel_at_period_end"
     private const val KEY_SYNC_VERSION = "key_sync_version"
     private const val KEY_PENDING_CHANGE_ID = "pending_change_id"
     private const val KEY_PENDING_CHANGE_ACTION = "pending_change_action"
@@ -128,6 +131,10 @@ object LicenseStore {
                 installedKey != null &&
                     keyHash(installedKey!!) == pendingChangeKeyHash
             }
+        val keyCancelled = installedKey != null &&
+            store.getBoolean(KEY_CANCEL_AT_PERIOD_END, false)
+        val syncedCancelled =
+            store.getBoolean(KEY_SYNCED_CANCEL_AT_PERIOD_END, false)
         val claims = installedKey
             ?.let { LicenseKey.verify(it) as? LicenseKey.Result.Valid }
             ?.claims
@@ -151,6 +158,8 @@ object LicenseStore {
                 ?.takeIf { installedKey != null && keyHash(installedKey!!) == blockedKeyHash },
             keyServerValidUntilMs = store.getLong(KEY_SERVER_VALID_UNTIL, 0L)
                 .takeIf { it > 0L },
+            keyCancelAtPeriodEnd = keyCancelled,
+            syncedCancelAtPeriodEnd = syncedCancelled,
             maxSeenMs = store.getLong(KEY_MAX_SEEN, 0L),
         )
         publish()
@@ -198,6 +207,7 @@ object LicenseStore {
             keyBlockedReason = blockedReasonStored
                 .takeIf { keyHash(trimmed) == blockedKeyHash },
             keyServerValidUntilMs = facts.keyServerValidUntilMs.takeIf { sameKey },
+            keyCancelAtPeriodEnd = facts.keyCancelAtPeriodEnd && sameKey,
         )
         val editor = prefs?.edit()
             ?.putString(KEY_KEY, installedKey)
@@ -212,6 +222,7 @@ object LicenseStore {
             // until its own claim answers.
             syncVersionStored = null
             editor?.remove(KEY_SERVER_VALID_UNTIL)
+            editor?.remove(KEY_CANCEL_AT_PERIOD_END)
             editor?.remove(KEY_PLAN)
             editor?.remove(KEY_SYNC_VERSION)
         }
@@ -245,6 +256,7 @@ object LicenseStore {
             keyPlan = null,
             keyBlockedReason = null,
             keyServerValidUntilMs = null,
+            keyCancelAtPeriodEnd = false,
         )
         // The stored block is kept, keyed to this key's hash:
         // re-adding the same key must not unblock it offline.
@@ -252,6 +264,7 @@ object LicenseStore {
             ?.remove(KEY_KEY)
             ?.remove(KEY_PLAN)
             ?.remove(KEY_SERVER_VALID_UNTIL)
+            ?.remove(KEY_CANCEL_AT_PERIOD_END)
             ?.remove(KEY_SYNC_VERSION)
             ?.remove(KEY_PENDING_CHANGE_ID)
             ?.remove(KEY_PENDING_CHANGE_ACTION)
@@ -396,6 +409,16 @@ object LicenseStore {
                     keyBlockedReason = if (deactivatedForRefund) "refunded" else null,
                     keyServerValidUntilMs = if (deactivatedForRefund) null else validUntil,
                     keyPlan = outcome.plan ?: facts.keyPlan,
+                    // A cancelled renewal keeps the key and Pro
+                    // until expiry. Renewing names false and
+                    // clears the countdown; an older server's
+                    // silence keeps the last known state.
+                    keyCancelAtPeriodEnd = if (deactivatedForRefund) {
+                        false
+                    } else {
+                        outcome.cancelAtPeriodEnd
+                            ?: facts.keyCancelAtPeriodEnd
+                    },
                 )
                 val editor = prefs?.edit()
                     ?.putString(KEY_KEY, installedKey)
@@ -428,6 +451,10 @@ object LicenseStore {
                     editor?.putString(KEY_PLAN, facts.keyPlan)
                 }
                 editor
+                    ?.putBoolean(
+                        KEY_CANCEL_AT_PERIOD_END,
+                        facts.keyCancelAtPeriodEnd,
+                    )
                     ?.putBoolean(KEY_CLAIM_PENDING, claimPending)
                     ?.putLong(KEY_LAST_CHECK, nowMs)
                     ?.putLong(KEY_SERVER_VALID_UNTIL, validUntil ?: 0L)
@@ -460,11 +487,13 @@ object LicenseStore {
                 facts = facts.copy(
                     keyBlockedReason = outcome.reason,
                     keyServerValidUntilMs = null,
+                    keyCancelAtPeriodEnd = false,
                 )
                 prefs?.edit()
                     ?.putString(KEY_BLOCKED_REASON, outcome.reason)
                     ?.putString(KEY_BLOCKED_KEY_HASH, blockedKeyHash)
                     ?.remove(KEY_SERVER_VALID_UNTIL)
+                    ?.remove(KEY_CANCEL_AT_PERIOD_END)
                     ?.remove(KEY_PENDING_CHANGE_ID)
                     ?.remove(KEY_PENDING_CHANGE_ACTION)
                     ?.remove(KEY_PENDING_CHANGE_KEY_HASH)
@@ -524,6 +553,7 @@ object LicenseStore {
         trialEndsAtMs: Long? = null,
         plan: String? = null,
         grantSource: String? = null,
+        cancelAtPeriodEnd: Boolean? = null,
     ) {
         facts = facts.copy(
             syncedPro = pro,
@@ -543,6 +573,15 @@ object LicenseStore {
             // (older hub) omits it.
             syncedTrialUsed = facts.syncedTrialUsed || trialUsed == true,
             syncedTrialEndsAtMs = trialEndsAtMs ?: facts.syncedTrialEndsAtMs,
+            // A current hub names this every frame. An older
+            // hub omits it: keep the last state only while the
+            // same paid subscription grant is still running.
+            syncedCancelAtPeriodEnd = when {
+                !pro -> false
+                cancelAtPeriodEnd != null -> cancelAtPeriodEnd
+                grantSource == "trial" -> false
+                else -> facts.syncedCancelAtPeriodEnd
+            },
         )
         prefs?.edit()
             ?.putBoolean(KEY_SYNCED_PRO, pro)
@@ -551,6 +590,10 @@ object LicenseStore {
             ?.putString(KEY_SYNCED_PLAN, facts.syncedPlan)
             ?.putBoolean(KEY_SYNCED_TRIAL_USED, facts.syncedTrialUsed)
             ?.putLong(KEY_SYNCED_TRIAL_ENDS, facts.syncedTrialEndsAtMs ?: 0L)
+            ?.putBoolean(
+                KEY_SYNCED_CANCEL_AT_PERIOD_END,
+                facts.syncedCancelAtPeriodEnd,
+            )
             ?.apply()
         publish()
     }

@@ -1897,6 +1897,7 @@
     <string name="pro_explain_close">Ahora no</string>
     <string name="pro_status_free">Estás en el plan gratuito.</string>
     <string name="pro_status_active">Relay Pro está activo.</string>
+    <string name="pro_status_cancelled_until">Cancelado. Relay Pro está activo hasta el %1$s.</string>
     <string name="pro_status_active_until">Relay Pro está activo hasta el %1$s.</string>
     <string name="pro_status_lifetime">Relay Pro está activo — licencia de por vida.</string>
     <string name="pro_plan_lifetime">De por vida</string>

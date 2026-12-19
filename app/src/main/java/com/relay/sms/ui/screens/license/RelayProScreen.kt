@@ -61,6 +61,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +90,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.relay.sms.R
 import com.relay.sms.domain.licensing.Entitlement
 import com.relay.sms.domain.licensing.EntitlementSource
@@ -138,6 +142,42 @@ import kotlin.math.ceil
  * There is no onboarding and no purchase flow in this
  * barebones version.
  */
+/**
+ * Returning to the Pro screen already open -- unlock or
+ * app-switch landing back here -- is the same explicit
+ * moment as opening it: the website tells the user to
+ * open Relay Pro to confirm a cancel, and if the screen
+ * was already open when they clicked there, the open
+ * check never re-runs (Kristin 2026-12-19). The first
+ * resume is the open itself, already checked by the
+ * screen; only later resumes re-check, floored inside.
+ */
+@Composable
+private fun ProScreenLicenseCheck(onClientKnown: (Boolean) -> Unit) {
+    LaunchedEffect(Unit) {
+        LicenseStore.refresh()
+        // Opening the Pro screen is the explicit moment
+        // the claim is re-checked (floored inside so
+        // repeat opens cannot hammer).
+        LicenseActivationSync.onProScreenOpened()
+        onClientKnown(!LicenseActivationSync.isHubDevice())
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        var resumedOnce = false
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (resumedOnce) {
+                    LicenseActivationSync.onProScreenOpened()
+                }
+                resumedOnce = true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RelayProScreen(onBack: () -> Unit) {
@@ -231,13 +271,7 @@ fun RelayProScreen(onBack: () -> Unit) {
             }
         }
     }
-    LaunchedEffect(Unit) {
-        LicenseStore.refresh()
-        // Opening the Pro screen re-checks the claim now
-        // (floored inside so repeat opens cannot hammer).
-        LicenseActivationSync.onForeground(force = true)
-        isClient = !LicenseActivationSync.isHubDevice()
-    }
+    ProScreenLicenseCheck { isClient = it }
     val scrollState = rememberScrollState()
 
     Scaffold(
@@ -502,9 +536,13 @@ fun RelayProScreen(onBack: () -> Unit) {
  * card, "Relay Pro" left and the plan right (Lifetime / Annual /
  * Monthly), the installed-key pill (check glyph, #1A3BA6 at 50%
  * fill, white text at 75%), the outlined Remove license key pill,
- * and the active / expiry line centered below. No progress bar
- * for subscriptions — Kristin wants auto-renew to be forgettable,
- * not a countdown. A linked tablet inherits the grant, so its
+ * and the active / expiry line centered below. An auto-renewing
+ * subscription has no progress bar — Kristin wants it forgettable,
+ * not a countdown. A cancelled monthly/annual plan is the one
+ * exception (Kristin 2026-12-19): it reuses the trial card's bar,
+ * with Monthly/Annual left and days left right, because the paid
+ * period is now finite. Cancellation does not remove the key;
+ * Pro stays until expiry and Remove remains transfer/refund. A linked tablet inherits the grant, so its
  * pill says the key is installed on the phone and there is no
  * Remove button (removing is the hub phone's action).
  */
@@ -525,6 +563,9 @@ private fun ProCard(
     val trial = entitlement.onTrial ||
         (entitlement.pro && entitlement.plan == PLAN_TRIAL)
     val activated = entitlement.pro && !trial
+    val cancelledSubscription = activated &&
+        entitlement.cancelAtPeriodEnd &&
+        entitlement.expiresAtMs != null
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -539,9 +580,11 @@ private fun ProCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = stringResource(
-                    if (trial) R.string.pro_free_trial else R.string.pro_title,
-                ),
+                text = when {
+                    trial -> stringResource(R.string.pro_free_trial)
+                    cancelledSubscription -> planLabel(entitlement)
+                    else -> stringResource(R.string.pro_title)
+                },
                 color = onCard,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
@@ -556,6 +599,15 @@ private fun ProCard(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
+                cancelledSubscription -> Text(
+                    text = stringResource(
+                        R.string.pro_trial_days_left,
+                        trialDaysLeft(entitlement.expiresAtMs, nowMs),
+                    ),
+                    color = onCard,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
                 activated -> Text(
                     text = planLabel(entitlement),
                     color = onCard,
@@ -563,6 +615,16 @@ private fun ProCard(
                     fontWeight = FontWeight.Bold,
                 )
             }
+        }
+        if (cancelledSubscription) {
+            Spacer(Modifier.height(12.dp))
+            ProProgressBar(
+                progress = cancelledSubscriptionProgress(
+                    entitlement.plan,
+                    entitlement.expiresAtMs,
+                    nowMs,
+                ),
+            )
         }
         if (activated) {
             ActivatedCardBody(
@@ -575,21 +637,9 @@ private fun ProCard(
         }
         if (trial) {
             Spacer(Modifier.height(12.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(9.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(onCard.copy(alpha = 0.35f)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(trialProgress(entitlement.trialEndsAtMs, nowMs))
-                        .height(9.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(onCard),
-                )
-            }
+            ProProgressBar(
+                progress = trialProgress(entitlement.trialEndsAtMs, nowMs),
+            )
         }
         Spacer(Modifier.height(20.dp))
         Text(
@@ -790,8 +840,8 @@ private fun planLabel(entitlement: Entitlement): String =
 
 /**
  * The activated paid card body (Kristin mockup, 2026-12-17):
- * installed-key pill, outlined Remove pill, active line. No
- * subscription progress bar, by design.
+ * installed-key pill, outlined Remove pill, active line. The
+ * cancelled-plan progress bar sits above this body in [ProCard].
  */
 @Composable
 private fun ActivatedCardBody(
@@ -1104,7 +1154,28 @@ private fun manageAccountSubtitle(entitlement: Entitlement): Int =
         ManageAccountKind.FREE -> R.string.pro_manage_free_subtitle
     }
 
-/** Whole days of trial remaining, rounded up; 0 once it has ended. */
+/** The trial card's 9dp progress bar, reused for a cancelled plan. */
+@Composable
+private fun ProProgressBar(progress: Float) {
+    val onCard = onBrandBlue()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(9.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(onCard.copy(alpha = 0.35f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .height(9.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(onCard),
+        )
+    }
+}
+
+/** Whole days remaining, rounded up; 0 once it has ended. */
 internal fun trialDaysLeft(trialEndsAtMs: Long?, nowMs: Long): Int {
     val remaining = (trialEndsAtMs ?: return 0) - nowMs
     if (remaining <= 0) return 0
@@ -1118,6 +1189,26 @@ internal fun trialProgress(trialEndsAtMs: Long?, nowMs: Long): Float {
     return 1f - remaining.toFloat() / TRIAL_LENGTH_MS.toFloat()
 }
 
+/**
+ * Elapsed fraction of a cancelled monthly/annual period. The
+ * server names expiry, not period start, so the nominal plan
+ * length is the scale; an extended period simply starts nearer
+ * empty. Same direction as the trial bar: fuller as expiry nears.
+ */
+internal fun cancelledSubscriptionProgress(
+    plan: String?,
+    expiresAtMs: Long?,
+    nowMs: Long,
+): Float {
+    val ends = expiresAtMs ?: return 0f
+    val periodMs = when (plan) {
+        "annual" -> 365L * 24L * 60L * 60L * 1000L
+        else -> 30L * 24L * 60L * 60L * 1000L
+    }
+    val remaining = (ends - nowMs).coerceIn(0L, periodMs)
+    return 1f - remaining.toFloat() / periodMs.toFloat()
+}
+
 /** The one-line plan status under the Relay Pro title. */
 @Composable
 private fun statusText(entitlement: Entitlement): String {
@@ -1127,6 +1218,8 @@ private fun statusText(entitlement: Entitlement): String {
     return when {
         entitlement.onTrial && date != null ->
             stringResource(R.string.pro_status_trial_until, date)
+        entitlement.pro && entitlement.cancelAtPeriodEnd && date != null ->
+            stringResource(R.string.pro_status_cancelled_until, date)
         entitlement.pro && date != null ->
             stringResource(R.string.pro_status_active_until, date)
         entitlement.pro && entitlement.plan in LIFETIME_PLANS ->

@@ -94,6 +94,14 @@ data class Entitlement(
      * not cancelled by it.
      */
     val keyBlockedReason: String? = null,
+    /**
+     * Monthly/annual renewal was cancelled, but the paid
+     * period is still running (Kristin 2026-12-19). This is
+     * display/state only: Pro remains active until
+     * [expiresAtMs], the key stays installed, and Remove is
+     * still the separate transfer/refund action.
+     */
+    val cancelAtPeriodEnd: Boolean = false,
 ) {
     /** True while the free trial is the thing granting Pro. */
     val onTrial: Boolean get() = pro && source == EntitlementSource.TRIAL
@@ -185,6 +193,10 @@ data class LicenseFacts(
      * window after expiry — never grants on its own.
      */
     val keyServerValidUntilMs: Long? = null,
+    /** Server said renewal is cancelled for the installed key. */
+    val keyCancelAtPeriodEnd: Boolean = false,
+    /** Hub said its paid grant is cancelled at period end. */
+    val syncedCancelAtPeriodEnd: Boolean = false,
     /**
      * The largest wall-clock time ever observed. Evaluation never uses a
      * time before this, so winding the device clock back cannot stretch
@@ -225,6 +237,9 @@ fun evaluateEntitlement(facts: LicenseFacts, nowMs: Long): Entitlement {
             trialEndsAtMs = trialEnds,
             trialUsed = trialUsed,
             keyBlockedReason = facts.keyBlockedReason,
+            cancelAtPeriodEnd = facts.keyCancelAtPeriodEnd &&
+                (facts.keyPlan == "monthly" || facts.keyPlan == "annual") &&
+                keyExpiresAtMs != null,
         )
     }
     val syncedValid = facts.syncedPro &&
@@ -239,6 +254,9 @@ fun evaluateEntitlement(facts: LicenseFacts, nowMs: Long): Entitlement {
             trialEndsAtMs = trialEnds,
             trialUsed = trialUsed,
             keyBlockedReason = facts.keyBlockedReason,
+            cancelAtPeriodEnd = facts.syncedCancelAtPeriodEnd &&
+                (facts.syncedPlan == "monthly" || facts.syncedPlan == "annual") &&
+                facts.syncedExpiresAtMs != null,
         )
     }
     if (trialEnds != null && now < trialEnds) {

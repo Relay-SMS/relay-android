@@ -1872,6 +1872,7 @@
     <string name="pro_explain_close">Pas maintenant</string>
     <string name="pro_status_free">Vous êtes sur la formule gratuite.</string>
     <string name="pro_status_active">Relay Pro est actif.</string>
+    <string name="pro_status_cancelled_until">Annulé. Relay Pro est actif jusqu\'au %1$s.</string>
     <string name="pro_status_active_until">Relay Pro est actif jusqu\'au %1$s.</string>
     <string name="pro_status_lifetime">Relay Pro est actif — licence à vie.</string>
     <string name="pro_plan_lifetime">À vie</string>

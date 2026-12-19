@@ -3440,6 +3440,10 @@ object SyncProtocol {
         /** What the hub grant is (`trial` / `paid`); absent
          *  from an older hub = unknown. */
         @SerialName("grant_source") val grantSource: String? = null,
+        /** Monthly/annual renewal cancelled, paid period still
+         *  running; absent from an older hub = unknown. */
+        @SerialName("cancel_at_period_end")
+        val cancelAtPeriodEnd: Boolean? = null,
     ) {
         /** Whether this frame is well-formed (cloud requires pro). */
         fun isValid(): Boolean = (pro || !cloud) &&
