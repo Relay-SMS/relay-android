@@ -442,6 +442,7 @@ class E2eHandshakeHandlerSessionTest {
                 true,
                 true,
                 true,
+                true,
                 HandshakeChannel.DATA_SMS,
             )
         }
@@ -463,6 +464,7 @@ class E2eHandshakeHandlerSessionTest {
                 HANDLER_BOB,
                 null,
                 HANDLER_NOW,
+                true,
                 true,
                 true,
                 true,
@@ -688,5 +690,43 @@ class E2eHandshakeHandlerSessionTest {
                 match { it.contains("session created: no") },
             )
         }
+    }
+
+    @Test
+    fun `manual bundle replies are spaced and capped per sender`() = runTest {
+        // 2026-12-18: Kristin idle, Bundle replies 5 + Profile 5,
+        // her own Probes 0 — a third phone's manual-flagged
+        // probes spent her SMS up to the old 5/day cap. Now at
+        // most 3 manual replies per sender per day, at least
+        // 30 minutes apart; the first is always immediate.
+        val harness = E2eHandshakeHandlerHarness(
+            signalClock = AutomaticSignalClock(null as java.io.File?),
+        )
+        val minute = 60_000L
+        suspend fun manualProbe(atMs: Long) {
+            harness.handler.handleDataSms(
+                HANDLER_BOB,
+                harness.probeFrom(harness.bobCrypto, manual = true),
+                null,
+                atMs,
+            )
+        }
+        fun bundles() = harness.sender.sent.count { it.kind == DataSmsKind.BUNDLE }
+
+        manualProbe(HANDLER_NOW)
+        assertThat(bundles()).isEqualTo(1)
+        // A repeat inside the spacing earns no second bundle.
+        manualProbe(HANDLER_NOW + 5 * minute)
+        assertThat(bundles()).isEqualTo(1)
+        manualProbe(HANDLER_NOW + 31 * minute)
+        assertThat(bundles()).isEqualTo(2)
+        manualProbe(HANDLER_NOW + 62 * minute)
+        assertThat(bundles()).isEqualTo(3)
+        // The daily cap refuses the fourth, spacing or not.
+        manualProbe(HANDLER_NOW + 93 * minute)
+        assertThat(bundles()).isEqualTo(3)
+        // Next day the sender earns a reply again.
+        manualProbe(HANDLER_NOW + 24 * 60 * minute + minute)
+        assertThat(bundles()).isEqualTo(4)
     }
 }

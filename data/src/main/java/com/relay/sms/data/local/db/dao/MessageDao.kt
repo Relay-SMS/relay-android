@@ -469,12 +469,12 @@ interface MessageDao {
      */
     @Query(
         """
-        UPDATE messages SET read_at = :readUpToMs
+        UPDATE messages SET read_at = :readAtMs
         WHERE conversation_id = :conversationId AND direction = 1
           AND date <= :readUpToMs AND read_at IS NULL AND encrypted = 1
         """,
     )
-    suspend fun markOutgoingReadUpTo(conversationId: Long, readUpToMs: Long): Int
+    suspend fun markOutgoingReadUpTo(conversationId: Long, readUpToMs: Long, readAtMs: Long): Int
 
     /**
      * Round 70 — boot status check: the newest INCOMING message
@@ -494,6 +494,27 @@ interface MessageDao {
         """,
     )
     suspend fun newestReadIncomingDate(conversationId: Long): Long
+
+    /**
+     * Newest readable incoming row at or before [upToMs] — the
+     * exact message a read receipt names (its `e2e_message_id`
+     * rides the v2 receipt; the date alone is a carrier-second
+     * timestamp that cannot match the sender's exact-millis
+     * outgoing row). Decrypt-failed rows never count: a receipt
+     * must not claim them read.
+     */
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE conversation_id = :conversationId AND direction = 0
+          AND decrypt_failed = 0 AND date <= :upToMs
+        ORDER BY date DESC, id DESC LIMIT 1
+        """,
+    )
+    suspend fun newestReadableIncomingUpTo(
+        conversationId: Long,
+        upToMs: Long,
+    ): MessageEntity?
 
     /**
      * Round 70 — the encryption-state flap guard: the newest

@@ -93,7 +93,7 @@ class E2eChunkResenderTest {
             }
             coEvery { repo.findOneToOneConversationId(any()) } returns 42L
             coEvery {
-                sendManager.sendMediaKey(any(), any(), any(), any())
+                sendManager.sendMediaKey(any(), any<ByteArray>(), any(), any())
             } returns Outcome.Success(Unit)
         }
 
@@ -232,7 +232,7 @@ class E2eChunkResenderTest {
         )
 
         coVerify(exactly = 1) {
-            harness.sendManager.sendMediaKey(BOB, any(), NOW, SUB_ID)
+            harness.sendManager.sendMediaKey(BOB, any<String>(), NOW, SUB_ID)
         }
         assertThat(harness.sentNames).isEmpty()
     }
@@ -265,7 +265,7 @@ class E2eChunkResenderTest {
         )
 
         coVerify(exactly = 0) {
-            harness.sendManager.sendMediaKey(any(), any(), any(), any())
+            harness.sendManager.sendMediaKey(any(), any<ByteArray>(), any(), any())
         }
         assertThat(harness.sentNames).isEmpty()
     }

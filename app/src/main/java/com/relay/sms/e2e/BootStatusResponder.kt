@@ -312,19 +312,29 @@ class BootStatusResponder @Inject constructor(
         val subId = current.sending.defaultSubId
         var answered = false
         if (request.presenceRequested && current.encryption.presenceIndicators) {
-            val sent = runCatching {
-                presenceSender.sendPresence(address, subId, viewing = false)
+            // Viewing live on phone/linked device (2026-12-18):
+            // the peer already holds Active — a STOP + last-viewed
+            // answer would spend 2 segments saying the opposite.
+            val viewingHeld = runCatching {
+                presenceSender.isPeerViewingHeld(address)
             }.getOrDefault(false)
-            if (sent) answered = true
+            val sent = !viewingHeld && runCatching {
+                presenceSender.sendBootAnswerStop(address, subId)
+            }.getOrDefault(false)
+            if (sent || viewingHeld) answered = true
             // Round 73 — the last-viewed frame, right after the
             // STOP: the persisted last time our user viewed this
             // thread, so the requester records the REPORTED time
             // as last-seen instead of stamping the arrival time.
             // A thread never viewed sends no frame (a failed
             // store read reads the same way — nothing to report).
-            val viewedAtMs = runCatching {
-                lastViewedStore.snapshot()[conversationId]
-            }.getOrNull()
+            val viewedAtMs = if (viewingHeld) {
+                null
+            } else {
+                runCatching {
+                    lastViewedStore.snapshot()[conversationId]
+                }.getOrNull()
+            }
             if (viewedAtMs != null) {
                 val frameSent = runCatching {
                     lastViewedSender.sendLastViewed(address, subId, viewedAtMs)
@@ -337,8 +347,18 @@ class BootStatusResponder @Inject constructor(
                 messageDao.newestReadIncomingDate(conversationId)
             }.getOrDefault(0L)
             if (readUpTo > 0L) {
+                val messageId = runCatching {
+                    messageDao.newestReadableIncomingUpTo(conversationId, readUpTo)
+                        ?.e2eMessageId
+                }.getOrNull()
                 val sent = runCatching {
-                    readReceiptSender.sendReadReceipt(address, subId, readUpTo, force = true)
+                    readReceiptSender.sendReadReceipt(
+                        address,
+                        subId,
+                        readUpTo,
+                        force = true,
+                        e2eMessageId = messageId,
+                    )
                 }.getOrDefault(false)
                 if (sent) answered = true
             }
@@ -407,29 +427,39 @@ class BootStatusResponder @Inject constructor(
         val subId = current.sending.defaultSubId
         var answered = false
         if (request.presenceRequested && current.encryption.presenceIndicators) {
-            val sent = runCatching {
-                presenceSender.sendPresence(address, subId, viewing = false)
+            val viewingHeld = runCatching {
+                presenceSender.isPeerViewingHeld(address)
             }.getOrDefault(false)
-            if (sent) answered = true
+            val sent = !viewingHeld && runCatching {
+                presenceSender.sendBootAnswerStop(address, subId)
+            }.getOrDefault(false)
+            if (sent || viewingHeld) answered = true
             // Round 72 — the group half: a group STOP to every
             // member, so the requester's group thread shows this
             // member as last-seen there too (the 1:1 STOP above
             // only stamps the 1:1 thread). Best-effort like the
             // 1:1 send: a refused group send still leaves the
             // other signals to go out.
-            val groupSent = runCatching {
-                presenceSender.sendGroupPresence(target.members, subId, viewing = false)
+            val groupViewingHeld = runCatching {
+                presenceSender.isGroupViewingHeld(request.groupIdHex, target.members)
             }.getOrDefault(false)
-            if (groupSent) answered = true
+            val groupSent = !groupViewingHeld && runCatching {
+                presenceSender.sendGroupBootAnswerStop(target.members, subId)
+            }.getOrDefault(false)
+            if (groupSent || groupViewingHeld) answered = true
             // Round 73 — the group last-viewed frame, right after
             // the group STOP: the persisted last time our user
             // viewed this group thread, fanned out to every
             // member like the group STOP. A group never viewed
             // sends no frame (a failed store read reads the
             // same way — nothing to report).
-            val viewedAtMs = runCatching {
-                lastViewedStore.snapshot()[target.conversationId]
-            }.getOrNull()
+            val viewedAtMs = if (groupViewingHeld) {
+                null
+            } else {
+                runCatching {
+                    lastViewedStore.snapshot()[target.conversationId]
+                }.getOrNull()
+            }
             if (viewedAtMs != null) {
                 val frameSent = runCatching {
                     lastViewedSender.sendGroupLastViewed(
@@ -447,8 +477,18 @@ class BootStatusResponder @Inject constructor(
                 messageDao.newestReadIncomingDate(target.conversationId)
             }.getOrDefault(0L)
             if (readUpTo > 0L) {
+                val messageId = runCatching {
+                    messageDao.newestReadableIncomingUpTo(target.conversationId, readUpTo)
+                        ?.e2eMessageId
+                }.getOrNull()
                 val sent = runCatching {
-                    readReceiptSender.sendGroupReadReceipt(target.members, subId, readUpTo, force = true)
+                    readReceiptSender.sendGroupReadReceipt(
+                        target.members,
+                        subId,
+                        readUpTo,
+                        force = true,
+                        e2eMessageId = messageId,
+                    )
                 }.getOrDefault(false)
                 if (sent) answered = true
             }

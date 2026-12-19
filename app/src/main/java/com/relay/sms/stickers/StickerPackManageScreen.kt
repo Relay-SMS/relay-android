@@ -63,13 +63,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -548,14 +544,23 @@ private fun StickerPackHelpDialog(onDismiss: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(8.dp))
             SUGGESTED_STICKER_SOURCES.forEach { url ->
-                Text(
-                    text = url,
-                    color = MaterialTheme.colorScheme.primary,
+                // Smart-button style pill: surface fill with
+                // readable on-surface text, not a blue link.
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable { uriHandler.openUri(url) }
-                        .padding(vertical = 6.dp),
-                )
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text = url.removePrefix("https://").removeSuffix("/"),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(8.dp))
             // Neutral how-to, NOT the install-failure body: this
@@ -1942,45 +1947,40 @@ private fun DiscoverSection(
 }
 
 /**
- * Bottom of Discover (Kristin's mockup, 2026-12-18): a
- * dashed card opening the full sticker site, where every
- * user-submitted pack can be browsed. Discover itself
- * only carries the admin-selected packs above it.
+ * Bottom of Discover (Kristin, 2026-12-18): a card in
+ * the pack rows' own fill opening the full sticker site,
+ * where every user-submitted pack can be browsed.
+ * Discover itself only carries the admin-selected packs
+ * above it. The plus sits in the same 52dp slot as a
+ * pack cover so the text lines up with the titles above.
  */
 @Composable
 private fun BrowseMoreStickersCard() {
     val cs = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
-    val dashColor = cs.onSurfaceVariant
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(ROW_HEIGHT_DP.dp)
             .clip(RoundedCornerShape(24.dp))
-            .drawBehind {
-                drawRoundRect(
-                    color = dashColor,
-                    cornerRadius = CornerRadius(24.dp.toPx()),
-                    style = Stroke(
-                        width = 1.5.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(
-                            floatArrayOf(10.dp.toPx(), 7.dp.toPx()),
-                        ),
-                    ),
-                )
-            }
+            .background(groupColor())
             .clickable(role = Role.Button) {
                 uriHandler.openUri("https://stickers.getrelaysms.com/")
             }
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_add_circle_outline),
-            contentDescription = null,
-            tint = cs.onSurfaceVariant,
-            modifier = Modifier.size(36.dp),
-        )
+        Box(
+            modifier = Modifier.size(52.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_add_circle_outline),
+                contentDescription = null,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(36.dp),
+            )
+        }
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

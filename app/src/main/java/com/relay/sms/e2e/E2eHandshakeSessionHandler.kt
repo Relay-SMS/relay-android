@@ -143,7 +143,8 @@ internal class E2eHandshakeSessionHandler(
         val bundleGateReason = when {
             probe.manual && manualBundleCapReached(address, now) ->
                 "Manual-flagged bundle reply capped for $address " +
-                    "(max $MAX_MANUAL_BUNDLE_REPLIES_PER_DAY per sender per day)."
+                    "(max $MAX_MANUAL_BUNDLE_REPLIES_PER_DAY per sender per day, " +
+                    "one per ${MANUAL_BUNDLE_MIN_SPACING_MS / 60_000} minutes)."
             !probe.manual &&
                 !E2eProbePolicy.canReplyWithBundle(peer?.lastBundleReplyAt, now) ->
                 "Bundle reply rate-limited for $address (one per sender per day)."
@@ -216,19 +217,36 @@ internal class E2eHandshakeSessionHandler(
     }
 
     /**
-     * Manual-flagged bundle cap (2026-12-17): the manual flag
-     * bypasses the one-per-day automatic limit (user Retry,
-     * rescue, evidence, fallback all carry it), which left
-     * bundle replies unbounded if manual-flagged probes kept
-     * arriving. At most [MAX_MANUAL_BUNDLE_REPLIES_PER_DAY]
-     * per sender per rolling day, persisted in [signalClock]
-     * (entry stamp = window start, count = replies in it).
-     * No clock wired (hand-built tests) = no cap, as before.
+     * Manual-flagged bundle cap (2026-12-17, tightened
+     * 2026-12-18): the manual flag bypasses the one-per-day
+     * automatic limit (user Retry, rescue, evidence, fallback
+     * all carry it — and so does an old build's automatic
+     * re-probe bug), which left bundle replies unbounded if
+     * manual-flagged probes kept arriving. Kristin idle
+     * 2026-12-18: Bundle replies 5 + Profile 5 with no
+     * conversation open and her own Probes 0 — a third Relay
+     * phone's manual-flagged probes were spending her SMS,
+     * one bundle (and a paired profile ack) at a time, up to
+     * the old 5/day cap. The receiver cannot tell a genuine
+     * user Retry from an automatic manual-flagged probe, so
+     * the bound is on replies: at most
+     * [MAX_MANUAL_BUNDLE_REPLIES_PER_DAY] per sender per
+     * rolling day AND at least [MANUAL_BUNDLE_MIN_SPACING_MS]
+     * between manual replies to one sender, persisted in
+     * [signalClock] (entry stamp = window start, count =
+     * replies in it, atMs = last reply). The first manual
+     * reply is always immediate; only repeats wait, so a
+     * genuine Retry whose bundle was lost is answered on a
+     * later tap instead of drawing a bundle every few
+     * minutes. No clock wired (hand-built tests) = no cap,
+     * as before.
      */
     private fun manualBundleCapReached(address: String, now: Long): Boolean {
         val entry = signalClock?.get(manualBundleKey(address)) ?: return false
-        return now - entry.stamp < MANUAL_BUNDLE_WINDOW_MS &&
+        val capped = now - entry.stamp < MANUAL_BUNDLE_WINDOW_MS &&
             entry.count >= MAX_MANUAL_BUNDLE_REPLIES_PER_DAY
+        val tooSoon = now - entry.atMs < MANUAL_BUNDLE_MIN_SPACING_MS
+        return capped || tooSoon
     }
 
     private fun recordManualBundleReply(address: String, now: Long) {
@@ -522,7 +540,7 @@ internal class E2eHandshakeSessionHandler(
                 val plaintext = result.plaintext.toString(Charsets.UTF_8)
                 when (payload.payloadType) {
                     E2eWireFormat.PayloadType.TEXT_REPLY -> {
-                        val envelope = E2eReplyEnvelope.decode(plaintext)
+                        val envelope = E2eReplyEnvelope.decodeBytes(result.plaintext)
                         if (envelope != null) {
                             DecryptedKept(body = envelope.body, quote = envelope.quote)
                         } else {
@@ -532,7 +550,7 @@ internal class E2eHandshakeSessionHandler(
                     E2eWireFormat.PayloadType.IDENTIFIED_TEXT -> {
                         // A malformed envelope is dropped, never
                         // displayed as raw JSON (the live path's rule).
-                        val identified = E2eMessageMutationCodec.decodeIdentified(plaintext)
+                        val identified = E2eMessageMutationCodec.decodeIdentifiedBytes(result.plaintext)
                             ?: return null
                         DecryptedKept(
                             body = identified.body,
@@ -573,9 +591,12 @@ internal class E2eHandshakeSessionHandler(
         const val RESCUE_BUNDLE_WINDOW_MS: Long = 10 * 60 * 1000L
 
         /** Manual-flagged bundle replies per sender per day. */
-        const val MAX_MANUAL_BUNDLE_REPLIES_PER_DAY: Int = 5
+        const val MAX_MANUAL_BUNDLE_REPLIES_PER_DAY: Int = 3
 
         /** Rolling window for the manual bundle cap. */
         const val MANUAL_BUNDLE_WINDOW_MS: Long = 24 * 60 * 60 * 1000L
+
+        /** Minimum spacing between manual bundle replies to one sender. */
+        const val MANUAL_BUNDLE_MIN_SPACING_MS: Long = 30 * 60 * 1000L
     }
 }

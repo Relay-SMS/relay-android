@@ -241,7 +241,10 @@ class PresenceSenderTest {
     }
 
     @Test
-    fun `a linked STOP always sends and clears coalescing`() {
+    fun `a linked STOP is suppressed while the phone still views`() {
+        // Kristin 2026-12-18: desktop idle/suspend STOP while
+        // the phone sat in the thread cost a segment, killed
+        // Active, and the next VIEWING paid again.
         var now = 1_000_000L
         val sender = RecordingDataSmsSender()
         val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
@@ -251,14 +254,97 @@ class PresenceSenderTest {
         assertThat(
             presence.sendPresence(address, subId = null, viewing = false, linkedOrigin = true),
         ).isTrue()
+        assertThat(sender.sent).hasSize(1)
+        // The phone's own exit still sends the one STOP, and
+        // clears coalescing for a genuine return.
+        now += 5_000L
+        assertThat(presence.sendPresence(address, subId = null, viewing = false)).isTrue()
         assertThat(sender.sent).hasSize(2)
         assertThat(PresencePacket.decode(sender.sent[1].data)).isFalse()
-        // Cleared: the next VIEWING, either origin, sends at once.
         now += 5_000L
         assertThat(
             presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true),
         ).isTrue()
         assertThat(sender.sent).hasSize(3)
+    }
+
+    @Test
+    fun `a linked-only STOP sends and clears coalescing`() {
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
+
+        presence.sendPresence(address, subId = null, viewing = true, linkedOrigin = true)
+        now += 5_000L
+        assertThat(
+            presence.sendPresence(address, subId = null, viewing = false, linkedOrigin = true),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(2)
+        assertThat(PresencePacket.decode(sender.sent[1].data)).isFalse()
+    }
+
+    @Test
+    fun `flap re-enter after coalesce expiry inside active window sends nothing`() {
+        // Kristin 2026-12-18: idle in thread past the 5-minute
+        // coalesce, exit + re-enter + exit cost +2 presence
+        // (fresh VIEWING on re-enter, STOP on exit) instead of
+        // the +1 exit alone. The held STOP never went out and
+        // the peer still holds Active, so re-enter is +0.
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply {
+            nowMs = { now }
+            stopGraceMs = 50L
+        }
+        presence.sendPresence(address, subId = null, viewing = true)
+        now += 6 * 60_000L
+        presence.sendPresence(address, subId = null, viewing = false, stopGrace = true)
+        now += 5_000L
+        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
+        assertThat(sender.sent).hasSize(1)
+        // Final exit: the one STOP, after the grace.
+        presence.sendPresence(address, subId = null, viewing = false, stopGrace = true)
+        Thread.sleep(200L)
+        assertThat(sender.sent).hasSize(2)
+        assertThat(PresencePacket.decode(sender.sent[1].data)).isFalse()
+    }
+
+    @Test
+    fun `flap re-enter past the active window restores Active with one VIEWING`() {
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply {
+            nowMs = { now }
+            stopGraceMs = 50L
+        }
+        presence.sendPresence(address, subId = null, viewing = true)
+        now += 11 * 60_000L
+        presence.sendPresence(address, subId = null, viewing = false, stopGrace = true)
+        now += 5_000L
+        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
+        assertThat(sender.sent).hasSize(2)
+        assertThat(PresencePacket.decode(sender.sent[1].data)).isTrue()
+    }
+
+    @Test
+    fun `boot answer STOP is suppressed while viewing, sent when not`() {
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
+
+        presence.sendPresence(address, subId = null, viewing = true)
+        now += 5_000L
+        assertThat(presence.sendBootAnswerStop(address, subId = null)).isTrue()
+        assertThat(sender.sent).hasSize(1)
+        assertThat(presence.isPeerViewingHeld(address)).isTrue()
+        // Genuine exit, then a boot answer STOP goes out.
+        presence.sendPresence(address, subId = null, viewing = false)
+        assertThat(sender.sent).hasSize(2)
+        assertThat(presence.isPeerViewingHeld(address)).isFalse()
+        now += 60_000L
+        assertThat(presence.sendBootAnswerStop(address, subId = null)).isTrue()
+        assertThat(sender.sent).hasSize(3)
+        assertThat(PresencePacket.decode(sender.sent[2].data)).isFalse()
     }
 
     @Test
@@ -365,6 +451,28 @@ class PresenceSenderTest {
                 linkedOrigin = true,
             ),
         ).isTrue()
+        assertThat(sender.sent).hasSize(4)
+    }
+
+    @Test
+    fun `group flap re-enter after coalesce expiry sends nothing per member`() = runTest {
+        var now = 1_000_000L
+        val (sender, presence) = groupSender()
+        presence.nowMs = { now }
+        presence.stopGraceMs = 50L
+
+        assertThat(presence.sendGroupPresence(listOf(bob, carol), subId = null, viewing = true))
+            .isTrue()
+        assertThat(sender.sent).hasSize(2)
+        now += 6 * 60_000L
+        assertThat(presence.scheduleGroupPresenceStop(listOf(bob, carol), subId = null)).isTrue()
+        now += 5_000L
+        assertThat(presence.sendGroupPresence(listOf(bob, carol), subId = null, viewing = true))
+            .isTrue()
+        assertThat(sender.sent).hasSize(2)
+        // Final exit: one STOP per member after the grace.
+        assertThat(presence.scheduleGroupPresenceStop(listOf(bob, carol), subId = null)).isTrue()
+        Thread.sleep(200L)
         assertThat(sender.sent).hasSize(4)
     }
 

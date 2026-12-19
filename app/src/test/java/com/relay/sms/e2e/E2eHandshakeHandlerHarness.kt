@@ -75,6 +75,10 @@ internal class E2eHandshakeHandlerHarness(
     // the existing suites never pass one, and the handler drops
     // status requests without it).
     bootStatusResponder: BootStatusResponder? = null,
+    // 2026-12-18 — the automatic-signal clock, so the manual
+    // bundle-reply cap/spacing can be exercised (null by
+    // default: existing suites run uncapped, as before).
+    signalClock: AutomaticSignalClock? = null,
 ) {
     val aliceCrypto = FakeE2eCrypto("alice")
     val bobCrypto = FakeE2eCrypto("bob")
@@ -136,6 +140,7 @@ internal class E2eHandshakeHandlerHarness(
             bootStatusResponder = bootStatusResponder,
             groupNameStore = groupNameStore,
         ),
+        signalClock = signalClock,
     )
 
     init {

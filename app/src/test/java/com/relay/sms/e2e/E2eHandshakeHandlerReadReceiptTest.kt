@@ -8,6 +8,8 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.db.entity.MessageEntity
+import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.domain.repository.ConversationRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -40,7 +42,7 @@ class E2eHandshakeHandlerReadReceiptTest {
         coEvery { repo.findOneToOneConversationId(HANDLER_BOB) } returns conversationId
         val harness = E2eHandshakeHandlerHarness(conversationRepo = repo)
         coEvery {
-            harness.messageDao.markOutgoingReadUpTo(any(), any())
+            harness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         } returns marked
         return harness
     }
@@ -59,7 +61,7 @@ class E2eHandshakeHandlerReadReceiptTest {
 
         assertThat(handled).isTrue()
         coVerify(exactly = 1) {
-            harness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, readUpToMs)
+            harness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, readUpToMs + 999L, HANDLER_NOW)
         }
     }
 
@@ -76,7 +78,7 @@ class E2eHandshakeHandlerReadReceiptTest {
 
         assertThat(handled).isTrue()
         coVerify(exactly = 0) {
-            harness.messageDao.markOutgoingReadUpTo(any(), any())
+            harness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         }
     }
 
@@ -98,7 +100,7 @@ class E2eHandshakeHandlerReadReceiptTest {
 
         assertThat(handled).isFalse()
         coVerify(exactly = 0) {
-            harness.messageDao.markOutgoingReadUpTo(any(), any())
+            harness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         }
     }
 
@@ -115,5 +117,36 @@ class E2eHandshakeHandlerReadReceiptTest {
 
         // A receipt per thread-open must never spam the log.
         io.mockk.verify(exactly = 0) { harness.recorder.recordEvent(any(), any()) }
+    }
+
+    @Test
+    fun `an id receipt marks up to the exact outgoing row`() = runTest {
+        val harness = oneToOneHarness(HANDLER_CONV_ID)
+        val messageId = "123e4567-e89b-12d3-a456-426614174000"
+        // Reader's watermark is the carrier second; our outgoing
+        // row sits 437ms past it — the old date<=watermark match
+        // missed it and Read never showed.
+        val watermark = HANDLER_NOW - 60_000L
+        val row = mockk<MessageEntity>()
+        io.mockk.every { row.conversationId } returns HANDLER_CONV_ID
+        io.mockk.every { row.direction } returns MessageDirection.OUTGOING
+        io.mockk.every { row.date } returns watermark + 437L
+        coEvery { harness.messageDao.findByE2eMessageId(messageId) } returns listOf(row)
+
+        val handled = harness.handler.handleDataSms(
+            HANDLER_BOB,
+            ReadReceiptPacket.encode(watermark, messageId),
+            3,
+            HANDLER_NOW,
+        )
+
+        assertThat(handled).isTrue()
+        coVerify(exactly = 1) {
+            harness.messageDao.markOutgoingReadUpTo(
+                HANDLER_CONV_ID,
+                watermark + 437L,
+                HANDLER_NOW,
+            )
+        }
     }
 }

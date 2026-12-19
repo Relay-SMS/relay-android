@@ -59,6 +59,13 @@ interface E2eSendGate {
             val editDeleteCapable: Boolean = false,
             /** Media delete-for-everyone (flags bit 5). */
             val mediaDeleteCapable: Boolean = false,
+            /**
+             * Compact binary packets (flags2 bit 3): the peer
+             * decodes the binary identified/reply envelopes, so
+             * the send may use them (one segment for a short
+             * text) instead of the JSON forms.
+             */
+            val compactBinaryCapable: Boolean = false,
         ) : Decision
 
         /**
@@ -102,6 +109,37 @@ interface E2eSendGate {
         attempt: Int = 0,
         payloadType: E2ePayloadType = E2ePayloadType.TEXT,
     ): Outcome<Unit>
+
+    /**
+     * The [sendEncrypted] twin for a compact binary plaintext
+     * (flags2 bit 3 — an identified text or reply envelope in
+     * binary form, which is not valid UTF-8 text and so cannot
+     * ride the String body). Same contract in every other
+     * respect: same fragment-set id derivation, same stored
+     * ciphertext for retry, never a plain fallback. The
+     * default decodes as UTF-8 and delegates — only correct
+     * for gates that never see a binary body (tests, [NoOp]);
+     * the real implementation overrides it.
+     */
+    suspend fun sendEncryptedBytes(
+        localMessageId: Long,
+        address: String,
+        body: ByteArray,
+        date: Long,
+        subId: Int?,
+        requestDeliveryReport: Boolean,
+        attempt: Int = 0,
+        payloadType: E2ePayloadType = E2ePayloadType.TEXT,
+    ): Outcome<Unit> = sendEncrypted(
+        localMessageId,
+        address,
+        body.toString(Charsets.UTF_8),
+        date,
+        subId,
+        requestDeliveryReport,
+        attempt,
+        payloadType,
+    )
 
     /**
      * Fire-and-forget probe trigger for the send path: a 1:1 send to a

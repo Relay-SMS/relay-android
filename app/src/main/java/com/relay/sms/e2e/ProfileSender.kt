@@ -556,10 +556,14 @@ class ProfileSender @Inject constructor(
      * [ACK_DEDUPE_MS], persisted: every complete profile
      * packet used to earn an ack, so a peer re-announcing an
      * unchanged profile on thread entry / app switch drew
-     * one Profile segment back each time (2026-12-17 +2).
-     * The window sits under the sender's first ack-retry
-     * interval (5 minutes), so a genuinely lost ack is
-     * still answered on the retry packet.
+     * one Profile segment back each time (2026-12-17 +2;
+     * 2026-12-18 Profile 5 paired with Bundle replies 5
+     * while idle). The window sits between the sender's
+     * first (5 minutes) and second (30 minutes) ack-retry
+     * intervals: the 5-minute retry packet earns no second
+     * ack, a genuinely lost ack is still answered on the
+     * 30-minute retry, and the sender's cycle stops there
+     * instead of drawing an ack at every retry.
      */
     fun sendProfileAck(
         address: String,
@@ -1221,10 +1225,11 @@ class ProfileSender @Inject constructor(
 
         /**
          * One ack per peer + profile stamp + hash inside this
-         * window — under the first ack-retry interval (5 m),
-         * so a lost ack still earns one on the retry packet.
+         * window — between the first (5 m) and second (30 m)
+         * ack-retry intervals, so a lost ack earns one on the
+         * 30-minute retry packet, not at every retry.
          */
-        const val ACK_DEDUPE_MS: Long = 4 * 60 * 1000L
+        const val ACK_DEDUPE_MS: Long = 26 * 60 * 1000L
 
         /** One stranded-profile heal ask per peer inside this window. */
         const val PROFILE_HEAL_MIN_INTERVAL_MS: Long = 5 * 60 * 1000L

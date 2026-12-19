@@ -50,7 +50,7 @@ class E2eMediaKeyRequesterTest {
                 sendManager.sendMediaKeyRequest(any(), any(), any(), any())
             } returns Outcome.Success(Unit)
             coEvery {
-                sendManager.sendMediaKey(any(), any(), any(), any())
+                sendManager.sendMediaKey(any(), any<ByteArray>(), any(), any())
             } returns Outcome.Success(Unit)
         }
 
@@ -154,7 +154,7 @@ class E2eMediaKeyRequesterTest {
         val harness = Harness()
         val key = harness.retainedKey()
         harness.mediaKeys.storeSent(key, NOW)
-        val jsonSlot = slot<String>()
+        val jsonSlot = slot<ByteArray>()
 
         harness.requester.onMediaKeyRequestReceived(
             BOB,
@@ -166,7 +166,9 @@ class E2eMediaKeyRequesterTest {
         coVerify(exactly = 1) {
             harness.sendManager.sendMediaKey(BOB, capture(jsonSlot), NOW, SUB_ID)
         }
-        val resent = E2eMediaKeyMessage.decode(jsonSlot.captured)
+        val resent = E2eMediaKeyMessage.decode(
+            String(jsonSlot.captured, Charsets.UTF_8),
+        )
         assertThat(resent).isEqualTo(key)
     }
 
@@ -183,7 +185,7 @@ class E2eMediaKeyRequesterTest {
         )
 
         coVerify(exactly = 0) {
-            harness.sendManager.sendMediaKey(any(), any(), any(), any())
+            harness.sendManager.sendMediaKey(any(), any<ByteArray>(), any(), any())
         }
     }
 
@@ -195,7 +197,7 @@ class E2eMediaKeyRequesterTest {
         harness.requester.onMediaKeyRequestReceived(BOB, "not json", SUB_ID, NOW)
 
         coVerify(exactly = 0) {
-            harness.sendManager.sendMediaKey(any(), any(), any(), any())
+            harness.sendManager.sendMediaKey(any(), any<ByteArray>(), any(), any())
         }
     }
 
@@ -209,13 +211,13 @@ class E2eMediaKeyRequesterTest {
         harness.requester.onMediaKeyRequestReceived(BOB, request, SUB_ID, NOW + 30 * 60 * 1000L)
 
         coVerify(exactly = 1) {
-            harness.sendManager.sendMediaKey(any(), any(), any(), any())
+            harness.sendManager.sendMediaKey(any(), any<ByteArray>(), any(), any())
         }
 
         harness.requester.onMediaKeyRequestReceived(BOB, request, SUB_ID, NOW + 61 * 60 * 1000L)
 
         coVerify(exactly = 2) {
-            harness.sendManager.sendMediaKey(any(), any(), any(), any())
+            harness.sendManager.sendMediaKey(any(), any<ByteArray>(), any(), any())
         }
     }
 }

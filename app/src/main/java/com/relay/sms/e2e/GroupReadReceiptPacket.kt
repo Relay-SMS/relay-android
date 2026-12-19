@@ -8,6 +8,7 @@
 package com.relay.sms.e2e
 
 import java.nio.ByteBuffer
+import java.util.UUID
 
 /**
  * Round 69 — group read receipts (Relay-to-Relay, data SMS):
@@ -53,12 +54,16 @@ object GroupReadReceiptPacket {
     /** The group read-receipt packet type byte. */
     const val TYPE_GROUP_READ_RECEIPT: Byte = 0x08
 
-    /** Total size of a group read-receipt packet, in bytes (header + group id + timestamp). */
+    /** Total size of a legacy group receipt, in bytes (header + group id + timestamp). */
     const val GROUP_READ_RECEIPT_SIZE: Int = 30
+
+    /** V2 size: legacy frame + the newest readable message's UUID. */
+    const val GROUP_READ_RECEIPT_ID_SIZE: Int = 46
 
     private const val HEADER_SIZE: Int = 6
     private const val GROUP_ID_BYTES: Int = 16
     private const val VERSION: Byte = 0x01
+    private const val VERSION_ID: Byte = 0x02
 
     private val MAGIC: ByteArray = byteArrayOf(0x52, 0x4C, 0x59, 0x48) // "RLYH"
 
@@ -68,6 +73,8 @@ object GroupReadReceiptPacket {
         val groupIdHex: String,
         /** Every outgoing message dated at or before this was read. */
         val readUpToMs: Long,
+        /** V2: the exact newest readable message, when carried. */
+        val e2eMessageId: String? = null,
     )
 
     /**
@@ -78,17 +85,24 @@ object GroupReadReceiptPacket {
      * .isValidGroupIdHex]); anything else is a caller bug, not a
      * packet worth sending.
      */
-    fun encode(groupIdHex: String, readUpToMs: Long): ByteArray {
+    fun encode(groupIdHex: String, readUpToMs: Long, e2eMessageId: String? = null): ByteArray {
         require(E2eGroupWireFormat.isValidGroupIdHex(groupIdHex)) {
             "group id must be 32 lowercase hex chars"
         }
         val groupId = groupIdHex.hexToBytes() ?: error("group id must be 32 lowercase hex chars")
-        return ByteArray(GROUP_READ_RECEIPT_SIZE).apply {
+        val uuid = e2eMessageId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        val size = if (uuid == null) GROUP_READ_RECEIPT_SIZE else GROUP_READ_RECEIPT_ID_SIZE
+        return ByteArray(size).apply {
             MAGIC.copyInto(this, 0)
-            this[4] = VERSION
+            this[4] = if (uuid == null) VERSION else VERSION_ID
             this[5] = TYPE_GROUP_READ_RECEIPT
             groupId.copyInto(this, HEADER_SIZE)
             ByteBuffer.wrap(this, HEADER_SIZE + GROUP_ID_BYTES, Long.SIZE_BYTES).putLong(readUpToMs)
+            if (uuid != null) {
+                ByteBuffer.wrap(this, HEADER_SIZE + GROUP_ID_BYTES + Long.SIZE_BYTES, 16)
+                    .putLong(uuid.mostSignificantBits)
+                    .putLong(uuid.leastSignificantBits)
+            }
         }
     }
 
@@ -102,18 +116,27 @@ object GroupReadReceiptPacket {
      * next decode). Never throws on input.
      */
     fun decode(bytes: ByteArray): Decoded? {
-        val isReceipt = bytes.size == GROUP_READ_RECEIPT_SIZE &&
+        val legacy = bytes.size == GROUP_READ_RECEIPT_SIZE && bytes[4] == VERSION
+        val withId = bytes.size == GROUP_READ_RECEIPT_ID_SIZE && bytes[4] == VERSION_ID
+        val isReceipt = (legacy || withId) &&
             bytes.copyOfRange(0, 4).contentEquals(MAGIC) &&
-            bytes[4] == VERSION &&
             bytes[5] == TYPE_GROUP_READ_RECEIPT
-        return if (isReceipt) {
-            Decoded(
-                groupIdHex = bytes.copyOfRange(HEADER_SIZE, HEADER_SIZE + GROUP_ID_BYTES).toHex(),
-                readUpToMs = ByteBuffer.wrap(bytes, HEADER_SIZE + GROUP_ID_BYTES, Long.SIZE_BYTES).long,
+        if (!isReceipt) return null
+        val uuid = if (withId) {
+            val buffer = ByteBuffer.wrap(
+                bytes,
+                HEADER_SIZE + GROUP_ID_BYTES + Long.SIZE_BYTES,
+                16,
             )
+            UUID(buffer.long, buffer.long).toString()
         } else {
             null
         }
+        return Decoded(
+            groupIdHex = bytes.copyOfRange(HEADER_SIZE, HEADER_SIZE + GROUP_ID_BYTES).toHex(),
+            readUpToMs = ByteBuffer.wrap(bytes, HEADER_SIZE + GROUP_ID_BYTES, Long.SIZE_BYTES).long,
+            e2eMessageId = uuid,
+        )
     }
 
     /** Bytes as lowercase hex, no separator — the group-id form. */

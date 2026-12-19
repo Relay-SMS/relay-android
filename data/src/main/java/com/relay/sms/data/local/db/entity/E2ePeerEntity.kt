@@ -318,6 +318,17 @@ data class E2ePeerEntity(
     /** True once WE sent our declaration carrying flags2 bit 2. */
     @ColumnInfo(name = "compact_media_key_announced", defaultValue = "0")
     val compactMediaKeyAnnounced: Boolean = false,
+    /**
+     * Compact binary packets: peer declared flags2 bit 3. The
+     * column keeps its original binary_media_key name (the bit
+     * started as the binary media key, then widened before
+     * shipping) so no migration is needed.
+     */
+    @ColumnInfo(name = "binary_media_key_capable", defaultValue = "0")
+    val compactBinaryCapable: Boolean = false,
+    /** True once WE sent our declaration carrying flags2 bit 3. */
+    @ColumnInfo(name = "binary_media_key_announced", defaultValue = "0")
+    val compactBinaryAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

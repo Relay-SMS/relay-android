@@ -48,6 +48,19 @@ import java.util.UUID
  * to null and the receiver drops it — a malformed envelope is never
  * displayed as message text and never applied as a mutation.
  *
+ * Compact binary form (2026-12-18, flags2 bit 3): the JSON
+ * envelope's fixed overhead is ~88 bytes, so even a two-letter
+ * identified text needed two SMS segments and a delete (78
+ * bytes) did too. The binary form —
+ * `[0xC1][flags][uuid:16][rev varint][at varint][body?]`,
+ * flags bit 0 = a body follows — has 25 bytes of overhead, so
+ * a short text and every delete fit ONE segment. Same fields,
+ * same strictness (exact timestamp, revision rules, a delete
+ * carries no body); only sent to a peer (or group whose every
+ * member) declared compact-binary capability, and the
+ * byte decoders accept the legacy JSON form too, so a mixed
+ * pair keeps working in both directions.
+ *
  * Pure Kotlin, no Android APIs — fully unit-testable on the JVM.
  */
 object E2eMessageMutationCodec {
@@ -149,6 +162,101 @@ object E2eMessageMutationCodec {
         if (fields.rev < 1) return null
         if (!isDelete && fields.body.isNullOrBlank()) return null
         return Mutation(fields.id, fields.rev, fields.at, if (isDelete) null else fields.body)
+    }
+
+    /** Flags bit 0 of the binary form: a body follows the header. */
+    private const val BINARY_FLAG_BODY: Int = 0x01
+
+    /** Longest body the binary form accepts (the char cap, UTF-8 worst case). */
+    private const val MAX_BODY_BYTES: Int = MAX_WIRE_CHARS * 4
+
+    /** Encodes one identified original in the compact binary form. */
+    fun encodeIdentifiedBinary(id: String, rev: Int, at: Long, body: String): ByteArray {
+        require(body.isNotEmpty()) { "an identified body must not be empty" }
+        return encodeBinary(id, rev, at, body)
+    }
+
+    /** Encodes one edit mutation in the compact binary form. */
+    fun encodeEditBinary(id: String, rev: Int, at: Long, body: String): ByteArray {
+        require(rev >= 1) { "a mutation revision starts at 1" }
+        require(body.isNotBlank()) { "an edit body must not be blank" }
+        return encodeBinary(id, rev, at, body)
+    }
+
+    /** Encodes one delete mutation in the compact binary form (25 bytes). */
+    fun encodeDeleteBinary(id: String, rev: Int, at: Long): ByteArray {
+        require(rev >= 1) { "a mutation revision starts at 1" }
+        return encodeBinary(id, rev, at, null)
+    }
+
+    private fun encodeBinary(id: String, rev: Int, at: Long, body: String?): ByteArray {
+        require(isValidMessageId(id)) { "e2e message id must be a canonical UUID" }
+        require(rev >= 0) { "revision must not be negative" }
+        require(at > 0) { "timestamp must be positive" }
+        val writer = CompactBinaryCodec.Writer()
+            .byte(CompactBinaryCodec.TAG_MUTATION)
+            .byte(if (body != null) BINARY_FLAG_BODY else 0)
+            .uuid(id)
+            .varint(rev.toLong())
+            .varint(at)
+        if (body != null) writer.bytes(body.toByteArray(Charsets.UTF_8))
+        return writer.build()
+    }
+
+    /**
+     * Decodes an identified original from either form: the
+     * compact binary form when the tag says so, the legacy
+     * strict JSON otherwise. Null when malformed in any way.
+     */
+    @Suppress("ReturnCount")
+    fun decodeIdentifiedBytes(plaintext: ByteArray): IdentifiedText? {
+        if (!isBinary(plaintext)) {
+            return decodeIdentified(plaintext.toString(Charsets.UTF_8))
+        }
+        val fields = decodeBinaryFields(plaintext) ?: return null
+        val body = fields.body ?: return null
+        if (body.isEmpty()) return null
+        return IdentifiedText(fields.id, fields.rev, fields.at, body)
+    }
+
+    /**
+     * Decodes one mutation from either form (see
+     * [decodeIdentifiedBytes]). [isDelete] comes from the
+     * payload type and must agree with the body flag.
+     */
+    @Suppress("ReturnCount")
+    fun decodeMutationBytes(plaintext: ByteArray, isDelete: Boolean): Mutation? {
+        if (!isBinary(plaintext)) {
+            return decodeMutation(plaintext.toString(Charsets.UTF_8), isDelete)
+        }
+        val fields = decodeBinaryFields(plaintext) ?: return null
+        if (fields.rev < 1) return null
+        if (isDelete != (fields.body == null)) return null
+        if (!isDelete && fields.body.isNullOrBlank()) return null
+        return Mutation(fields.id, fields.rev, fields.at, if (isDelete) null else fields.body)
+    }
+
+    private fun isBinary(plaintext: ByteArray): Boolean =
+        plaintext.isNotEmpty() &&
+            (plaintext[0].toInt() and 0xFF) == CompactBinaryCodec.TAG_MUTATION
+
+    /** Strict binary decode of the common fields; null when malformed. */
+    @Suppress("ReturnCount")
+    private fun decodeBinaryFields(plaintext: ByteArray): Fields? {
+        val reader = CompactBinaryCodec.Reader(plaintext)
+        if (reader.tag() != CompactBinaryCodec.TAG_MUTATION) return null
+        val flags = reader.byte() ?: return null
+        if (flags and BINARY_FLAG_BODY.inv() != 0) return null
+        val id = reader.uuid() ?: return null
+        val rev = reader.varint() ?: return null
+        val at = reader.varint() ?: return null
+        val body = if (flags and BINARY_FLAG_BODY != 0) {
+            reader.restText(MAX_BODY_BYTES) ?: return null
+        } else {
+            null
+        }
+        val valid = rev in 0..Int.MAX_VALUE.toLong() && at > 0 && reader.exhausted()
+        return if (valid) Fields(id, rev.toInt(), at, body) else null
     }
 
     /** The validated common fields of one envelope. */

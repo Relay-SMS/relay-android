@@ -528,7 +528,7 @@ class ThreadViewModelReadReceiptTest {
             // cancels a held group STOP synchronously, leaving
             // schedules one, and the VIEWING itself rides the
             // suspend group send.
-            every { cancelPendingGroupStop(any()) } returns Unit
+            every { cancelPendingGroupStop(any()) } returns true
             every { scheduleGroupPresenceStop(any(), any()) } returns true
             coEvery { sendGroupPresence(any(), any(), any(), any()) } returns true
         }

@@ -68,11 +68,22 @@ class E2eGroupLeaveManager @Inject constructor(
                 .getOrDefault(false)
         }
         if (!allCapable) return false
-        val json = E2eGroupLeaveMessage.encode(
-            E2eGroupLeaveMessage.Leave(groupId, members, now),
-        )
+        val leave = E2eGroupLeaveMessage.Leave(groupId, members, now)
+        val json = E2eGroupLeaveMessage.encode(leave)
         for (member in others) {
-            if (sendManager.sendGroupLeave(member, json, now, subId) !is Outcome.Success) {
+            // Compact binary notice (flags2 bit 3) per member:
+            // pairwise, so a member without the bit still gets
+            // the JSON form while the rest get one segment.
+            val compactBinary = runCatching {
+                peers.laterCapabilityFlags(member).compactBinaryCapable
+            }.getOrDefault(false)
+            val payload = if (compactBinary) {
+                E2eGroupLeaveMessage.encodeBinary(leave)
+                    ?: json.toByteArray(Charsets.UTF_8)
+            } else {
+                json.toByteArray(Charsets.UTF_8)
+            }
+            if (sendManager.sendGroupLeaveBytes(member, payload, now, subId) !is Outcome.Success) {
                 return false
             }
         }
@@ -90,8 +101,21 @@ class E2eGroupLeaveManager @Inject constructor(
         plaintext: String,
         subId: Int? = null,
         now: Long = System.currentTimeMillis(),
+    ): Boolean = onLeaveReceivedBytes(
+        senderAddress,
+        plaintext.toByteArray(Charsets.UTF_8),
+        subId,
+        now,
+    )
+
+    @Suppress("ReturnCount")
+    suspend fun onLeaveReceivedBytes(
+        senderAddress: String,
+        plaintext: ByteArray,
+        subId: Int? = null,
+        now: Long = System.currentTimeMillis(),
     ): Boolean {
-        val leave = E2eGroupLeaveMessage.decode(plaintext) ?: return false
+        val leave = E2eGroupLeaveMessage.decodeBytes(plaintext) ?: return false
         val leaver = senderAddress.canonicalPhone()
         val own = groupSessions.ownNumber() ?: return false
         if (leaver !in leave.members || own !in leave.members || leaver == own) return false
@@ -150,6 +174,13 @@ class E2eGroupLeaveManager @Inject constructor(
         subId: Int? = null,
         now: Long = System.currentTimeMillis(),
     ): Boolean = rejoinManager.onRejoinReceived(senderAddress, plaintext, subId, now)
+
+    suspend fun onRejoinReceivedBytes(
+        senderAddress: String,
+        plaintext: ByteArray,
+        subId: Int? = null,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean = rejoinManager.onRejoinReceivedBytes(senderAddress, plaintext, subId, now)
 
     private suspend fun rotateOwnKey(members: List<String>, now: Long) {
         val own = groupSessions.ownNumber() ?: return

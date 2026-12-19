@@ -118,11 +118,23 @@ class ReadReceiptSender @Inject constructor(
         subId: Int?,
         readUpToMs: Long,
         force: Boolean = false,
+        e2eMessageId: String? = null,
     ): Boolean {
         val key = "peer:${address.canonicalPhone()}"
-        if (!force && isDuplicate(key, readUpToMs)) return true
-        val sent = sendData(address, subId, ReadReceiptPacket.encode(readUpToMs))
-        if (sent) recordSent(key, readUpToMs)
+        // An ID receipt dedupes on the message, not the
+        // watermark: a legacy watermark receipt for the same
+        // message may already have gone out and failed to mark
+        // anything (carrier-second vs exact-millis mismatch),
+        // and the permanent watermark dedupe must not suppress
+        // the ID form that actually lands.
+        val idKey = e2eMessageId?.let { "$key:id:$it" }
+        if (!force && idKey != null && clock.get("read-receipt:$idKey") != null) return true
+        if (!force && idKey == null && isDuplicate(key, readUpToMs)) return true
+        val sent = sendData(address, subId, ReadReceiptPacket.encode(readUpToMs, e2eMessageId))
+        if (sent) {
+            recordSent(key, readUpToMs)
+            if (idKey != null) recordSent(idKey, readUpToMs)
+        }
         return sent
     }
 
@@ -142,21 +154,29 @@ class ReadReceiptSender @Inject constructor(
         subId: Int?,
         readUpToMs: Long,
         force: Boolean = false,
+        e2eMessageId: String? = null,
     ): Boolean {
         if (memberAddresses.isEmpty()) return false
         val full = runCatching { groupSessions.resolveMemberList(memberAddresses) }.getOrNull()
             ?: return false
         val packet = runCatching {
-            GroupReadReceiptPacket.encode(E2eGroupWireFormat.deriveGroupIdHex(full), readUpToMs)
+            GroupReadReceiptPacket.encode(E2eGroupWireFormat.deriveGroupIdHex(full), readUpToMs, e2eMessageId)
         }.getOrNull() ?: return false
         val groupId = E2eGroupWireFormat.deriveGroupIdHex(full)
         var anySent = false
         for (address in memberAddresses) {
             val key = "group:$groupId:${address.canonicalPhone()}"
-            if (!force && isDuplicate(key, readUpToMs)) {
+            val idKey = e2eMessageId?.let { "$key:id:$it" }
+            val duplicate = if (idKey != null) {
+                clock.get("read-receipt:$idKey") != null
+            } else {
+                isDuplicate(key, readUpToMs)
+            }
+            if (!force && duplicate) {
                 anySent = true
             } else if (sendData(address, subId, packet)) {
                 recordSent(key, readUpToMs)
+                if (idKey != null) recordSent(idKey, readUpToMs)
                 anySent = true
             }
         }

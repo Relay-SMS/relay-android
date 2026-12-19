@@ -145,7 +145,7 @@ class E2eHandshakeHandlerBootStatusTest {
             conversationRepo = oneToOneRepo(),
         )
         coEvery {
-            requesterHarness.messageDao.markOutgoingReadUpTo(any(), any())
+            requesterHarness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         } returns 1
 
         val presence = sender.sent.first { it.kind == DataSmsKind.PRESENCE }
@@ -160,7 +160,7 @@ class E2eHandshakeHandlerBootStatusTest {
         assertThat(manager.isActive(HANDLER_CONV_ID)).isFalse()
         assertThat(manager.lastSeenMsFor(HANDLER_CONV_ID)).isEqualTo(HANDLER_NOW)
         coVerify {
-            requesterHarness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, READ_UP_TO)
+            requesterHarness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, READ_UP_TO + 999L, HANDLER_NOW)
         }
     }
 

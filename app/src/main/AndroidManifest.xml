@@ -369,6 +369,33 @@
                 <data android:scheme="tg" />
                 <data android:host="addstickers" />
             </intent-filter>
+            <!-- Telegram pack catalogs whose pack pages carry the
+                 set name in the path (tlgrm.eu/stickers/<set>,
+                 fstik.app/stickerSet/<set>): unverified filters,
+                 same shape as t.me above, so Android may offer
+                 Relay for a pack page and import routes it as
+                 the Telegram set it names. Catalog roots do not
+                 match (the path prefix ends in a slash). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="tlgrm.eu" />
+                <data android:host="www.tlgrm.eu" />
+                <data android:pathPrefix="/stickers/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="fstik.app" />
+                <data android:host="www.fstik.app" />
+                <data android:pathPrefix="/stickerSet/" />
+            </intent-filter>
             <!-- Relay sticker-store pack links. Unverified until the
                  release signing certificate is associated with the
                  domain in assetlinks.json; the website Add button

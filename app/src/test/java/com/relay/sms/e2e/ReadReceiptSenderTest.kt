@@ -50,6 +50,7 @@ class ReadReceiptSenderTest {
         assertThat(sent.port).isEqualTo(E2eHandshake.E2E_DATA_SMS_PORT)
         assertThat(sent.kind).isEqualTo(DataSmsKind.READ_RECEIPT)
         assertThat(ReadReceiptPacket.decode(sent.data)).isEqualTo(readUpToMs)
+        assertThat(sent.data).hasLength(ReadReceiptPacket.READ_RECEIPT_SIZE)
     }
 
     @Test
@@ -197,6 +198,41 @@ class ReadReceiptSenderTest {
 
         assertThat(receipts.sendGroupReadReceipt(members, subId = null, readUpToMs)).isTrue()
         assertThat(receipts.sendGroupReadReceipt(members, subId = null, readUpToMs)).isTrue()
+        assertThat(sender.sent).hasSize(2)
+    }
+
+    @Test
+    fun `an id receipt is not suppressed by an earlier legacy watermark receipt`() {
+        val sender = RecordingDataSmsSender()
+        val receipts = senderWithGroups(sender)
+        val messageId = "123e4567-e89b-12d3-a456-426614174000"
+
+        // Legacy receipt for this watermark already went out and
+        // marked nothing (carrier-second vs exact-millis miss).
+        assertThat(receipts.sendReadReceipt(address, subId = null, readUpToMs)).isTrue()
+        assertThat(
+            receipts.sendReadReceipt(
+                address,
+                subId = null,
+                readUpToMs,
+                e2eMessageId = messageId,
+            ),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(2)
+        val decoded = ReadReceiptPacket.decodePacket(sender.sent[1].data)
+        assertThat(decoded?.readUpToMs).isEqualTo(readUpToMs)
+        assertThat(decoded?.e2eMessageId).isEqualTo(messageId)
+        assertThat(sender.sent[1].data).hasLength(ReadReceiptPacket.READ_RECEIPT_ID_SIZE)
+
+        // The same ID receipt again spends nothing.
+        assertThat(
+            receipts.sendReadReceipt(
+                address,
+                subId = null,
+                readUpToMs,
+                e2eMessageId = messageId,
+            ),
+        ).isTrue()
         assertThat(sender.sent).hasSize(2)
     }
 }

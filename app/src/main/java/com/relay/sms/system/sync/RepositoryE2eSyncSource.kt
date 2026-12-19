@@ -352,7 +352,15 @@ class RepositoryE2eSyncSource @Inject constructor(
             }
             val current = settings.hydratedOrNull() ?: AppSettings()
             if (!current.encryption.readReceipts || current.sending.carrierSafeMode) return@withContext false
-            readReceiptSender.sendReadReceipt(address, current.sending.defaultSubId, readUpToMs)
+            readReceiptSender.sendReadReceipt(
+                address,
+                current.sending.defaultSubId,
+                readUpToMs,
+                e2eMessageId = runCatching {
+                    messageDao.newestReadableIncomingUpTo(conversationId, readUpToMs)
+                        ?.e2eMessageId
+                }.getOrNull(),
+            )
         }
 
     /**
@@ -389,6 +397,10 @@ class RepositoryE2eSyncSource @Inject constructor(
                 addresses,
                 current.sending.defaultSubId,
                 readUpToMs,
+                e2eMessageId = runCatching {
+                    messageDao.newestReadableIncomingUpTo(conversationId, readUpToMs)
+                        ?.e2eMessageId
+                }.getOrNull(),
             )
         }
 
@@ -494,20 +506,29 @@ class RepositoryE2eSyncSource @Inject constructor(
             if (!current.encryption.presenceIndicators || current.sending.carrierSafeMode) return@withContext false
             presenceSender.allowSignalsAfterExplicitOverride()
             val subId = current.sending.defaultSubId
+            // Linked STOPs ride the flap grace (2026-12-18):
+            // desktop focus/idle flapping sent STOP at once and
+            // the return VIEWING paid again, seconds apart in
+            // Kristin's log. Held here, a return inside the
+            // grace cancels it (+0); no return, one STOP. The
+            // sender also suppresses it while the phone views.
             val sent = if (addresses.size == 1) {
                 presenceSender.sendPresence(
                     addresses.first(),
                     subId,
                     viewing,
                     linkedOrigin = true,
+                    stopGrace = !viewing,
                 )
-            } else {
+            } else if (viewing) {
                 presenceSender.sendGroupPresence(
                     addresses,
                     subId,
-                    viewing,
+                    viewing = true,
                     linkedOrigin = true,
                 )
+            } else {
+                presenceSender.scheduleLinkedGroupPresenceStop(addresses, subId)
             }
             // Round 73 — a linked device's viewing is OUR user's
             // viewing: record it when it went out, so the boot

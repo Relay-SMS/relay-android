@@ -47,10 +47,10 @@ sealed interface PackLink {
 /** Suggested pack sources listed in the install flow. */
 val SUGGESTED_STICKER_SOURCES: List<String> = listOf(
     "https://signalstickers.org/",
-    "https://mssgs-stickers.com/",
-    "https://stickers.cloud/en",
-    "https://z.tools/t/telegram-stickers-downloader",
-    "https://emojipedia.org/stickers",
+    "https://www.sigstick.com/",
+    "https://stickers.cloud/en/category/telegram-stickers",
+    "https://tlgrm.eu/stickers",
+    "https://fstik.app/",
 )
 
 /**
@@ -270,7 +270,9 @@ fun findSignalPackLink(text: String): PackLink.Signal? {
  * a pack link, never a guess.
  */
 private val TELEGRAM_WEB_LINK = Regex(
-    """(?i:(?:https?://)?(?:t\.me|telegram\.me)/addstickers/)([A-Za-z0-9_]{1,64})/?""",
+    """(?i:(?:https?://)?(?:(?:t\.me|telegram\.me)/addstickers/|""" +
+        """(?:www\.)?tlgrm\.eu/stickers/|(?:www\.)?fstik\.app/stickerSet/))""" +
+        """([A-Za-z0-9_]{1,64})/?""",
 )
 
 private val TELEGRAM_DEEP_LINK = Regex(
@@ -369,6 +371,12 @@ private val TELEGRAM_LINK_MARKERS = listOf(
     "telegram.me/addstickers/",
     "tg://addstickers?set=",
     "tg://addstickers/?set=",
+    "https://tlgrm.eu/stickers/",
+    "http://tlgrm.eu/stickers/",
+    "tlgrm.eu/stickers/",
+    "https://fstik.app/stickerSet/",
+    "http://fstik.app/stickerSet/",
+    "fstik.app/stickerSet/",
 )
 
 /**

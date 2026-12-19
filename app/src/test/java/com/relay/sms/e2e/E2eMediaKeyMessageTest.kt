@@ -71,6 +71,64 @@ class E2eMediaKeyMessageTest {
     }
 
     @Test
+    fun `binary v4 is 51 bytes and fits one fragment at normal Olm overhead`() {
+        val uuid = "123e4567-e89b-12d3-a456-426614174000"
+        val rawKey = ByteArray(32) { it.toByte() }
+        val key = E2eMediaKeyMessage.MediaKey(
+            id = E2eMediaKeyMessage.derivedFileIdFromKey(rawKey),
+            key = rawKey,
+            mime = "image/webp",
+            sizeBytes = 307_200L,
+            sha256Hex = "a".repeat(64),
+            fileName = "sticker.webp",
+            messageId = uuid,
+        )
+        val binary = E2eMediaKeyMessage.encodeBinary(key)!!
+        assertThat(binary.size).isEqualTo(51)
+        val decoded = E2eMediaKeyMessage.decodeBinary(binary)!!
+        assertThat(decoded.id).isEqualTo(key.id)
+        assertThat(decoded.key.toList()).isEqualTo(rawKey.toList())
+        assertThat(decoded.mime).isEqualTo("image/webp")
+        assertThat(decoded.messageId).isEqualTo(uuid)
+        // Normal Olm overhead ~47 bytes + 3-byte payload header:
+        // 51 + 50 = 101 payload bytes = 136 base64 chars, inside
+        // one fragment's 142-char chunk. The v3 JSON of the same
+        // key is ~124 chars of plaintext and needs two.
+        val olmSized = ByteArray(binary.size + 47)
+        val fragments = E2eWireFormat.encode(
+            "abcdef",
+            EncryptedMessage(OlmMessageType.NORMAL, olmSized),
+            E2eWireFormat.PayloadType.MEDIA_KEY,
+        )
+        assertThat(fragments).hasSize(1)
+        assertThat(E2eMediaKeyMessage.encodeCompact(key).length).isGreaterThan(110)
+    }
+
+    @Test
+    fun `binary v5 carries caption keys and malformed bytes refuse`() {
+        val rawKey = ByteArray(32) { it.toByte() }
+        val captioned = E2eMediaKeyMessage.MediaKey(
+            id = E2eMediaKeyMessage.derivedFileIdFromKey(rawKey),
+            key = rawKey,
+            mime = "image/webp",
+            sizeBytes = 1L,
+            sha256Hex = "a".repeat(64),
+            fileName = "sticker.webp",
+            captionB64 = "AAAA",
+        )
+        // A caption key rides the v5 form (raw envelope), not v4.
+        val binary = E2eMediaKeyMessage.encodeBinary(captioned)
+        assertThat(binary).isNotNull()
+        assertThat(binary!![0].toInt()).isEqualTo(
+            E2eMediaKeyMessage.BINARY_CAPTION_FORMAT_VERSION,
+        )
+        assertThat(E2eMediaKeyMessage.decodeBinary(binary)!!.captionB64)
+            .isEqualTo("AAAA")
+        assertThat(E2eMediaKeyMessage.decodeBinary(ByteArray(51))).isNull()
+        assertThat(E2eMediaKeyMessage.decodeBinary(ByteArray(0))).isNull()
+    }
+
+    @Test
     fun `compact v3 trims trailing nulls and rejects malformed arrays`() {
         val compact = E2eMediaKeyMessage.encodeCompact(sampleKey(name = null))
         val decoded = E2eMediaKeyMessage.decode(compact)!!

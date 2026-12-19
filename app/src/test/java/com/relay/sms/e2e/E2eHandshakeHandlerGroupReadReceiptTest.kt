@@ -64,7 +64,7 @@ class E2eHandshakeHandlerGroupReadReceiptTest {
             harness.groupSessions.conversationIdForGroup(groupIdHex, null)
         } returns conversationId
         coEvery {
-            harness.messageDao.markOutgoingReadUpTo(any(), any())
+            harness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         } returns marked
         return harness to store
     }
@@ -81,7 +81,7 @@ class E2eHandshakeHandlerGroupReadReceiptTest {
 
         assertThat(handled).isTrue()
         coVerify(exactly = 1) {
-            harness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, readUpToMs)
+            harness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, readUpToMs + 999L, HANDLER_NOW)
         }
         assertThat(store.recorded[HANDLER_CONV_ID]).containsExactly(HANDLER_BOB, readUpToMs)
     }
@@ -96,7 +96,7 @@ class E2eHandshakeHandlerGroupReadReceiptTest {
         harness.handler.handleDataSms(carol, groupPacket(carolUpTo), 3, HANDLER_NOW)
 
         coVerify(exactly = 2) {
-            harness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, any())
+            harness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, any(), any())
         }
         assertThat(store.recorded[HANDLER_CONV_ID]).containsExactly(
             HANDLER_BOB,
@@ -114,7 +114,7 @@ class E2eHandshakeHandlerGroupReadReceiptTest {
 
         assertThat(handled).isTrue()
         coVerify(exactly = 0) {
-            harness.messageDao.markOutgoingReadUpTo(any(), any())
+            harness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         }
         assertThat(store.recorded).isEmpty()
     }
@@ -134,7 +134,7 @@ class E2eHandshakeHandlerGroupReadReceiptTest {
 
         assertThat(handled).isFalse()
         coVerify(exactly = 0) {
-            harness.messageDao.markOutgoingReadUpTo(any(), any())
+            harness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         }
         assertThat(store.recorded).isEmpty()
     }
@@ -165,14 +165,14 @@ class E2eHandshakeHandlerGroupReadReceiptTest {
             harness.groupSessions.conversationIdForGroup(groupIdHex, null)
         } returns null
         coEvery {
-            harness.messageDao.markOutgoingReadUpTo(any(), any())
+            harness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         } returns 2
 
         val handled = harness.handler.handleDataSms(HANDLER_BOB, groupPacket(HANDLER_NOW), 3, HANDLER_NOW)
 
         assertThat(handled).isTrue()
         coVerify(exactly = 0) {
-            harness.messageDao.markOutgoingReadUpTo(any(), any())
+            harness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         }
         assertThat(store.recorded).isEmpty()
     }
@@ -187,7 +187,7 @@ class E2eHandshakeHandlerGroupReadReceiptTest {
             groupReadStore = store,
         )
         coEvery {
-            harness.messageDao.markOutgoingReadUpTo(any(), any())
+            harness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         } returns 2
         val readUpToMs = HANDLER_NOW - 60_000L
 
@@ -200,7 +200,7 @@ class E2eHandshakeHandlerGroupReadReceiptTest {
 
         assertThat(handled).isTrue()
         coVerify(exactly = 1) {
-            harness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, readUpToMs)
+            harness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, readUpToMs + 999L, HANDLER_NOW)
         }
         assertThat(store.recorded).isEmpty()
     }
@@ -212,7 +212,7 @@ class E2eHandshakeHandlerGroupReadReceiptTest {
             harness.groupSessions.conversationIdForGroup(groupIdHex, null)
         } returns HANDLER_CONV_ID
         coEvery {
-            harness.messageDao.markOutgoingReadUpTo(any(), any())
+            harness.messageDao.markOutgoingReadUpTo(any(), any(), any())
         } returns 2
 
         val handled = harness.handler.handleDataSms(
@@ -224,7 +224,7 @@ class E2eHandshakeHandlerGroupReadReceiptTest {
 
         assertThat(handled).isTrue()
         coVerify(exactly = 1) {
-            harness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, HANDLER_NOW)
+            harness.messageDao.markOutgoingReadUpTo(HANDLER_CONV_ID, HANDLER_NOW + 999L, HANDLER_NOW)
         }
     }
 }

@@ -1008,7 +1008,7 @@ class E2eGroupSessionManagerMediaTest {
     private fun aliceResponder(harness: Harness): Pair<E2eSendManager, E2eMediaKeyRequester> {
         val sender = mockk<E2eSendManager>()
         coEvery {
-            sender.sendMediaKey(any(), any(), any(), any())
+            sender.sendMediaKey(any(), any<ByteArray>(), any(), any())
         } returns Outcome.Success(Unit)
         return sender to E2eMediaKeyRequester(sender, harness.alice.mediaKeys)
     }
@@ -1030,7 +1030,7 @@ class E2eGroupSessionManagerMediaTest {
         val fileId = sendGroupPhoto(harness)
         val retained = harness.alice.mediaKeys.get(fileId)
         val (sender, requester) = aliceResponder(harness)
-        val jsonSlot = slot<String>()
+        val jsonSlot = slot<ByteArray>()
 
         // Bob asks alice for the file whose GROUP_MEDIA_KEY
         // never reached him (the ingest/render trigger).
@@ -1046,7 +1046,7 @@ class E2eGroupSessionManagerMediaTest {
         }
         // The SAME key (same id, same bytes): re-encrypting
         // would mint a new id that does not match bob's part.
-        assertThat(E2eMediaKeyMessage.decode(jsonSlot.captured)).isEqualTo(retained)
+        assertThat(E2eMediaKeyMessage.decode(String(jsonSlot.captured, Charsets.UTF_8))).isEqualTo(retained)
     }
 
     @Test
@@ -1060,7 +1060,7 @@ class E2eGroupSessionManagerMediaTest {
         requester.onMediaKeyRequestReceived(BOB, request, SUB_ID, NOW)
         requester.onMediaKeyRequestReceived(BOB, request, SUB_ID, NOW + 30 * 60 * 1000L)
         coVerify(exactly = 1) {
-            sender.sendMediaKey(any(), any(), any(), any())
+            sender.sendMediaKey(any(), any<ByteArray>(), any(), any())
         }
 
         // An hour later the window elapsed: the re-send goes out
@@ -1068,7 +1068,7 @@ class E2eGroupSessionManagerMediaTest {
         // trigger a further one. No infinite loop.
         requester.onMediaKeyRequestReceived(BOB, request, SUB_ID, NOW + 61 * 60 * 1000L)
         coVerify(exactly = 2) {
-            sender.sendMediaKey(any(), any(), any(), any())
+            sender.sendMediaKey(any(), any<ByteArray>(), any(), any())
         }
         assertThat(harness.alice.mediaKeys.get(fileId)).isNotNull()
     }
@@ -1093,7 +1093,7 @@ class E2eGroupSessionManagerMediaTest {
         // Alice answers with the retained group key; bob stores
         // it, as the receive path does on a MEDIA_KEY arrival.
         val (aliceSender, aliceRequester) = aliceResponder(harness)
-        val jsonSlot = slot<String>()
+        val jsonSlot = slot<ByteArray>()
         aliceRequester.onMediaKeyRequestReceived(
             BOB,
             E2eMediaKeyRequestMessage.encode(fileId),
@@ -1104,7 +1104,7 @@ class E2eGroupSessionManagerMediaTest {
             aliceSender.sendMediaKey(BOB, capture(jsonSlot), NOW, SUB_ID)
         }
         harness.bob.mediaKeys.store(
-            checkNotNull(E2eMediaKeyMessage.decode(jsonSlot.captured)),
+            checkNotNull(E2eMediaKeyMessage.decode(String(jsonSlot.captured, Charsets.UTF_8))),
             NOW,
         )
         // The next render asks again — but the key has landed,

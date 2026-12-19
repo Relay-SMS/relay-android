@@ -1514,6 +1514,20 @@ object Migrations {
         }
     }
 
+    /** Binary v4 media key capability (flags2 bit 3) on e2e_peers. */
+    val MIGRATION_51_52: Migration = object : Migration(51, 52) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `binary_media_key_capable` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `binary_media_key_announced` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1565,5 +1579,6 @@ object Migrations {
         MIGRATION_48_49,
         MIGRATION_49_50,
         MIGRATION_50_51,
+        MIGRATION_51_52,
     )
 }

@@ -50,6 +50,8 @@ data class GroupDecrypted(
     val members: List<String>,
     /** The key id the message was encrypted under (16 hex chars). */
     val keyId: String,
+    /** Raw decrypted bytes (binary media keys are not UTF-8 text). */
+    val plaintextBytes: ByteArray = plaintext.toByteArray(Charsets.UTF_8),
 )
 
 /** What one sender-key distribution run did, per member. */
@@ -97,6 +99,7 @@ data class DistributionReport(
  * request — the receive manager owns the placeholder, this class
  * owns the request).
  */
+@Suppress("LargeClass", "TooManyFunctions")
 @Singleton
 class E2eGroupSessionManager @Inject constructor(
     private val peers: E2ePeerRepository,
@@ -281,9 +284,24 @@ class E2eGroupSessionManager @Inject constructor(
             members = key.members,
             generation = key.generation,
         )
-        val sent = sendManager.sendSenderKey(
+        // Compact binary distribution (flags2 bit 3) when this
+        // member declared it and every address packs; the
+        // legacy JSON otherwise. Per-member: the distribution
+        // is pairwise, unlike the group fragment set.
+        val compactBinary = runCatching {
+            peers.laterCapabilityFlags(member).compactBinaryCapable
+        }.getOrDefault(false)
+        val payload = if (compactBinary) {
+            E2eGroupSenderKeyMessage.encodeDistributionBinary(distribution)
+                ?: E2eGroupSenderKeyMessage.encodeDistribution(distribution)
+                    .toByteArray(UTF_8)
+        } else {
+            E2eGroupSenderKeyMessage.encodeDistribution(distribution)
+                .toByteArray(UTF_8)
+        }
+        val sent = sendManager.sendSenderKeyBytes(
             member,
-            E2eGroupSenderKeyMessage.encodeDistribution(distribution),
+            payload,
             now,
             subId,
         ) is Outcome.Success
@@ -334,6 +352,13 @@ class E2eGroupSessionManager @Inject constructor(
                         peers.laterCapabilityFlags(address).mediaDeleteCapable
                     }.getOrDefault(false)
                 },
+                // Compact binary — the one fragment set goes to
+                // every member, so EVERY member must decode it.
+                compactBinaryCapable = memberAddresses.all { address ->
+                    runCatching {
+                        peers.laterCapabilityFlags(address).compactBinaryCapable
+                    }.getOrDefault(false)
+                },
             )
         }
     }
@@ -352,10 +377,25 @@ class E2eGroupSessionManager @Inject constructor(
      * encrypted media in groups goes through
      * [encryptGroupMediaKey], not this method (design §13.7).
      */
-    @Suppress("ReturnCount")
     override suspend fun encryptGroupMessage(
         memberAddresses: List<String>,
         body: String,
+        subId: Int?,
+        date: Long,
+        payloadType: E2ePayloadType,
+    ): Outcome<E2eGroupSendGate.EncryptedGroupMessage> = encryptGroupMessageBytes(
+        memberAddresses,
+        body.toByteArray(UTF_8),
+        subId,
+        date,
+        payloadType,
+    )
+
+    /** Compact binary twin (flags2 bit 3): [body] is a binary envelope. */
+    @Suppress("ReturnCount")
+    override suspend fun encryptGroupMessageBytes(
+        memberAddresses: List<String>,
+        body: ByteArray,
         subId: Int?,
         date: Long,
         payloadType: E2ePayloadType,
@@ -403,7 +443,7 @@ class E2eGroupSessionManager @Inject constructor(
                 AppError.Validation("this payload type cannot be a group message"),
             )
         }
-        return encryptWithKey(key, body.toByteArray(UTF_8), groupPayloadType)
+        return encryptWithKey(key, body, groupPayloadType)
     }
 
     /**
@@ -425,13 +465,21 @@ class E2eGroupSessionManager @Inject constructor(
         keyJson: String,
         subId: Int?,
         date: Long,
+    ): Outcome<E2eGroupSendGate.EncryptedGroupMessage> =
+        encryptGroupMediaKey(memberAddresses, keyJson.toByteArray(UTF_8), subId, date)
+
+    suspend fun encryptGroupMediaKey(
+        memberAddresses: List<String>,
+        keyPayload: ByteArray,
+        subId: Int?,
+        date: Long,
     ): Outcome<E2eGroupSendGate.EncryptedGroupMessage> {
         val members = resolveMemberList(memberAddresses)
             ?: return Outcome.Failure(AppError.OwnNumberMissing)
         val key = ensureOwnKey(members, date)
             ?: return Outcome.Failure(AppError.OwnNumberMissing)
         distributeKeyToMembers(key, members, subId, date)
-        return encryptWithKey(key, keyJson.toByteArray(UTF_8), E2eWireFormat.PayloadType.GROUP_MEDIA_KEY)
+        return encryptWithKey(key, keyPayload, E2eWireFormat.PayloadType.GROUP_MEDIA_KEY)
     }
 
     /**
@@ -461,16 +509,19 @@ class E2eGroupSessionManager @Inject constructor(
         var allMediaCapable = true
         var allEditDeleteCapable = true
         var allMediaDeleteCapable = true
+        var allCompactBinaryCapable = true
         for (address in memberAddresses) {
             val flags = runCatching { peers.laterCapabilityFlags(address) }.getOrNull()
             if (flags?.groupMediaCapable != true) allMediaCapable = false
             if (flags?.editDeleteCapable != true) allEditDeleteCapable = false
             if (flags?.mediaDeleteCapable != true) allMediaDeleteCapable = false
+            if (flags?.compactBinaryCapable != true) allCompactBinaryCapable = false
         }
         return if (allMediaCapable) {
             E2eGroupSendGate.Decision.Encrypted(
                 editDeleteCapable = allEditDeleteCapable,
                 mediaDeleteCapable = allMediaDeleteCapable,
+                compactBinaryCapable = allCompactBinaryCapable,
             )
         } else {
             E2eGroupSendGate.Decision.Plain
@@ -610,6 +661,11 @@ class E2eGroupSessionManager @Inject constructor(
                 peers.laterCapabilityFlags(address).compactMediaKeyCapable
             }.getOrDefault(false)
         }
+        val allCompactBinaryCapable = memberAddresses.all { address ->
+            runCatching {
+                peers.laterCapabilityFlags(address).compactBinaryCapable
+            }.getOrDefault(false)
+        }
         for ((index, input) in files.withIndex()) {
             // Round 69 — the caption belongs to the message,
             // not to a file: only the first file's key message
@@ -629,6 +685,7 @@ class E2eGroupSessionManager @Inject constructor(
                     messageId,
                     transfer,
                     compactKey = allCompactCapable,
+                    compactBinary = allCompactBinaryCapable,
                 )
             ) {
                 is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file
@@ -675,11 +732,11 @@ class E2eGroupSessionManager @Inject constructor(
     ): E2eGroupSendGate.GroupMediaPrepareResult.Refuse? {
         val threadMembers = memberAddresses.map { it.canonicalPhone() }.distinct()
         for (item in prepared) {
-            if (item.keyJson.isEmpty()) {
+            if (item.keyPayload.isEmpty()) {
                 mediaKeys.storeSent(item.key)
                 continue
             }
-            val encrypted = encryptGroupMediaKey(memberAddresses, item.keyJson, subId, date)
+            val encrypted = encryptGroupMediaKey(memberAddresses, item.keyPayload, subId, date)
             val fragments = when (encrypted) {
                 is Outcome.Success -> encrypted.value.fragments
                 is Outcome.Failure -> return refuseFor(encrypted.error)
@@ -766,6 +823,7 @@ class E2eGroupSessionManager @Inject constructor(
         }
         return GroupDecrypted(
             plaintext = String(plain, UTF_8),
+            plaintextBytes = plain,
             groupId = envelope.groupIdHex,
             members = key.members,
             keyId = envelope.keyIdHex,
@@ -790,9 +848,20 @@ class E2eGroupSessionManager @Inject constructor(
         if (groupLeaves.exists(groupId)) return
         val sender = senderAddress.canonicalPhone()
         if (!keyRequestClock.tryAcquire(groupId, sender, now)) return
-        sendManager.sendGroupKeyRequest(
+        val compactBinary = runCatching {
+            peers.laterCapabilityFlags(sender).compactBinaryCapable
+        }.getOrDefault(false)
+        val payload = if (compactBinary) {
+            E2eGroupSenderKeyMessage.encodeKeyRequestBinary(groupId)
+                ?: E2eGroupSenderKeyMessage.encodeKeyRequest(groupId)
+                    .toByteArray(UTF_8)
+        } else {
+            E2eGroupSenderKeyMessage.encodeKeyRequest(groupId)
+                .toByteArray(UTF_8)
+        }
+        sendManager.sendGroupKeyRequestBytes(
             sender,
-            E2eGroupSenderKeyMessage.encodeKeyRequest(groupId),
+            payload,
             now,
             subId,
         )
@@ -816,12 +885,26 @@ class E2eGroupSessionManager @Inject constructor(
         plaintext: String,
         subId: Int?,
         now: Long,
+        announceBack: Boolean = true,
+    ): Boolean = onSenderKeyReceivedBytes(
+        senderAddress,
+        plaintext.toByteArray(UTF_8),
+        subId,
+        now,
+        announceBack,
+    )
+
+    suspend fun onSenderKeyReceivedBytes(
+        senderAddress: String,
+        plaintext: ByteArray,
+        subId: Int?,
+        now: Long,
         // Zero-SMS repair (2026-12-17): a repair-fed
         // distribution is stored only; announcing our key
         // back would spend SMS from a background pass.
         announceBack: Boolean = true,
     ): Boolean {
-        val distribution = E2eGroupSenderKeyMessage.decodeDistribution(plaintext)
+        val distribution = E2eGroupSenderKeyMessage.decodeDistributionBytes(plaintext)
         if (distribution == null || groupLeaves.exists(distribution.groupId)) return false
         val sender = senderAddress.canonicalPhone()
         val own = ownNumber()
@@ -865,8 +948,15 @@ class E2eGroupSessionManager @Inject constructor(
         plaintext: String,
         subId: Int?,
         now: Long,
+    ) = onKeyRequestReceivedBytes(senderAddress, plaintext.toByteArray(UTF_8), subId, now)
+
+    suspend fun onKeyRequestReceivedBytes(
+        senderAddress: String,
+        plaintext: ByteArray,
+        subId: Int?,
+        now: Long,
     ) {
-        val groupId = E2eGroupSenderKeyMessage.decodeKeyRequest(plaintext) ?: return
+        val groupId = E2eGroupSenderKeyMessage.decodeKeyRequestBytes(plaintext) ?: return
         maybeResendKey(groupId, senderAddress.canonicalPhone(), subId, now)
     }
 

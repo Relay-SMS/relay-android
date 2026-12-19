@@ -31,7 +31,7 @@ import javax.inject.Singleton
  * answer must be this same key — re-encrypting would mint a new
  * id that does not match the part already on the receiver.
  */
-data class PreparedMediaFile(val file: File, val keyJson: String, val key: E2eMediaKeyMessage.MediaKey)
+data class PreparedMediaFile(val file: File, val keyPayload: ByteArray, val key: E2eMediaKeyMessage.MediaKey)
 
 /** Parsed chunk wire name: kind:transferId identity plus position. */
 data class TransferChunk(val transferId: String, val index: Int, val total: Int, val extension: String)
@@ -115,6 +115,7 @@ class E2eMediaFilePreparer @Inject constructor(
         messageId: String? = null,
         transfer: TransferContext? = null,
         compactKey: Boolean = false,
+        compactBinary: Boolean = false,
     ): PrepareOneResult {
         val plaintext = runCatching { input.file.readBytes() }.getOrNull()
         return when {
@@ -138,12 +139,19 @@ class E2eMediaFilePreparer @Inject constructor(
                         messageId = messageId,
                     )
                 }
-                val id = transferKey?.let {
-                    E2eMediaKeyMessage.derivedFileId(it, transfer.chunk.index)
-                } ?: E2eMediaKeyMessage.generateFileId()
                 val key = transferKey?.let {
                     E2eMediaKeyMessage.deriveChunkKey(it, transfer.chunk.index)
                 } ?: E2eMediaKeyMessage.generateKey()
+                // Binary v4/v5 derives the file id from the key,
+                // so the id itself never rides the wire (one
+                // segment without a caption/thumbnail).
+                val id = transferKey?.let {
+                    E2eMediaKeyMessage.derivedFileId(it, transfer.chunk.index)
+                } ?: if (compactBinary) {
+                    E2eMediaKeyMessage.derivedFileIdFromKey(key)
+                } else {
+                    E2eMediaKeyMessage.generateFileId()
+                }
                 val aad = transfer?.let {
                     E2eMediaKeyMessage.chunkAad(it.chunk.transferId, it.chunk.index)
                 }
@@ -214,16 +222,28 @@ class E2eMediaFilePreparer @Inject constructor(
                                 chunkTotal = transfer?.chunk?.total,
                                 transferMaster = transfer?.master,
                             )
-                            val keyJson = when {
+                            val keyPayload = when {
+                                transfer == null && compactBinary ->
+                                    E2eMediaKeyMessage.encodeBinary(mediaKey)
+                                        ?: E2eMediaKeyMessage.encodeCompact(mediaKey)
+                                            .toByteArray(Charsets.UTF_8)
                                 transfer == null && compactKey ->
                                     E2eMediaKeyMessage.encodeCompact(mediaKey)
-                                transfer == null -> E2eMediaKeyMessage.encode(mediaKey)
-                                !transfer.sendEnvelope -> ""
+                                        .toByteArray(Charsets.UTF_8)
+                                transfer == null ->
+                                    E2eMediaKeyMessage.encode(mediaKey)
+                                        .toByteArray(Charsets.UTF_8)
+                                !transfer.sendEnvelope -> ByteArray(0)
+                                compactBinary -> E2eMediaKeyMessage.encodeTransferBinary(
+                                    transferKey!!.copyWith(captionB64, thumbB64),
+                                ) ?: E2eMediaKeyMessage.encodeTransfer(
+                                    transferKey.copyWith(captionB64, thumbB64),
+                                ).toByteArray(Charsets.UTF_8)
                                 else -> E2eMediaKeyMessage.encodeTransfer(
                                     transferKey!!.copyWith(captionB64, thumbB64),
-                                )
+                                ).toByteArray(Charsets.UTF_8)
                             }
-                            PrepareOneResult.Ok(PreparedMediaFile(outFile, keyJson, mediaKey))
+                            PrepareOneResult.Ok(PreparedMediaFile(outFile, keyPayload, mediaKey))
                         }
                     }
                     is Outcome.Failure -> PrepareOneResult.Failed("encryption failed")

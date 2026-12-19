@@ -427,7 +427,7 @@ class E2eDaoDbTest {
         val plainId = message(MessageDirection.OUTGOING, encrypted = false)
         val incomingId = message(MessageDirection.INCOMING, encrypted = true)
 
-        val stamped = messageDao.markOutgoingReadUpTo(conversationId, now)
+        val stamped = messageDao.markOutgoingReadUpTo(conversationId, now, now)
 
         assertThat(stamped).isEqualTo(1)
         assertThat(messageDao.findById(encryptedId)?.readAt).isEqualTo(now)

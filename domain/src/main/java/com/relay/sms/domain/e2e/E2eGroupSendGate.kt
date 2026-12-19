@@ -73,6 +73,12 @@ interface E2eGroupSendGate {
             val editDeleteCapable: Boolean = false,
             /** Media delete-for-everyone (flags bit 5). */
             val mediaDeleteCapable: Boolean = false,
+            /**
+             * Compact binary packets (flags2 bit 3): EVERY
+             * member declared it, so the one fragment set may
+             * carry a binary identified/reply envelope.
+             */
+            val compactBinaryCapable: Boolean = false,
         ) : Decision
 
         /**
@@ -134,6 +140,27 @@ interface E2eGroupSendGate {
         date: Long,
         payloadType: E2ePayloadType = E2ePayloadType.TEXT,
     ): Outcome<EncryptedGroupMessage>
+
+    /**
+     * The [encryptGroupMessage] twin for a compact binary
+     * plaintext (flags2 bit 3). Same contract; the default
+     * decodes as UTF-8 and delegates — only correct for gates
+     * that never see a binary body (tests, [NoOp]); the real
+     * implementation overrides it.
+     */
+    suspend fun encryptGroupMessageBytes(
+        memberAddresses: List<String>,
+        body: ByteArray,
+        subId: Int?,
+        date: Long,
+        payloadType: E2ePayloadType = E2ePayloadType.TEXT,
+    ): Outcome<EncryptedGroupMessage> = encryptGroupMessage(
+        memberAddresses,
+        body.toString(Charsets.UTF_8),
+        subId,
+        date,
+        payloadType,
+    )
 
     /**
      * Records the GROUP_ACTIVATED notice for the group with these

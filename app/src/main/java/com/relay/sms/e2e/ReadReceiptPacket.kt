@@ -8,6 +8,7 @@
 package com.relay.sms.e2e
 
 import java.nio.ByteBuffer
+import java.util.UUID
 
 /**
  * Round 68 — read receipts (Relay-to-Relay, data SMS): the
@@ -55,11 +56,18 @@ object ReadReceiptPacket {
     /** The read-receipt packet type byte (1:1 "read up to"). */
     const val TYPE_READ_RECEIPT: Byte = 0x07
 
-    /** Total size of a read-receipt packet, in bytes (header + timestamp). */
+    /** Total size of a legacy read-receipt packet, in bytes (header + timestamp). */
     const val READ_RECEIPT_SIZE: Int = 14
+
+    /** V2 size: header + timestamp + the newest readable message's UUID. */
+    const val READ_RECEIPT_ID_SIZE: Int = 30
 
     private const val HEADER_SIZE: Int = 6
     private const val VERSION: Byte = 0x01
+    private const val VERSION_ID: Byte = 0x02
+
+    /** A decoded receipt: watermark plus, on v2, the exact message read. */
+    data class Decoded(val readUpToMs: Long, val e2eMessageId: String? = null)
 
     private val MAGIC: ByteArray = byteArrayOf(0x52, 0x4C, 0x59, 0x48) // "RLYH"
 
@@ -68,12 +76,31 @@ object ReadReceiptPacket {
      * the "read up to" timestamp, big-endian. Data SMS only, on
      * the handshake port.
      */
-    fun encode(readUpToMs: Long): ByteArray {
-        return ByteArray(READ_RECEIPT_SIZE).apply {
+    fun encode(readUpToMs: Long, e2eMessageId: String? = null): ByteArray {
+        val uuid = e2eMessageId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        if (uuid == null) {
+            return ByteArray(READ_RECEIPT_SIZE).apply {
+                MAGIC.copyInto(this, 0)
+                this[4] = VERSION
+                this[5] = TYPE_READ_RECEIPT
+                ByteBuffer.wrap(this, HEADER_SIZE, Long.SIZE_BYTES).putLong(readUpToMs)
+            }
+        }
+        // V2 (2026-12-18): the watermark alone stopped matching
+        // the sender's outgoing row — the reader's incoming date
+        // is the carrier timestamp (whole seconds), the sender's
+        // outgoing date is exact millis, so `date <= watermark`
+        // missed by under a second and Read never showed. The
+        // UUID names the exact newest readable message; the
+        // receiver marks up to ITS row. Still one data SMS.
+        return ByteArray(READ_RECEIPT_ID_SIZE).apply {
             MAGIC.copyInto(this, 0)
-            this[4] = VERSION
+            this[4] = VERSION_ID
             this[5] = TYPE_READ_RECEIPT
             ByteBuffer.wrap(this, HEADER_SIZE, Long.SIZE_BYTES).putLong(readUpToMs)
+            ByteBuffer.wrap(this, HEADER_SIZE + Long.SIZE_BYTES, 16)
+                .putLong(uuid.mostSignificantBits)
+                .putLong(uuid.leastSignificantBits)
         }
     }
 
@@ -84,15 +111,25 @@ object ReadReceiptPacket {
      * receipt (any other packet, or garbage — the caller falls
      * through to the next decode). Never throws on input.
      */
-    fun decode(bytes: ByteArray): Long? {
-        val isReceipt = bytes.size == READ_RECEIPT_SIZE &&
-            bytes.copyOfRange(0, 4).contentEquals(MAGIC) &&
-            bytes[4] == VERSION &&
-            bytes[5] == TYPE_READ_RECEIPT
-        return if (isReceipt) {
-            ByteBuffer.wrap(bytes, HEADER_SIZE, Long.SIZE_BYTES).long
-        } else {
-            null
+    fun decode(bytes: ByteArray): Long? = decodePacket(bytes)?.readUpToMs
+
+    /** Full decode: legacy v1 (watermark only) and v2 (+ message UUID). */
+    fun decodePacket(bytes: ByteArray): Decoded? {
+        if (bytes.size < HEADER_SIZE ||
+            !bytes.copyOfRange(0, 4).contentEquals(MAGIC) ||
+            bytes[5] != TYPE_READ_RECEIPT
+        ) {
+            return null
+        }
+        val readUpToMs = ByteBuffer.wrap(bytes, HEADER_SIZE, Long.SIZE_BYTES).long
+        return when {
+            bytes.size == READ_RECEIPT_SIZE && bytes[4] == VERSION ->
+                Decoded(readUpToMs)
+            bytes.size == READ_RECEIPT_ID_SIZE && bytes[4] == VERSION_ID -> {
+                val buffer = ByteBuffer.wrap(bytes, HEADER_SIZE + Long.SIZE_BYTES, 16)
+                Decoded(readUpToMs, UUID(buffer.long, buffer.long).toString())
+            }
+            else -> null
         }
     }
 }

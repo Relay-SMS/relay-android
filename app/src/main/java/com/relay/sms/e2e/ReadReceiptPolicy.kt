@@ -72,6 +72,16 @@ object ReadReceiptPolicy {
             .maxOfOrNull { it.date } ?: 0L
 
     /**
+     * The exact newest readable incoming message's ID, carried
+     * on the v2 receipt so the sender marks up to that row —
+     * the watermark date alone is a carrier-second timestamp
+     * that misses the sender's exact-millis outgoing row.
+     */
+    fun newestReadableMessageId(messages: List<Message>): String? =
+        messages.filter { it.isIncoming && !it.decryptFailed }
+            .maxByOrNull { it.date }?.e2eMessageId
+
+    /**
      * Whether a receipt with watermark [readUpToMs] says anything
      * the last sent receipt ([lastSentUpToMs]) did not already
      * say. Equal (or older) is a duplicate: the peer already

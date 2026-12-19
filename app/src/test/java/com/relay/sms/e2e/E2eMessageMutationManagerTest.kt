@@ -65,12 +65,12 @@ class E2eMessageMutationManagerTest {
             coEvery { sendManager.decideSend(any(), any()) } returns
                 E2eSendGate.Decision.Encrypted(editDeleteCapable = true)
             coEvery {
-                sendManager.sendMessageMutation(any(), any(), any(), any(), any())
+                sendManager.sendMessageMutationBytes(any(), any(), any(), any(), any())
             } returns Outcome.Success(Unit)
             coEvery { groupSessions.decideGroupSend(any(), any()) } returns
                 E2eGroupSendGate.Decision.Encrypted(editDeleteCapable = true)
             coEvery {
-                groupSessions.encryptGroupMessage(any(), any(), any(), any(), any())
+                groupSessions.encryptGroupMessageBytes(any(), any(), any(), any(), any())
             } returns Outcome.Success(
                 E2eGroupSendGate.EncryptedGroupMessage(listOf("frag-1", "frag-2"), "ab".repeat(16)),
             )
@@ -90,13 +90,13 @@ class E2eMessageMutationManagerTest {
     @Test
     fun `a 1-1 edit dispatches the mutation then applies locally`() = runTest {
         val harness = Harness()
-        val json = slot<String>()
+        val json = slot<ByteArray>()
 
         val outcome = harness.manager.editMessage(1L, "new text")
 
         assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
         coVerify(exactly = 1) {
-            harness.sendManager.sendMessageMutation(
+            harness.sendManager.sendMessageMutationBytes(
                 BOB,
                 capture(json),
                 any(),
@@ -104,7 +104,7 @@ class E2eMessageMutationManagerTest {
                 E2ePayloadType.MESSAGE_EDIT,
             )
         }
-        val mutation = E2eMessageMutationCodec.decodeMutation(json.captured, isDelete = false)
+        val mutation = E2eMessageMutationCodec.decodeMutationBytes(json.captured, isDelete = false)
         assertThat(mutation!!.id).isEqualTo(E2E_ID)
         assertThat(mutation.rev).isEqualTo(1)
         assertThat(mutation.body).isEqualTo("new text")
@@ -116,13 +116,13 @@ class E2eMessageMutationManagerTest {
     @Test
     fun `a 1-1 delete dispatches a bodyless mutation then applies locally`() = runTest {
         val harness = Harness()
-        val json = slot<String>()
+        val json = slot<ByteArray>()
 
         val outcome = harness.manager.deleteForEveryone(1L)
 
         assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
         coVerify(exactly = 1) {
-            harness.sendManager.sendMessageMutation(
+            harness.sendManager.sendMessageMutationBytes(
                 BOB,
                 capture(json),
                 any(),
@@ -130,7 +130,7 @@ class E2eMessageMutationManagerTest {
                 E2ePayloadType.MESSAGE_DELETE,
             )
         }
-        val mutation = E2eMessageMutationCodec.decodeMutation(json.captured, isDelete = true)
+        val mutation = E2eMessageMutationCodec.decodeMutationBytes(json.captured, isDelete = true)
         assertThat(mutation!!.id).isEqualTo(E2E_ID)
         assertThat(mutation.body).isNull()
         coVerify(exactly = 1) {
@@ -161,7 +161,7 @@ class E2eMessageMutationManagerTest {
 
         assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
         coVerify(exactly = 2) {
-            harness.sendManager.sendMessageMutation(
+            harness.sendManager.sendMessageMutationBytes(
                 BOB,
                 any(),
                 any(),
@@ -185,7 +185,7 @@ class E2eMessageMutationManagerTest {
 
         assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
         coVerify(exactly = 0) {
-            harness.sendManager.sendMessageMutation(any(), any(), any(), any(), any())
+            harness.sendManager.sendMessageMutationBytes(any(), any(), any(), any(), any())
         }
     }
 
@@ -193,7 +193,7 @@ class E2eMessageMutationManagerTest {
     fun `a dispatch failure leaves the local row untouched`() = runTest {
         val harness = Harness()
         coEvery {
-            harness.sendManager.sendMessageMutation(any(), any(), any(), any(), any())
+            harness.sendManager.sendMessageMutationBytes(any(), any(), any(), any(), any())
         } returns Outcome.Failure(AppError.Telephony("radio refused"))
 
         val outcome = harness.manager.editMessage(1L, "new text")
@@ -214,7 +214,7 @@ class E2eMessageMutationManagerTest {
 
         assertThat(outcome).isInstanceOf(Outcome.Failure::class.java)
         coVerify(exactly = 0) {
-            harness.sendManager.sendMessageMutation(any(), any(), any(), any(), any())
+            harness.sendManager.sendMessageMutationBytes(any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
             harness.applier.applyOwnDelete(any(), any(), any(), any(), any(), any())
@@ -229,7 +229,7 @@ class E2eMessageMutationManagerTest {
 
         assertThat(outcome).isInstanceOf(Outcome.Failure::class.java)
         coVerify(exactly = 0) {
-            harness.sendManager.sendMessageMutation(any(), any(), any(), any(), any())
+            harness.sendManager.sendMessageMutationBytes(any(), any(), any(), any(), any())
         }
     }
 
@@ -242,7 +242,7 @@ class E2eMessageMutationManagerTest {
         assertThat(harness.manager.deleteForEveryone(99L))
             .isInstanceOf(Outcome.Failure::class.java)
         coVerify(exactly = 0) {
-            harness.sendManager.sendMessageMutation(any(), any(), any(), any(), any())
+            harness.sendManager.sendMessageMutationBytes(any(), any(), any(), any(), any())
         }
     }
 
@@ -265,7 +265,7 @@ class E2eMessageMutationManagerTest {
             assertThat(harness.manager.deleteForEveryone(1L))
                 .isInstanceOf(Outcome.Failure::class.java)
             coVerify(exactly = 0) {
-                harness.sendManager.sendMessageMutation(any(), any(), any(), any(), any())
+                harness.sendManager.sendMessageMutationBytes(any(), any(), any(), any(), any())
             }
         }
     }
@@ -279,7 +279,7 @@ class E2eMessageMutationManagerTest {
 
         assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
         coVerify(exactly = 1) {
-            harness.groupSessions.encryptGroupMessage(
+            harness.groupSessions.encryptGroupMessageBytes(
                 listOf(BOB, CAROL),
                 any(),
                 null,
@@ -338,7 +338,7 @@ class E2eMessageMutationManagerTest {
 
         assertThat(outcome).isInstanceOf(Outcome.Failure::class.java)
         coVerify(exactly = 0) {
-            harness.groupSessions.encryptGroupMessage(any(), any(), any(), any(), any())
+            harness.groupSessions.encryptGroupMessageBytes(any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
             harness.sendManager.sendGroupMessageMutation(any(), any(), any(), any())

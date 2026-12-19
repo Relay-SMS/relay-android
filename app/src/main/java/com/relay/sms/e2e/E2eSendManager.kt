@@ -111,6 +111,7 @@ class E2eSendManager @Inject constructor(
             E2eSendGate.Decision.Encrypted(
                 editDeleteCapable = flags?.editDeleteCapable == true,
                 mediaDeleteCapable = flags?.mediaDeleteCapable == true,
+                compactBinaryCapable = flags?.compactBinaryCapable == true,
             )
         }
     }
@@ -128,6 +129,54 @@ class E2eSendManager @Inject constructor(
         if (E2eWireFormat.plaintextExceedsCap(body)) {
             return Outcome.Failure(AppError.Validation("message too long to send encrypted"))
         }
+        return sendEncryptedInternal(
+            localMessageId,
+            address,
+            body.toByteArray(Charsets.UTF_8),
+            date,
+            subId,
+            requestDeliveryReport,
+            attempt,
+            payloadType,
+        )
+    }
+
+    /**
+     * Compact binary twin (flags2 bit 3): [body] is a binary
+     * identified/reply envelope, not UTF-8 text. The caller
+     * already applied the character cap to the visible body;
+     * the fragment budget is enforced by the wire encoder.
+     */
+    override suspend fun sendEncryptedBytes(
+        localMessageId: Long,
+        address: String,
+        body: ByteArray,
+        date: Long,
+        subId: Int?,
+        requestDeliveryReport: Boolean,
+        attempt: Int,
+        payloadType: E2ePayloadType,
+    ): Outcome<Unit> = sendEncryptedInternal(
+        localMessageId,
+        address,
+        body,
+        date,
+        subId,
+        requestDeliveryReport,
+        attempt,
+        payloadType,
+    )
+
+    private suspend fun sendEncryptedInternal(
+        localMessageId: Long,
+        address: String,
+        body: ByteArray,
+        date: Long,
+        subId: Int?,
+        requestDeliveryReport: Boolean,
+        attempt: Int,
+        payloadType: E2ePayloadType,
+    ): Outcome<Unit> {
         val plan = when (
             val resolution = resolvePlan(localMessageId, address, body, attempt, payloadType)
         ) {
@@ -241,9 +290,16 @@ class E2eSendManager @Inject constructor(
         keyJson: String,
         date: Long,
         subId: Int?,
+    ): Outcome<Unit> = sendMediaKey(address, keyJson.toByteArray(Charsets.UTF_8), date, subId)
+
+    suspend fun sendMediaKey(
+        address: String,
+        keyPayload: ByteArray,
+        date: Long,
+        subId: Int?,
     ): Outcome<Unit> = sendControlMessage(
         address = address,
-        body = keyJson,
+        body = keyPayload,
         date = date,
         subId = subId,
         payloadType = E2ePayloadType.MEDIA_KEY,
@@ -271,7 +327,7 @@ class E2eSendManager @Inject constructor(
         subId: Int?,
     ): Outcome<Unit> = sendControlMessage(
         address = address,
-        body = requestJson,
+        body = requestJson.toByteArray(Charsets.UTF_8),
         date = date,
         subId = subId,
         payloadType = E2ePayloadType.MEDIA_KEY_REQUEST,
@@ -301,6 +357,19 @@ class E2eSendManager @Inject constructor(
         requestJson: String,
         date: Long,
         subId: Int?,
+    ): Outcome<Unit> = sendChunkRequestBytes(
+        address,
+        requestJson.toByteArray(Charsets.UTF_8),
+        date,
+        subId,
+    )
+
+    /** Compact binary twin of [sendChunkRequest] (flags2 bit 3). */
+    suspend fun sendChunkRequestBytes(
+        address: String,
+        requestJson: ByteArray,
+        date: Long,
+        subId: Int?,
     ): Outcome<Unit> = sendControlMessage(
         address = address,
         body = requestJson,
@@ -326,6 +395,21 @@ class E2eSendManager @Inject constructor(
     suspend fun sendMessageMutation(
         address: String,
         mutationJson: String,
+        date: Long,
+        subId: Int?,
+        payloadType: E2ePayloadType,
+    ): Outcome<Unit> = sendMessageMutationBytes(
+        address,
+        mutationJson.toByteArray(Charsets.UTF_8),
+        date,
+        subId,
+        payloadType,
+    )
+
+    /** Compact binary twin of [sendMessageMutation] (flags2 bit 3). */
+    suspend fun sendMessageMutationBytes(
+        address: String,
+        mutationJson: ByteArray,
         date: Long,
         subId: Int?,
         payloadType: E2ePayloadType,
@@ -358,6 +442,19 @@ class E2eSendManager @Inject constructor(
         keyJson: String,
         date: Long,
         subId: Int?,
+    ): Outcome<Unit> = sendSenderKeyBytes(
+        address,
+        keyJson.toByteArray(Charsets.UTF_8),
+        date,
+        subId,
+    )
+
+    /** Compact binary twin of [sendSenderKey] (flags2 bit 3). */
+    suspend fun sendSenderKeyBytes(
+        address: String,
+        keyJson: ByteArray,
+        date: Long,
+        subId: Int?,
     ): Outcome<Unit> = sendControlMessage(
         address = address,
         body = keyJson,
@@ -386,6 +483,19 @@ class E2eSendManager @Inject constructor(
         requestJson: String,
         date: Long,
         subId: Int?,
+    ): Outcome<Unit> = sendGroupKeyRequestBytes(
+        address,
+        requestJson.toByteArray(Charsets.UTF_8),
+        date,
+        subId,
+    )
+
+    /** Compact binary twin of [sendGroupKeyRequest] (flags2 bit 3). */
+    suspend fun sendGroupKeyRequestBytes(
+        address: String,
+        requestJson: ByteArray,
+        date: Long,
+        subId: Int?,
     ): Outcome<Unit> = sendControlMessage(
         address = address,
         body = requestJson,
@@ -400,6 +510,19 @@ class E2eSendManager @Inject constructor(
     suspend fun sendGroupLeave(
         address: String,
         leaveJson: String,
+        date: Long,
+        subId: Int?,
+    ): Outcome<Unit> = sendGroupLeaveBytes(
+        address,
+        leaveJson.toByteArray(Charsets.UTF_8),
+        date,
+        subId,
+    )
+
+    /** Compact binary twin of [sendGroupLeave] (flags2 bit 3). */
+    suspend fun sendGroupLeaveBytes(
+        address: String,
+        leaveJson: ByteArray,
         date: Long,
         subId: Int?,
     ): Outcome<Unit> = sendControlMessage(
@@ -511,7 +634,7 @@ class E2eSendManager @Inject constructor(
      */
     private suspend fun sendControlMessage(
         address: String,
-        body: String,
+        body: ByteArray,
         date: Long,
         subId: Int?,
         payloadType: E2ePayloadType,
@@ -589,7 +712,7 @@ class E2eSendManager @Inject constructor(
     private suspend fun resolvePlan(
         localMessageId: Long,
         address: String,
-        body: String,
+        body: ByteArray,
         attempt: Int,
         payloadType: E2ePayloadType,
     ): Resolution {
@@ -634,7 +757,7 @@ class E2eSendManager @Inject constructor(
     private suspend fun encryptFresh(
         localMessageId: Long,
         address: String,
-        body: String,
+        body: ByteArray,
         attempt: Int,
         payloadType: E2ePayloadType,
     ): Resolution {
@@ -654,7 +777,7 @@ class E2eSendManager @Inject constructor(
      */
     private suspend fun encryptToFragments(
         address: String,
-        body: String,
+        body: ByteArray,
         messageId: String,
         payloadType: E2ePayloadType,
     ): Resolution {
@@ -663,7 +786,7 @@ class E2eSendManager @Inject constructor(
                 AppError.Validation("no encryption session for this contact"),
             )
         val encrypted = runCatching {
-            crypto.get().encrypt(sessionId, body.toByteArray(Charsets.UTF_8))
+            crypto.get().encrypt(sessionId, body)
         }.onFailure { Timber.w(it, "E2E: encrypt failed") }.getOrNull()
             ?: return Resolution.Failed(AppError.Validation("couldn't encrypt this message"))
         // The ratchet advanced: re-pickle before the fragments go out,

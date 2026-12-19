@@ -9,6 +9,7 @@ package com.relay.sms.e2e
 
 import com.relay.sms.core.crypto.AeadCipher
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.e2e.CompactBinaryCodec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -540,6 +541,187 @@ object E2eMediaKeyMessage {
         )
     }
 
+    /**
+     * Binary single-file key (v4, 2026-12-18): the bare-minimum
+     * form Kristin asked for — ONE SMS segment in steady state.
+     * Layout: `[4][flags][key:32][mimeCode:1][mid:16?]`, 35
+     * bytes without a message id, 51 with one. No file id on the
+     * wire: it is derived from the key ([derivedFileIdFromKey]),
+     * so the part filename still matches. No size (the resolver
+     * accepts 0 and the GCM tag authenticates), no SHA-256, no
+     * filename (synthesized from the MIME code).
+     * Capability-gated (flags2 bit 3, the compact-binary era);
+     * peers without the bit keep v3/v1.
+     *
+     * Why this fits one segment where v3 needed two (and the
+     * verbose v1 three): one RLY1 fragment carries 142 base64
+     * chars = at most 105 payload bytes. A normal Olm message
+     * adds ~47 bytes (ratchet key, counter, MAC) plus the
+     * 3-byte payload header, leaving ~55 bytes of plaintext.
+     * The v3 JSON is ~124 chars (the 32-byte key alone is 43
+     * base64 chars, the UUID 22, plus syntax), so it can never
+     * fit one fragment; 51 binary bytes can. A pre-key message
+     * (first send after a re-establishment, before the peer
+     * replies) carries identity + base keys too and still
+     * costs two segments — steady state is one.
+     *
+     * Caption/thumbnail form (v5, same capability): a key
+     * carrying an encrypted caption and/or thumbnail used to
+     * fall back to the v3 JSON, where the AEAD envelopes rode
+     * base64-inside-JSON-inside-base64-fragments — a 1 KB
+     * thumbnail cost ~15 segments. V5 carries the envelopes
+     * RAW: `[5][flags][key:32][mimeCode:1][mid:16?]
+     * [capLen varint + cap?][thumbLen varint + thumb?]`
+     * (flags bit 1 = caption, bit 2 = thumbnail), ~11
+     * segments for the same thumbnail. The stored form is
+     * unchanged: the receiver re-encodes the raw envelopes to
+     * the base64 [MediaKey.captionB64] / [MediaKey.thumbB64]
+     * the rest of the app already reads.
+     */
+    const val BINARY_FORMAT_VERSION: Int = 4
+
+    /** Caption/thumbnail binary single-file key (see above). */
+    const val BINARY_CAPTION_FORMAT_VERSION: Int = 5
+
+    /** flags bit 0: a 16-byte message UUID follows the MIME code. */
+    private const val BINARY_FLAG_MESSAGE_ID: Int = 0x01
+
+    /** flags bit 1 (v5 / transfer): a raw caption envelope follows. */
+    private const val BINARY_FLAG_CAPTION: Int = 0x02
+
+    /** flags bit 2 (v5 / transfer): a raw thumbnail envelope follows. */
+    private const val BINARY_FLAG_THUMB: Int = 0x04
+
+    /** Largest raw caption envelope accepted (caption cap + AEAD overhead). */
+    private const val MAX_CAPTION_ENVELOPE_BYTES: Int = MAX_CAPTION_BYTES + 64
+
+    /** Largest raw thumbnail envelope accepted (received cap + AEAD overhead). */
+    private const val MAX_THUMB_ENVELOPE_BYTES: Int = MAX_RECEIVED_THUMB_BYTES + 64
+
+    /** File id derived from the per-file key: first 8 bytes of its SHA-256, hex. */
+    fun derivedFileIdFromKey(key: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(key)
+            .take(FILE_ID_HEX_CHARS / 2)
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    /** Whether [key] can ride the binary form (known MIME, derived id, sane envelopes). */
+    fun canEncodeBinary(key: MediaKey): Boolean =
+        key.id == derivedFileIdFromKey(key.key) &&
+            mimeCode(key.mime).length == 1 &&
+            rawEnvelope(key.captionB64, MAX_CAPTION_ENVELOPE_BYTES) != null &&
+            rawEnvelope(key.thumbB64, MAX_THUMB_ENVELOPE_BYTES) != null
+
+    /** The raw envelope behind a stored base64 field; empty when absent. */
+    private fun rawEnvelope(encoded: String?, maxBytes: Int): ByteArray? =
+        if (encoded == null) {
+            ByteArray(0)
+        } else {
+            decodeBase64(encoded)?.takeIf { it.isNotEmpty() && it.size <= maxBytes }
+        }
+
+    /**
+     * Encode the binary form (v4, or v5 when a caption or
+     * thumbnail rides); null when [canEncodeBinary] is false.
+     */
+    fun encodeBinary(key: MediaKey): ByteArray? {
+        if (!canEncodeBinary(key)) return null
+        val caption = rawEnvelope(key.captionB64, MAX_CAPTION_ENVELOPE_BYTES)
+            ?: return null
+        val thumb = rawEnvelope(key.thumbB64, MAX_THUMB_ENVELOPE_BYTES)
+            ?: return null
+        val mid = key.messageId?.takeIf {
+            runCatching { java.util.UUID.fromString(it) }.isSuccess
+        }
+        var flags = 0
+        if (mid != null) flags = flags or BINARY_FLAG_MESSAGE_ID
+        if (caption.isNotEmpty()) flags = flags or BINARY_FLAG_CAPTION
+        if (thumb.isNotEmpty()) flags = flags or BINARY_FLAG_THUMB
+        val version = if (caption.isEmpty() && thumb.isEmpty()) {
+            BINARY_FORMAT_VERSION
+        } else {
+            BINARY_CAPTION_FORMAT_VERSION
+        }
+        val writer = CompactBinaryCodec.Writer()
+            .byte(version)
+            .byte(flags)
+            .bytes(key.key)
+            .byte(mimeCode(key.mime)[0].code)
+        if (mid != null) writer.uuid(mid)
+        if (caption.isNotEmpty()) {
+            writer.varint(caption.size.toLong())
+            writer.bytes(caption)
+        }
+        if (thumb.isNotEmpty()) {
+            writer.varint(thumb.size.toLong())
+            writer.bytes(thumb)
+        }
+        return writer.build()
+    }
+
+    /** Decode the binary form (v4 or v5); null on anything malformed. Never throws. */
+    @Suppress("ReturnCount")
+    fun decodeBinary(bytes: ByteArray): MediaKey? {
+        if (bytes.size < 35) return null
+        val version = bytes[0].toInt() and 0xFF
+        if (version != BINARY_FORMAT_VERSION &&
+            version != BINARY_CAPTION_FORMAT_VERSION
+        ) {
+            return null
+        }
+        val reader = CompactBinaryCodec.Reader(bytes)
+        reader.tag()
+        val flags = reader.byte() ?: return null
+        val knownFlags = BINARY_FLAG_MESSAGE_ID or BINARY_FLAG_CAPTION or BINARY_FLAG_THUMB
+        if (flags and knownFlags.inv() != 0) return null
+        if (version == BINARY_FORMAT_VERSION &&
+            flags and (BINARY_FLAG_CAPTION or BINARY_FLAG_THUMB) != 0
+        ) {
+            return null
+        }
+        val keyBytes = reader.bytes(KEY_BYTES) ?: return null
+        val mime = mimeFromCode((reader.byte() ?: return null).toChar().toString())
+        if (mime.length == 1) return null
+        val mid = if (flags and BINARY_FLAG_MESSAGE_ID != 0) {
+            reader.uuid() ?: return null
+        } else {
+            null
+        }
+        val caption = readRawEnvelope(reader, flags, BINARY_FLAG_CAPTION, MAX_CAPTION_ENVELOPE_BYTES)
+        val thumb = readRawEnvelope(reader, flags, BINARY_FLAG_THUMB, MAX_THUMB_ENVELOPE_BYTES)
+        if (caption == null || thumb == null || !reader.exhausted()) return null
+        val id = derivedFileIdFromKey(keyBytes)
+        return MediaKey(
+            id = id,
+            key = keyBytes,
+            mime = mime,
+            sizeBytes = 0L,
+            sha256Hex = TRANSFER_SHA256,
+            fileName = "relay-media-$id." + mime.substringAfter('/'),
+            captionB64 = caption.takeIf { it.isNotEmpty() }
+                ?.let { Base64.getEncoder().encodeToString(it) },
+            thumbB64 = thumb.takeIf { it.isNotEmpty() }
+                ?.let { Base64.getEncoder().encodeToString(it) },
+            messageId = mid,
+        )
+    }
+
+    /**
+     * One length-prefixed raw envelope when [flag] is set:
+     * the bytes, empty when the flag is clear, null when
+     * malformed (truncated or over [maxBytes]).
+     */
+    private fun readRawEnvelope(
+        reader: CompactBinaryCodec.Reader,
+        flags: Int,
+        flag: Int,
+        maxBytes: Int,
+    ): ByteArray? {
+        if (flags and flag == 0) return ByteArray(0)
+        val length = reader.varint() ?: return null
+        if (length < 1 || length > maxBytes) return null
+        return reader.bytes(length.toInt())
+    }
+
     private fun hexToBytes(hex: String): ByteArray =
         ByteArray(hex.length / 2) { i ->
             hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
@@ -631,6 +813,129 @@ object E2eMediaKeyMessage {
             captionB64 = parsed.cap,
             thumbB64 = parsed.th,
             messageId = parsed.mid?.takeIf { MESSAGE_ID_REGEX.matches(it) },
+        )
+    }
+
+    /**
+     * Binary transfer envelope (v6, 2026-12-18, flags2 bit 3):
+     * the JSON envelope is ~221 bytes — three SMS segments —
+     * before any caption/thumbnail, which then ride
+     * base64-in-JSON. The binary form
+     * `[6][flags][master:32][kindCode][tid text][total varint]
+     * [chunkBytes varint][totalSize varint?][mime][leaderName
+     * text][mid:16?][cap raw?][thumb raw?]` is ~90 bytes
+     * (two segments) with the envelopes raw. Flags: bit 0
+     * message id, bit 1 caption, bit 2 thumbnail, bit 3 total
+     * size present, bit 4 MIME as text (clear = one-letter
+     * code). Only sent to a compact-binary peer (every member
+     * for a group, on top of the transfer-envelope bit); the
+     * receiver accepts both forms and validates this one
+     * against the same caps as [decodeTransfer].
+     */
+    const val BINARY_TRANSFER_FORMAT_VERSION: Int = 6
+
+    private const val BINARY_FLAG_TOTAL_SIZE: Int = 0x08
+    private const val BINARY_FLAG_MIME_TEXT: Int = 0x10
+    private val TRANSFER_KINDS: List<String> = listOf("media", "sticker", "pack")
+
+    /** Encode the binary transfer envelope; null when it cannot ride binary. */
+    @Suppress("ReturnCount")
+    fun encodeTransferBinary(key: TransferKey): ByteArray? {
+        if (!key.transferId.matches(TRANSFER_ID_REGEX)) return null
+        val kind = key.transferId.substringBefore(':')
+        val tid = key.transferId.substringAfter(':')
+        val caption = rawEnvelope(key.captionB64, MAX_CAPTION_ENVELOPE_BYTES) ?: return null
+        val thumb = rawEnvelope(key.thumbB64, MAX_THUMB_ENVELOPE_BYTES) ?: return null
+        val mid = key.messageId?.takeIf { MESSAGE_ID_REGEX.matches(it) }
+        val mime = mimeCode(key.mime)
+        var flags = 0
+        if (mid != null) flags = flags or BINARY_FLAG_MESSAGE_ID
+        if (caption.isNotEmpty()) flags = flags or BINARY_FLAG_CAPTION
+        if (thumb.isNotEmpty()) flags = flags or BINARY_FLAG_THUMB
+        if (key.totalSizeBytes != null) flags = flags or BINARY_FLAG_TOTAL_SIZE
+        if (mime.length != 1) flags = flags or BINARY_FLAG_MIME_TEXT
+        val writer = CompactBinaryCodec.Writer()
+            .byte(BINARY_TRANSFER_FORMAT_VERSION)
+            .byte(flags)
+            .bytes(key.master)
+            .byte(TRANSFER_KINDS.indexOf(kind))
+            .text(tid)
+            .varint(key.total.toLong())
+            .varint(key.chunkBytes.toLong())
+        if (key.totalSizeBytes != null) writer.varint(key.totalSizeBytes)
+        if (mime.length == 1) writer.byte(mime[0].code) else writer.text(key.mime)
+        writer.text(key.leaderName)
+        if (mid != null) writer.uuid(mid)
+        if (caption.isNotEmpty()) {
+            writer.varint(caption.size.toLong())
+            writer.bytes(caption)
+        }
+        if (thumb.isNotEmpty()) {
+            writer.varint(thumb.size.toLong())
+            writer.bytes(thumb)
+        }
+        return writer.build()
+    }
+
+    /** Decode the binary transfer envelope; null on anything malformed. */
+    @Suppress("ReturnCount", "ComplexCondition")
+    fun decodeTransferBinary(bytes: ByteArray): TransferKey? {
+        if (bytes.isEmpty() ||
+            (bytes[0].toInt() and 0xFF) != BINARY_TRANSFER_FORMAT_VERSION
+        ) {
+            return null
+        }
+        val reader = CompactBinaryCodec.Reader(bytes)
+        reader.tag()
+        val flags = reader.byte() ?: return null
+        val knownFlags = BINARY_FLAG_MESSAGE_ID or BINARY_FLAG_CAPTION or
+            BINARY_FLAG_THUMB or BINARY_FLAG_TOTAL_SIZE or BINARY_FLAG_MIME_TEXT
+        if (flags and knownFlags.inv() != 0) return null
+        val master = reader.bytes(KEY_BYTES) ?: return null
+        val kind = TRANSFER_KINDS.getOrNull(reader.byte() ?: return null) ?: return null
+        val tid = reader.text(64) ?: return null
+        val total = reader.varint() ?: return null
+        val chunkBytes = reader.varint() ?: return null
+        val totalSize = if (flags and BINARY_FLAG_TOTAL_SIZE != 0) {
+            reader.varint() ?: return null
+        } else {
+            null
+        }
+        val mime = if (flags and BINARY_FLAG_MIME_TEXT != 0) {
+            reader.text(64) ?: return null
+        } else {
+            mimeFromCode((reader.byte() ?: return null).toChar().toString())
+        }
+        val leaderName = reader.text(160) ?: return null
+        val mid = if (flags and BINARY_FLAG_MESSAGE_ID != 0) {
+            reader.uuid() ?: return null
+        } else {
+            null
+        }
+        val caption = readRawEnvelope(reader, flags, BINARY_FLAG_CAPTION, MAX_CAPTION_ENVELOPE_BYTES)
+        val thumb = readRawEnvelope(reader, flags, BINARY_FLAG_THUMB, MAX_THUMB_ENVELOPE_BYTES)
+        if (caption == null || thumb == null || !reader.exhausted()) return null
+        val transferId = "$kind:$tid"
+        val shapeOk = transferId.matches(TRANSFER_ID_REGEX) &&
+            total in 2..64 && chunkBytes in 1..(1024 * 1024)
+        val nameOk = leaderName.length in 1..160 &&
+            leaderName.contains("-1-of-$total.")
+        val mimeOk = mime.isNotBlank() && mime.none { it.isISOControl() }
+        val sizeOk = totalSize == null || totalSize in 1..(total * chunkBytes)
+        if (!shapeOk || !nameOk || !mimeOk || !sizeOk) return null
+        return TransferKey(
+            transferId = transferId,
+            master = master,
+            total = total.toInt(),
+            mime = mime,
+            leaderName = leaderName,
+            chunkBytes = chunkBytes.toInt(),
+            totalSizeBytes = totalSize?.takeIf { it > 0 },
+            captionB64 = caption.takeIf { it.isNotEmpty() }
+                ?.let { Base64.getEncoder().encodeToString(it) },
+            thumbB64 = thumb.takeIf { it.isNotEmpty() }
+                ?.let { Base64.getEncoder().encodeToString(it) },
+            messageId = mid,
         )
     }
 

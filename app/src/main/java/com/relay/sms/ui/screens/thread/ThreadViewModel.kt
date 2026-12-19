@@ -3345,7 +3345,14 @@ class ThreadViewModel @Inject constructor(
         val sender = runCatching { e2eEntryPoint() }.getOrNull()?.readReceiptSender()
             ?: return false
         return runCatching {
-            sender.sendReadReceipt(address, cachedSettings.value.sending.defaultSubId, readUpToMs)
+            sender.sendReadReceipt(
+                address,
+                cachedSettings.value.sending.defaultSubId,
+                readUpToMs,
+                e2eMessageId = ReadReceiptPolicy.newestReadableMessageId(
+                    _state.value.messages,
+                ),
+            )
         }.getOrDefault(false)
     }
 
@@ -3426,6 +3433,9 @@ class ThreadViewModel @Inject constructor(
                         members,
                         cachedSettings.value.sending.defaultSubId,
                         readUpToMs,
+                        e2eMessageId = ReadReceiptPolicy.newestReadableMessageId(
+                            _state.value.messages,
+                        ),
                     )
                 }.getOrDefault(false)
                 if (sent) readReceiptLastSentUpToMs = readUpToMs

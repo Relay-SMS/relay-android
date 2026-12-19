@@ -1698,8 +1698,8 @@
     <string name="sticker_pack_catalog_retry">Try again</string>
     <string name="sticker_pack_catalog_browse_more">Browse for more stickers</string>
     <string name="sticker_pack_help_title">Adding sticker packs</string>
-    <string name="sticker_pack_help_body">Paste a Signal or Telegram pack link above — those are free, and so are packs sent to you. Making your own pack from a ZIP or images is Relay Pro. Find packs at:</string>
-    <string name="sticker_pack_help_telegram_body">Paste a Telegram link above and Relay adds the pack. If a pack can\'t be added that way, convert it at z.tools or ConvertStickers.com, download the ZIP, then choose that ZIP here. Telegram packs are free to add.</string>
+    <string name="sticker_pack_help_body">Paste a Signal or Telegram pack link above. Making your own pack from a ZIP or images is Relay Pro. Find packs at:</string>
+    <string name="sticker_pack_help_telegram_body">Paste a Telegram link above and Relay adds the pack. If a pack can\'t be added that way, convert it at z.tools or ConvertStickers.com, download the ZIP, then choose that ZIP here.</string>
     <string name="sticker_pack_name_your_pack">Name your pack…</string>
     <string name="sticker_pack_tap_change">Tap to change emoji or rename</string>
     <string name="sticker_pack_remove_sticker_title">Remove this sticker?</string>

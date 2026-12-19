@@ -110,6 +110,14 @@ class StickerPackLinkTest {
         // The canonical URL always carries the exact case.
         assertThat(expected.url)
             .isEqualTo("https://t.me/addstickers/Cats_By_Example2")
+        // Catalog pack pages carrying the set name in the path
+        // (Kristin 2026-12-18) classify as that Telegram set.
+        assertThat(classifyPackLink("https://tlgrm.eu/stickers/Cats_By_Example2"))
+            .isEqualTo(expected)
+        assertThat(classifyPackLink("https://fstik.app/stickerSet/Cats_By_Example2"))
+            .isEqualTo(expected)
+        assertThat(classifyPackLink("https://tlgrm.eu/stickers")).isEqualTo(PackLink.Unknown)
+        assertThat(classifyPackLink("https://fstik.app/")).isEqualTo(PackLink.Unknown)
         assertThat(parseTelegramLink(telegramPackLink("Cats_By_Example2")))
             .isEqualTo(expected)
     }

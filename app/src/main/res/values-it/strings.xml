@@ -1301,8 +1301,8 @@
     <string name="sticker_pack_catalog_retry">Riprova</string>
     <string name="sticker_pack_catalog_browse_more">Scopri altri sticker</string>
     <string name="sticker_pack_help_title">Aggiungere pacchetti di sticker</string>
-    <string name="sticker_pack_help_body">Incolla qui sopra un link di un pacchetto Signal o Telegram: sono gratuiti, come i pacchetti che ti vengono inviati. Creare il tuo pacchetto da uno ZIP o da immagini è Relay Pro. Trova pacchetti su:</string>
-    <string name="sticker_pack_help_telegram_body">Incolli un link Telegram qui sopra e Relay aggiunge il pacchetto. Se un pacchetto non può essere aggiunto in questo modo, lo converta su z.tools o ConvertStickers.com, scarichi lo ZIP, poi scelga quello ZIP qui. Aggiungere pacchetti Telegram è gratuito.</string>
+    <string name="sticker_pack_help_body">Incolla qui sopra un link di un pacchetto Signal o Telegram. Creare il tuo pacchetto da uno ZIP o da immagini è Relay Pro. Trova pacchetti su:</string>
+    <string name="sticker_pack_help_telegram_body">Incolla qui sopra un link Telegram e Relay aggiunge il pacchetto. Se un pacchetto non può essere aggiunto in questo modo, convertilo su z.tools o ConvertStickers.com, scarica lo ZIP, poi scegli quello ZIP qui.</string>
     <string name="sticker_pack_name_your_pack">Dai un nome al pacchetto…</string>
     <string name="sticker_pack_tap_change">Tocca per cambiare emoji o rinominare</string>
     <string name="sticker_pack_remove_sticker_title">Rimuovere questo sticker?</string>

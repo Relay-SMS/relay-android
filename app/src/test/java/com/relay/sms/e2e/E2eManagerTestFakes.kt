@@ -283,6 +283,12 @@ internal class FakeE2ePeerDao : E2ePeerDao {
     override suspend fun setCompactMediaKeyAnnounced(address: String, announced: Boolean, updatedAt: Long) {
         peers[address]?.let { peers[address] = it.copy(compactMediaKeyAnnounced = announced, updatedAt = updatedAt) }
     }
+    override suspend fun setCompactBinaryCapable(address: String, capable: Boolean, updatedAt: Long) {
+        peers[address]?.let { peers[address] = it.copy(compactBinaryCapable = capable, updatedAt = updatedAt) }
+    }
+    override suspend fun setCompactBinaryAnnounced(address: String, announced: Boolean, updatedAt: Long) {
+        peers[address]?.let { peers[address] = it.copy(compactBinaryAnnounced = announced, updatedAt = updatedAt) }
+    }
     override suspend fun setHandshakeChannel(address: String, channel: String?, updatedAt: Long) {
         peers[address]?.let {
             peers[address] = it.copy(handshakeChannel = channel, updatedAt = updatedAt)

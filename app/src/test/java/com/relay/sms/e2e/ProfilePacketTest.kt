@@ -38,14 +38,47 @@ class ProfilePacketTest {
     }
 
     @Test
-    fun `a cleared name and no avatar round-trip as nulls`() {
+    fun `a cleared name and no avatar round-trip as a deliberate clear`() {
         val decoded = ProfilePacket.decode(
             ProfilePacket.encode(displayName = null, updatedAtMs = 42L, avatarHashHex = null),
         )
 
         assertThat(decoded).isEqualTo(
-            ProfilePacket.Decoded(displayName = null, updatedAtMs = 42L, avatarHashHex = null),
+            ProfilePacket.Decoded(
+                displayName = null,
+                updatedAtMs = 42L,
+                avatarHashHex = null,
+                deliberateClear = true,
+            ),
         )
+    }
+
+    @Test
+    fun `an unflagged empty packet is absence, never a deliberate clear`() {
+        // Older builds minted now-stamped empty packets from a
+        // lost/unreadable profile: same frame, no clear flag.
+        val legacy = ProfilePacket.encode(
+            displayName = null,
+            updatedAtMs = 42L,
+            avatarHashHex = null,
+        )
+        // Name-length byte sits at offset 22 (header 6 +
+        // timestamp 8 + hash 8); clear its deliberate-clear flag.
+        legacy[22] = 0
+        val decoded = ProfilePacket.decode(legacy)
+
+        assertThat(decoded?.displayName).isNull()
+        assertThat(decoded?.avatarHashHex).isNull()
+        assertThat(decoded?.deliberateClear).isFalse()
+    }
+
+    @Test
+    fun `an empty profile at stamp zero carries no clear flag`() {
+        val decoded = ProfilePacket.decode(
+            ProfilePacket.encode(displayName = null, updatedAtMs = 0L, avatarHashHex = null),
+        )
+
+        assertThat(decoded?.deliberateClear).isFalse()
     }
 
     @Test

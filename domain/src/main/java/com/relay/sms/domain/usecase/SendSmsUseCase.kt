@@ -260,6 +260,8 @@ class SendSmsUseCase @Inject constructor(
         val wireForm = identifiedWireForm(
             capable = (e2eDecision as? E2eSendGate.Decision.Encrypted)
                 ?.editDeleteCapable == true,
+            compactBinaryCapable = (e2eDecision as? E2eSendGate.Decision.Encrypted)
+                ?.compactBinaryCapable == true,
             localMirrorBody = localMirrorBody,
             payloadType = effectivePayloadType,
             replyQuote = replyQuote,
@@ -269,6 +271,7 @@ class SendSmsUseCase @Inject constructor(
             now = now,
         )
         val wireBody = wireForm.body
+        val wireBytes = wireForm.bytes
         val wirePayloadType = wireForm.payloadType
         val e2eMessageId = wireForm.e2eMessageId
         val e2eEncrypted = when (e2eDecision) {
@@ -472,15 +475,27 @@ class SendSmsUseCase @Inject constructor(
                         requestDeliveryReport = deliveryReports,
                     )
                 } else if (e2eEncrypted) {
-                    e2eGate.sendEncrypted(
-                        localMessageId = localId,
-                        address = r.raw,
-                        body = wireBody,
-                        date = now,
-                        subId = effectiveSubId,
-                        requestDeliveryReport = deliveryReports,
-                        payloadType = wirePayloadType,
-                    )
+                    if (wireBytes != null) {
+                        e2eGate.sendEncryptedBytes(
+                            localMessageId = localId,
+                            address = r.raw,
+                            body = wireBytes,
+                            date = now,
+                            subId = effectiveSubId,
+                            requestDeliveryReport = deliveryReports,
+                            payloadType = wirePayloadType,
+                        )
+                    } else {
+                        e2eGate.sendEncrypted(
+                            localMessageId = localId,
+                            address = r.raw,
+                            body = wireBody,
+                            date = now,
+                            subId = effectiveSubId,
+                            requestDeliveryReport = deliveryReports,
+                            payloadType = wirePayloadType,
+                        )
+                    }
                 } else {
                     sender.send(localId, r.raw, dispatchedPlainBody, effectiveSubId, deliveryReports)
                 }
@@ -586,25 +601,35 @@ class SendSmsUseCase @Inject constructor(
         }
     }
 
-    /** The wire form of one encrypted text: legacy, or identified when capable. */
+    /**
+     * The wire form of one encrypted text: legacy, or
+     * identified when capable. [bytes] is the compact binary
+     * form (flags2 bit 3) when one was built — it is not valid
+     * UTF-8, so it travels through the gates' byte twins and
+     * [body] then holds only the legacy spelling (unused).
+     */
     private data class IdentifiedWireForm(
         val body: String,
         val payloadType: E2ePayloadType,
         val e2eMessageId: String?,
+        val bytes: ByteArray? = null,
     )
 
     /**
      * Edit/delete — upgrades an ordinary encrypted text to an
      * identified envelope (or a reply envelope carrying the id)
-     * only when the peer / every group member declared bit 4.
-     * A reaction, a non-capable peer, or an envelope that would
-     * exceed the cap keeps the legacy payload byte-identically,
-     * so an old build never receives an unknown type and the
-     * message still sends (it just cannot be edited or deleted
-     * for everyone).
+     * only when the peer / every group member declared bit 4,
+     * in the compact binary form when they also declared
+     * flags2 bit 3 (a reply uses the binary form on bit 3
+     * alone, without an id). A reaction, a non-capable peer,
+     * or an envelope that would exceed the cap keeps the
+     * legacy payload byte-identically, so an old build never
+     * receives an unknown type and the message still sends
+     * (it just cannot be edited or deleted for everyone).
      */
     private fun identifiedWireForm(
         capable: Boolean,
+        compactBinaryCapable: Boolean,
         localMirrorBody: String?,
         payloadType: E2ePayloadType,
         replyQuote: ReplyQuote?,
@@ -614,14 +639,49 @@ class SendSmsUseCase @Inject constructor(
         now: Long,
     ): IdentifiedWireForm {
         val legacy = IdentifiedWireForm(legacyBody, payloadType, null)
-        if (!capable || localMirrorBody != null || payloadType == E2ePayloadType.REACTION) {
+        if (localMirrorBody != null || payloadType == E2ePayloadType.REACTION) {
             return legacy
         }
-        val candidateId = E2eMessageMutationCodec.newMessageId()
+        if (!capable && !(compactBinaryCapable && replyQuote != null)) {
+            return legacy
+        }
+        val candidateId = if (capable) E2eMessageMutationCodec.newMessageId() else null
+        if (compactBinaryCapable) {
+            // Compact binary (flags2 bit 3): 25 bytes of
+            // overhead instead of the JSON envelope's ~88, so a
+            // short text fits one SMS segment. The id rides
+            // only with edit/delete capability, like the JSON
+            // form; a reply without it is still identified by
+            // its payload type alone.
+            val binary = if (replyQuote != null) {
+                E2eReplyEnvelope.encodeBinary(replyQuote, finalBody, candidateId)
+            } else {
+                E2eMessageMutationCodec.encodeIdentifiedBinary(
+                    checkNotNull(candidateId),
+                    rev = 0,
+                    at = now,
+                    body = finalBody,
+                )
+            }
+            return if (finalBody.length <= E2eMessageMutationCodec.MAX_WIRE_CHARS) {
+                IdentifiedWireForm(
+                    body = legacyBody,
+                    payloadType = if (replyQuote != null) {
+                        E2ePayloadType.TEXT_REPLY
+                    } else {
+                        identifiedType
+                    },
+                    e2eMessageId = candidateId,
+                    bytes = binary,
+                )
+            } else {
+                legacy
+            }
+        }
         val candidateBody = replyQuote?.let {
             E2eReplyEnvelope.encode(it, finalBody, candidateId)
         } ?: E2eMessageMutationCodec.encodeIdentified(
-            candidateId,
+            checkNotNull(candidateId),
             rev = 0,
             at = now,
             body = finalBody,
@@ -728,6 +788,7 @@ class SendSmsUseCase @Inject constructor(
                 // member ever receives an unknown type.
                 val wireForm = identifiedWireForm(
                     capable = decision.editDeleteCapable,
+                    compactBinaryCapable = decision.compactBinaryCapable,
                     localMirrorBody = localMirrorBody,
                     payloadType = payloadType,
                     replyQuote = replyQuote,
@@ -737,6 +798,7 @@ class SendSmsUseCase @Inject constructor(
                     now = now,
                 )
                 val wireBody = wireForm.body
+                val wireBytes = wireForm.bytes
                 val wirePayloadType = wireForm.payloadType
                 val e2eMessageId = wireForm.e2eMessageId
                 // The optimistic bubble: a group TEXT echo lands
@@ -757,15 +819,24 @@ class SendSmsUseCase @Inject constructor(
                 } else {
                     null
                 }
-                when (
-                    val encrypted = groupGate.encryptGroupMessage(
+                val encryptOutcome = if (wireBytes != null) {
+                    groupGate.encryptGroupMessageBytes(
+                        memberAddresses,
+                        wireBytes,
+                        effectiveSubId,
+                        now,
+                        wirePayloadType,
+                    )
+                } else {
+                    groupGate.encryptGroupMessage(
                         memberAddresses,
                         wireBody,
                         effectiveSubId,
                         now,
                         wirePayloadType,
                     )
-                ) {
+                }
+                when (val encrypted = encryptOutcome) {
                     is Outcome.Success -> Outcome.Success(
                         GroupSendPlan(encrypted.value.fragments, earlyEchoId),
                     )

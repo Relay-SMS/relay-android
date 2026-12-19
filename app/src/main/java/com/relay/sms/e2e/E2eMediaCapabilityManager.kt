@@ -216,6 +216,7 @@ class E2eMediaCapabilityManager @Inject constructor(
         groupRejoinCapable: Boolean = false,
         transferKeyCapable: Boolean = false,
         compactMediaKeyCapable: Boolean = false,
+        compactBinaryCapable: Boolean = false,
         channel: HandshakeChannel? = null,
     ) {
         runCatching {
@@ -243,6 +244,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 groupRejoinCapable = groupRejoinCapable,
                 transferKeyCapable = transferKeyCapable,
                 compactMediaKeyCapable = compactMediaKeyCapable,
+                compactBinaryCapable = compactBinaryCapable,
                 now = now,
             )
             Timber.i(
@@ -251,7 +253,8 @@ class E2eMediaCapabilityManager @Inject constructor(
                     "editDelete=$editDeleteCapable, mediaDelete=$mediaDeleteCapable, " +
                     "avatarMms=$avatarMmsCapable, groupLeave=$groupLeaveCapable, " +
                     "groupRejoin=$groupRejoinCapable, transferKey=$transferKeyCapable, " +
-                    "compactMediaKey=$compactMediaKeyCapable)",
+                    "compactMediaKey=$compactMediaKeyCapable, " +
+                    "compactBinary=$compactBinaryCapable)",
             )
             // No receipt event here: [E2eHandshakeHandler] already
             // recorded this packet under `e2e-capability-received`
@@ -278,7 +281,7 @@ class E2eMediaCapabilityManager @Inject constructor(
             later.editDeleteAnnounced && later.mediaDeleteAnnounced &&
             later.avatarMmsAnnounced && later.groupLeaveAnnounced &&
             later.groupRejoinAnnounced && later.transferKeyAnnounced &&
-            later.compactMediaKeyAnnounced
+            later.compactMediaKeyAnnounced && later.compactBinaryAnnounced
     }
 
     /**
@@ -336,6 +339,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 groupRejoinAnnounced = true,
                 transferKeyAnnounced = true,
                 compactMediaKeyAnnounced = true,
+                compactBinaryAnnounced = true,
                 now = now,
             )
             Timber.i("E2E: capability declaration sent")

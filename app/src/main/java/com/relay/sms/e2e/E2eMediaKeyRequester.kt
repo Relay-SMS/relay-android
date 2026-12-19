@@ -155,23 +155,34 @@ class E2eMediaKeyRequester @Inject constructor(
             if (isRateLimited("media-key-resend", requester, fileId, now)) return
             val key = mediaKeys.get(fileId) ?: return
             markRequested("media-key-resend", requester, fileId, now)
-            val compact = runCatching {
-                peers?.laterCapabilityFlags(requester)?.compactMediaKeyCapable
-            }.getOrNull() == true
-            val json = transferEnvelopeJson(key)
-                ?: if (compact) {
-                    E2eMediaKeyMessage.encodeCompact(key)
+            val flags = runCatching {
+                peers?.laterCapabilityFlags(requester)
+            }.getOrNull()
+            val payload = transferEnvelopePayload(
+                key,
+                compactBinary = flags?.compactBinaryCapable == true,
+            )
+                ?: if (flags?.compactBinaryCapable == true) {
+                    E2eMediaKeyMessage.encodeBinary(key)
+                        ?: E2eMediaKeyMessage.encodeCompact(key).toByteArray(Charsets.UTF_8)
+                } else if (flags?.compactMediaKeyCapable == true) {
+                    E2eMediaKeyMessage.encodeCompact(key).toByteArray(Charsets.UTF_8)
                 } else {
-                    E2eMediaKeyMessage.encode(key)
+                    E2eMediaKeyMessage.encode(key).toByteArray(Charsets.UTF_8)
                 }
-            sendManager.sendMediaKey(requester, json, now, subId)
+            sendManager.sendMediaKey(requester, payload, now, subId)
         }.onFailure { Timber.w(it, "E2E: media key re-send failed") }
     }
 
-    /** Rebuilds the one transfer envelope from the retained leader row. */
-    private suspend fun transferEnvelopeJson(
+    /**
+     * Rebuilds the one transfer envelope from the retained
+     * leader row — binary (v6) for a compact-binary requester,
+     * the JSON envelope otherwise.
+     */
+    private suspend fun transferEnvelopePayload(
         key: E2eMediaKeyMessage.MediaKey,
-    ): String? {
+        compactBinary: Boolean,
+    ): ByteArray? {
         val transferId = key.transferId
         val leader = transferId?.let { mediaKeys.transferLeader(it) }
         val master = leader?.transferMaster
@@ -184,19 +195,25 @@ class E2eMediaKeyRequester @Inject constructor(
         val complete = transferId != null && leader != null && master != null
         val named = total != null && leaderName != null
         return if (complete && named) {
-            E2eMediaKeyMessage.encodeTransfer(
-                E2eMediaKeyMessage.TransferKey(
-                    transferId = E2eMediaKeyMessage.wireTransferId(transferId),
-                    master = master,
-                    total = total,
-                    mime = leader.mime,
-                    leaderName = leaderName,
-                    chunkBytes = com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES,
-                    captionB64 = leader.captionB64,
-                    thumbB64 = leader.thumbB64,
-                    messageId = leader.messageId,
-                ),
+            val envelope = E2eMediaKeyMessage.TransferKey(
+                transferId = E2eMediaKeyMessage.wireTransferId(transferId),
+                master = master,
+                total = total,
+                mime = leader.mime,
+                leaderName = leaderName,
+                chunkBytes = com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES,
+                captionB64 = leader.captionB64,
+                thumbB64 = leader.thumbB64,
+                messageId = leader.messageId,
             )
+            if (compactBinary) {
+                E2eMediaKeyMessage.encodeTransferBinary(envelope)
+                    ?: E2eMediaKeyMessage.encodeTransfer(envelope)
+                        .toByteArray(Charsets.UTF_8)
+            } else {
+                E2eMediaKeyMessage.encodeTransfer(envelope)
+                    .toByteArray(Charsets.UTF_8)
+            }
         } else {
             null
         }

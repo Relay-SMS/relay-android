@@ -11,6 +11,7 @@ import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.datastore.DataStorePeerProfileStore
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -253,6 +254,33 @@ internal class E2eHandshakeSignalHandler(
     }
 
     /**
+     * The outgoing-date cutoff a receipt actually covers.
+     * V2 names the newest readable message: mark up to that
+     * exact row in this conversation (its date is our own
+     * send time, so the match is exact). Legacy watermark-only
+     * receipts get the carrier-second tolerance: the reader's
+     * incoming date is truncated to whole seconds while our
+     * outgoing date carries millis, so the covered message
+     * sits up to 999ms past the watermark — without this,
+     * `date <= watermark` missed it and Read never showed
+     * (Kristin 2026-12-18). An unknown ID (message deleted
+     * here) falls back to the same tolerance.
+     */
+    private suspend fun resolveReceiptCutoff(
+        conversationId: Long,
+        readUpToMs: Long,
+        e2eMessageId: String?,
+    ): Long {
+        if (e2eMessageId != null) {
+            val row = runCatching { messageDao.findByE2eMessageId(e2eMessageId) }
+                .getOrNull()
+                ?.firstOrNull { it.conversationId == conversationId && it.direction == MessageDirection.OUTGOING }
+            if (row != null) return row.date
+        }
+        return readUpToMs + LEGACY_RECEIPT_TOLERANCE_MS
+    }
+
+    /**
      * Round 68 — read receipts (Relay-to-Relay, 1:1): resolve
      * the sender's 1:1 conversation and stamp `read_at` on its
      * outgoing messages dated at or before the receipt's "read
@@ -278,8 +306,10 @@ internal class E2eHandshakeSignalHandler(
      */
     suspend fun handleReadReceipt(
         address: String,
-        readUpToMs: Long,
+        receipt: ReadReceiptPacket.Decoded,
+        now: Long = System.currentTimeMillis(),
     ): Boolean {
+        val readUpToMs = receipt.readUpToMs
         if (isBlocked(address)) return false
         val repo = peerActivity.conversationRepo
         if (repo != null) {
@@ -287,8 +317,13 @@ internal class E2eHandshakeSignalHandler(
                 repo.findOneToOneConversationId(address)
             }.getOrNull()
             if (conversationId != null) {
+                val cutoffMs = resolveReceiptCutoff(
+                    conversationId,
+                    readUpToMs,
+                    receipt.e2eMessageId,
+                )
                 runCatching {
-                    messageDao.markOutgoingReadUpTo(conversationId, readUpToMs)
+                    messageDao.markOutgoingReadUpTo(conversationId, cutoffMs, now)
                 }
                 // Carrier recovery proof: the peer read an
                 // outgoing message dated after the carrier
@@ -339,9 +374,11 @@ internal class E2eHandshakeSignalHandler(
      */
     suspend fun handleGroupReadReceipt(
         address: String,
-        groupIdHex: String,
-        readUpToMs: Long,
+        receipt: GroupReadReceiptPacket.Decoded,
+        now: Long = System.currentTimeMillis(),
     ): Boolean {
+        val groupIdHex = receipt.groupIdHex
+        val readUpToMs = receipt.readUpToMs
         if (isBlocked(address)) return false
         val conversationId = runCatching {
             groupSessions.conversationIdForGroup(groupIdHex, members = null)
@@ -350,8 +387,13 @@ internal class E2eHandshakeSignalHandler(
             optionalStores.groupReadStore?.let { store ->
                 runCatching { store.record(conversationId, address, readUpToMs) }
             }
+            val cutoffMs = resolveReceiptCutoff(
+                conversationId,
+                readUpToMs,
+                receipt.e2eMessageId,
+            )
             runCatching {
-                messageDao.markOutgoingReadUpTo(conversationId, readUpToMs)
+                messageDao.markOutgoingReadUpTo(conversationId, cutoffMs, now)
             }
             // Same carrier recovery proof as the 1:1 receipt.
             runCatching {
@@ -543,6 +585,24 @@ internal class E2eHandshakeSignalHandler(
         subId: Int? = null,
     ): Boolean {
         if (isBlocked(address)) return false
+        // Absence is not a clear (Kristin 2026-12-18): an
+        // empty packet without the deliberate-clear flag came
+        // from a sender whose profile was lost/unreadable (or
+        // an older build minting now-stamped empties). It must
+        // never win last-writer-wins, clear the held profile,
+        // or draw an ack — acking each one spent a Profile
+        // segment per establishment. Ignored entirely; the
+        // sender re-saving a name/avatar heals the held copy.
+        if (packet.displayName == null && packet.avatarHashHex == null &&
+            !packet.deliberateClear
+        ) {
+            recorder.recordEvent(
+                "avatar-profile-received",
+                "Profile received; ignored empty packet without " +
+                    "deliberate-clear flag; no apply, no ack.",
+            )
+            return true
+        }
         val store = optionalStores.peerProfileStore ?: return true
         val sender = address.canonicalPhone()
         // Serialized with chunk completion: profile and
@@ -914,6 +974,9 @@ internal class E2eHandshakeSignalHandler(
     private companion object {
         /** Minimum spacing between stranded-profile heal requests to one peer. */
         const val PROFILE_HEAL_MIN_INTERVAL_MS: Long = 5 * 60 * 1000L
+
+        /** Carrier timestamps truncate to whole seconds; see [resolveReceiptCutoff]. */
+        const val LEGACY_RECEIPT_TOLERANCE_MS: Long = 999L
     }
 
     /** True (and stamps the throttle) when a heal request may go to [sender]. */

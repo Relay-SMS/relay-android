@@ -234,6 +234,17 @@ object E2eHandshake {
     private const val COMPACT_MEDIA_KEY_FLAG: Int = 0x04
 
     /**
+     * Flags2 bit 3: compact binary packets (2026-12-18) — binary
+     * media keys (v4/v5 + transfer envelope), identified/edit/delete,
+     * sender-key distribution, leave/rejoin, chunk request/cancel
+     * and reply envelopes. One bit for the whole era: it had not
+     * shipped when the later forms joined it, so a peer declaring
+     * it decodes every compact form; a peer without it only ever
+     * receives the legacy JSON forms.
+     */
+    private const val COMPACT_BINARY_FLAG: Int = 0x08
+
+    /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
      * Retry (round 47). A non-const val — `0x80` does not fit a Byte
      * literal, so the const form cannot spell it.
@@ -400,6 +411,8 @@ object E2eHandshake {
             val transferKeyCapable: Boolean = false,
             /** Compact v3 media key (flags2 bit 2). */
             val compactMediaKeyCapable: Boolean = false,
+            /** Compact binary packets incl. binary media key (flags2 bit 3). */
+            val compactBinaryCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -497,7 +510,11 @@ object E2eHandshake {
                     )
                     .toByte()
             this[CAPABILITY_FLAGS_OFFSET + 1] =
-                (GROUP_REJOIN_FLAG or TRANSFER_KEY_FLAG or COMPACT_MEDIA_KEY_FLAG).toByte()
+                (
+                    GROUP_REJOIN_FLAG or TRANSFER_KEY_FLAG or
+                        COMPACT_MEDIA_KEY_FLAG or COMPACT_BINARY_FLAG
+                    )
+                    .toByte()
         }
     }
 
@@ -702,6 +719,8 @@ object E2eHandshake {
                 transferKeyCapable = (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and TRANSFER_KEY_FLAG) != 0,
                 compactMediaKeyCapable =
                 (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and COMPACT_MEDIA_KEY_FLAG) != 0,
+                compactBinaryCapable =
+                (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and COMPACT_BINARY_FLAG) != 0,
             )
         }
 

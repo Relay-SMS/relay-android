@@ -629,13 +629,19 @@ class E2eReceiveManagerGroupTest {
             ),
         )
         coEvery {
-            harness.groupSessions.onSenderKeyReceived(any(), any(), any(), any(), any())
+            harness.groupSessions.onSenderKeyReceivedBytes(any(), any(), any(), any(), any())
         } returns true
 
         harness.feed(harness.bobFragments(json, E2eWireFormat.PayloadType.SENDER_KEY))
 
         coVerify(exactly = 1) {
-            harness.groupSessions.onSenderKeyReceived(BOB, json, 3, NOW, true)
+            harness.groupSessions.onSenderKeyReceivedBytes(
+                BOB,
+                json.toByteArray(Charsets.UTF_8),
+                3,
+                NOW,
+                true,
+            )
         }
         // Silent, like a media key: no message, no notification.
         coVerify(exactly = 0) {
@@ -649,13 +655,18 @@ class E2eReceiveManagerGroupTest {
         val harness = Harness()
         val json = E2eGroupSenderKeyMessage.encodeKeyRequest(GROUP_ID)
         coEvery {
-            harness.groupSessions.onKeyRequestReceived(any(), any(), any(), any())
+            harness.groupSessions.onKeyRequestReceivedBytes(any(), any(), any(), any())
         } just Runs
 
         harness.feed(harness.bobFragments(json, E2eWireFormat.PayloadType.GROUP_KEY_REQUEST))
 
         coVerify(exactly = 1) {
-            harness.groupSessions.onKeyRequestReceived(BOB, json, 3, NOW)
+            harness.groupSessions.onKeyRequestReceivedBytes(
+                BOB,
+                json.toByteArray(Charsets.UTF_8),
+                3,
+                NOW,
+            )
         }
         coVerify(exactly = 0) {
             harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())

@@ -22,6 +22,19 @@ import java.nio.charset.StandardCharsets
  *
  *     [RLYH:4][version:1][type:1=0x0F][updated at:8][avatar hash:8][name len:1][name UTF-8]
  *
+ * The name-length byte's high bit is the deliberate-clear
+ * flag: set only when the sender explicitly cleared BOTH
+ * name and avatar (empty profile, real edit stamp). An
+ * empty packet WITHOUT the flag is absence, not a clear —
+ * older builds minted now-stamped empty packets from a
+ * lost/unreadable profile store, which won last-writer-wins,
+ * cleared the receiver's held profile, and drew an ack every
+ * establishment (Kristin 2026-12-18). Receivers ignore an
+ * unflagged empty packet entirely: no apply, no ack. The
+ * name is at most 109 bytes, so the high bit was free; an
+ * older build reads the flagged length as a size mismatch
+ * and drops a deliberate clear silently until it updates.
+ *
  * Type `0x0F` is the next free type in the shared `RLYH`
  * data-SMS space (`0x01` probe, `0x02` bundle, `0x03`
  * capability, `0x04` typing, `0x05` group typing, `0x06`
@@ -103,6 +116,9 @@ object ProfilePacket {
     private const val NAME_LENGTH_OFFSET: Int = AVATAR_HASH_OFFSET + AVATAR_HASH_BYTES
     private const val VERSION: Byte = 0x01
 
+    /** Deliberate-clear flag: high bit of the name-length byte. */
+    private const val CLEAR_FLAG: Int = 0x80
+
     private val MAGIC: ByteArray = byteArrayOf(0x52, 0x4C, 0x59, 0x48) // "RLYH"
 
     /** A decoded profile update: the sender's display name, when, and their avatar hash. */
@@ -117,6 +133,13 @@ object ProfilePacket {
          * the sender has no avatar.
          */
         val avatarHashHex: String?,
+        /**
+         * True only for an explicit clear of both name and
+         * avatar. An empty packet without it is absence (a
+         * lost/unreadable sender profile), never a clear —
+         * receivers ignore it. See the class KDoc.
+         */
+        val deliberateClear: Boolean = false,
     )
 
     /**
@@ -138,13 +161,21 @@ object ProfilePacket {
         } ?: ByteArray(AVATAR_HASH_BYTES)
         val nameBytes = truncateUtf8(displayName.orEmpty(), MAX_NAME_BYTES)
             .toByteArray(StandardCharsets.UTF_8)
+        // Deliberate clear: empty name, no avatar, real edit
+        // stamp. An empty profile at stamp 0 is absent and
+        // never sends (ProfileSender); if one is encoded
+        // anyway it carries no flag and receivers ignore it.
+        val deliberateClear = nameBytes.isEmpty() &&
+            avatarHashHex == null && updatedAtMs > 0L
         return ByteArray(MIN_PACKET_BYTES + nameBytes.size).apply {
             MAGIC.copyInto(this, 0)
             this[4] = VERSION
             this[5] = TYPE_PROFILE
             ByteBuffer.wrap(this, UPDATED_AT_OFFSET, Long.SIZE_BYTES).putLong(updatedAtMs)
             hashBytes.copyInto(this, AVATAR_HASH_OFFSET)
-            this[NAME_LENGTH_OFFSET] = nameBytes.size.toByte()
+            this[NAME_LENGTH_OFFSET] = (
+                nameBytes.size or if (deliberateClear) CLEAR_FLAG else 0
+                ).toByte()
             nameBytes.copyInto(this, MIN_PACKET_BYTES)
         }
     }
@@ -163,9 +194,9 @@ object ProfilePacket {
      * throws on input.
      */
     fun decode(bytes: ByteArray): Decoded? {
-        val nameLength = bytes.getOrNull(NAME_LENGTH_OFFSET)?.toInt()?.and(0xFF)
+        val lengthByte = bytes.getOrNull(NAME_LENGTH_OFFSET)?.toInt()?.and(0xFF) ?: 0
+        val nameLength = lengthByte.and(CLEAR_FLAG.inv() and 0xFF)
         val isProfile = bytes.size in MIN_PACKET_BYTES..MAX_PACKET_BYTES &&
-            nameLength != null &&
             bytes.size == MIN_PACKET_BYTES + nameLength &&
             bytes.copyOfRange(0, 4).contentEquals(MAGIC) &&
             bytes[4] == VERSION &&
@@ -174,10 +205,17 @@ object ProfilePacket {
             val nameBytes = bytes.copyOfRange(MIN_PACKET_BYTES, bytes.size)
             decodeUtf8Strict(nameBytes)?.let { name ->
                 val hashBytes = bytes.copyOfRange(AVATAR_HASH_OFFSET, AVATAR_HASH_OFFSET + AVATAR_HASH_BYTES)
+                val avatarHashHex =
+                    hashBytes.toHex().takeIf { it != "0000000000000000" }
                 Decoded(
                     displayName = name.takeIf { it.isNotEmpty() },
                     updatedAtMs = ByteBuffer.wrap(bytes, UPDATED_AT_OFFSET, Long.SIZE_BYTES).long,
-                    avatarHashHex = hashBytes.toHex().takeIf { it != "0000000000000000" },
+                    avatarHashHex = avatarHashHex,
+                    // The flag only means a clear on a fully
+                    // empty packet; anywhere else it is noise
+                    // from a malformed frame, never a clear.
+                    deliberateClear = lengthByte and CLEAR_FLAG != 0 &&
+                        name.isEmpty() && avatarHashHex == null,
                 )
             }
         } else {

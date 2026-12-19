@@ -7,6 +7,8 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.domain.e2e.CompactBinaryCodec
+import com.relay.sms.domain.e2e.CompactBinaryCodec.toHex
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -37,6 +39,11 @@ import kotlinx.serialization.json.Json
  * Fields mirror [E2eChunkRequestMessage]: `kind` `"m"` HD
  * media / `"s"` sticker (pack = `"s"` + `zip`), `ext` from the
  * same allowlists, `total` capped at the video chunk cap.
+ *
+ * Compact binary form (2026-12-18, flags2 bit 3):
+ * `[0xC6][flags][extCode][total][tidLen][tid bytes]` — the
+ * request form minus the bitmap and key flag. Only sent to a
+ * compact-binary peer; the receiver accepts both forms.
  * Pure Kotlin; [decode] never throws.
  */
 object E2eChunkCancelMessage {
@@ -101,6 +108,53 @@ object E2eChunkCancelMessage {
         return cancel.tid.matches(TID_REGEX) &&
             cancel.ext in extensions &&
             cancel.total in 1..E2eChunkRequestMessage.MAX_TOTAL
+    }
+
+    /** Binary flags bit 0: sticker kind (clear = media). */
+    private const val BINARY_FLAG_STICKER: Int = 0x01
+
+    /** Encode one cancel in the compact binary form. Throws on a caller bug. */
+    fun encodeBinary(cancel: Cancel): ByteArray {
+        require(isValid(cancel)) { "invalid chunk cancel" }
+        val tid = checkNotNull(CompactBinaryCodec.hexToBytes(cancel.tid))
+        return CompactBinaryCodec.Writer()
+            .byte(CompactBinaryCodec.TAG_CHUNK_CANCEL)
+            .byte(if (cancel.kind == E2eChunkRequestMessage.KIND_STICKER) BINARY_FLAG_STICKER else 0)
+            .byte(E2eChunkRequestMessage.extensionCode(cancel.ext))
+            .byte(cancel.total)
+            .byte(tid.size)
+            .bytes(tid)
+            .build()
+    }
+
+    /** Decode a cancel from either form; null when malformed. */
+    @Suppress("ReturnCount")
+    fun decodeBytes(plaintext: ByteArray): Cancel? {
+        if (plaintext.isEmpty() ||
+            (plaintext[0].toInt() and 0xFF) != CompactBinaryCodec.TAG_CHUNK_CANCEL
+        ) {
+            return decode(plaintext.toString(Charsets.UTF_8))
+        }
+        val reader = CompactBinaryCodec.Reader(plaintext)
+        if (reader.tag() != CompactBinaryCodec.TAG_CHUNK_CANCEL) return null
+        val flags = reader.byte() ?: return null
+        if (flags and BINARY_FLAG_STICKER.inv() != 0) return null
+        val ext = E2eChunkRequestMessage.extensionForCode(reader.byte() ?: return null)
+            ?: return null
+        val total = reader.byte() ?: return null
+        val tidBytes = reader.bytes(reader.byte() ?: return null) ?: return null
+        if (!reader.exhausted()) return null
+        val cancel = Cancel(
+            tid = tidBytes.toHex(),
+            kind = if (flags and BINARY_FLAG_STICKER != 0) {
+                E2eChunkRequestMessage.KIND_STICKER
+            } else {
+                E2eChunkRequestMessage.KIND_MEDIA
+            },
+            ext = ext,
+            total = total,
+        )
+        return cancel.takeIf(::isValid)
     }
 
     /** The cancel JSON wire shape. */

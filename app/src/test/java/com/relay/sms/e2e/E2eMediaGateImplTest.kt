@@ -83,11 +83,11 @@ class E2eMediaGateImplTest {
             every { context.cacheDir } returns tempDir
             every { context.filesDir } returns tempDir
             every { probeManager.probeForSend(any(), any()) } just Runs
-            val keyJsonSlot = slot<String>()
+            val keyJsonSlot = slot<ByteArray>()
             coEvery {
                 sendManager.sendMediaKey(any(), capture(keyJsonSlot), any(), any())
             } answers {
-                keyJsons += keyJsonSlot.captured
+                keyJsons += String(keyJsonSlot.captured, Charsets.UTF_8)
                 keySendResult
             }
         }

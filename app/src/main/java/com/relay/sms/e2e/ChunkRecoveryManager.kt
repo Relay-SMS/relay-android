@@ -216,14 +216,22 @@ class ChunkRecoveryManager @Inject constructor(
             } == true
             if (userBlocked) return@runCatching false
             if (peers.state(sender) != E2ePeerState.ENCRYPTED) return@runCatching false
-            if (!peers.laterCapabilityFlags(sender).chunkRecoveryCapable) return@runCatching false
+            val flags = peers.laterCapabilityFlags(sender)
+            if (!flags.chunkRecoveryCapable) return@runCatching false
             if (!claimRequestSlot(clockKey, present.size, now)) return@runCatching false
             for (fileId in keyMissing) {
                 mediaKeyRequester.requestMediaKey(sender, fileId, subId, now)
             }
-            val sent = sendManager.sendChunkRequest(
+            // Compact binary request (flags2 bit 3): ~16 bytes
+            // instead of the JSON form's ~92 — one segment.
+            val payload = if (flags.compactBinaryCapable) {
+                E2eChunkRequestMessage.encodeBinary(request)
+            } else {
+                E2eChunkRequestMessage.encode(request).toByteArray(Charsets.UTF_8)
+            }
+            val sent = sendManager.sendChunkRequestBytes(
                 sender.canonicalPhone(),
-                E2eChunkRequestMessage.encode(request),
+                payload,
                 now,
                 subId,
             )
@@ -265,14 +273,18 @@ class ChunkRecoveryManager @Inject constructor(
                 if (peers.state(address) != E2ePeerState.ENCRYPTED) {
                     return@runCatching false
                 }
-                if (!peers.laterCapabilityFlags(address)
-                        .chunkRecoveryCapable
-                ) {
+                val flags = peers.laterCapabilityFlags(address)
+                if (!flags.chunkRecoveryCapable) {
                     return@runCatching false
                 }
-                sendManager.sendChunkRequest(
+                val payload = if (flags.compactBinaryCapable) {
+                    E2eChunkCancelMessage.encodeBinary(cancel)
+                } else {
+                    E2eChunkCancelMessage.encode(cancel).toByteArray(Charsets.UTF_8)
+                }
+                sendManager.sendChunkRequestBytes(
                     address.canonicalPhone(),
-                    E2eChunkCancelMessage.encode(cancel),
+                    payload,
                     now,
                     null,
                 ) is Outcome.Success

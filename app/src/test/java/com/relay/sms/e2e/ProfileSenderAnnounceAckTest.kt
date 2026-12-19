@@ -277,7 +277,8 @@ class ProfileSenderAnnounceAckTest {
         // 2026-12-17 +2 Profile: a peer re-announcing an
         // unchanged profile drew an ack every time. One ack
         // per stamp inside the window, persisted; the
-        // sender's 5-minute retry still earns one.
+        // sender's 5-minute retry earns no second ack, the
+        // 30-minute retry does (2026-12-18 tightening).
         val file = java.io.File(
             java.nio.file.Files.createTempDirectory("profile-ack").toFile(),
             "clock.txt",
@@ -301,10 +302,13 @@ class ProfileSenderAnnounceAckTest {
         ).apply { nowMs = { now } }
         assertThat(restarted.sendProfileAck("5551234567", null, 456L, null)).isFalse()
         assertThat(recording.sent).hasSize(1)
-        // A newer stamp acks at once; the same stamp acks
-        // again once the window passes (the retry packet).
+        // A newer stamp acks at once; the same stamp does
+        // not ack on the 5-minute retry packet, and acks
+        // again on the 30-minute one.
         assertThat(restarted.sendProfileAck("5551234567", null, 789L, null)).isTrue()
-        now += ProfileSender.ACK_DEDUPE_MS
+        now += 5 * 60_000L
+        assertThat(restarted.sendProfileAck("5551234567", null, 456L, null)).isFalse()
+        now += 25 * 60_000L
         assertThat(restarted.sendProfileAck("5551234567", null, 456L, null)).isTrue()
         assertThat(recording.sent).hasSize(3)
     }

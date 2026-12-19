@@ -7,6 +7,8 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.domain.e2e.CompactBinaryCodec
+import com.relay.sms.domain.e2e.CompactBinaryCodec.toHex
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -55,6 +57,18 @@ import kotlinx.serialization.json.Json
  * unknown payload type and turns it into an undecryptable
  * placeholder plus a re-probe, so the capability gate is what
  * keeps that from happening.
+ *
+ * Compact binary form (2026-12-18, flags2 bit 3): the JSON
+ * request is ~92 bytes — two SMS segments for a recovery
+ * ping. The binary form `[0xC5][flags][extCode][total]
+ * [tidLen][tid bytes][missing bitmap]` (flags bit 0 = sticker
+ * kind, bit 1 = keys owed; the bitmap has one bit per chunk,
+ * so even a 64-chunk transfer's full missing set is 8 bytes)
+ * is ~16 bytes for a typical transfer: one segment. Only
+ * sent to a peer that declared compact-binary capability (on
+ * top of chunk-recovery); the receiver accepts both forms
+ * and validates the binary form against the same allowlists
+ * and caps as the JSON form.
  *
  * Pure Kotlin, no Android APIs — fully unit-testable on the JVM.
  * [decode] never throws: anything malformed returns null, and
@@ -207,6 +221,88 @@ object E2eChunkRequestMessage {
             missing = missing,
         )
     }
+
+    /** Every extension either kind allows, in wire-code order. */
+    private val EXTENSIONS_BY_CODE: List<String> =
+        (MEDIA_EXTENSIONS + STICKER_EXTENSIONS).distinct().sorted()
+
+    /** Binary flags bit 0: sticker kind (clear = media). */
+    private const val BINARY_FLAG_STICKER: Int = 0x01
+
+    /** Binary flags bit 1: present chunks are missing their keys. */
+    private const val BINARY_FLAG_KEY: Int = 0x02
+
+    /**
+     * Encode one chunk request in the compact binary form.
+     * Throws on an invalid request, like [encode].
+     */
+    fun encodeBinary(request: Request): ByteArray {
+        require(isValid(request)) { "invalid chunk request" }
+        val tid = checkNotNull(CompactBinaryCodec.hexToBytes(request.tid))
+        var flags = 0
+        if (request.kind == KIND_STICKER) flags = flags or BINARY_FLAG_STICKER
+        if (request.key) flags = flags or BINARY_FLAG_KEY
+        val bitmap = ByteArray((request.total + 7) / 8)
+        for (index in request.missing) {
+            val bit = index - 1
+            bitmap[bit / 8] = (bitmap[bit / 8].toInt() or (1 shl (bit % 8))).toByte()
+        }
+        return CompactBinaryCodec.Writer()
+            .byte(CompactBinaryCodec.TAG_CHUNK_REQUEST)
+            .byte(flags)
+            .byte(EXTENSIONS_BY_CODE.indexOf(request.ext))
+            .byte(request.total)
+            .byte(tid.size)
+            .bytes(tid)
+            .bytes(bitmap)
+            .build()
+    }
+
+    /** Decode a chunk request from either form; null when malformed. */
+    @Suppress("ReturnCount")
+    fun decodeBytes(plaintext: ByteArray): Request? {
+        if (plaintext.isEmpty() ||
+            (plaintext[0].toInt() and 0xFF) != CompactBinaryCodec.TAG_CHUNK_REQUEST
+        ) {
+            return decode(plaintext.toString(Charsets.UTF_8))
+        }
+        val reader = CompactBinaryCodec.Reader(plaintext)
+        if (reader.tag() != CompactBinaryCodec.TAG_CHUNK_REQUEST) return null
+        val flags = reader.byte() ?: return null
+        if (flags and (BINARY_FLAG_STICKER or BINARY_FLAG_KEY).inv() != 0) return null
+        val ext = EXTENSIONS_BY_CODE.getOrNull(reader.byte() ?: return null) ?: return null
+        val total = reader.byte() ?: return null
+        val tidBytes = reader.bytes(reader.byte() ?: return null) ?: return null
+        if (total !in 1..MAX_TOTAL) return null
+        val bitmap = reader.bytes((total + 7) / 8) ?: return null
+        if (!reader.exhausted()) return null
+        // Bits past the total are malformed, not extra chunks.
+        val spareBits = bitmap.size * 8 - total
+        if (spareBits > 0 &&
+            (bitmap.last().toInt() and 0xFF) ushr (8 - spareBits) != 0
+        ) {
+            return null
+        }
+        val missing = (1..total).filter { index ->
+            val bit = index - 1
+            bitmap[bit / 8].toInt() and (1 shl (bit % 8)) != 0
+        }
+        val request = Request(
+            tid = tidBytes.toHex(),
+            kind = if (flags and BINARY_FLAG_STICKER != 0) KIND_STICKER else KIND_MEDIA,
+            ext = ext,
+            total = total,
+            missing = missing,
+            key = flags and BINARY_FLAG_KEY != 0,
+        )
+        return request.takeIf(::isValid)
+    }
+
+    /** The wire code for [ext], shared with the cancel form. */
+    internal fun extensionCode(ext: String): Int = EXTENSIONS_BY_CODE.indexOf(ext)
+
+    /** The extension for a wire [code], shared with the cancel form. */
+    internal fun extensionForCode(code: Int): String? = EXTENSIONS_BY_CODE.getOrNull(code)
 
     /** The chunk-request JSON wire shape. */
     @Serializable

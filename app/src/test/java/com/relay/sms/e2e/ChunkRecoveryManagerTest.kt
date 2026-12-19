@@ -64,7 +64,7 @@ class ChunkRecoveryManagerTest {
         val sendManager: E2eSendManager = mockk()
         val mediaKeyRequester: E2eMediaKeyRequester = mockk(relaxed = true)
         val clientActionSender: ClientActionSender = mockk(relaxed = true)
-        val sentJson = slot<String>()
+        val sentJson = slot<ByteArray>()
         val manager: ChunkRecoveryManager
 
         init {
@@ -75,7 +75,7 @@ class ChunkRecoveryManagerTest {
                 updatedAt = NOW,
             )
             coEvery {
-                sendManager.sendChunkRequest(any(), capture(sentJson), any(), any())
+                sendManager.sendChunkRequestBytes(any(), capture(sentJson), any(), any())
             } returns Outcome.Success(Unit)
             manager = ChunkRecoveryManager(
                 peers = E2ePeerRepository(peerDao),
@@ -117,7 +117,7 @@ class ChunkRecoveryManagerTest {
         val sent = harness.render()
 
         assertThat(sent).isTrue()
-        val decoded = E2eChunkRequestMessage.decode(harness.sentJson.captured)
+        val decoded = E2eChunkRequestMessage.decodeBytes(harness.sentJson.captured)
         assertThat(decoded!!.tid).isEqualTo(TID)
         assertThat(decoded.kind).isEqualTo("m")
         assertThat(decoded.ext).isEqualTo("mp4")
@@ -133,7 +133,7 @@ class ChunkRecoveryManagerTest {
         val sent = harness.render(lastChunkAtMs = NOW - 2 * MINUTE)
 
         assertThat(sent).isFalse()
-        coVerify(exactly = 0) { harness.sendManager.sendChunkRequest(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { harness.sendManager.sendChunkRequestBytes(any(), any(), any(), any()) }
     }
 
     @Test
@@ -143,7 +143,7 @@ class ChunkRecoveryManagerTest {
         val sent = harness.render(present = (1..20).toList())
 
         assertThat(sent).isFalse()
-        coVerify(exactly = 0) { harness.sendManager.sendChunkRequest(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { harness.sendManager.sendChunkRequestBytes(any(), any(), any(), any()) }
     }
 
     @Test
@@ -153,7 +153,7 @@ class ChunkRecoveryManagerTest {
         val sent = harness.render(encrypted = false)
 
         assertThat(sent).isFalse()
-        coVerify(exactly = 0) { harness.sendManager.sendChunkRequest(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { harness.sendManager.sendChunkRequestBytes(any(), any(), any(), any()) }
     }
 
     @Test
@@ -163,7 +163,7 @@ class ChunkRecoveryManagerTest {
         val sent = harness.render()
 
         assertThat(sent).isFalse()
-        coVerify(exactly = 0) { harness.sendManager.sendChunkRequest(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { harness.sendManager.sendChunkRequestBytes(any(), any(), any(), any()) }
         coVerify(exactly = 0) {
             harness.mediaKeyRequester.requestMediaKey(any(), any(), any(), any())
         }
@@ -191,7 +191,7 @@ class ChunkRecoveryManagerTest {
         coVerify(exactly = 2) {
             harness.clientActionSender.requestChunkRecovery(7L, TID)
         }
-        coVerify(exactly = 0) { harness.sendManager.sendChunkRequest(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { harness.sendManager.sendChunkRequestBytes(any(), any(), any(), any()) }
     }
 
     @Test
@@ -201,7 +201,7 @@ class ChunkRecoveryManagerTest {
         val sent = harness.render()
 
         assertThat(sent).isFalse()
-        coVerify(exactly = 0) { harness.sendManager.sendChunkRequest(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { harness.sendManager.sendChunkRequestBytes(any(), any(), any(), any()) }
     }
 
     @Test
@@ -211,7 +211,7 @@ class ChunkRecoveryManagerTest {
         val sent = harness.render()
 
         assertThat(sent).isFalse()
-        coVerify(exactly = 0) { harness.sendManager.sendChunkRequest(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { harness.sendManager.sendChunkRequestBytes(any(), any(), any(), any()) }
     }
 
     @Test
@@ -234,7 +234,7 @@ class ChunkRecoveryManagerTest {
         assertThat(harness.render(lastChunkAtMs = stall, now = NOW + 103 * MINUTE)).isTrue()
         assertThat(harness.render(lastChunkAtMs = stall, now = NOW + 163 * MINUTE)).isTrue()
 
-        coVerify(exactly = 6) { harness.sendManager.sendChunkRequest(any(), any(), any(), any()) }
+        coVerify(exactly = 6) { harness.sendManager.sendChunkRequestBytes(any(), any(), any(), any()) }
     }
 
     @Test
@@ -294,7 +294,7 @@ class ChunkRecoveryManagerTest {
         )
 
         assertThat(sent).isTrue()
-        val decoded = E2eChunkRequestMessage.decode(harness.sentJson.captured)
+        val decoded = E2eChunkRequestMessage.decodeBytes(harness.sentJson.captured)
         assertThat(decoded!!.missing).isEmpty()
         assertThat(decoded.key).isTrue()
         coVerify(exactly = 1) {
@@ -309,6 +309,6 @@ class ChunkRecoveryManagerTest {
         val sent = harness.render(total = 65, present = listOf(1))
 
         assertThat(sent).isFalse()
-        coVerify(exactly = 0) { harness.sendManager.sendChunkRequest(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { harness.sendManager.sendChunkRequestBytes(any(), any(), any(), any()) }
     }
 }

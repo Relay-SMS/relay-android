@@ -375,6 +375,8 @@ class E2ePeerRepository @Inject constructor(
         val transferKeyAnnounced: Boolean = false,
         val compactMediaKeyCapable: Boolean = false,
         val compactMediaKeyAnnounced: Boolean = false,
+        val compactBinaryCapable: Boolean = false,
+        val compactBinaryAnnounced: Boolean = false,
     )
 
     suspend fun laterCapabilityFlags(address: String): LaterCapabilityFlags {
@@ -398,6 +400,8 @@ class E2ePeerRepository @Inject constructor(
             transferKeyAnnounced = row?.transferKeyAnnounced == true,
             compactMediaKeyCapable = row?.compactMediaKeyCapable == true,
             compactMediaKeyAnnounced = row?.compactMediaKeyAnnounced == true,
+            compactBinaryCapable = row?.compactBinaryCapable == true,
+            compactBinaryAnnounced = row?.compactBinaryAnnounced == true,
         )
     }
 
@@ -433,6 +437,8 @@ class E2ePeerRepository @Inject constructor(
         transferKeyAnnounced: Boolean? = null,
         compactMediaKeyCapable: Boolean? = null,
         compactMediaKeyAnnounced: Boolean? = null,
+        compactBinaryCapable: Boolean? = null,
+        compactBinaryAnnounced: Boolean? = null,
         now: Long = System.currentTimeMillis(),
     ) {
         val key = address.canonicalPhone()
@@ -455,6 +461,8 @@ class E2ePeerRepository @Inject constructor(
         transferKeyAnnounced?.let { peerDao.setTransferKeyAnnounced(key, it, now) }
         compactMediaKeyCapable?.let { peerDao.setCompactMediaKeyCapable(key, it, now) }
         compactMediaKeyAnnounced?.let { peerDao.setCompactMediaKeyAnnounced(key, it, now) }
+        compactBinaryCapable?.let { peerDao.setCompactBinaryCapable(key, it, now) }
+        compactBinaryAnnounced?.let { peerDao.setCompactBinaryAnnounced(key, it, now) }
     }
 
     /**

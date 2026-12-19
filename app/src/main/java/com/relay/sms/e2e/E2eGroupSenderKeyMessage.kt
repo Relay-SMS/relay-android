@@ -7,6 +7,9 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.domain.e2e.CompactBinaryCodec
+import com.relay.sms.domain.e2e.CompactBinaryCodec.members
+import com.relay.sms.domain.e2e.CompactBinaryCodec.toHex
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.util.Base64
@@ -70,6 +73,19 @@ import java.util.Base64
  * distribution record is the clock). A request for a group the
  * responder has no key for — or from an address that is not a
  * member — is ignored.
+ *
+ * Compact binary form (2026-12-18, flags2 bit 3): the JSON
+ * distribution is ~187 bytes for a 3-member group — three SMS
+ * segments to EVERY member on every (re)distribution. The
+ * binary form `[0xC2][gen varint][kid:8][key:32][members]`
+ * (packed phones, group id omitted — it derives from the
+ * member list and the receiver re-derives and checks it,
+ * exactly like the JSON form) is ~61 bytes: two segments.
+ * Only sent to a member that declared compact-binary
+ * capability, and only when every member address packs; a
+ * non-packable address keeps the legacy JSON form. The key
+ * request gets the same treatment (`[0xC7][group:16]`, 17
+ * bytes vs 49) for consistency. Receivers accept both forms.
  *
  * Pure Kotlin, no Android APIs — fully unit-testable on the JVM.
  * [decodeDistribution] / [decodeKeyRequest] never throw:
@@ -240,6 +256,81 @@ object E2eGroupSenderKeyMessage {
         }.getOrNull() ?: return null
         if (parsed.v != FORMAT_VERSION) return null
         return parsed.group.takeIf(E2eGroupWireFormat::isValidGroupIdHex)
+    }
+
+    /** Largest member list a binary distribution may carry. */
+    private const val MAX_BINARY_MEMBERS: Int = 256
+
+    /**
+     * Encode a distribution in the compact binary form, or
+     * null when a member address cannot pack (the caller then
+     * sends the legacy JSON form).
+     */
+    fun encodeDistributionBinary(distribution: SenderKeyDistribution): ByteArray? {
+        val kid = CompactBinaryCodec.hexToBytes(distribution.keyId) ?: return null
+        val members = CompactBinaryCodec.packMembers(distribution.members) ?: return null
+        return CompactBinaryCodec.Writer()
+            .byte(CompactBinaryCodec.TAG_SENDER_KEY)
+            .varint(distribution.generation.toLong())
+            .bytes(kid)
+            .bytes(distribution.key)
+            .bytes(members)
+            .build()
+    }
+
+    /**
+     * Decode a distribution from either form: compact binary
+     * when the tag says so, legacy JSON otherwise. The group
+     * id is re-derived from the member list in both forms.
+     */
+    @Suppress("ReturnCount")
+    fun decodeDistributionBytes(plaintext: ByteArray): SenderKeyDistribution? {
+        if (plaintext.isEmpty() ||
+            (plaintext[0].toInt() and 0xFF) != CompactBinaryCodec.TAG_SENDER_KEY
+        ) {
+            return decodeDistribution(plaintext.toString(Charsets.UTF_8))
+        }
+        val reader = CompactBinaryCodec.Reader(plaintext)
+        if (reader.tag() != CompactBinaryCodec.TAG_SENDER_KEY) return null
+        val generation = reader.varint() ?: return null
+        val kid = reader.bytes(E2eGroupWireFormat.KEY_ID_BYTES) ?: return null
+        val key = reader.bytes(E2eGroupWireFormat.SENDER_KEY_BYTES) ?: return null
+        val rawMembers = reader.members(MAX_BINARY_MEMBERS) ?: return null
+        if (!reader.exhausted() || generation !in 1..Int.MAX_VALUE.toLong()) return null
+        val members = E2eGroupWireFormat.canonicalMembers(rawMembers)
+        if (members.size < MIN_MEMBERS || members.size != rawMembers.size) return null
+        return SenderKeyDistribution(
+            groupId = E2eGroupWireFormat.deriveGroupIdHex(members),
+            keyId = kid.toHex(),
+            key = key,
+            members = members,
+            generation = generation.toInt(),
+        )
+    }
+
+    /** Encode a key request in the compact binary form (17 bytes). */
+    fun encodeKeyRequestBinary(groupId: String): ByteArray? {
+        val raw = CompactBinaryCodec.hexToBytes(groupId) ?: return null
+        if (raw.size != E2eGroupWireFormat.GROUP_ID_BYTES) return null
+        return CompactBinaryCodec.Writer()
+            .byte(CompactBinaryCodec.TAG_KEY_REQUEST)
+            .bytes(raw)
+            .build()
+    }
+
+    /** Decode a key request from either form; null when malformed. */
+    @Suppress("ReturnCount")
+    fun decodeKeyRequestBytes(plaintext: ByteArray): String? {
+        if (plaintext.isEmpty() ||
+            (plaintext[0].toInt() and 0xFF) != CompactBinaryCodec.TAG_KEY_REQUEST
+        ) {
+            return decodeKeyRequest(plaintext.toString(Charsets.UTF_8))
+        }
+        val reader = CompactBinaryCodec.Reader(plaintext)
+        if (reader.tag() != CompactBinaryCodec.TAG_KEY_REQUEST) return null
+        val raw = reader.bytes(E2eGroupWireFormat.GROUP_ID_BYTES) ?: return null
+        if (!reader.exhausted()) return null
+        return raw.toHex()
     }
 
     /**

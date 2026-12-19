@@ -203,11 +203,26 @@ class E2eGroupRejoinManager @Inject constructor(
                 .getOrDefault(false)
         }
         if (!allCapable) return false
-        val json = E2eGroupLeaveMessage.encodeRejoin(
-            E2eGroupLeaveMessage.Rejoin(groupId, members, tombstone.leaverAddress, now),
+        val rejoin = E2eGroupLeaveMessage.Rejoin(
+            groupId,
+            members,
+            tombstone.leaverAddress,
+            now,
         )
+        val json = E2eGroupLeaveMessage.encodeRejoin(rejoin)
         for (member in others) {
-            if (sendManager.sendGroupLeave(member, json, now, subId) !is Outcome.Success) {
+            // Compact binary notice (flags2 bit 3) per member,
+            // like the leave notice.
+            val compactBinary = runCatching {
+                peers.laterCapabilityFlags(member).compactBinaryCapable
+            }.getOrDefault(false)
+            val payload = if (compactBinary) {
+                E2eGroupLeaveMessage.encodeRejoinBinary(rejoin)
+                    ?: json.toByteArray(Charsets.UTF_8)
+            } else {
+                json.toByteArray(Charsets.UTF_8)
+            }
+            if (sendManager.sendGroupLeaveBytes(member, payload, now, subId) !is Outcome.Success) {
                 return false
             }
         }
@@ -230,8 +245,21 @@ class E2eGroupRejoinManager @Inject constructor(
         plaintext: String,
         subId: Int? = null,
         now: Long = System.currentTimeMillis(),
+    ): Boolean = onRejoinReceivedBytes(
+        senderAddress,
+        plaintext.toByteArray(Charsets.UTF_8),
+        subId,
+        now,
+    )
+
+    @Suppress("ReturnCount")
+    suspend fun onRejoinReceivedBytes(
+        senderAddress: String,
+        plaintext: ByteArray,
+        subId: Int? = null,
+        now: Long = System.currentTimeMillis(),
     ): Boolean {
-        val rejoin = E2eGroupLeaveMessage.decodeRejoin(plaintext) ?: return false
+        val rejoin = E2eGroupLeaveMessage.decodeRejoinBytes(plaintext) ?: return false
         val sender = senderAddress.canonicalPhone()
         val own = groupSessions.ownNumber() ?: return false
         if (sender !in rejoin.members || own !in rejoin.members) return false

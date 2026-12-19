@@ -228,7 +228,7 @@ class E2eHandshakeHandler @Inject constructor(
         // [ProfileAvatarChunkPacket]) are 17..140 bytes, also
         // disjoint by type byte.
         val presence = PresencePacket.decode(data)
-        val receipt = ReadReceiptPacket.decode(data)
+        val receipt = ReadReceiptPacket.decodePacket(data)
         val groupReceipt = GroupReadReceiptPacket.decode(data)
         val statusRequest = BootStatusRequestPacket.decode(data)
         val groupStatusRequest = GroupBootStatusRequestPacket.decode(data)
@@ -256,11 +256,11 @@ class E2eHandshakeHandler @Inject constructor(
                 groupLastViewed.groupIdHex,
                 groupLastViewed.viewedAtMs,
             )
-            receipt != null -> signalHandler.handleReadReceipt(address, receipt)
+            receipt != null -> signalHandler.handleReadReceipt(address, receipt, now)
             groupReceipt != null -> signalHandler.handleGroupReadReceipt(
                 address,
-                groupReceipt.groupIdHex,
-                groupReceipt.readUpToMs,
+                groupReceipt,
+                now,
             )
             statusRequest != null -> signalHandler.handleStatusRequest(address, statusRequest)
             groupStatusRequest != null -> signalHandler.handleGroupStatusRequest(address, groupStatusRequest)
@@ -400,7 +400,8 @@ class E2eHandshakeHandler @Inject constructor(
                         "group leave=${packet.groupLeaveCapable}; " +
                         "group rejoin=${packet.groupRejoinCapable}; " +
                         "transfer key=${packet.transferKeyCapable}; " +
-                        "compact media key=${packet.compactMediaKeyCapable}.",
+                        "compact media key=${packet.compactMediaKeyCapable}; " +
+                        "compact binary=${packet.compactBinaryCapable}.",
                 )
                 mediaCapability.onDeclarationReceived(
                     address,
@@ -417,6 +418,7 @@ class E2eHandshakeHandler @Inject constructor(
                     groupRejoinCapable = packet.groupRejoinCapable,
                     transferKeyCapable = packet.transferKeyCapable,
                     compactMediaKeyCapable = packet.compactMediaKeyCapable,
+                    compactBinaryCapable = packet.compactBinaryCapable,
                     channel = channel,
                 )
                 true

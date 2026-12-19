@@ -7,6 +7,8 @@
 
 package com.relay.sms.domain.reply
 
+import com.relay.sms.domain.e2e.CompactBinaryCodec
+import com.relay.sms.domain.e2e.CompactBinaryCodec.phone
 import com.relay.sms.domain.e2e.E2eMessageMutationCodec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -214,6 +216,88 @@ object E2eReplyEnvelope {
             quote = ReplyQuote(senderAddress = envelope.q, text = envelope.t),
             body = envelope.b,
             e2eMessageId = envelope.id,
+        )
+    }
+
+    // Compact binary form (2026-12-18, flags2 bit 3): the JSON
+    // envelope's syntax + 36-char UUID cost ~60 bytes over the
+    // excerpt and body, putting a typical short reply at two
+    // SMS segments. The binary form —
+    // `[0xC8][flags][uuid:16?][sender?][excerpt][body]` — keeps
+    // the FULL excerpt (never shortened: the receiver resolves
+    // the target by excerpt prefix, and a shorter prefix could
+    // bind the quote to the wrong message) and packs a phone
+    // sender to 6 bytes. Only sent to a compact-binary peer
+    // (every member, for a group); [decodeBytes] accepts the
+    // legacy JSON form too.
+    private const val BINARY_FLAG_ID: Int = 0x01
+    private const val BINARY_FLAG_SENDER_PACKED: Int = 0x02
+    private const val BINARY_FLAG_SENDER_TEXT: Int = 0x04
+    private const val MAX_EXCERPT_BYTES: Int = ReplyQuote.QUOTE_MAX_CHARS * 4
+    private const val MAX_SENDER_BYTES: Int = 320
+    private const val MAX_BODY_BYTES: Int = 32_000
+
+    /** Encodes the envelope in the compact binary form. */
+    fun encodeBinary(quote: ReplyQuote, body: String, e2eMessageId: String? = null): ByteArray {
+        val packedSender = quote.senderAddress?.let { CompactBinaryCodec.packPhone(it) }
+        var flags = 0
+        if (e2eMessageId != null) flags = flags or BINARY_FLAG_ID
+        if (packedSender != null) {
+            flags = flags or BINARY_FLAG_SENDER_PACKED
+        } else if (quote.senderAddress != null) {
+            flags = flags or BINARY_FLAG_SENDER_TEXT
+        }
+        val writer = CompactBinaryCodec.Writer()
+            .byte(CompactBinaryCodec.TAG_REPLY)
+            .byte(flags)
+        if (e2eMessageId != null) writer.uuid(e2eMessageId)
+        if (packedSender != null) {
+            writer.bytes(packedSender)
+        } else if (quote.senderAddress != null) {
+            writer.text(quote.senderAddress)
+        }
+        writer.text(quote.excerpt)
+        writer.bytes(body.toByteArray(Charsets.UTF_8))
+        return writer.build()
+    }
+
+    /**
+     * Decodes an envelope from either form: compact binary when
+     * the tag says so, legacy JSON otherwise. Null when
+     * malformed — the caller then treats the plaintext as an
+     * ordinary body, exactly like [decode].
+     */
+    @Suppress("ReturnCount")
+    fun decodeBytes(plaintext: ByteArray): DecodedEnvelope? {
+        if (plaintext.isEmpty() ||
+            (plaintext[0].toInt() and 0xFF) != CompactBinaryCodec.TAG_REPLY
+        ) {
+            return decode(plaintext.toString(Charsets.UTF_8))
+        }
+        val reader = CompactBinaryCodec.Reader(plaintext)
+        if (reader.tag() != CompactBinaryCodec.TAG_REPLY) return null
+        val flags = reader.byte() ?: return null
+        val knownFlags = BINARY_FLAG_ID or BINARY_FLAG_SENDER_PACKED or BINARY_FLAG_SENDER_TEXT
+        if (flags and knownFlags.inv() != 0) return null
+        if (flags and BINARY_FLAG_SENDER_PACKED != 0 &&
+            flags and BINARY_FLAG_SENDER_TEXT != 0
+        ) {
+            return null
+        }
+        val id = if (flags and BINARY_FLAG_ID != 0) reader.uuid() ?: return null else null
+        val sender = when {
+            flags and BINARY_FLAG_SENDER_PACKED != 0 -> reader.phone() ?: return null
+            flags and BINARY_FLAG_SENDER_TEXT != 0 ->
+                reader.text(MAX_SENDER_BYTES) ?: return null
+            else -> null
+        }
+        val excerpt = reader.text(MAX_EXCERPT_BYTES) ?: return null
+        val body = reader.restText(MAX_BODY_BYTES) ?: return null
+        if (!reader.exhausted()) return null
+        return DecodedEnvelope(
+            quote = ReplyQuote(senderAddress = sender, text = excerpt),
+            body = body,
+            e2eMessageId = id,
         )
     }
 }

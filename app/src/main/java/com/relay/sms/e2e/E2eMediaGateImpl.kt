@@ -195,6 +195,7 @@ class E2eMediaGateImpl @Inject constructor(
                         mediaMessageId,
                         transfer,
                         compactKey = peerFlags?.compactMediaKeyCapable == true,
+                        compactBinary = peerFlags?.compactBinaryCapable == true,
                     )
                 ) {
                     is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file
@@ -219,12 +220,12 @@ class E2eMediaGateImpl @Inject constructor(
             var keyFailure: String? = null
             for (item in prepared) {
                 if (keyFailure == null) {
-                    // Empty keyJson = suppressed chunk of a transfer
+                    // Empty keyPayload = suppressed chunk of a transfer
                     // whose one envelope another chunk carries.
-                    val sent = if (item.keyJson.isEmpty()) {
+                    val sent = if (item.keyPayload.isEmpty()) {
                         Outcome.Success(Unit)
                     } else {
-                        sendManager.sendMediaKey(address, item.keyJson, date, subId)
+                        sendManager.sendMediaKey(address, item.keyPayload, date, subId)
                     }
                     if (sent is Outcome.Failure) {
                         keyFailure = "the media key could not be sent"

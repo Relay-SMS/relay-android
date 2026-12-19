@@ -141,12 +141,11 @@ class E2eMessageMutationManager @Inject constructor(
         for (row in rows) {
             val e2eId = validate(row, isDelete = true) ?: continue
             val revision = row.editRevision + 1
-            val mutationJson = E2eMessageMutationCodec.encodeDelete(e2eId, revision, now)
             val members = row.address.split(';').map { it.trim() }.filter { it.isNotEmpty() }
             val outcome = if (members.size > 1) {
-                dispatchGroup(row, members, mutationJson, isDelete = true, now)
+                dispatchGroup(row, members, e2eId, revision, isDelete = true, null, now)
             } else {
-                dispatchOneToOne(row, mutationJson, isDelete = true, now)
+                dispatchOneToOne(row, e2eId, revision, isDelete = true, null, now)
             }
             when (outcome) {
                 is Outcome.Success -> dispatched += E2eMessageMutationApplier.OwnDelete(
@@ -180,21 +179,18 @@ class E2eMessageMutationManager @Inject constructor(
         )
         val now = System.currentTimeMillis()
         val revision = row.editRevision + 1
-        val mutationJson = if (isDelete) {
-            E2eMessageMutationCodec.encodeDelete(e2eId, revision, now)
-        } else {
-            E2eMessageMutationCodec.encodeEdit(e2eId, revision, now, newBody.orEmpty())
-        }
-        if (mutationJson.length > E2eMessageMutationCodec.MAX_WIRE_CHARS) {
+        if (!isDelete &&
+            newBody.orEmpty().length > E2eMessageMutationCodec.MAX_WIRE_CHARS
+        ) {
             return Outcome.Failure(
                 AppError.Validation("edited message is too long to send encrypted"),
             )
         }
         val members = row.address.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         val dispatched = if (members.size > 1) {
-            dispatchGroup(row, members, mutationJson, isDelete, now)
+            dispatchGroup(row, members, e2eId, revision, isDelete, newBody, now)
         } else {
-            dispatchOneToOne(row, mutationJson, isDelete, now)
+            dispatchOneToOne(row, e2eId, revision, isDelete, newBody, now)
         }
         if (dispatched is Outcome.Failure) return dispatched
         val scopeKey = scopeKeyFor(members)
@@ -253,10 +249,13 @@ class E2eMessageMutationManager @Inject constructor(
     private fun isMedia(row: MessageEntity): Boolean =
         row.type == MessageType.MMS && row.attachmentsCount > 0
 
+    @Suppress("LongParameterList")
     private suspend fun dispatchOneToOne(
         row: MessageEntity,
-        mutationJson: String,
+        e2eId: String,
+        revision: Int,
         isDelete: Boolean,
+        newBody: String?,
         now: Long,
     ): Outcome<Unit> {
         if (runCatching { blockedRepo.isBlocked(row.address) }.getOrDefault(false)) {
@@ -266,7 +265,7 @@ class E2eMessageMutationManager @Inject constructor(
         // ENCRYPTED and bit 4 for texts, bit 5 for media. A peer
         // that no longer declares the bit refuses — the delete
         // must never claim a removal it cannot cause.
-        val decision = sendManager.decideSend(row.address, mutationJson)
+        val decision = sendManager.decideSend(row.address, newBody.orEmpty())
         val capable = decision is E2eSendGate.Decision.Encrypted &&
             if (isMedia(row)) decision.mediaDeleteCapable else decision.editDeleteCapable
         if (!capable) {
@@ -274,9 +273,15 @@ class E2eMessageMutationManager @Inject constructor(
                 AppError.Validation("this contact cannot receive edits or deletions"),
             )
         }
-        return sendManager.sendMessageMutation(
+        // Compact binary mutation (flags2 bit 3): 25 bytes of
+        // overhead instead of the JSON envelope's ~78, so a
+        // delete and a short edit fit one SMS segment.
+        val compactBinary = (decision as E2eSendGate.Decision.Encrypted)
+            .compactBinaryCapable
+        val payload = mutationPayload(e2eId, revision, isDelete, newBody, now, compactBinary)
+        return sendManager.sendMessageMutationBytes(
             address = row.address,
-            mutationJson = mutationJson,
+            mutationJson = payload,
             date = now,
             subId = row.subId,
             payloadType = if (isDelete) {
@@ -287,11 +292,38 @@ class E2eMessageMutationManager @Inject constructor(
         )
     }
 
+    /** One mutation envelope: binary for a compact peer, legacy JSON otherwise. */
+    private fun mutationPayload(
+        e2eId: String,
+        revision: Int,
+        isDelete: Boolean,
+        newBody: String?,
+        now: Long,
+        compactBinary: Boolean,
+    ): ByteArray = when {
+        compactBinary && isDelete ->
+            E2eMessageMutationCodec.encodeDeleteBinary(e2eId, revision, now)
+        compactBinary ->
+            E2eMessageMutationCodec.encodeEditBinary(
+                e2eId,
+                revision,
+                now,
+                newBody.orEmpty(),
+            )
+        isDelete -> E2eMessageMutationCodec.encodeDelete(e2eId, revision, now)
+            .toByteArray(Charsets.UTF_8)
+        else -> E2eMessageMutationCodec.encodeEdit(e2eId, revision, now, newBody.orEmpty())
+            .toByteArray(Charsets.UTF_8)
+    }
+
+    @Suppress("LongParameterList")
     private suspend fun dispatchGroup(
         row: MessageEntity,
         members: List<String>,
-        mutationJson: String,
+        e2eId: String,
+        revision: Int,
         isDelete: Boolean,
+        newBody: String?,
         now: Long,
     ): Outcome<Unit> {
         if (members.any { runCatching { blockedRepo.isBlocked(it) }.getOrDefault(false) }) {
@@ -300,7 +332,7 @@ class E2eMessageMutationManager @Inject constructor(
         // Every member must still be ENCRYPTED + capable (bit 4
         // texts, bit 5 media): one member without the bit
         // refuses the whole mutation.
-        val decision = groupSessions.decideGroupSend(members, mutationJson)
+        val decision = groupSessions.decideGroupSend(members, newBody.orEmpty())
         val capable = decision is E2eGroupSendGate.Decision.Encrypted &&
             if (isMedia(row)) decision.mediaDeleteCapable else decision.editDeleteCapable
         if (!capable) {
@@ -308,9 +340,14 @@ class E2eMessageMutationManager @Inject constructor(
                 AppError.Validation("this group cannot receive edits or deletions"),
             )
         }
-        val encrypted = groupSessions.encryptGroupMessage(
+        // Compact binary only when EVERY member declared it —
+        // the one fragment set goes to all of them.
+        val compactBinary = (decision as E2eGroupSendGate.Decision.Encrypted)
+            .compactBinaryCapable
+        val payload = mutationPayload(e2eId, revision, isDelete, newBody, now, compactBinary)
+        val encrypted = groupSessions.encryptGroupMessageBytes(
             memberAddresses = members,
-            body = mutationJson,
+            body = payload,
             subId = row.subId,
             date = now,
             payloadType = if (isDelete) {
