@@ -108,7 +108,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.data.sms.readSimMsisdn
 import com.relay.sms.domain.categories.MessageCategory
-import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.settings.AutoLockDelay
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.invite.InviteFriends
@@ -135,7 +134,6 @@ import com.relay.sms.ui.components.rememberPermissionAccordee
 import com.relay.sms.ui.components.rememberPermissionLocalisation
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.screens.conversations.categoryLabel
-import com.relay.sms.ui.screens.license.ProExplainDialog
 import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.screens.license.rememberIsPro
@@ -3113,11 +3111,10 @@ private fun SecuritySection(
     // Round 40 — hoisted above the group: the group content lambda is
     // plain (not @Composable), so @Composable calls cannot live inside it.
     val contactsAccordes = rememberPermissionAccordee(android.Manifest.permission.READ_CONTACTS)
-    // Barebones licensing — Safety call / Emergency setup is Pro. Only
-    // the disabled-state setup rows gate; an armed recap (modify,
-    // I'm OK, disable) stays fully usable for free users.
+    // Safety call / Emergency setup is Pro to enable or edit, but Free
+    // users can open and view both screens with their controls disabled
+    // (Kristin 2026-12-20); an armed feature can still be turned off.
     val isPro = rememberIsPro()
-    var proExplainOpen by remember { mutableStateOf(false) }
     // v1.25.3 — le `when` ne traitait que `PIN` et renvoyait tout le reste sur « Aucun » via
     // un `else` : avec la biométrie armée, Réglages annonçait **« Aucun »** alors que le
     // verrou fonctionnait. Le commentaire d'origine (« None / PIN ») date d'avant l'ajout du
@@ -3366,7 +3363,7 @@ private fun SecuritySection(
                 }
             } else {
                 item(
-                    onClick = if (isPro) onOpenSafetyCall else ({ proExplainOpen = true }),
+                    onClick = onOpenSafetyCall,
                 ) {
                     RelaySettingRow(
                         icon = Icons.Outlined.Shield,
@@ -3380,7 +3377,6 @@ private fun SecuritySection(
                             stringResource(R.string.settings_safety_call_disabled)
                         },
                         chevron = true,
-                        modifier = Modifier.proDim(isPro),
                         trailing = if (isPro) null else ({ ProPill() }),
                     )
                 }
@@ -3410,14 +3406,13 @@ private fun SecuritySection(
                 // Feedback round 8 — the row shows only the state (Disabled);
                 // the long description moved to the Emergency setup screen.
                 item(
-                    onClick = if (isPro) onOpenEmergencySetup else ({ proExplainOpen = true }),
+                    onClick = onOpenEmergencySetup,
                 ) {
                     RelaySettingRow(
                         icon = Icons.Outlined.WarningAmber,
                         title = stringResource(R.string.settings_emergency_title),
                         subtitle = stringResource(R.string.settings_emergency_disabled),
                         chevron = true,
-                        modifier = Modifier.proDim(isPro),
                         trailing = if (isPro) null else ({ ProPill() }),
                     )
                 }
@@ -3552,5 +3547,4 @@ private fun SecuritySection(
             }
         }
     }
-    if (proExplainOpen) ProExplainDialog(ProFeature.SAFETY_EMERGENCY) { proExplainOpen = false }
 }

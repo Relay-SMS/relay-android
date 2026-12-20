@@ -505,7 +505,15 @@ internal fun StickerPackManageScreen(
     }
 
     if (helpOpen) {
-        StickerPackHelpDialog(onDismiss = { helpOpen = false })
+        StickerPackHelpDialog(
+            onDismiss = { helpOpen = false },
+            onChooseTelegramZip = {
+                helpOpen = false
+                telegramZipLauncher.launch(
+                    arrayOf("application/zip", "application/x-zip-compressed"),
+                )
+            },
+        )
     }
 
     (installState as? InstallUiState.NeedsName)?.let { needsName ->
@@ -532,7 +540,10 @@ internal fun StickerPackManageScreen(
 
 /** The ? explainer: how adding packs works, with tappable pack sources. */
 @Composable
-private fun StickerPackHelpDialog(onDismiss: () -> Unit) {
+private fun StickerPackHelpDialog(
+    onDismiss: () -> Unit,
+    onChooseTelegramZip: () -> Unit,
+) {
     val uriHandler = LocalUriHandler.current
     RelayDialog(
         onDismissRequest = onDismiss,
@@ -556,7 +567,7 @@ private fun StickerPackHelpDialog(onDismiss: () -> Unit) {
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Text(
-                        text = url.removePrefix("https://").removeSuffix("/"),
+                        text = url.removePrefix("https://").removePrefix("www.").removeSuffix("/"),
                         color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.bodyLarge,
                     )
@@ -571,6 +582,11 @@ private fun StickerPackHelpDialog(onDismiss: () -> Unit) {
                 text = stringResource(R.string.sticker_pack_help_telegram_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            RelayPillButton(
+                text = stringResource(R.string.sticker_pack_choose_telegram_zip),
+                onClick = onChooseTelegramZip,
             )
         },
         confirmButton = {

@@ -1302,12 +1302,12 @@
     <string name="sticker_pack_catalog_browse_more">Explorar más stickers</string>
     <string name="sticker_pack_help_title">Añadir paquetes de stickers</string>
     <string name="sticker_pack_help_body">Pega arriba un enlace de un paquete de Signal o Telegram. Crear tu propio paquete desde un ZIP o imágenes es Relay Pro. Encuentra paquetes en:</string>
-    <string name="sticker_pack_help_telegram_body">Si un paquete de Telegram no se puede añadir así, conviértelo en z.tools o ConvertStickers.com, descarga el ZIP y luego elige ese ZIP aquí.</string>
+    <string name="sticker_pack_help_telegram_body">Si un paquete de Telegram no se puede añadir así, conviértelo en z.tools o ConvertStickers.com, descarga el ZIP y elígelo abajo con «Elegir ZIP de Telegram». Eso instala el paquete de Telegram gratis; la tarjeta ZIP de Añadir paquete es para crear tu propio paquete y es Relay Pro.</string>
     <string name="sticker_pack_name_your_pack">Pon nombre a tu paquete…</string>
     <string name="sticker_pack_tap_change">Toca para cambiar el emoji o renombrar</string>
     <string name="sticker_pack_remove_sticker_title">¿Quitar este sticker?</string>
     <string name="sticker_pack_rename_sticker">Renombrar sticker</string>
-    <string name="sticker_pack_install_telegram_body">Relay no pudo descargar este paquete ahora mismo. Pegue el enlace de Telegram en z.tools o ConvertStickers.com, descargue el ZIP y luego elija ese ZIP aquí. Añadir paquetes de Telegram es gratuito.</string>
+    <string name="sticker_pack_install_telegram_body">Relay no pudo descargar este paquete ahora mismo. Pegue el enlace de Telegram en z.tools o ConvertStickers.com, descargue el ZIP y elíjalo abajo con «Elegir ZIP de Telegram». Eso instala el paquete de Telegram gratis; la tarjeta ZIP de Añadir paquete es para crear su propio paquete y es Relay Pro.</string>
     <string name="sticker_pack_choose_telegram_zip">Elegir ZIP de Telegram</string>
     <string name="sticker_pack_install_telegram_title">No se pudo descargar este paquete de Telegram</string>
     <string name="sticker_pack_install_title">Añadir un paquete de pegatinas</string>

@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -332,6 +333,7 @@ fun RelaySwitchRow(
     subtitle: String? = null,
     infoText: String? = null,
     showProPill: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
     var infoOpen by remember { mutableStateOf(false) }
@@ -352,7 +354,12 @@ fun RelaySwitchRow(
             iconPainter = iconPainter,
             title = title,
             subtitle = subtitle,
-            modifier = modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+            modifier = modifier.alpha(if (enabled) 1f else 0.5f).toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
             trailing = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -362,6 +369,7 @@ fun RelaySwitchRow(
                     Switch(
                         checked = checked,
                         onCheckedChange = null,
+                        enabled = enabled,
                         colors = switchColors,
                         thumbContent = if (checked) {
                             {
@@ -384,7 +392,7 @@ fun RelaySwitchRow(
             iconPainter = iconPainter,
             title = title,
             subtitle = subtitle,
-            modifier = modifier,
+            modifier = modifier.alpha(if (enabled) 1f else 0.5f),
             textOnClick = { infoOpen = true },
             trailing = {
                 Row(
@@ -407,6 +415,7 @@ fun RelaySwitchRow(
                     Switch(
                         checked = checked,
                         onCheckedChange = onCheckedChange,
+                        enabled = enabled,
                         colors = switchColors,
                         thumbContent = if (checked) {
                             {
@@ -467,4 +476,29 @@ fun RelayHint(text: String, modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier.padding(start = 32.dp, end = 32.dp, top = 8.dp),
     )
+}
+
+/**
+ * Free view-only notice for a Pro setup screen: the screen stays
+ * readable with its controls disabled, and this row explains why
+ * and opens Relay Pro. Same grouped segment, icon badge and PRO
+ * pill as every other gated settings row.
+ */
+@Composable
+fun RelayProViewOnlyNotice(
+    icon: ImageVector,
+    title: String,
+    body: String,
+    onClick: () -> Unit,
+) {
+    RelaySettingsGroup {
+        item(onClick = onClick) {
+            RelaySettingRow(
+                icon = icon,
+                title = title,
+                subtitle = body,
+                trailing = { ProPill() },
+            )
+        }
+    }
 }

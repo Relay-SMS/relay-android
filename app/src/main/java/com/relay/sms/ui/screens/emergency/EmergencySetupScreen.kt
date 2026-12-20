@@ -9,28 +9,28 @@
 package com.relay.sms.ui.screens.emergency
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Message
+import androidx.compose.material.icons.outlined.Contacts
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -39,9 +39,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -54,17 +53,25 @@ import androidx.lifecycle.compose.currentStateAsState
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.relay.sms.R
 import com.relay.sms.domain.emergency.EmergencyTemplate
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.system.safety.rememberSafetyMessageTexts
 import com.relay.sms.ui.components.BanniereRoleSmsManquant
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayPrimaryButton
-import com.relay.sms.ui.components.RelaySection
+import com.relay.sms.ui.components.RelayProViewOnlyNotice
+import com.relay.sms.ui.components.RelaySectionLabel
+import com.relay.sms.ui.components.RelaySettingRow
+import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySnackbarHost
+import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.rememberPermissionLocalisation
-import com.relay.sms.ui.theme.RelayColors
+import com.relay.sms.ui.screens.license.ProLicenseNavigator
+import com.relay.sms.ui.screens.license.proFeatureName
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.RelayText
+import com.relay.sms.ui.theme.brandBlue
 
 /**
  * v1.10.0 — Écran de configuration du Mode urgence.
@@ -97,6 +104,7 @@ fun EmergencySetupScreen(
     // v1.25.5 — la liste elle-même, pour l'afficher au lieu d'un simple compte.
     val emergencyContacts by viewModel.safetyCallContacts.collectAsStateWithLifecycle()
     val snackbarHost = remember { SnackbarHostState() }
+    val isPro = rememberIsPro()
 
     // v1.28.12 — le retour du sélecteur système ne porte rien d'utile : c'est le `ON_RESUME`
     // de [BanniereRoleSmsManquant] qui relit l'état du rôle et fait disparaître la bannière.
@@ -175,14 +183,7 @@ fun EmergencySetupScreen(
         )
     }
 
-    // Grouped-list page base: #F5F5F5 in light, #1B1B1B in dark — the section rows sit on
-    // the canvas (see RelaySection). Picked from the surface luminance so it follows the
-    // active scheme, dark variants included.
-    val pageBackground = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
-        RelayColors.CanvasDark
-    } else {
-        RelayColors.Surface
-    }
+    val pageBackground = MaterialTheme.colorScheme.surface
 
     Scaffold(
         containerColor = pageBackground,
@@ -211,8 +212,7 @@ fun EmergencySetupScreen(
                 .fillMaxSize()
                 .padding(inner)
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(bottom = 32.dp),
         ) {
             // Feedback round 8 — the Settings row shows only the state now;
             // the long description lives here, at the top of the setup screen.
@@ -220,8 +220,19 @@ fun EmergencySetupScreen(
                 text = stringResource(R.string.settings_emergency_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
             )
+            if (!isPro) {
+                RelayProViewOnlyNotice(
+                    icon = Icons.Outlined.WarningAmber,
+                    title = stringResource(
+                        R.string.pro_explain_title,
+                        proFeatureName(ProFeature.SAFETY_EMERGENCY),
+                    ),
+                    body = stringResource(R.string.pro_explain_body),
+                    onClick = ProLicenseNavigator.open,
+                )
+            }
             // v1.28.12 — AVANT tout le reste : sans le role d'application SMS par defaut, le
             // bouton d'urgence n'enverra rien. Cet ecran l'ignorait entierement.
             BanniereRoleSmsManquant(
@@ -232,34 +243,30 @@ fun EmergencySetupScreen(
                 },
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
-            // 1. Activation
-            RelaySection(title = stringResource(R.string.emergency_setup_enable_title)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.emergency_setup_enable_desc),
-                            style = RelayText.Timestamp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        // v1.27.2 — indicateur d'état, calqué sur celui du Safety call.
-                        //
-                        // ⚠️ Il est lu depuis l'état RÉELLEMENT ENREGISTRÉ, jamais depuis la
-                        // position de l'interrupteur : celui-ci n'est qu'une intention tant que
-                        // l'activation n'a pas été validée, et un indicateur qui le suivrait
-                        // mentirait exactement comme lui. C'est la leçon du Safety call.
-                        Spacer(Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = stringResource(R.string.safety_call_setup_state_label),
-                                style = RelayText.MessageBody,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(6.dp))
+            RelaySectionLabel(text = stringResource(R.string.emergency_setup_enable_title))
+            RelaySettingsGroup {
+                item {
+                    RelaySwitchRow(
+                        icon = Icons.Outlined.WarningAmber,
+                        title = stringResource(R.string.emergency_setup_enable_title),
+                        subtitle = stringResource(R.string.emergency_setup_enable_desc),
+                        checked = draft.enabled,
+                        enabled = isPro || savedEnabled,
+                        onCheckedChange = { value ->
+                            if (isPro || !value) viewModel.setEnabled(value)
+                        },
+                    )
+                }
+                item {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.WarningAmber,
+                        title = stringResource(R.string.safety_call_setup_state_label),
+                        subtitle = if (draft.enabled && !savedEnabled) {
+                            stringResource(R.string.safety_call_setup_state_unsaved)
+                        } else {
+                            null
+                        },
+                        trailing = {
                             Text(
                                 text = if (savedEnabled) {
                                     stringResource(R.string.safety_call_setup_state_on)
@@ -274,179 +281,122 @@ fun EmergencySetupScreen(
                                     MaterialTheme.colorScheme.error
                                 },
                             )
-                        }
-                        // L'interrupteur éteint immédiatement ; il n'allume qu'au moment
-                        // d'enregistrer. On nomme donc l'écart plutôt que de le laisser deviner.
-                        if (draft.enabled && !savedEnabled) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = stringResource(R.string.safety_call_setup_state_unsaved),
-                                style = RelayText.Timestamp,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = draft.enabled,
-                        onCheckedChange = viewModel::setEnabled,
+                        },
                     )
                 }
             }
 
-            // 2. Template du message
-            RelaySection(title = stringResource(R.string.emergency_setup_template_title)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    EmergencyTemplate.entries.forEach { template ->
-                        val labelRes = when (template) {
-                            EmergencyTemplate.NEED_HELP -> R.string.emergency_setup_template_need_help
-                            EmergencyTemplate.DANGER -> R.string.emergency_setup_template_danger
-                            EmergencyTemplate.DISCREET -> R.string.emergency_setup_template_discreet
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+            RelaySectionLabel(text = stringResource(R.string.emergency_setup_template_title))
+            RelaySettingsGroup {
+                EmergencyTemplate.entries.forEach { template ->
+                    val labelRes = when (template) {
+                        EmergencyTemplate.NEED_HELP -> R.string.emergency_setup_template_need_help
+                        EmergencyTemplate.DANGER -> R.string.emergency_setup_template_danger
+                        EmergencyTemplate.DISCREET -> R.string.emergency_setup_template_discreet
+                    }
+                    item {
+                        RelaySettingRow(
+                            icon = Icons.AutoMirrored.Outlined.Message,
+                            title = stringResource(labelRes),
+                            subtitle = rememberSafetyMessageTexts().emergencyBody(
+                                template,
+                                if (draft.includeLocation && locationGranted) {
+                                    lienDExemple(approximative = !localisation.exacte)
+                                } else {
+                                    null
+                                },
+                            ),
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .alpha(if (isPro) 1f else 0.5f)
                                 .selectable(
                                     selected = draft.template == template,
+                                    enabled = isPro,
                                     onClick = { viewModel.setTemplate(template) },
                                     role = Role.RadioButton,
-                                )
-                                .padding(vertical = 4.dp),
-                        ) {
-                            RadioButton(
-                                selected = draft.template == template,
-                                onClick = null,
-                            )
-                            Column(modifier = Modifier.padding(start = 8.dp)) {
-                                Text(
-                                    text = stringResource(labelRes),
-                                    style = RelayText.MessageBody,
-                                )
-                                Text(
-                                    // v1.28.12 — MEME source que l'envoi, cf. rememberSafetyMessageTexts.
-                                    // v1.28.13 (relecture GPT) — même LIEN aussi : absent quand la
-                                    // position ne partira pas, avec sa marge quand elle est approximative.
-                                    // Le lien en dur l'affichait même option coupée.
-                                    text = rememberSafetyMessageTexts().emergencyBody(
-                                        template,
-                                        if (draft.includeLocation && locationGranted) {
-                                            lienDExemple(approximative = !localisation.exacte)
-                                        } else {
-                                            null
-                                        },
+                                ),
+                            trailing = {
+                                RadioButton(
+                                    selected = draft.template == template,
+                                    onClick = null,
+                                    enabled = isPro,
+                                    colors = RadioButtonDefaults.colors(
+                                        selectedColor = brandBlue(),
                                     ),
-                                    style = RelayText.Timestamp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Géolocalisation
-            RelaySection(title = stringResource(R.string.emergency_setup_location_title)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.emergency_setup_location_desc),
-                                style = RelayText.Timestamp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = draft.includeLocation,
-                            onCheckedChange = { newValue ->
-                                viewModel.setIncludeLocation(newValue)
-                                // v1.10.0 audit S1 — au passage OFF→ON sans
-                                // permission, on prompte. Si l'user refuse,
-                                // le warning ci-dessous s'affiche et le SMS
-                                // partira sans coordonnées en cas d'urgence.
-                                if (newValue && !locationGranted) {
-                                    localisation.demander()
-                                }
                             },
                         )
                     }
-                    // v1.10.0 audit U2 — feedback explicite sur l'état réel
-                    // de la permission. Si l'user a activé le switch mais
-                    // refusé/non accordé la permission, on l'avertit que le
-                    // SMS d'urgence partira sans coordonnées.
-                    if (draft.includeLocation && !locationGranted) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = stringResource(R.string.emergency_setup_location_permission_warning),
-                            style = RelayText.Timestamp,
-                            color = MaterialTheme.colorScheme.error,
+                }
+            }
+
+            RelaySectionLabel(text = stringResource(R.string.emergency_setup_location_title))
+            RelaySettingsGroup {
+                item {
+                    RelaySwitchRow(
+                        icon = Icons.Outlined.LocationOn,
+                        title = stringResource(R.string.emergency_setup_location_title),
+                        subtitle = stringResource(R.string.emergency_setup_location_desc),
+                        checked = draft.includeLocation,
+                        enabled = isPro,
+                        onCheckedChange = { newValue ->
+                            viewModel.setIncludeLocation(newValue)
+                            if (newValue && !locationGranted) {
+                                localisation.demander()
+                            }
+                        },
+                    )
+                }
+                if (draft.includeLocation && !locationGranted) {
+                    item {
+                        RelaySettingRow(
+                            icon = Icons.Outlined.LocationOn,
+                            title = stringResource(
+                                R.string.emergency_setup_location_permission_warning,
+                            ),
+                            titleColor = MaterialTheme.colorScheme.error,
                         )
-                    } else if (draft.includeLocation && !localisation.exacte) {
-                        // v1.28.13 — position approximative : accordée, envoyée avec sa marge, et dite.
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = stringResource(R.string.emergency_location_approximate),
-                            style = RelayText.Timestamp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        RelayTextButton(
-                            text = stringResource(R.string.emergency_location_grant_precise),
-                            onClick = localisation.demander,
+                    }
+                } else if (draft.includeLocation && !localisation.exacte) {
+                    item(onClick = if (isPro) localisation.demander else null) {
+                        RelaySettingRow(
+                            icon = Icons.Outlined.LocationOn,
+                            title = stringResource(R.string.emergency_location_grant_precise),
+                            subtitle = stringResource(R.string.emergency_location_approximate),
+                            chevron = true,
+                            modifier = Modifier.alpha(if (isPro) 1f else 0.5f),
                         )
                     }
                 }
             }
 
-            // 4. Contacts (lien vers Safety call setup)
-            RelaySection(title = stringResource(R.string.emergency_setup_contacts_title)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Text(
-                        text = if (contactsCount == 0) {
+            RelaySectionLabel(text = stringResource(R.string.emergency_setup_contacts_title))
+            RelaySettingsGroup {
+                item {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.Contacts,
+                        title = if (contactsCount == 0) {
                             stringResource(R.string.emergency_setup_contacts_empty)
                         } else {
                             stringResource(R.string.emergency_setup_contacts_count, contactsCount)
                         },
-                        style = RelayText.Timestamp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    // v1.25.5 — la liste, et plus seulement le compte.
-                    //
-                    // « 2 contacts » oblige à ouvrir un autre écran pour savoir QUI sera prévenu, et
-                    // ce détour passe par la configuration du Safety call — une manipulation
-                    // déroutante là où l'information devrait être immédiate. Sur un écran d'urgence,
-                    // savoir qui recevra l'alerte est la question principale.
-                    //
-                    // Lecture seule : la modification reste au bouton ci-dessous, pour que ce carnet
-                    // n'ait qu'un seul endroit où s'éditer.
-                    emergencyContacts.forEach { contact ->
-                        Spacer(Modifier.height(6.dp))
-                        contact.sanitizedDisplayName()?.let { name ->
-                            Text(text = name, style = RelayText.MessageBody)
-                        }
-                        Text(
-                            text = contact.phoneNumber,
-                            style = RelayText.Timestamp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                }
+                emergencyContacts.forEach { contact ->
+                    item {
+                        RelaySettingRow(
+                            icon = Icons.Outlined.Contacts,
+                            title = contact.sanitizedDisplayName() ?: contact.phoneNumber,
+                            subtitle = contact.phoneNumber.takeIf {
+                                contact.sanitizedDisplayName() != null
+                            },
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    RelayTextButton(
-                        text = stringResource(R.string.emergency_setup_contacts_cta),
-                        onClick = onOpenSafetyCallSetup,
+                }
+                item(onClick = onOpenSafetyCallSetup) {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.Contacts,
+                        title = stringResource(R.string.emergency_setup_contacts_cta),
+                        chevron = true,
                     )
                 }
             }
@@ -456,6 +406,7 @@ fun EmergencySetupScreen(
             RelayPrimaryButton(
                 text = stringResource(R.string.action_save),
                 onClick = viewModel::save,
+                enabled = isPro,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             Spacer(Modifier.height(16.dp))

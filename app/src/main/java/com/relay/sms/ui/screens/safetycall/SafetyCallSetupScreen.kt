@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,28 +26,30 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.automirrored.outlined.Message
+import androidx.compose.material.icons.outlined.Contacts
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
@@ -57,7 +58,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import com.relay.sms.R
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.safetycall.SafetyCallConfig
 import com.relay.sms.domain.safetycall.SafetyCallTemplate
 import com.relay.sms.domain.safetycall.SafetyCallTriggerRecord
@@ -77,15 +78,21 @@ import com.relay.sms.ui.components.RelayPickerDialog
 import com.relay.sms.ui.components.RelayPickerOption
 import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayPrimaryButton
-import com.relay.sms.ui.components.RelayRow
-import com.relay.sms.ui.components.RelaySection
+import com.relay.sms.ui.components.RelayProViewOnlyNotice
+import com.relay.sms.ui.components.RelaySectionLabel
+import com.relay.sms.ui.components.RelaySettingRow
+import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySnackbarHost
+import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.showError
+import com.relay.sms.ui.screens.license.ProLicenseNavigator
+import com.relay.sms.ui.screens.license.proFeatureName
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.BrandWarning
-import com.relay.sms.ui.theme.RelayColors
 import com.relay.sms.ui.theme.RelayText
+import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.util.libelleDeDuree
 import java.text.DateFormat
 import java.util.Date
@@ -119,6 +126,7 @@ fun SafetyCallSetupScreen(
     // brouillon : ce sont des faits, pas une saisie.
     val history by viewModel.history.collectAsStateWithLifecycle()
     val snackbarHost = remember { SnackbarHostState() }
+    val isPro = rememberIsPro()
     var addContactDialogOpen by remember { mutableStateOf(false) }
     var customDurationDialogOpen by remember { mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -201,14 +209,9 @@ fun SafetyCallSetupScreen(
         }
     }
 
-    // Grouped-list page base: #F5F5F5 in light, #1B1B1B in dark — the section rows sit on
-    // the canvas (see RelaySection). Picked from the surface luminance so it follows the
-    // active scheme, dark variants included.
-    val pageBackground = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
-        RelayColors.CanvasDark
-    } else {
-        RelayColors.Surface
-    }
+    // Current Relay design system: grouped tonal segments on the
+    // shared surface, like Settings and Encryption.
+    val pageBackground = MaterialTheme.colorScheme.surface
 
     Scaffold(
         containerColor = pageBackground,
@@ -237,8 +240,7 @@ fun SafetyCallSetupScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(bottom = 32.dp),
         ) {
             // Feedback round 8 — the Settings row shows only the state now;
             // the long description lives here, at the top of the setup screen.
@@ -246,8 +248,19 @@ fun SafetyCallSetupScreen(
                 text = stringResource(R.string.settings_safety_call_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
             )
+            if (!isPro) {
+                RelayProViewOnlyNotice(
+                    icon = Icons.Outlined.Shield,
+                    title = stringResource(
+                        R.string.pro_explain_title,
+                        proFeatureName(ProFeature.SAFETY_EMERGENCY),
+                    ),
+                    body = stringResource(R.string.pro_explain_body),
+                    onClick = ProLicenseNavigator.open,
+                )
+            }
             // v1.28.12 — AVANT tout le reste : sans le rôle d'application SMS par défaut, rien
             // ne partira à l'échéance. L'écran l'ignorait entièrement, et l'utilisateur pouvait
             // armer une protection inerte en croyant être couvert.
@@ -270,20 +283,24 @@ fun SafetyCallSetupScreen(
             StatusSection(
                 draft = draft,
                 savedEnabled = savedEnabled,
+                isPro = isPro,
                 onToggle = viewModel::setEnabled,
             )
             DurationSection(
                 draft = draft,
+                enabled = isPro,
                 onSelect = viewModel::setTimeoutMs,
                 onOpenCustom = { customDurationDialogOpen = true },
             )
             ContactsSection(
                 draft = draft,
+                enabled = isPro,
                 onAdd = { addContactDialogOpen = true },
                 onRemove = viewModel::removeContact,
             )
             TemplateSection(
                 draft = draft,
+                enabled = isPro,
                 onSelectTemplate = viewModel::setTemplate,
                 onCustomMessageChange = viewModel::setCustomMessage,
             )
@@ -304,6 +321,7 @@ fun SafetyCallSetupScreen(
             RelayPrimaryButton(
                 text = stringResource(R.string.safety_call_setup_save),
                 onClick = viewModel::save,
+                enabled = isPro,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             // v1.27.3 — l'historique vient APRÈS le bouton d'enregistrement : ce n'est pas un champ
@@ -376,73 +394,49 @@ fun SafetyCallSetupScreen(
 private fun StatusSection(
     draft: SafetyCallConfig,
     savedEnabled: Boolean,
+    isPro: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
-    RelaySection(title = stringResource(R.string.safety_call_setup_section_status)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    stringResource(R.string.safety_call_setup_toggle_enable),
-                    style = RelayText.MessageBody,
-                )
-                Text(
-                    stringResource(R.string.safety_call_setup_toggle_desc),
-                    style = RelayText.Timestamp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    RelaySectionLabel(text = stringResource(R.string.safety_call_setup_section_status))
+    RelaySettingsGroup {
+        item {
+            RelaySwitchRow(
+                icon = Icons.Outlined.Shield,
+                title = stringResource(R.string.safety_call_setup_toggle_enable),
+                subtitle = stringResource(R.string.safety_call_setup_toggle_desc),
+                checked = draft.enabled,
+                // Free can view; an already-armed Safety call can
+                // always be turned off, never turned on or edited.
+                enabled = isPro || savedEnabled,
+                onCheckedChange = { value -> if (isPro || !value) onToggle(value) },
+            )
+        }
+        item {
+            val activeColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+                com.relay.sms.ui.theme.BrandSuccessDark
+            } else {
+                com.relay.sms.ui.theme.BrandSuccessLight
             }
-            Switch(checked = draft.enabled, onCheckedChange = onToggle)
-        }
-
-        // v1.27.2 — l'état RÉELLEMENT enregistré, et non la position de l'interrupteur.
-        //
-        // Un indicateur qui suivrait le brouillon mentirait exactement comme lui : c'est ce qui a
-        // fait croire à une désactivation qui n'avait jamais été écrite. Ici, ce qui s'affiche
-        // vient de DataStore.
-        // Phase 8 — le choix clair/sombre suit le thème ACTIF (luminance de la surface),
-        // pas le thème système : un `ThemeMode` forcé (sombre sur un système clair, ou
-        // l'inverse) choisissait sinon la mauvaise teinte — le vert clair `#2E7D32` sur
-        // fond sombre ne donne que 2.6:1. Voir le même motif `pageBackground` plus haut.
-        val activeColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
-            com.relay.sms.ui.theme.BrandSuccessDark
-        } else {
-            com.relay.sms.ui.theme.BrandSuccessLight
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.safety_call_setup_state_label),
-                style = RelayText.MessageBody,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = if (savedEnabled) {
-                    stringResource(R.string.safety_call_setup_state_on)
+            RelaySettingRow(
+                icon = Icons.Outlined.Timer,
+                title = stringResource(R.string.safety_call_setup_state_label),
+                subtitle = if (draft.enabled != savedEnabled) {
+                    stringResource(R.string.safety_call_setup_state_unsaved)
                 } else {
-                    stringResource(R.string.safety_call_setup_state_off)
+                    null
                 },
-                style = RelayText.MessageBody,
-                fontWeight = FontWeight.SemiBold,
-                color = if (savedEnabled) activeColor else MaterialTheme.colorScheme.error,
-            )
-        }
-
-        // Et quand l'intention diverge de l'enregistré, on le NOMME — plutôt que de laisser
-        // deviner que l'interrupteur n'a pas encore d'effet.
-        if (draft.enabled != savedEnabled) {
-            Text(
-                text = stringResource(R.string.safety_call_setup_state_unsaved),
-                style = RelayText.Timestamp,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                trailing = {
+                    Text(
+                        text = if (savedEnabled) {
+                            stringResource(R.string.safety_call_setup_state_on)
+                        } else {
+                            stringResource(R.string.safety_call_setup_state_off)
+                        },
+                        style = RelayText.MessageBody,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (savedEnabled) activeColor else MaterialTheme.colorScheme.error,
+                    )
+                },
             )
         }
     }
@@ -468,6 +462,7 @@ private fun durationLabelText(timeoutMs: Long): String {
 @Composable
 private fun DurationSection(
     draft: SafetyCallConfig,
+    enabled: Boolean,
     onSelect: (Long) -> Unit,
     onOpenCustom: () -> Unit,
 ) {
@@ -476,28 +471,19 @@ private fun DurationSection(
     val isStandard = current == SafetyCallConfig.TIMEOUT_24H_MS ||
         current == SafetyCallConfig.TIMEOUT_48H_MS ||
         current == SafetyCallConfig.TIMEOUT_72H_MS
-    val cs = MaterialTheme.colorScheme
-    RelaySection(title = stringResource(R.string.safety_call_setup_section_duration)) {
-        RelayRow(
-            title = durationLabelText(current),
-            onClick = { pickerOpen = true },
-            trailing = {
-                Icon(
-                    Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            },
-        )
-        Text(
-            stringResource(R.string.safety_call_setup_duration_custom_hint),
-            style = RelayText.Timestamp,
-            color = cs.onSurfaceVariant,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-        )
+    RelaySectionLabel(text = stringResource(R.string.safety_call_setup_section_duration))
+    RelaySettingsGroup {
+        item(onClick = if (enabled) ({ pickerOpen = true }) else null) {
+            RelaySettingRow(
+                icon = Icons.Outlined.Timer,
+                title = durationLabelText(current),
+                subtitle = stringResource(R.string.safety_call_setup_duration_custom_hint),
+                chevron = true,
+                modifier = Modifier.alpha(if (enabled) 1f else 0.5f),
+            )
+        }
     }
-    if (pickerOpen) {
+    if (pickerOpen && enabled) {
         RelayPickerDialog(
             title = stringResource(R.string.safety_call_setup_section_duration),
             options = listOf(
@@ -546,50 +532,49 @@ private fun DurationSection(
 @Composable
 private fun ContactsSection(
     draft: SafetyCallConfig,
+    enabled: Boolean,
     onAdd: () -> Unit,
     onRemove: (Int) -> Unit,
 ) {
-    RelaySection(title = stringResource(R.string.safety_call_setup_section_contacts)) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            draft.contacts.forEachIndexed { index, contact ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        contact.sanitizedDisplayName()?.let {
-                            Text(it, style = RelayText.MessageBody)
+    RelaySectionLabel(text = stringResource(R.string.safety_call_setup_section_contacts))
+    RelaySettingsGroup {
+        draft.contacts.forEachIndexed { index, contact ->
+            item {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Contacts,
+                    title = contact.sanitizedDisplayName() ?: contact.phoneNumber,
+                    subtitle = contact.phoneNumber.takeIf {
+                        contact.sanitizedDisplayName() != null
+                    },
+                    modifier = Modifier.alpha(if (enabled) 1f else 0.5f),
+                    trailing = {
+                        IconButton(onClick = { onRemove(index) }, enabled = enabled) {
+                            Icon(
+                                painterResource(R.drawable.ic_trash),
+                                contentDescription = stringResource(
+                                    R.string.safety_call_setup_remove_contact,
+                                ),
+                                tint = MaterialTheme.colorScheme.error,
+                            )
                         }
-                        Text(
-                            contact.phoneNumber,
-                            style = RelayText.Timestamp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = { onRemove(index) }) {
-                        Icon(
-                            painterResource(R.drawable.ic_trash),
-                            contentDescription = stringResource(R.string.safety_call_setup_remove_contact),
-                            tint = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
-            if (draft.contacts.size < SafetyCallConfig.MAX_CONTACTS) {
-                RelayTextButton(
-                    text = stringResource(R.string.safety_call_setup_add_contact),
-                    onClick = onAdd,
+                    },
                 )
-            } else {
-                Text(
-                    stringResource(R.string.safety_call_setup_contact_max_reached),
-                    style = RelayText.Timestamp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+            }
+        }
+        if (draft.contacts.size < SafetyCallConfig.MAX_CONTACTS) {
+            item(onClick = if (enabled) onAdd else null) {
+                RelaySettingRow(
+                    icon = Icons.Outlined.PersonAdd,
+                    title = stringResource(R.string.safety_call_setup_add_contact),
+                    chevron = true,
+                    modifier = Modifier.alpha(if (enabled) 1f else 0.5f),
+                )
+            }
+        } else {
+            item {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Contacts,
+                    title = stringResource(R.string.safety_call_setup_contact_max_reached),
                 )
             }
         }
@@ -599,89 +584,94 @@ private fun ContactsSection(
 @Composable
 private fun TemplateSection(
     draft: SafetyCallConfig,
+    enabled: Boolean,
     onSelectTemplate: (SafetyCallTemplate) -> Unit,
     onCustomMessageChange: (String) -> Unit,
 ) {
-    RelaySection(title = stringResource(R.string.safety_call_setup_section_template)) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
+    RelaySectionLabel(text = stringResource(R.string.safety_call_setup_section_template))
+    RelaySettingsGroup {
+        item {
             TemplateOption(
                 label = stringResource(R.string.safety_call_setup_template_check_in),
                 selected = draft.template == SafetyCallTemplate.CHECK_IN,
+                enabled = enabled,
                 onClick = { onSelectTemplate(SafetyCallTemplate.CHECK_IN) },
             )
+        }
+        item {
             TemplateOption(
                 label = stringResource(R.string.safety_call_setup_template_urgent),
                 selected = draft.template == SafetyCallTemplate.URGENT,
+                enabled = enabled,
                 onClick = { onSelectTemplate(SafetyCallTemplate.URGENT) },
             )
+        }
+        item {
             TemplateOption(
                 label = stringResource(R.string.safety_call_setup_template_follow_up),
                 selected = draft.template == SafetyCallTemplate.FOLLOW_UP,
+                enabled = enabled,
                 onClick = { onSelectTemplate(SafetyCallTemplate.FOLLOW_UP) },
             )
+        }
+        item {
             TemplateOption(
                 label = stringResource(R.string.safety_call_setup_template_custom),
                 selected = draft.template == SafetyCallTemplate.CUSTOM,
+                enabled = enabled,
                 onClick = { onSelectTemplate(SafetyCallTemplate.CUSTOM) },
             )
-            if (draft.template == SafetyCallTemplate.CUSTOM) {
-                Spacer(Modifier.size(8.dp))
+        }
+        if (draft.template == SafetyCallTemplate.CUSTOM) {
+            item {
                 RelayTextField(
                     value = draft.customMessage,
                     onValueChange = onCustomMessageChange,
                     placeholder = stringResource(R.string.safety_call_setup_template_custom_label),
-                    modifier = Modifier.fillMaxWidth(),
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
                     maxLines = 4,
                 )
             }
-            // Aperçu du SMS final rendu (placeholder [DURÉE] remplacé).
-            Spacer(Modifier.size(12.dp))
-            Text(
-                stringResource(R.string.safety_call_setup_template_preview),
-                style = RelayText.Timestamp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        }
+        item {
+            RelaySettingRow(
+                icon = Icons.AutoMirrored.Outlined.Message,
+                title = stringResource(R.string.safety_call_setup_template_preview),
+                subtitle = rememberSafetyMessageTexts()
+                    .safetyCallBody(draft.template, draft.timeoutMs, draft.customMessage)
+                    .ifBlank { "—" },
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
-                    )
-                    .padding(12.dp),
-            ) {
-                Text(
-                    // v1.28.12 — MEME source que l'envoi (`TriggerSafetyCallUseCase`).
-                    text = rememberSafetyMessageTexts()
-                        .safetyCallBody(draft.template, draft.timeoutMs, draft.customMessage)
-                        .ifBlank { "—" },
-                    style = RelayText.Preview,
-                )
-            }
         }
     }
 }
 
 @Composable
-private fun TemplateOption(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
+private fun TemplateOption(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    RelaySettingRow(
+        title = label,
         modifier = Modifier
-            .fillMaxWidth()
-            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            RadioButton(selected = selected, onClick = null)
-        }
-        Spacer(Modifier.size(12.dp))
-        Text(label, modifier = Modifier.weight(1f))
-    }
+            .alpha(if (enabled) 1f else 0.5f)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                onClick = onClick,
+                role = Role.RadioButton,
+            ),
+        trailing = {
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                enabled = enabled,
+                colors = RadioButtonDefaults.colors(selectedColor = brandBlue()),
+            )
+        },
+    )
 }
 
 /**
@@ -783,56 +773,45 @@ private fun HistorySection(history: List<SafetyCallTriggerRecord>) {
     // Un seul formateur pour toute la liste, mémorisé : `DateFormat` n'est pas thread-safe, et la
     // composition est mono-thread par définition. Même motif que [ChatFormatters].
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
-    RelaySection(title = stringResource(R.string.safety_call_history_title)) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            if (history.isEmpty()) {
-                Text(
-                    stringResource(R.string.safety_call_history_empty),
-                    style = RelayText.MessageBody,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    RelaySectionLabel(text = stringResource(R.string.safety_call_history_title))
+    RelaySettingsGroup {
+        if (history.isEmpty()) {
+            item {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Timer,
+                    title = stringResource(R.string.safety_call_history_empty),
                 )
-                return@RelaySection
             }
-            history.forEachIndexed { index, record ->
-                if (index > 0) Spacer(Modifier.size(12.dp))
-                Text(
-                    dateFormat.format(Date(record.triggeredAt)),
-                    style = RelayText.MessageBody,
-                    fontWeight = FontWeight.SemiBold,
+        }
+        history.forEach { record ->
+            item {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Timer,
+                    title = dateFormat.format(Date(record.triggeredAt)),
+                    subtitle = buildString {
+                        append(
+                            pluralStringResource(
+                                R.plurals.safety_call_history_count,
+                                record.messagesDelivered,
+                                record.messagesDelivered,
+                                record.totalMessages,
+                            ),
+                        )
+                        if (record.recipients.isNotEmpty()) {
+                            append("\n")
+                            append(
+                                stringResource(
+                                    R.string.safety_call_history_recipients,
+                                    record.recipients.joinToString(", "),
+                                ),
+                            )
+                        }
+                        if (!record.isComplete) {
+                            append("\n")
+                            append(stringResource(R.string.safety_call_history_stopped))
+                        }
+                    },
                 )
-                Text(
-                    pluralStringResource(
-                        R.plurals.safety_call_history_count,
-                        record.messagesDelivered,
-                        record.messagesDelivered,
-                        record.totalMessages,
-                    ),
-                    style = RelayText.Timestamp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (record.recipients.isNotEmpty()) {
-                    Text(
-                        stringResource(
-                            R.string.safety_call_history_recipients,
-                            record.recipients.joinToString(", "),
-                        ),
-                        style = RelayText.Timestamp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (!record.isComplete) {
-                    // Une séquence écourtée et une séquence menée à terme sont deux issues très
-                    // différentes ; le seul couple de nombres les rendrait mal.
-                    Text(
-                        stringResource(R.string.safety_call_history_stopped),
-                        style = RelayText.Timestamp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
     }

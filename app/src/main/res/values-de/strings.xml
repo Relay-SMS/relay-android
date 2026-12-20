@@ -1296,12 +1296,12 @@
     <string name="sticker_pack_catalog_browse_more">Weitere Sticker entdecken</string>
     <string name="sticker_pack_help_title">Stickerpacks hinzufügen</string>
     <string name="sticker_pack_help_body">Füge oben einen Signal- oder Telegram-Pack-Link ein. Ein eigenes Pack aus einer ZIP-Datei oder Bildern zu erstellen, ist Relay Pro. Packs findest du hier:</string>
-    <string name="sticker_pack_help_telegram_body">Falls ein Telegram-Pack so nicht hinzugefügt werden kann, konvertiere es auf z.tools oder ConvertStickers.com, lade die ZIP-Datei herunter und wähle diese ZIP-Datei dann hier aus.</string>
+    <string name="sticker_pack_help_telegram_body">Falls ein Telegram-Pack so nicht hinzugefügt werden kann, konvertiere es auf z.tools oder ConvertStickers.com, lade die ZIP-Datei herunter und wähle sie unten mit „Telegram-ZIP auswählen“. Das installiert das Telegram-Pack kostenlos; die ZIP-Karte zum Hinzufügen ist zum Erstellen eigener Packs und Relay Pro.</string>
     <string name="sticker_pack_name_your_pack">Gib deinem Pack einen Namen…</string>
     <string name="sticker_pack_tap_change">Tippen, um Emoji zu ändern oder umzubenennen</string>
     <string name="sticker_pack_remove_sticker_title">Diesen Sticker entfernen?</string>
     <string name="sticker_pack_rename_sticker">Sticker umbenennen</string>
-    <string name="sticker_pack_install_telegram_body">Relay konnte dieses Pack gerade nicht herunterladen. Fügen Sie den Telegram-Link auf z.tools oder ConvertStickers.com ein, laden Sie die ZIP-Datei herunter und wählen Sie diese ZIP-Datei dann hier aus. Telegram-Packs können kostenlos hinzugefügt werden.</string>
+    <string name="sticker_pack_install_telegram_body">Relay konnte dieses Pack gerade nicht herunterladen. Fügen Sie den Telegram-Link auf z.tools oder ConvertStickers.com ein, laden Sie die ZIP-Datei herunter und wählen Sie sie unten mit „Telegram-ZIP auswählen“. Das installiert das Telegram-Pack kostenlos; die ZIP-Karte zum Hinzufügen ist zum Erstellen eigener Packs und Relay Pro.</string>
     <string name="sticker_pack_choose_telegram_zip">Telegram-ZIP auswählen</string>
     <string name="sticker_pack_install_telegram_title">Dieses Telegram-Pack konnte nicht heruntergeladen werden</string>
     <string name="sticker_pack_install_title">Sticker-Pack hinzufügen</string>
