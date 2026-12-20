@@ -8,6 +8,7 @@
 package com.relay.sms.sync
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.e2e.PresenceSignal
 import com.relay.sms.sync.calls.DialOutcome
 import com.relay.sms.sync.calls.EndCallOutcome
 import com.relay.sms.sync.calls.FakeCallDialer
@@ -909,7 +910,7 @@ class SyncSessionHandlerTest {
                 """{"type":"send_presence","conversation_id":"11","viewing":true,"t":1800000000000}""",
             )
             advanceUntilIdle()
-            coVerify { e2e.sendPresence(11L, true) }
+            coVerify { e2e.sendPresence(11L, PresenceSignal.of(true)) }
             // Fire-and-forget: the engine answers nothing, either way.
             assertThat(engineSent).isEmpty()
             assertThat(harness.closes).isEmpty()

@@ -19,7 +19,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -107,6 +106,7 @@ import com.relay.sms.licensing.RemoveKeyResult
 import com.relay.sms.ui.components.QrScannerScreen
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayGroupScope
 import com.relay.sms.ui.components.RelayHint
 import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelaySectionLabel
@@ -321,21 +321,16 @@ fun RelayProScreen(onBack: () -> Unit) {
                 onManage = { openManageAccount(context, entitlement) },
             )
 
-            if (manageAccountKind(entitlement) == ManageAccountKind.TRIAL ||
-                manageAccountKind(entitlement) == ManageAccountKind.FREE
-            ) {
-                ManageAccountRow(entitlement) {
-                    openManageAccount(context, entitlement)
-                }
-            }
-
-            // License key (Kristin, 2026-12-15): a group of two —
+            // License key (Kristin, 2026-12-15): a group of three —
             // a "Scan QR code" row like the Devices "Link a device"
             // row (round icon badge, title, short subtext, chevron)
             // on top, then the manual entry row: the pill input and
-            // the blue circle arrow that activates. Scanning fills
-            // and activates with no extra tap; pasting plus the
-            // arrow does the same. Input and arrow are 48dp,
+            // the blue circle arrow that activates, then Manage
+            // (Kristin, 2026-12-19: always shown, even before a
+            // license was ever entered here — a new phone still
+            // needs the way back to Licenses & orders). Scanning
+            // fills and activates with no extra tap; pasting plus
+            // the arrow does the same. Input and arrow are 48dp,
             // matching the composer / search pill / send button.
             Text(
                 text = stringResource(R.string.pro_key_label),
@@ -409,6 +404,9 @@ fun RelayProScreen(onBack: () -> Unit) {
                             )
                         }
                     }
+                }
+                manageAccountItem(entitlement) {
+                    openManageAccount(context, entitlement)
                 }
             }
             message?.let {
@@ -544,7 +542,7 @@ fun RelayProScreen(onBack: () -> Unit) {
  * Activated paid state (Kristin mockup, 2026-12-17): the same blue
  * card, "Relay Pro" left and the plan right (Lifetime / Annual /
  * Monthly), the installed-key pill (check glyph, #1A3BA6 at 50%
- * fill, white text at 75%), the outlined Remove license key pill,
+ * fill, white text at 75%), the full-width Remove license key pill,
  * and the active / expiry line centered below. An auto-renewing
  * subscription has no progress bar — Kristin wants it forgettable,
  * not a countdown. A cancelled monthly/annual plan is the one
@@ -558,7 +556,9 @@ fun RelayProScreen(onBack: () -> Unit) {
  * 2026-12-19) opening Licenses & orders (or Play subscriptions),
  * where renewal resumes. With no local key the pill says the
  * plan is cancelled and active until period end — never that
- * a key is installed on the phone — Manage and Renew stay,
+ * a key is installed on the phone — Renew stays (Manage is
+ * the third row of the license-key group below, never a
+ * second copy on this card),
  * and there is no Remove button. A linked tablet inherits
  * the same cancelled grant from the hub.
  */
@@ -855,7 +855,7 @@ private fun planLabel(entitlement: Entitlement): String =
 
 /**
  * The activated paid card body (Kristin mockup, 2026-12-17):
- * installed-key pill, outlined Remove pill, active line. The
+ * installed-key pill, full-width Remove pill, active line. The
  * cancelled-plan progress bar sits above this body in [ProCard].
  */
 @Composable
@@ -922,46 +922,30 @@ private fun ActivatedCardBody(
                 .padding(start = 12.dp),
         )
     }
-    Spacer(Modifier.height(16.dp))
-    Row(modifier = Modifier.fillMaxWidth()) {
-        OutlinedButton(
-            onClick = onManage,
+    // No Manage button on the card (Kristin, 2026-12-19):
+    // Manage is the third row of the license-key group below,
+    // shown in every state — the card copy was a duplicate.
+    // Remove stays, full width; Renew below still opens the
+    // same Licenses & orders destination.
+    if (localKey) {
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = onRemoveKey,
             modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .height(48.dp),
             shape = RoundedCornerShape(50),
-            border = BorderStroke(1.dp, onCard),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = onCard,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = onCard,
+                contentColor = brandBlue(),
             ),
         ) {
             Text(
-                text = stringResource(R.string.pro_manage),
+                text = stringResource(R.string.pro_key_remove),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
-        }
-        if (localKey) {
-            Spacer(Modifier.width(12.dp))
-            Button(
-                onClick = onRemoveKey,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp),
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = onCard,
-                    contentColor = brandBlue(),
-                ),
-            ) {
-                Text(
-                    text = stringResource(R.string.pro_key_remove),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
         }
     }
     if (showsRenewButton(entitlement)) {
@@ -1009,19 +993,23 @@ internal fun showsRenewButton(entitlement: Entitlement): Boolean =
         entitlement.cancelAtPeriodEnd &&
         entitlement.expiresAtMs != null
 
-/** Manage row for trial/free states (activated uses the card). */
-@Composable
-private fun ManageAccountRow(entitlement: Entitlement, onManage: () -> Unit) {
-    Spacer(Modifier.height(20.dp))
-    RelaySettingsGroup {
-        item(onClick = onManage) {
-            RelaySettingRow(
-                icon = Icons.Outlined.PersonOutline,
-                title = stringResource(R.string.pro_manage),
-                subtitle = stringResource(manageAccountSubtitle(entitlement)),
-                chevron = true,
-            )
-        }
+/**
+ * The Manage row, third item of the license-key group under
+ * Scan QR / Enter your key, shown in every state (Kristin
+ * 2026-12-19): even with no license ever entered here, a new
+ * phone needs the way back to Licenses & orders.
+ */
+private fun RelayGroupScope.manageAccountItem(
+    entitlement: Entitlement,
+    onManage: () -> Unit,
+) {
+    item(onClick = onManage) {
+        RelaySettingRow(
+            icon = Icons.Outlined.PersonOutline,
+            title = stringResource(R.string.pro_manage),
+            subtitle = stringResource(manageAccountSubtitle(entitlement)),
+            chevron = true,
+        )
     }
 }
 

@@ -227,7 +227,7 @@ class E2eHandshakeHandler @Inject constructor(
         // decode matches. The avatar chunks (`0x10`, see
         // [ProfileAvatarChunkPacket]) are 17..140 bytes, also
         // disjoint by type byte.
-        val presence = PresencePacket.decode(data)
+        val presence = PresencePacket.decodeSignal(data)
         val receipt = ReadReceiptPacket.decodePacket(data)
         val groupReceipt = GroupReadReceiptPacket.decode(data)
         val statusRequest = BootStatusRequestPacket.decode(data)
@@ -247,7 +247,7 @@ class E2eHandshakeHandler @Inject constructor(
             groupPresence != null -> signalHandler.handleGroupPresence(
                 address,
                 groupPresence.groupIdHex,
-                groupPresence.viewing,
+                groupPresence.signal,
                 now,
             )
             lastViewed != null -> signalHandler.handleLastViewed(address, lastViewed)

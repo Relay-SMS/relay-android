@@ -18,115 +18,168 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Round 67 — last active / presence (Relay-to-Relay, data SMS):
- * the send side. One 7-byte packet ([PresencePacket.encode]) as
- * a data SMS on the handshake port, via the same sender the
- * probes use — invisible, never stored, no new permission. The
- * send is synchronous and returns the radio's verdict, like a
- * probe send: the caller (the thread ViewModel) owns the
- * throttling ([PresencePolicy]) and decides when to call.
+ * Presence send side: one v2 packet ([PresencePacket] /
+ * [GroupPresencePacket]) as a data SMS on the handshake port.
+ * The packet carries the state (away / bottom / scrolled) and
+ * the honest read claim, so state changes confirm reads and
+ * no per-text read SMS is spent.
  *
- * 1:1 only, and only to a peer with a live E2E session (the
- * caller checks [E2ePeerState.ENCRYPTED]): presence is a
- * Relay-to-Relay signal, and a peer without a session has not
- * proven to run Relay yet — a presence frame to a non-Relay phone
- * would be silently dropped by its OS, but there is no reason
- * to spend the segment finding that out. The toggle gates the
- * send in the caller, next to the session check.
- *
- * Round 72 — groups: [sendGroupPresence] sends the group frame
- * ([GroupPresencePacket], 23 bytes — the group id plus the
- * state byte) to every member of the group, so the receivers
- * know WHICH group and WHO is viewing (the sender is the
- * data-SMS origin address). Same gate as 1:1, on the group
- * being encrypted ([GroupEncryptionState.Encrypted]) — the
- * caller checks. The group id needs the full member list
- * (thread + ourselves), which is a suspend lookup
- * ([E2eGroupSessionManager.resolveMemberList]), so the group
- * send is suspend while the 1:1 send stays synchronous. One
- * data SMS per member per event — a VIEWING plus its 20 s
- * heartbeats in a group of N costs at most 3 × (N − 1) segments
- * a minute (same budget shape as group typing, per member).
+ * Coalescing is STATE-aware: a bottom<->scrolled transition
+ * (or a return from away) always sends — the peer's live-Read
+ * derivation depends on it — while a same-state repeat inside
+ * [PresencePolicy.VIEWING_COALESCE_MS] coalesces as before
+ * (its newer read claim rides the next transition/leave, and
+ * the peer live-reads meanwhile). Origin-aware: phone and
+ * linked devices each record their state here, and the peer
+ * sees the effective state (any bottom wins, else any
+ * scrolled, else away) — so one device leaving/scrolling
+ * while another sits at the bottom sends nothing, and the
+ * last bottom device leaving a scrolled one behind sends
+ * the scrolled transition. A held (flap-grace) away packet
+ * carries the LATEST read claim supplied while held.
  */
 @Singleton
 class PresenceSender @Inject constructor(
     private val dataSmsSender: E2eDataSmsSender,
     private val groupSessions: E2eGroupSessionManager,
-    // Carrier blocking (2026-12-11): no presence heartbeat into
-    // a carrier block — a VIEWING every 20 s is exactly the
-    // automatic traffic that deepens it. Nullable with a null
-    // default so hand-constructed tests keep compiling; Hilt
-    // provides the real store.
+    // Carrier blocking: no presence into a carrier block.
+    // Nullable so hand-constructed tests keep compiling.
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
-    // Persisted automatic-signal clocks (2026-12-17): the
-    // VIEWING coalesce must survive a process restart, or
-    // the first thread entry after an unlock re-sends a
-    // VIEWING the peer already holds. Nullable for
-    // hand-built tests (in-memory clock).
+    // Persisted automatic-signal clocks: coalesce + last-sent
+    // state survive a process restart. Nullable for tests.
     signalClock: AutomaticSignalClock? = null,
 ) {
 
     private val clock: AutomaticSignalClock =
         signalClock ?: AutomaticSignalClock(null as java.io.File?)
 
-    /**
-     * Clock seam for the coalescing gate's tests. A var, not a
-     * constructor parameter: Hilt cannot bind `() -> Long`
-     * (CI MissingBinding, 2026-12-12).
-     */
+    /** Clock seam for tests (a var: Hilt cannot bind `() -> Long`). */
     internal var nowMs: () -> Long = System::currentTimeMillis
 
-    // Flap-grace STOPs held by this singleton (2026-12-18):
-    // the grace used to live in ThreadViewModel, but leaving a
-    // thread pops it and onCleared sent STOP at once, so a
-    // quick re-enter paid STOP + VIEWING. Held here, the STOP
-    // survives navigation; a VIEWING inside the grace cancels
-    // it and coalesces into the signal the peer already holds.
+    // Flap-grace away packets held by this singleton: leaving
+    // pops the ViewModel, so the grace lives here; a return
+    // inside it cancels the held packet (+0 SMS).
     internal var stopGraceMs: Long = PresencePolicy.STOP_GRACE_MS
     private val pendingStopScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingStops = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
-    private fun schedulePendingStop(key: String, action: suspend () -> Unit) {
+    /** A held away packet: latest signal wins while held. */
+    private data class HeldStop(
+        val signal: PresenceSignal,
+        val linkedOrigin: Boolean,
+        val heldSinceMs: Long,
+    )
+
+    private val heldStops = java.util.concurrent.ConcurrentHashMap<String, HeldStop>()
+
+    /**
+     * Holds [held] under [key], updating the payload of an
+     * already-held packet (latest read claim) without
+     * extending the original grace. [action] receives the
+     * latest held value when the grace expires.
+     */
+    private fun schedulePendingStop(
+        key: String,
+        held: HeldStop,
+        action: suspend (HeldStop) -> Unit,
+    ) {
+        heldStops.compute(key) { _, existing ->
+            if (existing == null) {
+                held
+            } else {
+                HeldStop(
+                    signal = mergeClaim(existing.signal, held.signal),
+                    linkedOrigin = held.linkedOrigin,
+                    heldSinceMs = existing.heldSinceMs,
+                )
+            }
+        }
         pendingStops.computeIfAbsent(key) {
             pendingStopScope.launch {
                 delay(stopGraceMs)
                 pendingStops.remove(key)
-                action()
+                val latest = heldStops.remove(key) ?: held
+                action(latest)
             }
         }
     }
 
-    /** Cancels a held STOP; `true` when one was actually held. */
-    private fun cancelPendingStop(key: String): Boolean {
-        val held = pendingStops.remove(key) ?: return false
-        held.cancel()
-        return true
+    /** Cancels a held away packet; returns it when one was held. */
+    private fun cancelPendingStop(key: String): HeldStop? {
+        val held = heldStops.remove(key)
+        pendingStops.remove(key)?.cancel()
+        return held
     }
 
-    // VIEWING coalescing (2026-12-12): last accepted VIEWING per
-    // signal key (1:1 peer, or group + member — a group VIEWING
-    // must never coalesce away the 1:1 signal to the same
-    // person, or the reverse), persisted in [clock] since
-    // 2026-12-17 ("presence-viewing:<key>"). Thread open/close
-    // flapping across screens (each with its own ViewModel)
-    // previously emitted a VIEWING per flap; the peer already
-    // holds the signal inside
-    // [PresencePolicy.VIEWING_COALESCE_MS], so a repeat is
-    // dropped here, at the one sender every path shares. A
-    // STOP clears the entry, so leaving and genuinely
-    // returning re-sends at once. Only a send the radio
-    // accepted is recorded (2026-12-15): recording before the
-    // send let one refused/dropped packet coalesce away its
-    // own retries.
+    /** The newest read claim of the two signals (id follows it). */
+    private fun mergeClaim(a: PresenceSignal, b: PresenceSignal): PresenceSignal {
+        val winner = when {
+            b.readUpToMs > a.readUpToMs -> b
+            a.readUpToMs > b.readUpToMs -> a
+            else -> if (b.e2eMessageId != null) b else a
+        }
+        return a.copy(readUpToMs = winner.readUpToMs, e2eMessageId = winner.e2eMessageId)
+    }
+
+    private fun maxClaim(signals: List<PresenceSignal>): PresenceSignal =
+        signals.reduceOrNull { acc, next -> mergeClaim(acc, next) }
+            ?: PresenceSignal(PresenceState.Away)
+
+    // -- last-sent state (coalesce + transition detection) ----
+
+    private val lastSentSignals =
+        java.util.concurrent.ConcurrentHashMap<String, PresenceSignal>()
 
     /**
-     * True when this VIEWING is a coalesced duplicate. A
-     * linked device's VIEWING ([linkedOrigin]) coalesces over
-     * the longer [PresencePolicy.LINKED_VIEWING_COALESCE_MS]:
-     * phone + desktop + tablet viewing the same thread must
-     * not each pay a segment per heartbeat (2026-12-16).
+     * The last signal the peer was actually sent for [key]:
+     * in-memory, else persisted (state byte in the clock
+     * entry's count, read claim in its stamp), else the legacy
+     * shape (a persisted VIEWING with no state meant bottom).
      */
+    private fun lastSentSignal(key: String): PresenceSignal? {
+        lastSentSignals[key]?.let { return it }
+        val persisted = clock.get("presence-state:$key")
+        if (persisted != null) {
+            return PresenceSignal(
+                PresenceState.fromWireByte(persisted.count.toByte()),
+                persisted.stamp,
+            )
+        }
+        return when {
+            clock.get("presence-viewing:$key") != null ->
+                PresenceSignal(PresenceState.ViewingBottom)
+            clock.get("presence-stop:$key") != null ->
+                PresenceSignal(PresenceState.Away)
+            else -> null
+        }
+    }
+
+    private fun recordSent(key: String, signal: PresenceSignal) {
+        lastSentSignals[key] = signal
+        clock.put(
+            "presence-state:$key",
+            AutomaticSignalClock.Entry(
+                atMs = nowMs(),
+                count = signal.state.wireByte.toInt(),
+                stamp = signal.readUpToMs,
+            ),
+        )
+        if (signal.viewing) {
+            clock.put(
+                "presence-viewing:$key",
+                AutomaticSignalClock.Entry(nowMs()),
+            )
+            clock.remove("presence-stop:$key")
+        } else {
+            clock.put(
+                "presence-stop:$key",
+                AutomaticSignalClock.Entry(nowMs()),
+            )
+            clock.remove("presence-viewing:$key")
+        }
+    }
+
     private fun isCoalescedViewing(key: String, linkedOrigin: Boolean): Boolean {
         val windowMs = if (linkedOrigin) {
             PresencePolicy.LINKED_VIEWING_COALESCE_MS
@@ -137,25 +190,9 @@ class PresenceSender @Inject constructor(
         return nowMs() - last < windowMs
     }
 
-    /** Records an accepted VIEWING for [key] (see the coalescing note above). */
-    private fun recordViewing(key: String) {
-        clock.put(
-            "presence-viewing:$key",
-            AutomaticSignalClock.Entry(nowMs()),
-        )
-        clock.remove("presence-stop:$key")
-    }
-
     private fun isDuplicateStop(key: String): Boolean {
         val last = clock.get("presence-stop:$key")?.atMs ?: return false
         return nowMs() - last < PresencePolicy.STOP_GRACE_MS
-    }
-
-    private fun recordStop(key: String) {
-        clock.put(
-            "presence-stop:$key",
-            AutomaticSignalClock.Entry(nowMs()),
-        )
     }
 
     /** Explicit Carrier-safe-off override for signals only. */
@@ -163,107 +200,217 @@ class PresenceSender @Inject constructor(
         carrierBlockStore?.allowSignalsAfterExplicitOverride()
     }
 
-    /** A STOP ends the episode: the next VIEWING is never coalesced. */
-    private fun clearViewing(key: String) {
-        clock.remove("presence-viewing:$key")
-        clock.remove(originKey(key, linkedOrigin = false))
-        clock.remove(originKey(key, linkedOrigin = true))
-    }
+    // -- per-origin state --------------------------------------
 
-    // Origin-aware episodes (2026-12-18, Kristin's exit/re-enter
-    // counts: 84/44 -> 86/46 -> 47 -> 48, presence packets
-    // seconds apart in the log): phone and linked devices view
-    // the same thread through this one sender, but a STOP from
-    // either origin used to send unconditionally and clear the
-    // coalesce — desktop idle/suspend STOP while the phone sat
-    // in the thread cost a segment, killed the peer's Active,
-    // and the next VIEWING paid again. Each origin's viewing is
-    // now recorded separately (even when its packet coalesced:
-    // the device IS viewing), and a STOP is suppressed while
-    // the OTHER origin still views inside the receiver's
-    // active window. A boot-answer STOP is suppressed while
-    // ANY origin views: answering "not viewing" for a thread
-    // on screen is both a wasted segment and a false last-seen.
+    private data class OriginRecord(val signal: PresenceSignal, val atMs: Long)
+
+    private val originRecords =
+        java.util.concurrent.ConcurrentHashMap<
+            String,
+            java.util.concurrent.ConcurrentHashMap<Boolean, OriginRecord>,
+            >()
+
     private fun originKey(key: String, linkedOrigin: Boolean): String =
         if (linkedOrigin) "presence-viewing-linked:$key" else "presence-viewing-phone:$key"
 
-    private fun recordOriginViewing(key: String, linkedOrigin: Boolean) {
-        clock.put(originKey(key, linkedOrigin), AutomaticSignalClock.Entry(nowMs()))
+    private fun recordOrigin(key: String, linkedOrigin: Boolean, signal: PresenceSignal) {
+        originRecords.computeIfAbsent(key) {
+            java.util.concurrent.ConcurrentHashMap()
+        }[linkedOrigin] = OriginRecord(signal, nowMs())
+        clock.put(
+            originKey(key, linkedOrigin),
+            AutomaticSignalClock.Entry(
+                atMs = nowMs(),
+                count = signal.state.wireByte.toInt(),
+                stamp = signal.readUpToMs,
+            ),
+        )
     }
 
-    private fun originViewingAt(key: String, linkedOrigin: Boolean): Long? =
-        clock.get(originKey(key, linkedOrigin))?.atMs
-
-    /** True when [linkedOrigin]'s counterpart viewed inside the active window. */
-    private fun otherOriginViewing(key: String, linkedOrigin: Boolean): Boolean {
-        val at = originViewingAt(key, !linkedOrigin) ?: return false
-        return nowMs() - at < PresencePolicy.ACTIVE_WINDOW_MS
+    /** Removes one origin; returns its last record, if any. */
+    private fun removeOrigin(key: String, linkedOrigin: Boolean): OriginRecord? {
+        val record = originRecords[key]?.remove(linkedOrigin)
+        clock.remove(originKey(key, linkedOrigin))
+        return record
     }
 
-    /** True when the peer still holds Active from our last accepted VIEWING. */
+    /**
+     * Origins still viewing inside the receiver's active
+     * window: in-memory records, plus persisted ones after a
+     * restart (legacy persisted viewing = bottom, no claim).
+     */
+    private fun liveOrigins(key: String): List<OriginRecord> {
+        val now = nowMs()
+        return listOf(false, true).mapNotNull { linked ->
+            val memory = originRecords[key]?.get(linked)
+            val record = memory ?: clock.get(originKey(key, linked))?.let { entry ->
+                OriginRecord(
+                    PresenceSignal(
+                        if (entry.count == 0) {
+                            PresenceState.ViewingBottom
+                        } else {
+                            PresenceState.fromWireByte(entry.count.toByte())
+                        },
+                        entry.stamp,
+                    ),
+                    entry.atMs,
+                )
+            }
+            record?.takeIf {
+                it.signal.viewing && now - it.atMs < PresencePolicy.ACTIVE_WINDOW_MS
+            }
+        }
+    }
+
+    /** True when the peer still holds Active from our last viewing packet. */
     private fun peerHoldsActive(key: String): Boolean {
         val last = clock.get("presence-viewing:$key")?.atMs ?: return false
         return nowMs() - last < PresencePolicy.ACTIVE_WINDOW_MS
     }
 
-    /**
-     * True when a STOP held since [heldSinceMs] was superseded
-     * by a re-enter VIEWING (either origin) after it was held —
-     * the cancel normally removes the job, this covers the job
-     * already firing when the return landed.
-     */
-    private fun heldStopSuperseded(key: String, heldSinceMs: Long): Boolean {
-        val phoneAt = originViewingAt(key, linkedOrigin = false) ?: 0L
-        val linkedAt = originViewingAt(key, linkedOrigin = true) ?: 0L
-        return maxOf(phoneAt, linkedAt) > heldSinceMs
+    // -- the decision ------------------------------------------
+
+    private sealed interface Decision {
+        data object Suppress : Decision
+        data class Hold(val signal: PresenceSignal) : Decision
+        data class Send(val signal: PresenceSignal) : Decision
     }
 
     /**
-     * Sends one presence packet to [address] (VIEWING when
-     * [viewing] is true, STOP when false), from the subscription
-     * [subId] (`null` = the system default). [linkedOrigin]
-     * marks a linked device's viewing forwarded through the
-     * hub: its VIEWING coalesces over the longer linked
-     * window (see [isCoalescedViewing]), so devices viewing
-     * together collapse into one stream. A STOP is suppressed
-     * while the other origin still views (see the origin note
-     * above). Returns `true` when the radio accepted the send
-     * (or the VIEWING coalesced into one the peer already
-     * holds, or the STOP was suppressed as redundant).
+     * Resolves one incoming [signal] from one origin into what
+     * the peer should be sent. Mutates the origin records
+     * (viewing records, away removes) even when suppressed:
+     * the device IS in that state whether or not a packet
+     * was needed.
      */
+    private fun decide(
+        key: String,
+        signal: PresenceSignal,
+        linkedOrigin: Boolean,
+        stopGrace: Boolean,
+        bootAnswer: Boolean,
+        cancelledHeldStop: Boolean,
+    ): Decision {
+        if (bootAnswer) {
+            // Answering "away" while anyone here views is a
+            // wasted segment and a false last-seen. No read
+            // claim ever rides a boot answer.
+            return if (liveOrigins(key).isNotEmpty() || peerHoldsActive(key)) {
+                Decision.Suppress
+            } else {
+                awayDecision(key, PresenceSignal(PresenceState.Away), stopGrace = false)
+            }
+        }
+        val departing = if (signal.viewing) {
+            recordOrigin(key, linkedOrigin, signal)
+            null
+        } else {
+            removeOrigin(key, linkedOrigin)
+        }
+        val origins = liveOrigins(key)
+        if (signal.viewing || origins.isNotEmpty()) {
+            val claims = origins.map { it.signal } +
+                listOfNotNull(signal, departing?.signal)
+            val effective = maxClaim(claims).copy(
+                state = PresenceState.effective(origins.map { it.signal.state }),
+            )
+            val lastSent = lastSentSignal(key)
+            val sameState = effective.state == lastSent?.state
+            val coalesced = sameState && (
+                isCoalescedViewing(key, linkedOrigin) ||
+                    (cancelledHeldStop && peerHoldsActive(key))
+                )
+            // A remaining origin in the same state the peer
+            // already holds needs no packet (one device left,
+            // another still bottom/scrolled as before).
+            val redundantLeave = !signal.viewing && sameState
+            return if (coalesced || redundantLeave) {
+                Decision.Suppress
+            } else {
+                Decision.Send(effective)
+            }
+        }
+        val away = maxClaim(
+            listOfNotNull(signal, departing?.signal),
+        ).copy(state = PresenceState.Away)
+        return awayDecision(key, away, stopGrace)
+    }
+
+    private fun awayDecision(
+        key: String,
+        away: PresenceSignal,
+        stopGrace: Boolean,
+    ): Decision {
+        if (stopGrace) return Decision.Hold(away)
+        val lastSent = lastSentSignal(key)
+        val duplicate = lastSent?.state == PresenceState.Away &&
+            isDuplicateStop(key) &&
+            away.readUpToMs <= lastSent.readUpToMs
+        return if (duplicate) Decision.Suppress else Decision.Send(away)
+    }
+
+    /** Records an accepted send; an away send ends the episode. */
+    private fun recordAccepted(key: String, signal: PresenceSignal) {
+        recordSent(key, signal)
+        if (!signal.viewing) {
+            originRecords.remove(key)
+            clock.remove(originKey(key, linkedOrigin = false))
+            clock.remove(originKey(key, linkedOrigin = true))
+        }
+    }
+
+    // -- 1:1 ----------------------------------------------------
+
+    /**
+     * Sends one presence signal to [address]. [linkedOrigin]
+     * marks a linked device's state forwarded through the hub.
+     * [stopGrace] holds an away packet for the flap grace
+     * (a transition to a remaining origin's state is never
+     * held). Returns `true` when the radio accepted the send,
+     * or it coalesced/suppressed/held as redundant.
+     */
+    fun sendPresence(
+        address: String,
+        subId: Int?,
+        signal: PresenceSignal,
+        linkedOrigin: Boolean = false,
+        stopGrace: Boolean = false,
+    ): Boolean = sendPresenceInternal(
+        address,
+        subId,
+        signal,
+        linkedOrigin,
+        stopGrace,
+        bootAnswer = false,
+    )
+
+    /** Boolean-shaped convenience: viewing = bottom, no claim. */
     fun sendPresence(
         address: String,
         subId: Int?,
         viewing: Boolean,
         linkedOrigin: Boolean = false,
         stopGrace: Boolean = false,
-    ): Boolean = sendPresenceInternal(
+    ): Boolean = sendPresence(
         address,
         subId,
-        viewing,
+        PresenceSignal.of(viewing),
         linkedOrigin,
         stopGrace,
-        bootAnswer = false,
-        heldSinceMs = null,
     )
 
     /**
-     * A boot/status answer STOP ([BootStatusResponder]): sent
-     * only when nobody here is viewing the thread — while a
-     * VIEWING is live on phone or a linked device the answer
-     * would spend a segment telling the peer the opposite of
-     * the truth, and clear the coalesce so the next VIEWING
-     * pays again.
+     * A boot/status answer away packet: sent only when nobody
+     * here is viewing, and never with a read claim.
      */
     fun sendBootAnswerStop(address: String, subId: Int?): Boolean =
         sendPresenceInternal(
             address,
             subId,
-            viewing = false,
+            PresenceSignal(PresenceState.Away),
             linkedOrigin = false,
             stopGrace = false,
             bootAnswer = true,
-            heldSinceMs = null,
         )
 
     /** True while the peer holds Active for our 1:1 thread with [address]. */
@@ -278,153 +425,153 @@ class PresenceSender @Inject constructor(
         peerHoldsActive("group:$groupIdHex:${it.canonicalPhone()}")
     }
 
-    /**
-     * True when this STOP must not go out: superseded by a
-     * re-enter, a boot answer while viewing is live, the other
-     * origin still viewing, or a duplicate inside the grace.
-     */
-    private fun stopSuppressed(
-        key: String,
-        linkedOrigin: Boolean,
-        bootAnswer: Boolean,
-        heldSinceMs: Long?,
-    ): Boolean {
-        val superseded = heldSinceMs != null && heldStopSuperseded(key, heldSinceMs)
-        val bootWhileViewing = bootAnswer && peerHoldsActive(key)
-        val otherViewing = otherOriginViewing(key, linkedOrigin)
-        if (otherViewing) clock.remove(originKey(key, linkedOrigin))
-        return superseded || bootWhileViewing || otherViewing || isDuplicateStop(key)
-    }
-
-    /** True when this VIEWING coalesces into a signal the peer already holds. */
-    private fun viewingCoalesced(
-        key: String,
-        linkedOrigin: Boolean,
-        cancelledHeldStop: Boolean,
-    ): Boolean {
-        // Flap return: the held STOP never went out, so the peer
-        // still holds Active inside its window even when the
-        // 5-minute coalesce expired during a long idle stare —
-        // re-enter is +0, not a fresh VIEWING. Past the active
-        // window the peer aged to last-seen and the VIEWING
-        // legitimately restores Active.
-        val flapReturn = cancelledHeldStop && peerHoldsActive(key)
-        return isCoalescedViewing(key, linkedOrigin) || flapReturn
-    }
-
     private fun sendPresenceInternal(
         address: String,
         subId: Int?,
-        viewing: Boolean,
+        signal: PresenceSignal,
         linkedOrigin: Boolean,
         stopGrace: Boolean,
         bootAnswer: Boolean,
-        heldSinceMs: Long?,
     ): Boolean {
         if (carrierBlockStore?.isSignalBlocked() == true) return false
         val key = "peer:${address.canonicalPhone()}"
-        val cancelledHeldStop = viewing && cancelPendingStop(key)
-        if (viewing) recordOriginViewing(key, linkedOrigin)
-        val coalescedOrSuppressed = if (viewing) {
-            viewingCoalesced(key, linkedOrigin, cancelledHeldStop)
-        } else {
-            stopSuppressed(key, linkedOrigin, bootAnswer, heldSinceMs)
+        var incoming = signal
+        var cancelledHeldStop = false
+        if (incoming.viewing) {
+            val held = cancelPendingStop(key)
+            cancelledHeldStop = held != null
+            if (held != null) incoming = mergeClaim(incoming, held.signal)
         }
-        if (coalescedOrSuppressed) return true
-        if (!viewing && stopGrace) {
-            val heldSince = nowMs()
-            schedulePendingStop(key) {
-                sendPresenceInternal(
-                    address,
-                    subId,
-                    viewing = false,
-                    linkedOrigin,
-                    stopGrace = false,
-                    bootAnswer = false,
-                    heldSinceMs = heldSince,
-                )
+        return when (
+            val decision = decide(
+                key,
+                incoming,
+                linkedOrigin,
+                stopGrace,
+                bootAnswer,
+                cancelledHeldStop,
+            )
+        ) {
+            Decision.Suppress -> true
+            is Decision.Hold -> {
+                schedulePendingStop(
+                    key,
+                    HeldStop(decision.signal, linkedOrigin, nowMs()),
+                ) { latest ->
+                    sendPresenceInternal(
+                        address,
+                        subId,
+                        latest.signal,
+                        latest.linkedOrigin,
+                        stopGrace = false,
+                        bootAnswer = false,
+                    )
+                }
+                true
             }
-            return true
+            is Decision.Send -> {
+                // An immediate away supersedes a held one, but
+                // keeps its (possibly newer) read claim.
+                var outgoing = decision.signal
+                if (!outgoing.viewing) {
+                    cancelPendingStop(key)?.let { held ->
+                        outgoing = mergeClaim(outgoing, held.signal)
+                    }
+                }
+                val sent = dataSmsSender.sendDataMessage(
+                    address = address,
+                    subId = subId,
+                    port = E2eHandshake.E2E_DATA_SMS_PORT,
+                    data = PresencePacket.encode(outgoing),
+                    kind = DataSmsKind.PRESENCE,
+                )
+                if (sent) recordAccepted(key, outgoing)
+                sent
+            }
         }
-        if (!viewing) {
-            cancelPendingStop(key)
-            clearViewing(key)
-        }
-        val sent = dataSmsSender.sendDataMessage(
-            address = address,
-            subId = subId,
-            port = E2eHandshake.E2E_DATA_SMS_PORT,
-            data = PresencePacket.encode(viewing),
-            kind = DataSmsKind.PRESENCE,
-        )
-        if (viewing && sent) recordViewing(key)
-        if (!viewing && sent) recordStop(key)
-        return sent
     }
 
-    private fun groupPendingKey(memberAddresses: List<String>): String =
-        "group-members:" + memberAddresses.map { it.canonicalPhone() }.sorted().joinToString(",")
+    // -- groups --------------------------------------------------
 
-    /** Cancels a held group STOP; `true` when one was held. */
+    private fun groupPendingKey(memberAddresses: List<String>): String =
+        "group-members:" +
+            memberAddresses.map { it.canonicalPhone() }.sorted().joinToString(",")
+
+    /** Cancels a held group away packet; `true` when one was held. */
     fun cancelPendingGroupStop(memberAddresses: List<String>): Boolean =
-        cancelPendingStop(groupPendingKey(memberAddresses))
+        cancelPendingStop(groupPendingKey(memberAddresses)) != null
 
     /**
-     * Holds a group STOP for the flap grace in this singleton,
+     * Holds a group away packet for the flap grace,
      * synchronously — the caller's ViewModel may clear before
-     * an async send could even schedule it.
+     * an async send could schedule it. [signal] carries the
+     * read claim at leave; a later hold updates it.
      */
-    fun scheduleGroupPresenceStop(memberAddresses: List<String>, subId: Int?): Boolean =
-        scheduleGroupStop(memberAddresses, subId, linkedOrigin = false)
+    fun scheduleGroupPresenceStop(
+        memberAddresses: List<String>,
+        subId: Int?,
+        signal: PresenceSignal = PresenceSignal(PresenceState.Away),
+    ): Boolean = scheduleGroupStop(memberAddresses, subId, linkedOrigin = false, signal)
 
-    /** Linked-origin twin of [scheduleGroupPresenceStop] (desktop/tablet leave). */
-    fun scheduleLinkedGroupPresenceStop(memberAddresses: List<String>, subId: Int?): Boolean =
-        scheduleGroupStop(memberAddresses, subId, linkedOrigin = true)
+    /** Linked-origin twin of [scheduleGroupPresenceStop]. */
+    fun scheduleLinkedGroupPresenceStop(
+        memberAddresses: List<String>,
+        subId: Int?,
+        signal: PresenceSignal = PresenceSignal(PresenceState.Away),
+    ): Boolean = scheduleGroupStop(memberAddresses, subId, linkedOrigin = true, signal)
 
     private fun scheduleGroupStop(
         memberAddresses: List<String>,
         subId: Int?,
         linkedOrigin: Boolean,
+        signal: PresenceSignal,
     ): Boolean {
         if (memberAddresses.isEmpty()) return false
-        val heldSince = nowMs()
-        schedulePendingStop(groupPendingKey(memberAddresses)) {
+        schedulePendingStop(
+            groupPendingKey(memberAddresses),
+            HeldStop(signal.copy(state = PresenceState.Away), linkedOrigin, nowMs()),
+        ) { latest ->
             sendGroupPresenceInternal(
                 memberAddresses,
                 subId,
-                viewing = false,
-                linkedOrigin,
+                latest.signal,
+                latest.linkedOrigin,
                 bootAnswer = false,
-                heldSinceMs = heldSince,
             )
         }
         return true
     }
 
     /**
-     * Round 72 — sends one group presence packet to every
-     * member of the group ([memberAddresses] = the thread's
-     * addresses, the other members — never ourselves). The
-     * group id is derived from the full member list, so this
-     * suspends on the session manager's lookup. Returns `true`
-     * when at least one member's send was accepted; `false`
-     * when the member list (and so the group id) could not be
-     * resolved, or every send failed. Best-effort per member:
-     * one member's failure never blocks the rest. The mirror
-     * of [TypingIndicatorSender.sendGroupTyping].
+     * Sends one group presence signal to every member (one
+     * data SMS per member; the effective state is resolved
+     * per member, like 1:1). Returns `true` when at least one
+     * member's send was accepted or suppressed as redundant.
      */
+    suspend fun sendGroupPresence(
+        memberAddresses: List<String>,
+        subId: Int?,
+        signal: PresenceSignal,
+        linkedOrigin: Boolean = false,
+    ): Boolean = sendGroupPresenceInternal(
+        memberAddresses,
+        subId,
+        signal,
+        linkedOrigin,
+        bootAnswer = false,
+    )
+
+    /** Boolean-shaped convenience: viewing = bottom, no claim. */
     suspend fun sendGroupPresence(
         memberAddresses: List<String>,
         subId: Int?,
         viewing: Boolean,
         linkedOrigin: Boolean = false,
-    ): Boolean = sendGroupPresenceInternal(
+    ): Boolean = sendGroupPresence(
         memberAddresses,
         subId,
-        viewing,
+        PresenceSignal.of(viewing),
         linkedOrigin,
-        bootAnswer = false,
-        heldSinceMs = null,
     )
 
     /** Group twin of [sendBootAnswerStop]. */
@@ -434,69 +581,89 @@ class PresenceSender @Inject constructor(
     ): Boolean = sendGroupPresenceInternal(
         memberAddresses,
         subId,
-        viewing = false,
+        PresenceSignal(PresenceState.Away),
         linkedOrigin = false,
         bootAnswer = true,
-        heldSinceMs = null,
     )
 
     private suspend fun sendGroupPresenceInternal(
         memberAddresses: List<String>,
         subId: Int?,
-        viewing: Boolean,
+        signal: PresenceSignal,
         linkedOrigin: Boolean,
         bootAnswer: Boolean,
-        heldSinceMs: Long?,
     ): Boolean {
         if (memberAddresses.isEmpty()) return false
-        val cancelledHeldStop = viewing && cancelPendingGroupStop(memberAddresses)
-        val full = runCatching { groupSessions.resolveMemberList(memberAddresses) }.getOrNull()
-            ?: return false
+        var incoming = signal
+        var cancelledHeldStop = false
+        if (incoming.viewing) {
+            val held = cancelPendingStop(groupPendingKey(memberAddresses))
+            cancelledHeldStop = held != null
+            if (held != null) incoming = mergeClaim(incoming, held.signal)
+        } else if (!bootAnswer) {
+            // An immediate group away supersedes a held one,
+            // keeping its read claim.
+            cancelPendingStop(groupPendingKey(memberAddresses))?.let { held ->
+                incoming = mergeClaim(incoming, held.signal)
+            }
+        }
+        val full = runCatching { groupSessions.resolveMemberList(memberAddresses) }
+            .getOrNull() ?: return false
         val groupIdHex = E2eGroupWireFormat.deriveGroupIdHex(full)
-        val packet = runCatching {
-            GroupPresencePacket.encode(groupIdHex, viewing)
-        }.getOrNull() ?: return false
         var anySent = false
         for (address in memberAddresses) {
             val sent = sendGroupData(
-                address, subId, packet, viewing, groupIdHex, linkedOrigin,
-                cancelledHeldStop, bootAnswer, heldSinceMs,
+                address,
+                subId,
+                incoming,
+                groupIdHex,
+                linkedOrigin,
+                cancelledHeldStop,
+                bootAnswer,
             )
             if (sent) anySent = true
         }
         return anySent
     }
 
-    /** One group presence data SMS on the handshake port; `true` when accepted. */
+    /** One member's group presence data SMS; `true` when accepted/suppressed. */
     private fun sendGroupData(
         address: String,
         subId: Int?,
-        data: ByteArray,
-        viewing: Boolean,
+        signal: PresenceSignal,
         groupIdHex: String,
         linkedOrigin: Boolean,
         cancelledHeldStop: Boolean,
         bootAnswer: Boolean,
-        heldSinceMs: Long?,
     ): Boolean {
         if (carrierBlockStore?.isSignalBlocked() == true) return false
         val key = "group:$groupIdHex:${address.canonicalPhone()}"
-        if (viewing) {
-            recordOriginViewing(key, linkedOrigin)
-            if (viewingCoalesced(key, linkedOrigin, cancelledHeldStop)) return true
-        } else {
-            if (stopSuppressed(key, linkedOrigin, bootAnswer, heldSinceMs)) return true
-            clearViewing(key)
+        return when (
+            val decision = decide(
+                key,
+                signal,
+                linkedOrigin,
+                stopGrace = false,
+                bootAnswer,
+                cancelledHeldStop,
+            )
+        ) {
+            Decision.Suppress -> true
+            is Decision.Hold -> true // groups hold outside, never here
+            is Decision.Send -> {
+                val packet = runCatching {
+                    GroupPresencePacket.encode(groupIdHex, decision.signal)
+                }.getOrNull() ?: return false
+                val sent = dataSmsSender.sendDataMessage(
+                    address = address,
+                    subId = subId,
+                    port = E2eHandshake.E2E_DATA_SMS_PORT,
+                    data = packet,
+                    kind = DataSmsKind.PRESENCE,
+                )
+                if (sent) recordAccepted(key, decision.signal)
+                sent
+            }
         }
-        val sent = dataSmsSender.sendDataMessage(
-            address = address,
-            subId = subId,
-            port = E2eHandshake.E2E_DATA_SMS_PORT,
-            data = data,
-            kind = DataSmsKind.PRESENCE,
-        )
-        if (viewing && sent) recordViewing(key)
-        if (!viewing && sent) recordStop(key)
-        return sent
     }
 }

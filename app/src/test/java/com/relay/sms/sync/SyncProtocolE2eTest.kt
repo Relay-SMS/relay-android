@@ -176,6 +176,27 @@ class SyncProtocolE2eTest {
         )
     }
 
+    @Test fun `send_presence parses state and read claim`() {
+        val parsed = SyncProtocol.parse(
+            "{\"type\":\"send_presence\",\"conversation_id\":\"123\"," +
+                "\"viewing\":true,\"t\":1732800000000,\"state\":\"scrolled\"," +
+                "\"read_up_to\":1732799999000," +
+                "\"e2e_message_id\":\"123e4567-e89b-12d3-a456-426614174000\"}",
+        )
+        assertThat(parsed).isEqualTo(
+            SyncProtocol.Parsed.SendPresence(
+                SyncProtocol.SendPresence(
+                    "123",
+                    true,
+                    1732800000000L,
+                    state = "scrolled",
+                    readUpTo = 1732799999000L,
+                    e2eMessageId = "123e4567-e89b-12d3-a456-426614174000",
+                ),
+            ),
+        )
+    }
+
     @Test fun `send_presence without a timestamp defaults to zero`() {
         val parsed = SyncProtocol.parse(
             """{"type":"send_presence","conversation_id":"123","viewing":false}""",

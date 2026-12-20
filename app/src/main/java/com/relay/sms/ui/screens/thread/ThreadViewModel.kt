@@ -58,6 +58,8 @@ import com.relay.sms.e2e.PresenceEntryPoint
 import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.PresencePolicy
 import com.relay.sms.e2e.PresenceSender
+import com.relay.sms.e2e.PresenceSignal
+import com.relay.sms.e2e.PresenceState
 import com.relay.sms.e2e.ReadReceiptPolicy
 import com.relay.sms.e2e.SignalGatePolicy
 import com.relay.sms.e2e.TypingIndicatorPolicy
@@ -325,6 +327,23 @@ class ThreadViewModel @Inject constructor(
     // (PresencePolicy.heartbeatIntervalMs).
     private var presenceEpisodeStartedAtMs: Long = 0L
     private var threadVisible = false
+
+    // Bottom/scrolled presence (2026-12-19): the screen
+    // reports its distance from the bottom; within two
+    // viewport heights still counts as bottom (leeway), and
+    // bottom<->scrolled transitions debounce ~2 s so a quick
+    // scroll up and back sends nothing. [committedBottom] is
+    // the state the peer was last told; [rawWithinBottomLeeway]
+    // is where the reader actually is. The read claim freezes
+    // when the reader leaves the leeway ([frozenReadUpToMs]):
+    // messages arriving while scrolled beyond it are not
+    // claimed until the reader returns to the bottom.
+    private var rawWithinBottomLeeway = true
+    private var committedBottom = true
+    private var bottomSeenThisEpisode = false
+    private var bottomTransitionJob: Job? = null
+    private var frozenReadUpToMs: Long = 0L
+    private var frozenE2eMessageId: String? = null
 
     /**
      * Round 68 — read receipts (send side): the "read up to"
@@ -1160,6 +1179,8 @@ class ThreadViewModel @Inject constructor(
         val active: Boolean,
         /** The member's last VIEWING / STOP, epoch millis. */
         val lastSeenMs: Long,
+        /** True while the member is viewing at the bottom. */
+        val bottom: Boolean = false,
     )
 
     /** Staged attachment awaiting user confirmation in the composer. */
@@ -1923,7 +1944,9 @@ class ThreadViewModel @Inject constructor(
             // its receipt promptly (the honest replacement
             // for presence-derived live Read): deduped by the
             // watermark, capped at readable incoming.
-            if (threadVisible && readMarked) maybeSendReadReceipt()
+            if (threadVisible && readMarked) {
+                maybeSendReadReceipt(incomingWhileViewing = true)
+            }
         }.launchIn(viewModelScope)
 
         // Round 71 item 21 — scheduled messages inline in the
@@ -2174,6 +2197,14 @@ class ThreadViewModel @Inject constructor(
                 .onEach { refreshGroupPresence() }
                 .launchIn(viewModelScope)
             presence.presenceManager().groupLastSeenMs
+                .onEach { refreshGroupPresence() }
+                .launchIn(viewModelScope)
+            // Bottom state drives live Read (bottom only, not
+            // merely active): re-derive on every flip.
+            presence.presenceManager().bottomConversationIds
+                .onEach { refreshPeerPresence() }
+                .launchIn(viewModelScope)
+            presence.presenceManager().groupBottomSenders
                 .onEach { refreshGroupPresence() }
                 .launchIn(viewModelScope)
         }
@@ -2827,19 +2858,21 @@ class ThreadViewModel @Inject constructor(
      * leaves the header on the number: presence is additive.
      */
     private fun refreshPeerPresence() {
+        if (_state.value.conversation?.isGroup == true) {
+            refreshGroupPresence()
+            return
+        }
         val manager = presenceManagerOrNull() ?: return
         val presence = peerPresenceFrom(manager)
+        val encrypted = _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
         _state.update {
             it.copy(
                 peerPresence = presence,
-                // Round 70 — live Read from presence (see
-                // [ReadReceiptPolicy.liveReadEnabled]): the peer
-                // viewing the thread right now, with the
-                // read-receipts toggle on. The presence check
-                // already carries the 1:1 ENCRYPTED gate (see
-                // [peerPresenceFrom]).
+                // Live Read only while the peer is AT THE
+                // BOTTOM (not merely active/scrolled), with
+                // the read-receipts toggle on.
                 peerViewingLiveRead = ReadReceiptPolicy.liveReadEnabled(
-                    peerViewing = presence == PeerPresence.Active,
+                    peerAtBottom = encrypted && manager.isBottom(conversationId),
                     readReceiptsEnabled = cachedSettings.value.encryption.readReceipts,
                 ),
             )
@@ -2877,15 +2910,24 @@ class ThreadViewModel @Inject constructor(
     private fun refreshGroupPresence() {
         val manager = presenceManagerOrNull()
         val conv = _state.value.conversation
+        // A 1:1 thread's live-Read flag is owned by
+        // [refreshPeerPresence]; the group collectors firing
+        // here must not clear it.
+        if (conv != null && !conv.isGroup) return
         val groupEncrypted = conv?.isGroup == true &&
             _state.value.e2eGroupState == GroupEncryptionState.Encrypted
         if (manager == null || !groupEncrypted) {
-            if (_state.value.groupPresence.isNotEmpty()) {
-                _state.update { it.copy(groupPresence = emptyList()) }
+            if (_state.value.groupPresence.isNotEmpty() ||
+                _state.value.peerViewingLiveRead
+            ) {
+                _state.update {
+                    it.copy(groupPresence = emptyList(), peerViewingLiveRead = false)
+                }
             }
             return
         }
         val active = manager.groupActiveSendersFor(conversationId)
+        val bottom = manager.groupBottomSendersFor(conversationId)
         val names = _state.value.memberNames
         val byCanonical = names.entries
             .groupBy({ it.key.canonicalPhone() }, { it.value })
@@ -2899,14 +2941,24 @@ class ThreadViewModel @Inject constructor(
                     name = byCanonical[address] ?: address,
                     active = address in active,
                     lastSeenMs = seenAtMs,
+                    bottom = address in bottom,
                 )
             }
             .sortedWith(
                 compareByDescending<GroupMemberPresence> { it.active }
                     .thenByDescending { it.lastSeenMs },
             )
-        if (entries != _state.value.groupPresence) {
-            _state.update { it.copy(groupPresence = entries) }
+        // Group live Read: any member at the bottom.
+        val liveRead = ReadReceiptPolicy.liveReadEnabled(
+            peerAtBottom = bottom.isNotEmpty(),
+            readReceiptsEnabled = cachedSettings.value.encryption.readReceipts,
+        )
+        if (entries != _state.value.groupPresence ||
+            liveRead != _state.value.peerViewingLiveRead
+        ) {
+            _state.update {
+                it.copy(groupPresence = entries, peerViewingLiveRead = liveRead)
+            }
         }
     }
 
@@ -2946,7 +2998,13 @@ class ThreadViewModel @Inject constructor(
             return
         }
         runCatching { carrierBlockStore.allowSignalsAfterExplicitOverride() }
-        if (sendPresenceNow(viewing = true)) {
+        // Enter is not debounced: the packet carries where
+        // the reader actually is (bottom within the leeway,
+        // else scrolled) with its honest read claim.
+        committedBottom = rawWithinBottomLeeway
+        bottomTransitionJob?.cancel()
+        bottomTransitionJob = null
+        if (sendPresenceNow(presenceSignal(committedPresenceState()))) {
             presenceRetryJob?.cancel()
             presenceRetryJob = null
             presenceActive = true
@@ -2982,7 +3040,98 @@ class ThreadViewModel @Inject constructor(
         if (!presenceActive || !threadVisible || !canSendPresence()) return
         val now = System.currentTimeMillis()
         if (now - presenceLastSentAtMs < PresencePolicy.VIEWING_COALESCE_MS) return
-        if (sendPresenceNow(viewing = true)) presenceLastSentAtMs = now
+        if (sendPresenceNow(presenceSignal(committedPresenceState()))) {
+            presenceLastSentAtMs = now
+        }
+    }
+
+    /** The committed viewing state (bottom/scrolled). */
+    private fun committedPresenceState(): PresenceState =
+        if (committedBottom) PresenceState.ViewingBottom else PresenceState.ViewingScrolled
+
+    /**
+     * The honest read claim right now: at the bottom (within
+     * the leeway) it is the newest readable incoming message;
+     * scrolled beyond the leeway it is the watermark frozen
+     * when the reader left the leeway — arrivals since then
+     * are not claimed. Read toggle off = no claim at all
+     * (presence still works, no auto-read).
+     */
+    private fun presenceSignal(state: PresenceState): PresenceSignal {
+        if (!cachedSettings.value.encryption.readReceipts) {
+            return PresenceSignal(state)
+        }
+        return if (rawWithinBottomLeeway) {
+            PresenceSignal(
+                state,
+                ReadReceiptPolicy.readableWatermarkMs(_state.value.messages),
+                ReadReceiptPolicy.newestReadableMessageId(_state.value.messages),
+            )
+        } else {
+            PresenceSignal(state, frozenReadUpToMs, frozenE2eMessageId)
+        }
+    }
+
+    /** Freezes the read claim at the newest readable message. */
+    private fun captureFrozenReadClaim() {
+        val watermark = ReadReceiptPolicy.readableWatermarkMs(_state.value.messages)
+        if (watermark >= frozenReadUpToMs) {
+            frozenReadUpToMs = watermark
+            frozenE2eMessageId =
+                ReadReceiptPolicy.newestReadableMessageId(_state.value.messages)
+        }
+    }
+
+    /**
+     * The screen's distance-from-bottom report. Within two
+     * viewport heights is still bottom; beyond it is
+     * scrolled. Transitions debounce
+     * [PresencePolicy.STATE_DEBOUNCE_MS]: a quick scroll up
+     * and back inside it cancels and sends nothing. The
+     * frozen claim is captured when the leeway is left, but
+     * only once the reader has actually been at the bottom
+     * this episode (an anchored open scrolled up claims
+     * nothing new).
+     */
+    fun onBottomDistanceChanged(
+        isAtBottom: Boolean,
+        scrolledPx: Float,
+        viewportHeightPx: Int,
+    ) {
+        val within = PresencePolicy.withinBottomLeeway(
+            isAtBottom,
+            scrolledPx,
+            viewportHeightPx,
+        )
+        if (within && viewportHeightPx > 0 && threadVisible) {
+            bottomSeenThisEpisode = true
+        }
+        if (within == rawWithinBottomLeeway) return
+        rawWithinBottomLeeway = within
+        if (!within && bottomSeenThisEpisode) captureFrozenReadClaim()
+        if (!threadVisible) {
+            committedBottom = within
+            return
+        }
+        if (within == committedBottom) {
+            bottomTransitionJob?.cancel()
+            bottomTransitionJob = null
+            return
+        }
+        bottomTransitionJob?.cancel()
+        bottomTransitionJob = viewModelScope.launch {
+            delay(PresencePolicy.STATE_DEBOUNCE_MS)
+            if (!threadVisible || rawWithinBottomLeeway == committedBottom) {
+                return@launch
+            }
+            committedBottom = rawWithinBottomLeeway
+            if (committedBottom) captureFrozenReadClaim()
+            if (presenceActive && canSendPresence()) {
+                if (sendPresenceNow(presenceSignal(committedPresenceState()))) {
+                    presenceLastSentAtMs = System.currentTimeMillis()
+                }
+            }
+        }
     }
 
     /**
@@ -3037,9 +3186,15 @@ class ThreadViewModel @Inject constructor(
         // held one.
         presenceRetryJob?.cancel()
         presenceRetryJob = null
+        bottomTransitionJob?.cancel()
+        bottomTransitionJob = null
+        committedBottom = rawWithinBottomLeeway
         if (!presenceActive) return
         presenceActive = false
-        sendPresenceNow(viewing = false, stopGrace = stopGrace)
+        // Away carries the latest honest claim (frozen while
+        // scrolled); a held packet keeps it (latest wins in
+        // the sender if another leave updates it).
+        sendPresenceNow(presenceSignal(PresenceState.Away), stopGrace = stopGrace)
     }
 
     /**
@@ -3060,6 +3215,7 @@ class ThreadViewModel @Inject constructor(
             stopPresence()
             return
         }
+        bottomTransitionJob?.cancel()
         stopPresence(stopGrace = true)
     }
 
@@ -3098,11 +3254,14 @@ class ThreadViewModel @Inject constructor(
      * ([sendClientPresenceNow]); the debounce around it (VIEWING once, heartbeat,
      * STOP on leave / clear) is shared with this path.
      */
-    private fun sendPresenceNow(viewing: Boolean, stopGrace: Boolean = false): Boolean {
+    private fun sendPresenceNow(
+        signal: PresenceSignal,
+        stopGrace: Boolean = false,
+    ): Boolean {
         return if (_state.value.isClientMode) {
-            sendClientPresenceNow(viewing, stopGrace)
+            sendClientPresenceNow(signal, stopGrace)
         } else {
-            sendHubPresenceNow(viewing, stopGrace)
+            sendHubPresenceNow(signal, stopGrace)
         }
     }
 
@@ -3120,14 +3279,17 @@ class ThreadViewModel @Inject constructor(
      * before it runs — the receiver's 45 s active window is the
      * safety net there.
      */
-    private fun sendHubPresenceNow(viewing: Boolean, stopGrace: Boolean = false): Boolean {
+    private fun sendHubPresenceNow(
+        signal: PresenceSignal,
+        stopGrace: Boolean = false,
+    ): Boolean {
         val conv = _state.value.conversation ?: return false
         val sender = runCatching { presenceEntryPoint() }.getOrNull()?.presenceSender()
             ?: return false
         return if (conv.isGroup) {
-            sendGroupPresenceNow(conv, sender, viewing, stopGrace)
+            sendGroupPresenceNow(conv, sender, signal, stopGrace)
         } else {
-            sendPeerPresenceNow(conv, sender, viewing, stopGrace)
+            sendPeerPresenceNow(conv, sender, signal, stopGrace)
         }
     }
 
@@ -3135,9 +3297,10 @@ class ThreadViewModel @Inject constructor(
     private fun sendGroupPresenceNow(
         conv: Conversation,
         sender: PresenceSender,
-        viewing: Boolean,
+        signal: PresenceSignal,
         stopGrace: Boolean = false,
     ): Boolean {
+        val viewing = signal.viewing
         val members = conv.addresses.map { it.raw }
         if (members.isEmpty()) return false
         // Synchronous in the singleton: this ViewModel may
@@ -3147,6 +3310,7 @@ class ThreadViewModel @Inject constructor(
             return sender.scheduleGroupPresenceStop(
                 members,
                 cachedSettings.value.sending.defaultSubId,
+                signal,
             )
         }
         viewModelScope.launch {
@@ -3154,7 +3318,7 @@ class ThreadViewModel @Inject constructor(
                 sender.sendGroupPresence(
                     members,
                     cachedSettings.value.sending.defaultSubId,
-                    viewing,
+                    signal,
                 )
             }.getOrDefault(false)
             // Round 73 — record the view when it went out (the
@@ -3169,15 +3333,16 @@ class ThreadViewModel @Inject constructor(
     private fun sendPeerPresenceNow(
         conv: Conversation,
         sender: PresenceSender,
-        viewing: Boolean,
+        signal: PresenceSignal,
         stopGrace: Boolean = false,
     ): Boolean {
+        val viewing = signal.viewing
         val address = conv.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return false
         val sent = runCatching {
             sender.sendPresence(
                 address,
                 cachedSettings.value.sending.defaultSubId,
-                viewing,
+                signal,
                 stopGrace = stopGrace,
             )
         }.getOrDefault(false)
@@ -3219,12 +3384,17 @@ class ThreadViewModel @Inject constructor(
      * (JVM unit tests) reads as a failed send, so no VIEWING ever
      * goes out there.
      */
-    private fun sendClientPresenceNow(viewing: Boolean, stopGrace: Boolean = false): Boolean {
+    private fun sendClientPresenceNow(
+        signal: PresenceSignal,
+        stopGrace: Boolean = false,
+    ): Boolean {
         val sender = clientPresenceSenderOrNull() ?: return false
-        if (viewing) sender.cancelPendingStop(conversationId)
-        if (!viewing && stopGrace) return sender.scheduleStop(conversationId)
+        if (signal.viewing) sender.cancelPendingStop(conversationId)
+        if (!signal.viewing && stopGrace) {
+            return sender.scheduleStop(conversationId, signal)
+        }
         viewModelScope.launch(NonCancellable) {
-            runCatching { sender.sendPresence(conversationId, viewing) }
+            runCatching { sender.sendPresence(conversationId, signal) }
         }
         return true
     }
@@ -3256,14 +3426,31 @@ class ThreadViewModel @Inject constructor(
      * Gap 4c — groups ride a `send_group_read_receipt` frame
      * the same way (the hub drops a group on the 1:1 frame).
      */
-    private fun maybeSendReadReceipt() {
-        if (!canSendReadReceipt()) return
-        // Honest watermark: newest READABLE incoming only —
-        // never `now`, which claimed decrypt-failed/missing
-        // messages as read (Kristin 2026-12-15).
-        val readUpToMs = ReadReceiptPolicy.readableWatermarkMs(_state.value.messages)
-        if (readUpToMs <= 0L) return
-        if (!ReadReceiptPolicy.shouldSend(readUpToMs, readReceiptLastSentUpToMs)) return
+    /**
+     * Whether presence state packets already carry the read
+     * claim, making standalone 0x07/0x08 receipts redundant:
+     * presence on AND read receipts on. Presence off falls
+     * back to open/leave receipts (never per-text).
+     */
+    private fun presenceCarriesReadClaim(): Boolean =
+        cachedSettings.value.encryption.presenceIndicators &&
+            cachedSettings.value.encryption.readReceipts
+
+    private fun maybeSendReadReceipt(incomingWhileViewing: Boolean = false) {
+        // Presence on: the state packets carry the claim.
+        // Presence off: an arrival while viewing earns no
+        // receipt of its own — the leave receipt batches it.
+        if (presenceCarriesReadClaim() || incomingWhileViewing || !canSendReadReceipt()) return
+        // Honest watermark: newest READABLE incoming only,
+        // frozen while scrolled beyond the leeway (the same
+        // claim a presence packet would carry).
+        val claim = presenceSignal(PresenceState.Away)
+        val readUpToMs = claim.readUpToMs
+        if (readUpToMs <= 0L ||
+            !ReadReceiptPolicy.shouldSend(readUpToMs, readReceiptLastSentUpToMs)
+        ) {
+            return
+        }
         val conv = _state.value.conversation ?: return
         // One if/else chain, not a return per branch — Detekt's
         // ReturnCount threshold is 4 and the group + client-mode
@@ -3273,10 +3460,10 @@ class ThreadViewModel @Inject constructor(
         // watermark recorded on success — the same shape as the
         // group send below).
         if (conv.isGroup) {
-            sendGroupReadReceiptNow(readUpToMs)
+            sendGroupReadReceiptNow(readUpToMs, claim.e2eMessageId)
         } else if (_state.value.isClientMode) {
             sendClientReadReceiptNow(readUpToMs)
-        } else if (sendReadReceiptNow(readUpToMs)) {
+        } else if (sendReadReceiptNow(readUpToMs, claim.e2eMessageId)) {
             readReceiptLastSentUpToMs = readUpToMs
         }
     }
@@ -3311,8 +3498,9 @@ class ThreadViewModel @Inject constructor(
      * in [viewModelScope] as before ([sendGroupReadReceiptNow]).
      */
     private fun maybeSendLeaveReadReceipt() {
+        if (presenceCarriesReadClaim()) return
         if (!canSendReadReceipt()) return
-        val newestIncoming = ReadReceiptPolicy.readableWatermarkMs(_state.value.messages)
+        val newestIncoming = presenceSignal(PresenceState.Away).readUpToMs
         if (newestIncoming <= 0L) return
         if (!ReadReceiptPolicy.hasNewIncomingSince(newestIncoming, readReceiptLastSentUpToMs)) return
         maybeSendReadReceipt()
@@ -3339,7 +3527,7 @@ class ThreadViewModel @Inject constructor(
     }
 
     /** Round 68 — one read-receipt packet to this thread's peer, synchronously. */
-    private fun sendReadReceiptNow(readUpToMs: Long): Boolean {
+    private fun sendReadReceiptNow(readUpToMs: Long, e2eMessageId: String?): Boolean {
         val conv = _state.value.conversation ?: return false
         val address = conv.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return false
         val sender = runCatching { e2eEntryPoint() }.getOrNull()?.readReceiptSender()
@@ -3349,9 +3537,7 @@ class ThreadViewModel @Inject constructor(
                 address,
                 cachedSettings.value.sending.defaultSubId,
                 readUpToMs,
-                e2eMessageId = ReadReceiptPolicy.newestReadableMessageId(
-                    _state.value.messages,
-                ),
+                e2eMessageId = e2eMessageId,
             )
         }.getOrDefault(false)
     }
@@ -3412,7 +3598,7 @@ class ThreadViewModel @Inject constructor(
      * local [com.relay.sms.e2e.ReadReceiptSender] path below
      * is unchanged.
      */
-    private fun sendGroupReadReceiptNow(readUpToMs: Long) {
+    private fun sendGroupReadReceiptNow(readUpToMs: Long, e2eMessageId: String?) {
         val conv = _state.value.conversation ?: return
         val members = conv.takeIf { it.isGroup }?.addresses?.map { it.raw }.orEmpty()
         if (members.isEmpty()) return
@@ -3433,9 +3619,7 @@ class ThreadViewModel @Inject constructor(
                         members,
                         cachedSettings.value.sending.defaultSubId,
                         readUpToMs,
-                        e2eMessageId = ReadReceiptPolicy.newestReadableMessageId(
-                            _state.value.messages,
-                        ),
+                        e2eMessageId = e2eMessageId,
                     )
                 }.getOrDefault(false)
                 if (sent) readReceiptLastSentUpToMs = readUpToMs
@@ -6590,6 +6774,7 @@ class ThreadViewModel @Inject constructor(
             // having arrived since the last receipt — so leaving
             // with nothing new sends nothing.
             maybeSendLeaveReadReceipt()
+            bottomSeenThisEpisode = false
         }
     }
 

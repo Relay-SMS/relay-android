@@ -151,9 +151,10 @@ internal class E2eHandshakeSignalHandler(
      */
     suspend fun handlePresence(
         address: String,
-        viewing: Boolean,
+        signal: PresenceSignal,
         now: Long,
     ): Boolean {
+        val viewing = signal.viewing
         if (isBlocked(address)) return false
         val manager = peerActivity.presenceManager
         val repo = peerActivity.conversationRepo
@@ -170,14 +171,22 @@ internal class E2eHandshakeSignalHandler(
                 // the next `presence_snapshot`, and forwarding
                 // this STOP would stamp the arrival time there.
                 val bootAnswer = !viewing && manager.isBootAnswer(conversationId, now)
-                manager.onPresenceReceived(conversationId, viewing, now, !bootAnswer)
+                manager.onPresenceReceived(
+                    conversationId,
+                    viewing,
+                    now,
+                    !bootAnswer,
+                    signal.state,
+                )
+                // The state packet's read claim marks our
+                // outgoing read like a receipt — including a
+                // boot-answer-shaped away packet, whose claim
+                // (if any) is still the peer's honest watermark.
+                markReadFromPresence(conversationId, signal, now, groupSender = null)
                 if (!bootAnswer) {
-                    // Round 69 — forward the PEER's presence state to
-                    // linked devices (best-effort: never throws into
-                    // this receive path, and the display above already
-                    // landed). The mirror of the typing branches' call
-                    // to [forwardTyping].
-                    forwardPresence(conversationId, address, viewing, now)
+                    // Forward the PEER's state + claim to linked
+                    // devices (best-effort; display already landed).
+                    forwardPresence(conversationId, address, signal, now)
                 }
             } else {
                 Timber.i("E2E: presence packet from %s has no 1:1 conversation", address)
@@ -212,9 +221,10 @@ internal class E2eHandshakeSignalHandler(
     suspend fun handleGroupPresence(
         address: String,
         groupIdHex: String,
-        viewing: Boolean,
+        signal: PresenceSignal,
         now: Long,
     ): Boolean {
+        val viewing = signal.viewing
         if (isBlocked(address)) return false
         val manager = peerActivity.presenceManager
         if (manager != null) {
@@ -236,12 +246,11 @@ internal class E2eHandshakeSignalHandler(
                     viewing,
                     now,
                     !bootAnswer,
+                    signal.state,
                 )
+                markReadFromPresence(conversationId, signal, now, groupSender = address)
                 if (!bootAnswer) {
-                    // Round 72 — forward the PEER's group presence
-                    // to linked devices (best-effort, like the 1:1
-                    // branch above).
-                    forwardPresence(conversationId, address, viewing, now)
+                    forwardPresence(conversationId, address, signal, now)
                 }
             } else {
                 Timber.i(
@@ -1041,11 +1050,46 @@ internal class E2eHandshakeSignalHandler(
     private suspend fun forwardPresence(
         conversationId: Long,
         senderAddress: String,
-        viewing: Boolean,
+        signal: PresenceSignal,
         now: Long,
     ) {
         val sink = peerActivity.presenceSyncSink ?: return
-        runCatching { sink.forwardPresence(conversationId, senderAddress, viewing, now) }
+        runCatching { sink.forwardPresence(conversationId, senderAddress, signal, now) }
+    }
+
+    /**
+     * A presence state packet's read claim, applied like a
+     * read receipt: outgoing messages up to the resolved
+     * watermark/UUID are marked read, the per-member group
+     * store records who read, and a claim covering a
+     * post-notice message is carrier-recovery proof. No claim
+     * (readUpTo 0 — read receipts off, boot answer, legacy
+     * packet) marks nothing.
+     */
+    private suspend fun markReadFromPresence(
+        conversationId: Long,
+        signal: PresenceSignal,
+        now: Long,
+        groupSender: String?,
+    ) {
+        if (signal.readUpToMs <= 0L) return
+        if (groupSender != null) {
+            optionalStores.groupReadStore?.let { store ->
+                runCatching { store.record(conversationId, groupSender, signal.readUpToMs) }
+            }
+        }
+        val cutoffMs = resolveReceiptCutoff(
+            conversationId,
+            signal.readUpToMs,
+            signal.e2eMessageId,
+        )
+        runCatching {
+            messageDao.markOutgoingReadUpTo(conversationId, cutoffMs, now)
+        }
+        runCatching {
+            optionalStores.carrierRecovery
+                ?.check(deliveredMessageAt = signal.readUpToMs)
+        }
     }
 
     /**

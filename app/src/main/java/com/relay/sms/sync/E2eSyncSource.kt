@@ -7,6 +7,7 @@
 
 package com.relay.sms.sync
 
+import com.relay.sms.e2e.PresenceSignal
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -430,7 +431,17 @@ interface E2eSyncSource :
      * packet needs no ack (the tablet sends `send_presence`
      * fire-and-forget).
      */
-    suspend fun sendPresence(conversationId: Long, viewing: Boolean): Boolean
+    suspend fun sendPresence(conversationId: Long, viewing: Boolean): Boolean =
+        sendPresence(conversationId, PresenceSignal.of(viewing))
+
+    /**
+     * State + read-claim form of [sendPresence]: a linked
+     * device's bottom/scrolled/away signal with its honest
+     * read watermark, forwarded as the v2 presence packet.
+     * Defaults to the viewing-only form.
+     */
+    suspend fun sendPresence(conversationId: Long, signal: PresenceSignal): Boolean =
+        sendPresence(conversationId, signal.viewing)
 
     /**
      * Round 73 — the phone's current Encryption settings — the
@@ -503,6 +514,9 @@ data class SyncedPresenceEntry(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("last_seen") val lastSeen: Long,
     @SerialName("sender") val sender: String? = null,
+    // Live state while active: "bottom" | "scrolled" (absent
+    // when not active, or from an old hub — never bottom).
+    @SerialName("state") val state: String? = null,
 )
 
 /**

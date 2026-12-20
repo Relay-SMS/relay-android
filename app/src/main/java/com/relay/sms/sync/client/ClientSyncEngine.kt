@@ -1416,7 +1416,8 @@ class ClientSyncEngine @Inject constructor(
             // verifier (or clears it), so its Vault gate checks
             // the same PIN as the phone's.
             is ServerFrame.VaultPin, is ServerFrame.LicenseEntitlement,
-            is ServerFrame.OwnProfile -> onSyncGateFrame(frame)
+            is ServerFrame.OwnProfile,
+            -> onSyncGateFrame(frame)
             is ServerFrame.PeerProfiles -> onPeerProfiles(frame.value)
 
             // Sticker Round B — the hub's sticker packs, from
@@ -2244,10 +2245,42 @@ class ClientSyncEngine @Inject constructor(
         val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
             ?: return
         val manager = displaySeams.presenceManager ?: return
+        val state = com.relay.sms.e2e.PresenceState.fromWireName(value.state)
+            ?: com.relay.sms.e2e.PresenceState.fromViewing(value.viewing)
         if (PhoneAddress.list(row.addressesCsv).size > 1) {
-            runCatching { manager.onGroupPresenceReceived(row.id, value.sender, value.viewing) }
+            runCatching {
+                manager.onGroupPresenceReceived(
+                    row.id,
+                    value.sender,
+                    value.viewing,
+                    state = state,
+                )
+            }
         } else {
-            runCatching { manager.onPresenceReceived(row.id, value.viewing) }
+            runCatching {
+                manager.onPresenceReceived(row.id, value.viewing, state = state)
+            }
+        }
+        // The forwarded read claim marks our outgoing read
+        // locally too (the hub marks its copy and syncs it;
+        // this keeps the tablet instant either way).
+        val readUpTo = value.readUpTo ?: 0L
+        if (readUpTo > 0L) {
+            runCatching {
+                val cutoff = value.e2eMessageId
+                    ?.let { messageDao.findByE2eMessageId(it) }
+                    ?.firstOrNull {
+                        it.conversationId == row.id &&
+                            it.direction == com.relay.sms.domain.model.MessageDirection.OUTGOING
+                    }
+                    ?.date
+                    ?: (readUpTo + 999L)
+                messageDao.markOutgoingReadUpTo(
+                    row.id,
+                    cutoff,
+                    System.currentTimeMillis(),
+                )
+            }
         }
     }
 
@@ -2283,15 +2316,20 @@ class ClientSyncEngine @Inject constructor(
         val manager = displaySeams.presenceManager ?: return
         val resolved = mutableMapOf<Long, Long>()
         val groupResolved = mutableMapOf<Pair<Long, String>, Long>()
+        val resolvedStates = mutableMapOf<Long, com.relay.sms.e2e.PresenceState>()
+        val groupResolvedStates =
+            mutableMapOf<Pair<Long, String>, com.relay.sms.e2e.PresenceState>()
         for (entry in value.entries) {
             if (entry.sender != null) {
-                collectGroupSnapshotEntry(entry, groupResolved)
+                collectGroupSnapshotEntry(entry, groupResolved, groupResolvedStates)
             } else {
-                collectSnapshotEntry(entry, resolved)
+                collectSnapshotEntry(entry, resolved, resolvedStates)
             }
         }
-        runCatching { manager.applySnapshot(resolved) }
-        runCatching { manager.applyGroupSnapshot(groupResolved) }
+        runCatching { manager.applySnapshot(resolved, states = resolvedStates) }
+        runCatching {
+            manager.applyGroupSnapshot(groupResolved, states = groupResolvedStates)
+        }
     }
 
     /**
@@ -2304,10 +2342,13 @@ class ClientSyncEngine @Inject constructor(
     private suspend fun collectSnapshotEntry(
         entry: SyncedPresenceEntry,
         resolved: MutableMap<Long, Long>,
+        resolvedStates: MutableMap<Long, com.relay.sms.e2e.PresenceState>,
     ) {
         val hubId = entry.conversationId.toLongOrNull() ?: return
         val localId = resolvePresenceRow(hubId)?.id ?: return
         resolved[localId] = entry.lastSeen
+        com.relay.sms.e2e.PresenceState.fromWireName(entry.state)
+            ?.let { resolvedStates[localId] = it }
     }
 
     /**
@@ -2323,6 +2364,7 @@ class ClientSyncEngine @Inject constructor(
     private suspend fun collectGroupSnapshotEntry(
         entry: SyncedPresenceEntry,
         resolved: MutableMap<Pair<Long, String>, Long>,
+        resolvedStates: MutableMap<Pair<Long, String>, com.relay.sms.e2e.PresenceState>,
     ) {
         val sender = entry.sender ?: return
         val hubId = entry.conversationId.toLongOrNull() ?: return
@@ -2334,7 +2376,10 @@ class ClientSyncEngine @Inject constructor(
         // [PresenceManager.applyGroupSnapshot] takes canonical
         // senders verbatim and every lookup canonicalises too —
         // a raw +1 sender would never match a lookup.
-        resolved[row.id to sender.canonicalPhone()] = entry.lastSeen
+        val key = row.id to sender.canonicalPhone()
+        resolved[key] = entry.lastSeen
+        com.relay.sms.e2e.PresenceState.fromWireName(entry.state)
+            ?.let { resolvedStates[key] = it }
     }
 
     /**
@@ -2705,7 +2750,8 @@ class ClientSyncEngine @Inject constructor(
                 E2eNoticeKind.CARRIER_BLOCKED,
                 E2eNoticeKind.CALL_MISSED,
                 E2eNoticeKind.CALL_INCOMING,
-                E2eNoticeKind.CALL_OUTGOING -> notice.subject
+                E2eNoticeKind.CALL_OUTGOING,
+                -> notice.subject
                 else -> notice.subject?.canonicalPhone()
             },
         )

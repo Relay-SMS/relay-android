@@ -43,4 +43,20 @@ interface PresenceSyncSink {
         viewing: Boolean,
         receivedAtMs: Long,
     )
+
+    /**
+     * State + read-claim form: forwards the peer's full
+     * [PresenceSignal] (bottom/scrolled/away and its read
+     * watermark) so linked devices derive live Read and
+     * durable reads exactly like the hub. Defaults to the
+     * viewing-only form for implementations that predate it.
+     */
+    suspend fun forwardPresence(
+        conversationId: Long,
+        senderAddress: String,
+        signal: PresenceSignal,
+        receivedAtMs: Long,
+    ) {
+        forwardPresence(conversationId, senderAddress, signal.viewing, receivedAtMs)
+    }
 }

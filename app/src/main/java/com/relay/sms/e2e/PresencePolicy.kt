@@ -188,6 +188,43 @@ object PresencePolicy {
         else -> null
     }
 
+    /**
+     * Bottom leeway (Kristin 2026-12-19): "at the bottom" for
+     * presence/read purposes persists while the reader is at
+     * most this many viewport heights scrolled up. A quick
+     * scroll up to re-read the last screenfuls still sees new
+     * arrivals land (and auto-reads them); only beyond two
+     * screens does the state become scrolled.
+     */
+    const val BOTTOM_LEEWAY_SCREENS: Float = 2f
+
+    /**
+     * Bottom<->scrolled transitions debounce this long: a
+     * quick scroll up and back inside it sends nothing at
+     * all. Entering (away->viewing) and leaving are NOT
+     * debounced by this — the flap grace covers leaving.
+     */
+    const val STATE_DEBOUNCE_MS: Long = 2_000L
+
+    /**
+     * Whether the reader counts as at the bottom: the newest
+     * message is visible ([isAtBottom]), or the estimated
+     * distance from the bottom is within the leeway. An
+     * unmeasured viewport (first frame) counts as bottom —
+     * the thread opens at the bottom by layout.
+     */
+    fun withinBottomLeeway(
+        isAtBottom: Boolean,
+        scrolledPx: Float,
+        viewportHeightPx: Int,
+    ): Boolean = isAtBottom ||
+        viewportHeightPx <= 0 ||
+        scrolledPx <= BOTTOM_LEEWAY_SCREENS * viewportHeightPx
+
+    /** Whether a pending bottom/scrolled transition may commit now. */
+    fun stateTransitionDue(pendingSinceMs: Long, nowMs: Long): Boolean =
+        nowMs - pendingSinceMs >= STATE_DEBOUNCE_MS
+
     /** Whether the peer counts as active from a signal last seen at [lastSeenMs]. */
     fun isActive(lastSeenMs: Long, nowMs: Long): Boolean =
         nowMs - lastSeenMs <= ACTIVE_WINDOW_MS

@@ -121,27 +121,27 @@ class ReadReceiptPolicyTest {
 
     // (a) — the live-Read flag.
 
-    @Test fun `live read is enabled while viewing with the toggle on`() {
-        assertThat(ReadReceiptPolicy.liveReadEnabled(peerViewing = true, readReceiptsEnabled = true))
+    @Test fun `live read is enabled at the bottom with the toggle on`() {
+        assertThat(ReadReceiptPolicy.liveReadEnabled(peerAtBottom = true, readReceiptsEnabled = true))
             .isTrue()
     }
 
     @Test fun `live read is disabled when the toggle is off even while viewing`() {
-        assertThat(ReadReceiptPolicy.liveReadEnabled(peerViewing = true, readReceiptsEnabled = false))
+        assertThat(ReadReceiptPolicy.liveReadEnabled(peerAtBottom = true, readReceiptsEnabled = false))
             .isFalse()
     }
 
-    @Test fun `live read is disabled when the peer is not viewing`() {
-        assertThat(ReadReceiptPolicy.liveReadEnabled(peerViewing = false, readReceiptsEnabled = true))
+    @Test fun `live read is disabled when the peer is not at the bottom`() {
+        assertThat(ReadReceiptPolicy.liveReadEnabled(peerAtBottom = false, readReceiptsEnabled = true))
             .isFalse()
     }
 
     // (a) — which messages show live Read.
 
-    @Test fun `presence alone never shows Read - decryption is unproven`() {
-        // Kristin 2026-12-15: Read showed for a missing /
-        // undecryptable "hi" while the peer was viewing.
-        assertThat(ReadReceiptPolicy.liveReadApplies(message(), peerViewingLiveRead = true)).isFalse()
+    @Test fun `bottom presence shows Read for a delivered encrypted message`() {
+        assertThat(
+            ReadReceiptPolicy.liveReadApplies(message(), peerAtBottomLiveRead = true),
+        ).isTrue()
     }
 
     @Test fun `watermark caps at newest readable incoming`() {
@@ -163,13 +163,13 @@ class ReadReceiptPolicyTest {
         assertThat(ReadReceiptPolicy.readableWatermarkMs(emptyList<Message>())).isEqualTo(0L)
     }
 
-    @Test fun `live Read does not apply when the peer is not viewing`() {
-        assertThat(ReadReceiptPolicy.liveReadApplies(message(), peerViewingLiveRead = false)).isFalse()
+    @Test fun `live Read does not apply when the peer is not at the bottom`() {
+        assertThat(ReadReceiptPolicy.liveReadApplies(message(), peerAtBottomLiveRead = false)).isFalse()
     }
 
     @Test fun `plain message never shows live Read`() {
         assertThat(
-            ReadReceiptPolicy.liveReadApplies(message(encrypted = false), peerViewingLiveRead = true),
+            ReadReceiptPolicy.liveReadApplies(message(encrypted = false), peerAtBottomLiveRead = true),
         ).isFalse()
     }
 
@@ -177,23 +177,23 @@ class ReadReceiptPolicyTest {
         assertThat(
             ReadReceiptPolicy.liveReadApplies(
                 message(direction = Message.Direction.INCOMING),
-                peerViewingLiveRead = true,
+                peerAtBottomLiveRead = true,
             ),
         ).isFalse()
     }
 
     @Test fun `message still sending never shows live Read`() {
         assertThat(
-            ReadReceiptPolicy.liveReadApplies(message(status = Message.Status.SENT), peerViewingLiveRead = true),
+            ReadReceiptPolicy.liveReadApplies(message(status = Message.Status.SENT), peerAtBottomLiveRead = true),
         ).isFalse()
         assertThat(
-            ReadReceiptPolicy.liveReadApplies(message(status = Message.Status.PENDING), peerViewingLiveRead = true),
+            ReadReceiptPolicy.liveReadApplies(message(status = Message.Status.PENDING), peerAtBottomLiveRead = true),
         ).isFalse()
     }
 
     @Test fun `message with a durable read time keeps it instead of live Read`() {
         assertThat(
-            ReadReceiptPolicy.liveReadApplies(message(readAt = now - 30_000L), peerViewingLiveRead = true),
+            ReadReceiptPolicy.liveReadApplies(message(readAt = now - 30_000L), peerAtBottomLiveRead = true),
         ).isFalse()
     }
 }

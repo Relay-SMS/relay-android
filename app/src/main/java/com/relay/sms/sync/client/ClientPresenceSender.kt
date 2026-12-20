@@ -9,6 +9,8 @@ package com.relay.sms.sync.client
 
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.e2e.PresencePolicy
+import com.relay.sms.e2e.PresenceSignal
+import com.relay.sms.e2e.PresenceState
 import com.relay.sms.sync.SyncProtocol
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -56,19 +58,39 @@ class ClientPresenceSender @Inject constructor(
     internal var stopGraceMs: Long = PresencePolicy.STOP_GRACE_MS
     private val pendingStopScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingStops = java.util.concurrent.ConcurrentHashMap<Long, Job>()
+    private val heldSignals =
+        java.util.concurrent.ConcurrentHashMap<Long, PresenceSignal>()
 
     /** Cancels a held STOP (quick return to the thread). */
     fun cancelPendingStop(localConversationId: Long) {
+        heldSignals.remove(localConversationId)
         pendingStops.remove(localConversationId)?.cancel()
     }
 
-    /** Holds a STOP for the flap grace, synchronously. */
-    fun scheduleStop(localConversationId: Long): Boolean {
+    /**
+     * Holds an away packet for the flap grace, synchronously.
+     * A second hold updates the read claim (latest wins)
+     * without extending the grace.
+     */
+    fun scheduleStop(
+        localConversationId: Long,
+        signal: PresenceSignal = PresenceSignal(PresenceState.Away),
+    ): Boolean {
+        heldSignals.compute(localConversationId) { _, existing ->
+            val away = signal.copy(state = PresenceState.Away)
+            if (existing == null || away.readUpToMs >= existing.readUpToMs) {
+                away
+            } else {
+                existing
+            }
+        }
         pendingStops.computeIfAbsent(localConversationId) {
             pendingStopScope.launch {
                 delay(stopGraceMs)
                 pendingStops.remove(localConversationId)
-                runCatching { sendPresence(localConversationId, viewing = false) }
+                val latest = heldSignals.remove(localConversationId)
+                    ?: PresenceSignal(PresenceState.Away)
+                runCatching { sendPresence(localConversationId, latest) }
             }
         }
         return true
@@ -87,13 +109,31 @@ class ClientPresenceSender @Inject constructor(
         localConversationId: Long,
         viewing: Boolean,
         nowMs: Long = System.currentTimeMillis(),
+    ): Boolean = sendPresence(
+        localConversationId,
+        PresenceSignal.of(viewing),
+        nowMs,
+    )
+
+    /** State + read-claim form of [sendPresence]. */
+    suspend fun sendPresence(
+        localConversationId: Long,
+        signal: PresenceSignal,
+        nowMs: Long = System.currentTimeMillis(),
     ): Boolean {
         cancelPendingStop(localConversationId)
         val hubId = conversationDao.findById(localConversationId)?.hubConversationId
             ?: return false
         return channel.send(
             ClientFrames.encodeSendPresence(
-                SyncProtocol.SendPresence(hubId.toString(), viewing, nowMs),
+                SyncProtocol.SendPresence(
+                    conversationId = hubId.toString(),
+                    viewing = signal.viewing,
+                    t = nowMs,
+                    state = signal.state.wireName,
+                    readUpTo = signal.readUpToMs.takeIf { it > 0L },
+                    e2eMessageId = signal.e2eMessageId,
+                ),
             ),
         )
     }

@@ -2422,6 +2422,19 @@ fun ThreadScreen(
                 scrolledUpAtLeastOneScreen = next
             }
         }
+        // Presence bottom/scrolled: report the distance from
+        // the bottom (same estimate as the scroll arrow). The
+        // ViewModel applies the two-screen leeway and the
+        // transition debounce; this effect only forwards
+        // changes, and the ViewModel ignores repeats.
+        LaunchedEffect(scrolledUpEstimate, isAtBottom) {
+            val (scrolledPx, viewportHeight, _) = scrolledUpEstimate
+            viewModel.onBottomDistanceChanged(
+                isAtBottom = isAtBottom,
+                scrolledPx = scrolledPx,
+                viewportHeightPx = viewportHeight,
+            )
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             // Round 72 — the background lives behind the
             // whole thread now (see above), so the list
@@ -2618,8 +2631,8 @@ fun ThreadScreen(
             // untouched: no `readAt` is written for the live derivation, the leave
             // receipt is what persists it. The time is `now`, the same convention the
             // receipt watermark uses. A message with a durable `readAt` keeps its own
-            // time ([ReadReceiptPolicy.liveReadApplies]); groups never qualify
-            // (presence is 1:1 only). The copy differs from the stored message only
+            // time ([ReadReceiptPolicy.liveReadApplies]); any group member
+            // at the bottom qualifies too. The copy differs from the stored message only
             // in `readAt`, so the item's `when` conditions read it unchanged.
             val displayMsg = if (
                 com.relay.sms.e2e.ReadReceiptPolicy.liveReadApplies(

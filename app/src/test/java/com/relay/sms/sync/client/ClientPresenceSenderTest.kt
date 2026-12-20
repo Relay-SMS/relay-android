@@ -10,6 +10,8 @@ package com.relay.sms.sync.client
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.entity.ConversationEntity
+import com.relay.sms.e2e.PresenceSignal
+import com.relay.sms.e2e.PresenceState
 import com.relay.sms.sync.SyncProtocol
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -99,7 +101,12 @@ class ClientPresenceSenderTest {
         val parsed = SyncProtocol.parse(h.channel.sent.single())
         assertThat(parsed).isEqualTo(
             SyncProtocol.Parsed.SendPresence(
-                SyncProtocol.SendPresence("42", true, 1732800000000L),
+                SyncProtocol.SendPresence(
+                    "42",
+                    true,
+                    1732800000000L,
+                    state = "bottom",
+                ),
             ),
         )
     }
@@ -111,6 +118,36 @@ class ClientPresenceSenderTest {
         val obj = frameObj(h.channel.sent.single())
         assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("send_presence")
         assertThat(obj["viewing"]?.jsonPrimitive?.boolean).isFalse()
+    }
+
+    @Test fun `a scrolled signal carries state and read claim`() = runTest {
+        val h = harness()
+        val id = "123e4567-e89b-12d3-a456-426614174000"
+        assertThat(
+            h.sender.sendPresence(
+                7L,
+                PresenceSignal(PresenceState.ViewingScrolled, 1732800000000L, id),
+                1732800001000L,
+            ),
+        ).isTrue()
+        val obj = frameObj(h.channel.sent.single())
+        assertThat(obj["viewing"]?.jsonPrimitive?.boolean).isTrue()
+        assertThat(obj["state"]?.jsonPrimitive?.content).isEqualTo("scrolled")
+        assertThat(obj["read_up_to"]?.jsonPrimitive?.long).isEqualTo(1732800000000L)
+        assertThat(obj["e2e_message_id"]?.jsonPrimitive?.content).isEqualTo(id)
+        val parsed = SyncProtocol.parse(h.channel.sent.single())
+        assertThat(parsed).isEqualTo(
+            SyncProtocol.Parsed.SendPresence(
+                SyncProtocol.SendPresence(
+                    "42",
+                    true,
+                    1732800001000L,
+                    state = "scrolled",
+                    readUpTo = 1732800000000L,
+                    e2eMessageId = id,
+                ),
+            ),
+        )
     }
 
     @Test fun `an unknown conversation sends nothing and returns false`() = runTest {

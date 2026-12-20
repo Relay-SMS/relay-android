@@ -111,51 +111,37 @@ object ReadReceiptPolicy {
         newestIncomingMs > lastSentUpToMs
 
     /**
-     * Whether live Read may be shown at all: the peer is viewing
-     * the thread right now AND the read-receipts toggle is on.
-     * The toggle is the user's opt-out of the feature: with it
-     * off, presence still drives the header ("Active now") but
-     * no bubble ever shows live Read from it. (A peer whose
-     * presence toggle is off never reaches "viewing" in the
-     * first place — [PresenceManager] drops their packets — so
-     * that toggle gates the signal implicitly.)
+     * Whether live Read may be shown at all: the peer/member is
+     * viewing AT THE BOTTOM right now AND the read-receipts
+     * toggle is on. Scrolled-up or merely active never counts:
+     * they have not seen the newest messages. The toggle is
+     * the user's opt-out: with it off, presence still drives
+     * the header ("Active now") but no bubble shows live Read.
      */
-    fun liveReadEnabled(peerViewing: Boolean, readReceiptsEnabled: Boolean): Boolean =
-        peerViewing && readReceiptsEnabled
+    fun liveReadEnabled(peerAtBottom: Boolean, readReceiptsEnabled: Boolean): Boolean =
+        peerAtBottom && readReceiptsEnabled
 
     /**
      * Whether [message] shows "Read" live, right now, from
-     * presence alone ([peerViewingLiveRead] already folds in
-     * presence-ACTIVE, the 1:1 ENCRYPTED session, and the
-     * read-receipts toggle — see the thread ViewModel). Only an
-     * outgoing encrypted message that has actually reached the
-     * peer's phone ([Message.Status.DELIVERED]) and has no
-     * durable read time yet ([Message.readAt]) qualifies:
-     * - a plain message (green) never shows Read — the peer is
-     *   not on Relay, so presence cannot be speaking for them;
-     * - an incoming message is the other direction;
-     * - a message still sending (PENDING / SENT) has not
-     *   reached the peer yet, so they cannot have read it;
-     * - a message with a durable `readAt` already shows
-     *   "Read <time>" from the database — the live derivation
-     *   must not overwrite its time.
-     *
-     * Groups: the flag is never true there (presence is 1:1
-     * only — a group has no single peer and no group presence
-     * frame exists yet), so group bubbles keep showing only
-     * durable group receipts (0x08). The live derivation is a
-     * display copy only — the caller must NOT write it back.
+     * bottom-presence alone ([peerAtBottomLiveRead] already
+     * folds in bottom state — 1:1 peer or any group member —
+     * the ENCRYPTED session, and the read-receipts toggle; see
+     * the thread ViewModel). Only an outgoing encrypted
+     * message that has actually reached the peer's phone
+     * ([Message.Status.DELIVERED]) and has no durable read
+     * time yet qualifies: a plain message, an incoming
+     * message, one still sending (PENDING / SENT — bottom
+     * presence does not prove this message arrived/decrypted,
+     * the 2026-12-15 false-Read lesson), and one with a
+     * durable `readAt` never qualify. The durable claim rides
+     * the peer's next state packet (scroll up / leave), which
+     * marks read even when no delivery report ever landed.
+     * Display copy only — never write it back.
      */
-    @Suppress("FunctionOnlyReturningConstant", "UNUSED_PARAMETER")
-    fun liveReadApplies(message: Message, peerViewingLiveRead: Boolean): Boolean {
-        // Presence proves the peer is VIEWING, not that this
-        // message decrypted — or even arrived — on their
-        // phone. Deriving Read from it showed Read for a
-        // missing/undecryptable "hi" (Kristin 2026-12-15).
-        // Read now comes only from the peer's receipt, which
-        // their phone sends promptly when a readable message
-        // lands while viewing and caps at the newest readable
-        // incoming message ([readableWatermarkMs]).
-        return false
-    }
+    fun liveReadApplies(message: Message, peerAtBottomLiveRead: Boolean): Boolean =
+        peerAtBottomLiveRead &&
+            message.isOutgoing &&
+            message.encrypted &&
+            message.status == Message.Status.DELIVERED &&
+            message.readAt == null
 }

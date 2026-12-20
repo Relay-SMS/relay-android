@@ -748,6 +748,13 @@ object SyncProtocol {
         @SerialName("sender") val sender: String,
         @SerialName("viewing") val viewing: Boolean,
         @SerialName("t") val t: Long,
+        // State + read claim (2026-12-19): "away" | "bottom" |
+        // "scrolled", the read-up-to watermark and the newest
+        // readable message id. Optional: an old hub sends only
+        // [viewing] (bottom/away), an old client ignores these.
+        @SerialName("state") val state: String? = null,
+        @SerialName("read_up_to") val readUpTo: Long? = null,
+        @SerialName("e2e_message_id") val e2eMessageId: String? = null,
     )
 
     /**
@@ -4046,6 +4053,12 @@ object SyncProtocol {
         @SerialName("conversation_id") val conversationId: String,
         @SerialName("viewing") val viewing: Boolean,
         @SerialName("t") val t: Long = 0L,
+        // State + read claim, mirroring [Presence]: a linked
+        // device at the bottom/scrolled/away with its honest
+        // watermark. Absent = legacy [viewing] only.
+        @SerialName("state") val state: String? = null,
+        @SerialName("read_up_to") val readUpTo: Long? = null,
+        @SerialName("e2e_message_id") val e2eMessageId: String? = null,
     )
 
     /**

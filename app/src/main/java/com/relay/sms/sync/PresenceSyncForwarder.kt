@@ -8,6 +8,7 @@
 package com.relay.sms.sync
 
 import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.e2e.PresenceSignal
 import com.relay.sms.e2e.PresenceSyncSink
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -50,13 +51,30 @@ class PresenceSyncForwarder @Inject constructor(
         viewing: Boolean,
         receivedAtMs: Long,
     ) {
+        forwardPresence(
+            conversationId,
+            senderAddress,
+            PresenceSignal.of(viewing),
+            receivedAtMs,
+        )
+    }
+
+    override suspend fun forwardPresence(
+        conversationId: Long,
+        senderAddress: String,
+        signal: PresenceSignal,
+        receivedAtMs: Long,
+    ) {
         runCatching {
             server.broadcastPresence(
                 SyncProtocol.Presence(
                     conversationId = conversationId.toString(),
                     sender = senderAddress.canonicalPhone(),
-                    viewing = viewing,
+                    viewing = signal.viewing,
                     t = receivedAtMs,
+                    state = signal.state.wireName,
+                    readUpTo = signal.readUpToMs.takeIf { it > 0L },
+                    e2eMessageId = signal.e2eMessageId,
                 ),
             )
         }

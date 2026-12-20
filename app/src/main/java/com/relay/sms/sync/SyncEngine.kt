@@ -1102,7 +1102,14 @@ class SyncEngine(
     fun onSendPresence(request: SyncProtocol.SendPresence) {
         scope.launch {
             val conversationId = request.conversationId.toLongOrNull() ?: return@launch
-            runCatching { e2eSource?.sendPresence(conversationId, request.viewing) }
+            val state = com.relay.sms.e2e.PresenceState.fromWireName(request.state)
+                ?: com.relay.sms.e2e.PresenceState.fromViewing(request.viewing)
+            val signal = com.relay.sms.e2e.PresenceSignal(
+                state = state,
+                readUpToMs = (request.readUpTo ?: 0L).coerceAtLeast(0L),
+                e2eMessageId = request.e2eMessageId,
+            )
+            runCatching { e2eSource?.sendPresence(conversationId, signal) }
         }
     }
 

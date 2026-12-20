@@ -108,12 +108,12 @@ Slice 2 — no bytes cross the channel yet.
 | Server → client | `sync_error` | `{"type":"sync_error","code":"hub_no_sms_access","message":"…"}` |
 | Server → client | `hub_status` | `{"type":"hub_status","is_default_sms":false}` |
 | Server → client | `typing` | `{"type":"typing","conversation_id":"123","sender":"+14845551234","typing":true,"t":1732800000000}` |
-| Server → client | `presence` | `{"type":"presence","conversation_id":"123","sender":"+33612345678","viewing":true,"t":1732800000000}` |
+| Server → client | `presence` | `{"type":"presence","conversation_id":"123","sender":"+33612345678","viewing":true,"t":1732800000000,"state":"bottom","read_up_to":1732799999000,"e2e_message_id":"…"}` |
 | Server → client | `presence_snapshot` | `{"type":"presence_snapshot","entries":[{"conversation_id":"123","last_seen":1732800000000},{"conversation_id":"124","sender":"+33612345678","last_seen":1732800000000}]}` |
 | Client → server | `send_read_receipt` | `{"type":"send_read_receipt","conversation_id":"123","read_up_to":1732800000000}` |
 | Client → server | `send_group_read_receipt` | `{"type":"send_group_read_receipt","conversation_id":"123","read_up_to":1732800000000}` |
 | Client → server | `send_typing` | `{"type":"send_typing","conversation_id":"123","typing":true}` |
-| Client → server | `send_presence` | `{"type":"send_presence","conversation_id":"123","viewing":true,"t":1732800000000}` |
+| Client → server | `send_presence` | `{"type":"send_presence","conversation_id":"123","viewing":true,"t":1732800000000,"state":"scrolled","read_up_to":1732799999000,"e2e_message_id":"…"}` |
 | Client → server | `rename_conversation` | `{"type":"rename_conversation","conversation_id":"123","custom_name":"Family"}` |
 | Server → client | `encryption_settings` | `{"type":"encryption_settings","auto_discover_relay_contacts":false,"typing_indicators":true,"presence_indicators":true,"read_receipts":true}` |
 | Client → server | `set_encryption_setting` | `{"type":"set_encryption_setting","setting":"read_receipts","value":false}` |
@@ -224,7 +224,15 @@ the same rendering as the phone. The hub's OWN user viewing is
 local to the hub phone and is never forwarded. `conversation_id`
 is the hub conversation id as a decimal string; `sender` is the
 CANONICAL peer address; `viewing` `true` is VIEWING / heartbeat,
-`false` is STOP. `t` is the hub receipt time in epoch millis —
+`false` is STOP. Optional `state` (`"away"` | `"bottom"` |
+`"scrolled"`) refines `viewing` (bottom/scrolled are both
+`viewing:true`): only **bottom** auto-reads new arrivals.
+Optional `read_up_to` (epoch millis) + `e2e_message_id` carry
+the peer's honest read claim on the state change — receivers
+mark outgoing read up to it like a read receipt, so no
+per-text receipt is sent while presence is on. Absent fields
+mean a legacy sender (`viewing` = bottom/away, no claim).
+`t` is the hub receipt time in epoch millis —
 INFORMATIONAL ONLY: receivers expire on their OWN clock from
 receipt (45 s, same as the phone) and must never use `t` for
 expiry (clock skew). Best-effort on both sides, like typing: the
@@ -252,7 +260,9 @@ persisted store (round 69 `PresenceLastSeenStore`, capped at 200
 conversations). Group entries (round 72) carry an optional `sender`
 — the CANONICAL member address — one entry per group member, merged
 most-recent-first with the 1:1 entries; an absent or null `sender`
-means a 1:1 entry. Group last-seen is persisted per member on the
+means a 1:1 entry. An entry for a peer/member currently active
+also carries optional `state` (`"bottom"` | `"scrolled"`); absent
+state is never bottom (old hub). Group last-seen is persisted per member on the
 hub (capped at 200 entries), so after a hub restart the snapshot
 still carries the restored group entries. The phone is the source
 of truth: the receiver replaces its presence map with the snapshot
@@ -271,16 +281,24 @@ a sync: there is no live collector for it.
 views a group thread, their phone sends one data SMS on the
 handshake port (47832) to EVERY other member — the same invisible
 transport as group typing (`0x05`), presence (`0x06`), and the
-group read receipt (`0x08`). The packet is 23 bytes:
-`[RLYH:4][version:1=0x01][type:1=0x0C][group id:16][state:1]`.
-The group id is the same id as group typing / group boot status
-request (`0x0A`) / group read receipt, derived from the full member
-list. The state byte is `0x01` = viewing the group thread,
-`0x00` = stopped viewing (lenient decode — only `0x01` means
-viewing). Receivers record per-member presence (active window 45 s,
-refreshed by the sender's 20 s heartbeat while viewing) and forward
-it to linked devices through the existing `presence` sync frame.
-Old builds drop an unknown `0x0C` silently.
+group read receipt (`0x08`). The v2 packet is 47 bytes:
+`[RLYH:4][version:1=0x02][type:1=0x0C][group id:16][state:1]
+[read up to:8, big-endian epoch ms][newest readable UUID:16]`
+(zero UUID = none). The 1:1 presence packet (`0x06`) is the same
+shape minus the group id: 31 bytes. Legacy v1 frames (23 / 7
+bytes, version `0x01`, state `0x01` = bottom / `0x00` = away, no
+read claim) still decode. The group id is the same id as group
+typing / group boot status request (`0x0A`) / group read receipt,
+derived from the full member list. The state byte is `0x00` =
+away, `0x01` = viewing at the bottom (within two screen lengths;
+auto-reads), `0x02` = viewing scrolled up (active, no auto-read);
+unknown values decode as away. Bottom<->scrolled transitions
+debounce ~2 s and the read claim freezes while scrolled.
+Receivers record per-member presence, mark outgoing read up to
+the claim (per-member store for groups), and forward state +
+claim to linked devices through the `presence` sync frame.
+Old builds drop the v2 frame silently (presence degrades to no
+status; standalone receipts still work with presence off).
 
 **Last viewed (`0x0D` data SMS, round 73) — the boot-ping fix.**
 The 1:1 presence packet (`0x06`) carries no timestamp, so a peer
@@ -526,7 +544,13 @@ server only: a linked device (tablet) whose user is viewing a thread
 asks the hub to forward that viewing state to the peer — the mirror
 of `send_typing`, for presence. `conversation_id` is the hub
 conversation id as a decimal string; `viewing` `true` is VIEWING,
-`false` is STOP. `t` is the sender's time in epoch millis —
+`false` is STOP. Optional `state` / `read_up_to` /
+`e2e_message_id` mirror the `presence` frame: the linked
+device's bottom/scrolled/away state with its honest read claim,
+forwarded as the v2 presence packet (the hub zeroes the claim
+when its read-receipts toggle is off, and drops the frame when
+its presence toggle is off — a linked device then falls back to
+`send_read_receipt` on open/leave). `t` is the sender's time in epoch millis —
 INFORMATIONAL ONLY: receivers expire on their OWN 45 s clock and
 must never use `t` for expiry (clock skew); it defaults to 0 on
 decode, so a sender that carries no clock still parses. The phone

@@ -30,6 +30,8 @@ import com.relay.sms.e2e.PlainReason
 import com.relay.sms.e2e.PresenceEntryPoint
 import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.PresenceSender
+import com.relay.sms.e2e.PresenceSignal
+import com.relay.sms.e2e.PresenceState
 import com.relay.sms.e2e.ReadReceiptSender
 import com.relay.sms.e2e.TypingIndicatorManager
 import com.relay.sms.security.AppLockManager
@@ -102,14 +104,14 @@ class ThreadViewModelReadReceiptTest {
     // (a) — live Read from presence.
 
     @Test fun `peer viewing with receipts on shows live Read`() = runTest(dispatcher) {
-        val h = harness(initialActiveIds = setOf(CONV_ID))
+        val h = harness(initialActiveIds = setOf(CONV_ID), initialBottomIds = setOf(CONV_ID))
         runCurrent()
         assertThat(h.vm.state.value.peerPresence).isEqualTo(ThreadViewModel.PeerPresence.Active)
         assertThat(h.vm.state.value.peerViewingLiveRead).isTrue()
     }
 
     @Test fun `live Read stays off when the read-receipts toggle is off`() = runTest(dispatcher) {
-        val h = harness(initialActiveIds = setOf(CONV_ID))
+        val h = harness(initialActiveIds = setOf(CONV_ID), initialBottomIds = setOf(CONV_ID))
         runCurrent()
         assertThat(h.vm.state.value.peerViewingLiveRead).isTrue()
         // The header still shows the peer viewing — only the
@@ -123,13 +125,47 @@ class ThreadViewModelReadReceiptTest {
     }
 
     @Test fun `live Read turns off when the peer stops viewing`() = runTest(dispatcher) {
-        val h = harness(initialActiveIds = setOf(CONV_ID))
+        val h = harness(initialActiveIds = setOf(CONV_ID), initialBottomIds = setOf(CONV_ID))
         runCurrent()
         assertThat(h.vm.state.value.peerViewingLiveRead).isTrue()
         h.activeIdsFlow.value = emptySet()
+        h.bottomIdsFlow.value = emptySet()
         runCurrent()
         assertThat(h.vm.state.value.peerViewingLiveRead).isFalse()
     }
+
+    @Test fun `scrolled peer is active but shows no live Read`() = runTest(dispatcher) {
+        val h = harness(initialActiveIds = setOf(CONV_ID))
+        runCurrent()
+        assertThat(h.vm.state.value.peerPresence)
+            .isEqualTo(ThreadViewModel.PeerPresence.Active)
+        assertThat(h.vm.state.value.peerViewingLiveRead).isFalse()
+    }
+
+    @Test fun `presence on suppresses standalone receipts, claim rides presence`() =
+        runTest(dispatcher) {
+            val h = harness(
+                settings = AppSettings(
+                    encryption = EncryptionSettings(
+                        presenceIndicators = true,
+                        readReceipts = true,
+                    ),
+                ),
+            )
+            h.seedReadableIncoming()
+            h.vm.onVisibilityChanged(true)
+            advanceTimeBy(601L)
+            runCurrent()
+            h.vm.onVisibilityChanged(false)
+            runCurrent()
+            verify(exactly = 0) { h.receiptSender.sendReadReceipt(any(), any(), any()) }
+            // Enter bottom + leave away, both carrying the claim.
+            assertThat(h.sentPresenceSignals.map { it.state }).containsExactly(
+                PresenceState.ViewingBottom,
+                PresenceState.Away,
+            ).inOrder()
+            assertThat(h.sentPresenceSignals.all { it.readUpToMs > 0L }).isTrue()
+        }
 
     // (b) — the leave receipt.
 
@@ -201,7 +237,10 @@ class ThreadViewModelReadReceiptTest {
             val clientSender = clientSenderReturning(true)
             val h = harness(
                 conversation = groupConversation(),
-                settings = AppSettings(mode = DeviceMode.CLIENT),
+                settings = AppSettings(
+                    mode = DeviceMode.CLIENT,
+                    encryption = EncryptionSettings(presenceIndicators = false),
+                ),
                 groupState = GroupEncryptionState.Encrypted,
                 clientSender = clientSender,
             )
@@ -226,7 +265,10 @@ class ThreadViewModelReadReceiptTest {
             val clientSender = clientSenderReturning(true)
             val h = harness(
                 conversation = groupConversation(),
-                settings = AppSettings(mode = DeviceMode.CLIENT),
+                settings = AppSettings(
+                    mode = DeviceMode.CLIENT,
+                    encryption = EncryptionSettings(presenceIndicators = false),
+                ),
                 groupState = GroupEncryptionState.Encrypted,
                 clientSender = clientSender,
             )
@@ -251,7 +293,10 @@ class ThreadViewModelReadReceiptTest {
             val clientSender = clientSenderReturning(false)
             val h = harness(
                 conversation = groupConversation(),
-                settings = AppSettings(mode = DeviceMode.CLIENT),
+                settings = AppSettings(
+                    mode = DeviceMode.CLIENT,
+                    encryption = EncryptionSettings(presenceIndicators = false),
+                ),
                 groupState = GroupEncryptionState.Encrypted,
                 clientSender = clientSender,
             )
@@ -276,7 +321,10 @@ class ThreadViewModelReadReceiptTest {
         runTest(dispatcher) {
             val h = harness(
                 conversation = groupConversation(),
-                settings = AppSettings(mode = DeviceMode.CLIENT),
+                settings = AppSettings(
+                    mode = DeviceMode.CLIENT,
+                    encryption = EncryptionSettings(presenceIndicators = false),
+                ),
                 groupState = GroupEncryptionState.Encrypted,
             )
             h.seedReadableIncoming()
@@ -363,7 +411,10 @@ class ThreadViewModelReadReceiptTest {
         runTest(dispatcher) {
             val h = harness(
                 conversation = groupConversation(),
-                settings = AppSettings(mode = DeviceMode.CLIENT),
+                settings = AppSettings(
+                    mode = DeviceMode.CLIENT,
+                    encryption = EncryptionSettings(presenceIndicators = false),
+                ),
                 groupState = GroupEncryptionState.Encrypted,
             )
             runCurrent()
@@ -429,11 +480,14 @@ class ThreadViewModelReadReceiptTest {
         val settingsFlow: MutableStateFlow<AppSettings>,
         val windowFlow: MutableStateFlow<MessageWindow>,
         val activeIdsFlow: MutableStateFlow<Set<Long>>,
+        val bottomIdsFlow: MutableStateFlow<Set<Long>>,
+        val sentPresenceSignals: MutableList<PresenceSignal>,
         val clientSender: ClientActionSender?,
     )
 
     private fun harness(
         initialActiveIds: Set<Long> = emptySet(),
+        initialBottomIds: Set<Long> = emptySet(),
         conversation: Conversation = Conversation(
             id = CONV_ID,
             threadId = null,
@@ -448,7 +502,12 @@ class ThreadViewModelReadReceiptTest {
             inVault = false,
             draft = null,
         ),
-        settings: AppSettings = AppSettings(),
+        // Presence off by default: the receipt tests exercise
+        // the fallback open/leave receipts. Presence-on
+        // suppression has its own test above.
+        settings: AppSettings = AppSettings(
+            encryption = EncryptionSettings(presenceIndicators = false),
+        ),
         groupState: GroupEncryptionState =
             GroupEncryptionState.Plain(PlainReason.NOT_A_GROUP, emptyList()),
         clientSender: ClientActionSender? = null,
@@ -507,6 +566,7 @@ class ThreadViewModelReadReceiptTest {
         // by the harness flow, so tests can flip the peer
         // between viewing and gone.
         val activeIdsFlow = MutableStateFlow(initialActiveIds)
+        val bottomIdsFlow = MutableStateFlow(initialBottomIds)
         val lastSeenFlow = MutableStateFlow(
             mapOf(CONV_ID to System.currentTimeMillis()),
         )
@@ -521,16 +581,28 @@ class ThreadViewModelReadReceiptTest {
             every { groupActiveSenders } returns MutableStateFlow(emptyMap<Long, Set<String>>())
             every { groupLastSeenMs } returns MutableStateFlow(emptyMap<Pair<Long, String>, Long>())
             every { groupActiveSendersFor(any()) } returns emptySet()
+            every { bottomConversationIds } returns bottomIdsFlow
+            every { groupBottomSenders } returns
+                MutableStateFlow(emptyMap<Long, Set<String>>())
+            every { isBottom(any()) } answers {
+                bottomIdsFlow.value.contains(firstArg<Long>())
+            }
+            every { groupBottomSendersFor(any()) } returns emptySet()
         }
+        val sentPresenceSignals = mutableListOf<PresenceSignal>()
         val presenceSender: PresenceSender = mockk {
-            every { sendPresence(any(), any(), any(), any(), any()) } returns true
+            every {
+                sendPresence(any(), any(), capture(sentPresenceSignals), any(), any())
+            } returns true
             // Hub group presence (quick re-enter grace): entering
             // cancels a held group STOP synchronously, leaving
             // schedules one, and the VIEWING itself rides the
             // suspend group send.
             every { cancelPendingGroupStop(any()) } returns true
-            every { scheduleGroupPresenceStop(any(), any()) } returns true
-            coEvery { sendGroupPresence(any(), any(), any(), any()) } returns true
+            every { scheduleGroupPresenceStop(any(), any(), any()) } returns true
+            coEvery {
+                sendGroupPresence(any(), any(), any<PresenceSignal>(), any())
+            } returns true
         }
         val presence: PresenceEntryPoint = mockk(relaxed = true) {
             every { presenceManager() } returns presenceManager
@@ -588,6 +660,8 @@ class ThreadViewModelReadReceiptTest {
             settingsFlow = settingsFlow,
             windowFlow = windowFlow,
             activeIdsFlow = activeIdsFlow,
+            bottomIdsFlow = bottomIdsFlow,
+            sentPresenceSignals = sentPresenceSignals,
             clientSender = clientSender,
         )
     }

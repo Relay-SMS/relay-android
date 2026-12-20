@@ -120,6 +120,11 @@ class ThreadViewModelQuoteJumpTest {
             every { groupActiveSenders } returns MutableStateFlow(emptyMap<Long, Set<String>>())
             every { groupLastSeenMs } returns MutableStateFlow(emptyMap<Pair<Long, String>, Long>())
             every { groupActiveSendersFor(any()) } returns emptySet()
+            every { bottomConversationIds } returns MutableStateFlow(emptySet<Long>())
+            every { groupBottomSenders } returns
+                MutableStateFlow(emptyMap<Long, Set<String>>())
+            every { isBottom(any()) } returns false
+            every { groupBottomSendersFor(any()) } returns emptySet()
         }
         val presence: PresenceEntryPoint = mockk(relaxed = true) {
             every { presenceManager() } returns presenceManager

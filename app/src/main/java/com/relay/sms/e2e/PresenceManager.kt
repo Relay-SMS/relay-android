@@ -127,6 +127,15 @@ class PresenceManager @Inject constructor(
     private val _activeConversationIds = MutableStateFlow<Set<Long>>(emptySet())
     val activeConversationIds: StateFlow<Set<Long>> = _activeConversationIds.asStateFlow()
 
+    /**
+     * The subset of [activeConversationIds] viewing AT THE
+     * BOTTOM ([PresenceState.ViewingBottom]): only these
+     * auto-read new arrivals. A scrolled-up peer is active
+     * but never in this set. Same expiry as active.
+     */
+    private val _bottomConversationIds = MutableStateFlow<Set<Long>>(emptySet())
+    val bottomConversationIds: StateFlow<Set<Long>> = _bottomConversationIds.asStateFlow()
+
     /** The active-expiry job per conversation. Guarded by [lock]. */
     private val expiryJobs = mutableMapOf<Long, Job>()
 
@@ -176,11 +185,18 @@ class PresenceManager @Inject constructor(
         viewing: Boolean,
         nowMs: Long = System.currentTimeMillis(),
         stampLastSeen: Boolean = true,
+        state: PresenceState? = null,
     ) {
-        if (viewing) {
+        val effective = state ?: PresenceState.fromViewing(viewing)
+        if (effective.viewing) {
             synchronized(lock) {
                 _lastSeenMs.value = _lastSeenMs.value + (conversationId to nowMs)
                 _activeConversationIds.value = _activeConversationIds.value + conversationId
+                _bottomConversationIds.value = if (effective == PresenceState.ViewingBottom) {
+                    _bottomConversationIds.value + conversationId
+                } else {
+                    _bottomConversationIds.value - conversationId
+                }
             }
             armExpiry(conversationId, nowMs)
         } else {
@@ -190,6 +206,7 @@ class PresenceManager @Inject constructor(
                     _lastSeenMs.value = _lastSeenMs.value + (conversationId to nowMs)
                 }
                 _activeConversationIds.value = _activeConversationIds.value - conversationId
+                _bottomConversationIds.value = _bottomConversationIds.value - conversationId
             }
         }
         // Round 69 — persist the timestamp so it survives a
@@ -199,7 +216,7 @@ class PresenceManager @Inject constructor(
         // cross-restart copy (the next receipt retries it).
         // Round 73 — a boot-answer STOP persists nothing: there
         // is no timestamp to keep.
-        if (viewing || stampLastSeen) {
+        if (effective.viewing || stampLastSeen) {
             lastSeenStore?.record(conversationId, nowMs)
         }
     }
@@ -232,15 +249,23 @@ class PresenceManager @Inject constructor(
     suspend fun applySnapshot(
         entries: Map<Long, Long>,
         nowMs: Long = System.currentTimeMillis(),
+        states: Map<Long, PresenceState> = emptyMap(),
     ) {
         val activeIds = entries
             .filter { (_, seenAtMs) -> PresencePolicy.isActive(seenAtMs, nowMs) }
             .keys
+        // Only an explicit bottom state in the snapshot counts
+        // as bottom; an old hub's stateless entry is active
+        // (last-seen derived) but never auto-reads.
+        val bottomIds = activeIds.filter {
+            states[it] == PresenceState.ViewingBottom
+        }.toSet()
         synchronized(lock) {
             expiryJobs.values.forEach { it.cancel() }
             expiryJobs.clear()
             _lastSeenMs.value = entries
             _activeConversationIds.value = activeIds
+            _bottomConversationIds.value = bottomIds
         }
         for (conversationId in activeIds) {
             armExpiry(conversationId, entries.getValue(conversationId))
@@ -277,6 +302,7 @@ class PresenceManager @Inject constructor(
     suspend fun applyGroupSnapshot(
         entries: Map<Pair<Long, String>, Long>,
         nowMs: Long = System.currentTimeMillis(),
+        states: Map<Pair<Long, String>, PresenceState> = emptyMap(),
     ) {
         val canonical = entries.mapKeys { (key, _) ->
             key.first to key.second.canonicalPhone()
@@ -284,11 +310,20 @@ class PresenceManager @Inject constructor(
         val active = canonical
             .filter { (_, seenAtMs) -> PresencePolicy.isActive(seenAtMs, nowMs) }
             .keys
+        val canonicalStates = states.mapKeys { (key, _) ->
+            key.first to key.second.canonicalPhone()
+        }
+        val bottom = active.filter {
+            canonicalStates[it] == PresenceState.ViewingBottom
+        }
         synchronized(lock) {
             groupExpiryJobs.values.forEach { it.cancel() }
             groupExpiryJobs.clear()
             _groupLastSeenMs.value = canonical
             _groupActiveSenders.value = active
+                .groupBy({ it.first }, { it.second })
+                .mapValues { it.value.toSet() }
+            _groupBottomSenders.value = bottom
                 .groupBy({ it.first }, { it.second })
                 .mapValues { it.value.toSet() }
         }
@@ -340,6 +375,27 @@ class PresenceManager @Inject constructor(
     fun isActive(conversationId: Long): Boolean =
         _activeConversationIds.value.contains(conversationId)
 
+    /** Whether [conversationId]'s peer is viewing at the bottom. */
+    fun isBottom(conversationId: Long): Boolean =
+        _bottomConversationIds.value.contains(conversationId)
+
+    /**
+     * The live state for the snapshot backfill: bottom/scrolled
+     * while active, null when not active (no state to carry).
+     */
+    fun activeStateFor(conversationId: Long): PresenceState? = when {
+        isBottom(conversationId) -> PresenceState.ViewingBottom
+        isActive(conversationId) -> PresenceState.ViewingScrolled
+        else -> null
+    }
+
+    /** Group twin of [activeStateFor], per member. */
+    fun activeGroupStateFor(conversationId: Long, senderAddress: String): PresenceState? = when {
+        isGroupMemberBottom(conversationId, senderAddress) -> PresenceState.ViewingBottom
+        isGroupMemberActive(conversationId, senderAddress) -> PresenceState.ViewingScrolled
+        else -> null
+    }
+
     /** For tests: the last activity timestamp for [conversationId], or null. */
     fun lastSeenMsFor(conversationId: Long): Long? = _lastSeenMs.value[conversationId]
 
@@ -363,6 +419,10 @@ class PresenceManager @Inject constructor(
      */
     private val _groupActiveSenders = MutableStateFlow<Map<Long, Set<String>>>(emptyMap())
     val groupActiveSenders: StateFlow<Map<Long, Set<String>>> = _groupActiveSenders.asStateFlow()
+
+    /** Group twin of [bottomConversationIds]: members at the bottom, per group. */
+    private val _groupBottomSenders = MutableStateFlow<Map<Long, Set<String>>>(emptyMap())
+    val groupBottomSenders: StateFlow<Map<Long, Set<String>>> = _groupBottomSenders.asStateFlow()
 
     /** The group active-expiry job per (conversation, sender). Guarded by [lock]. */
     private val groupExpiryJobs = mutableMapOf<Pair<Long, String>, Job>()
@@ -432,14 +492,27 @@ class PresenceManager @Inject constructor(
         viewing: Boolean,
         nowMs: Long = System.currentTimeMillis(),
         stampLastSeen: Boolean = true,
+        state: PresenceState? = null,
     ) {
         val sender = senderAddress.canonicalPhone()
         val key = conversationId to sender
-        if (viewing) {
+        val effective = state ?: PresenceState.fromViewing(viewing)
+        if (effective.viewing) {
             synchronized(lock) {
                 _groupLastSeenMs.value = _groupLastSeenMs.value + (key to nowMs)
                 _groupActiveSenders.value = _groupActiveSenders.value +
                     (conversationId to ((_groupActiveSenders.value[conversationId] ?: emptySet()) + sender))
+                val bottomNow = _groupBottomSenders.value[conversationId] ?: emptySet()
+                val bottomNext = if (effective == PresenceState.ViewingBottom) {
+                    bottomNow + sender
+                } else {
+                    bottomNow - sender
+                }
+                _groupBottomSenders.value = if (bottomNext.isEmpty()) {
+                    _groupBottomSenders.value - conversationId
+                } else {
+                    _groupBottomSenders.value + (conversationId to bottomNext)
+                }
             }
             armGroupExpiry(conversationId, sender, nowMs)
         } else {
@@ -454,6 +527,13 @@ class PresenceManager @Inject constructor(
                 } else {
                     _groupActiveSenders.value + (conversationId to remaining)
                 }
+                val bottomRemaining =
+                    (_groupBottomSenders.value[conversationId] ?: emptySet()) - sender
+                _groupBottomSenders.value = if (bottomRemaining.isEmpty()) {
+                    _groupBottomSenders.value - conversationId
+                } else {
+                    _groupBottomSenders.value + (conversationId to bottomRemaining)
+                }
             }
         }
         // Persist the timestamp so it survives a restart or an
@@ -463,7 +543,7 @@ class PresenceManager @Inject constructor(
         // loses the cross-restart copy (the next receipt
         // retries it). A boot-answer STOP persists nothing:
         // there is no timestamp to keep.
-        if (viewing || stampLastSeen) {
+        if (effective.viewing || stampLastSeen) {
             groupLastSeenStore?.record(conversationId, sender, nowMs)
         }
     }
@@ -475,6 +555,19 @@ class PresenceManager @Inject constructor(
     /** For tests: the canonical addresses viewing [conversationId] right now. */
     fun groupActiveSendersFor(conversationId: Long): Set<String> =
         _groupActiveSenders.value[conversationId] ?: emptySet()
+
+    /** Whether [senderAddress] is viewing [conversationId] at the bottom. */
+    fun isGroupMemberBottom(conversationId: Long, senderAddress: String): Boolean =
+        _groupBottomSenders.value[conversationId]
+            ?.contains(senderAddress.canonicalPhone()) == true
+
+    /** Whether ANY member is at the bottom of [conversationId] (group live Read). */
+    fun anyGroupMemberBottom(conversationId: Long): Boolean =
+        _groupBottomSenders.value[conversationId]?.isNotEmpty() == true
+
+    /** The canonical addresses at the bottom of [conversationId] right now. */
+    fun groupBottomSendersFor(conversationId: Long): Set<String> =
+        _groupBottomSenders.value[conversationId] ?: emptySet()
 
     /** For tests: the last activity timestamp for [senderAddress] in [conversationId], or null. */
     fun groupLastSeenMsFor(conversationId: Long, senderAddress: String): Long? =
@@ -669,6 +762,13 @@ class PresenceManager @Inject constructor(
                         } else {
                             _groupActiveSenders.value + (conversationId to remaining)
                         }
+                        val bottomRemaining =
+                            (_groupBottomSenders.value[conversationId] ?: emptySet()) - sender
+                        _groupBottomSenders.value = if (bottomRemaining.isEmpty()) {
+                            _groupBottomSenders.value - conversationId
+                        } else {
+                            _groupBottomSenders.value + (conversationId to bottomRemaining)
+                        }
                     }
                 }
             }
@@ -700,6 +800,8 @@ class PresenceManager @Inject constructor(
                     if (_lastSeenMs.value[conversationId] == seenAtMs) {
                         _activeConversationIds.value =
                             _activeConversationIds.value - conversationId
+                        _bottomConversationIds.value =
+                            _bottomConversationIds.value - conversationId
                     }
                 }
             }

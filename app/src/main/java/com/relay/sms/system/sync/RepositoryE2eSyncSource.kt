@@ -36,6 +36,7 @@ import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.HandshakeChannel
 import com.relay.sms.e2e.IdentityKeys
 import com.relay.sms.e2e.PresenceSender
+import com.relay.sms.e2e.PresenceSignal
 import com.relay.sms.e2e.ProbeGate
 import com.relay.sms.e2e.ProbeResult
 import com.relay.sms.e2e.ReadReceiptSender
@@ -271,12 +272,22 @@ class RepositoryE2eSyncSource @Inject constructor(
         val oneToOneSnapshot = lastSeenStore.snapshot() +
             (presenceManager?.lastSeenSnapshot() ?: emptyMap())
         val oneToOne = oneToOneSnapshot.entries.map { (conversationId, seenAtMs) ->
-            SyncedPresenceEntry(conversationId.toString(), seenAtMs)
+            SyncedPresenceEntry(
+                conversationId.toString(),
+                seenAtMs,
+                state = presenceManager?.activeStateFor(conversationId)?.wireName,
+            )
         }
         val groups = presenceManager?.groupLastSeenSnapshot()
             ?.entries
             ?.map { (key, seenAtMs) ->
-                SyncedPresenceEntry(key.first.toString(), seenAtMs, sender = key.second)
+                SyncedPresenceEntry(
+                    key.first.toString(),
+                    seenAtMs,
+                    sender = key.second,
+                    state = presenceManager
+                        .activeGroupStateFor(key.first, key.second)?.wireName,
+                )
             } ?: emptyList()
         return (oneToOne + groups).sortedByDescending { it.lastSeen }
     }
@@ -486,8 +497,12 @@ class RepositoryE2eSyncSource @Inject constructor(
      * into one heartbeat stream instead of one segment per
      * device per beat. STOPs always forward and clear.
      */
-    override suspend fun sendPresence(conversationId: Long, viewing: Boolean): Boolean =
+    override suspend fun sendPresence(
+        conversationId: Long,
+        signal: PresenceSignal,
+    ): Boolean =
         withContext(Dispatchers.IO) {
+            val viewing = signal.viewing
             val conversation = conversationDao.findById(conversationId)
                 ?: return@withContext false
             val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
@@ -504,6 +519,13 @@ class RepositoryE2eSyncSource @Inject constructor(
             }
             val current = settings.hydratedOrNull() ?: AppSettings()
             if (!current.encryption.presenceIndicators || current.sending.carrierSafeMode) return@withContext false
+            // Read toggle off: presence still forwards, but
+            // with no read claim (no auto-read for the peer).
+            val effectiveSignal = if (current.encryption.readReceipts) {
+                signal
+            } else {
+                signal.copy(readUpToMs = 0L, e2eMessageId = null)
+            }
             presenceSender.allowSignalsAfterExplicitOverride()
             val subId = current.sending.defaultSubId
             // Linked STOPs ride the flap grace (2026-12-18):
@@ -516,7 +538,7 @@ class RepositoryE2eSyncSource @Inject constructor(
                 presenceSender.sendPresence(
                     addresses.first(),
                     subId,
-                    viewing,
+                    effectiveSignal,
                     linkedOrigin = true,
                     stopGrace = !viewing,
                 )
@@ -524,11 +546,15 @@ class RepositoryE2eSyncSource @Inject constructor(
                 presenceSender.sendGroupPresence(
                     addresses,
                     subId,
-                    viewing = true,
+                    effectiveSignal,
                     linkedOrigin = true,
                 )
             } else {
-                presenceSender.scheduleLinkedGroupPresenceStop(addresses, subId)
+                presenceSender.scheduleLinkedGroupPresenceStop(
+                    addresses,
+                    subId,
+                    effectiveSignal,
+                )
             }
             // Round 73 — a linked device's viewing is OUR user's
             // viewing: record it when it went out, so the boot
