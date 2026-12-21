@@ -64,7 +64,10 @@ class PowerManagerSyncWakelock @Inject constructor(
     @ApplicationContext context: Context,
 ) : SyncWakelock {
 
-    private val appContext: Context = context.applicationContext
+    // Already the application context (see the qualifier above);
+    // stored as-is so construction never touches the context
+    // beyond the PowerManager lookup below.
+    private val appContext: Context = context
 
     private val wakeLock: PowerManager.WakeLock? = runCatching {
         context.getSystemService<PowerManager>()
