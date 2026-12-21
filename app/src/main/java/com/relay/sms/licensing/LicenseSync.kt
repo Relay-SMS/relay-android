@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.map
  * website cancellation, paid period still running) rides
  * the same frame as any paid grant: pro, plan, expiry and
  * `cancel_at_period_end` true, so tablet/desktop show the
- * same Monthly/Annual days-left card until expiry.
+ * same cancelled card until expiry.
  */
 object LicenseSync {
 

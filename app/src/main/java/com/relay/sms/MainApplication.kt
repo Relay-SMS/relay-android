@@ -29,6 +29,7 @@ import com.relay.sms.crashlog.CrashReportStore
 import com.relay.sms.crashlog.SessionDeathChecker
 import com.relay.sms.crashlog.SessionMarkerTracker
 import com.relay.sms.data.blocking.BlockedNumbersImporter
+import com.relay.sms.data.carrier.BatteryDiagnostics
 import com.relay.sms.data.contacts.ContactsReader
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.db.dao.ConversationDao
@@ -245,6 +246,11 @@ class MainApplication : Application(), Configuration.Provider {
         // (synchronous, ~200 bytes); the check runs off the main
         // thread (one binder call + maybe one file write).
         val previousMarker = runCatching { SessionMarkerTracker.install(this) }.getOrNull()
+        // Battery Diagnostics — local-only drain/activity
+        // measurement since the last Diagnostics reset; starts
+        // foreground tracking for this process. No permission,
+        // nothing leaves the device.
+        runCatching { BatteryDiagnostics.install(this) }
         // Round 36 — the error-log switch: the startup death
         // check is a writer, so it reads the flag live like the
         // other writers do (see [CrashLogSettings]).

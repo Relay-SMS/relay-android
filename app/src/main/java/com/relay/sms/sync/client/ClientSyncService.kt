@@ -23,6 +23,7 @@ import androidx.core.content.getSystemService
 import com.relay.sms.MainActivity
 import com.relay.sms.R
 import com.relay.sms.crashlog.SessionMarkerTracker
+import com.relay.sms.data.carrier.BatteryDiagnostics
 import com.relay.sms.sync.SyncProtocol
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
@@ -87,6 +88,7 @@ class ClientSyncService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching { BatteryDiagnostics.get(this).onSyncServiceStarted() }
         ensureChannel()
     }
 
@@ -221,6 +223,7 @@ class ClientSyncService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { BatteryDiagnostics.get(this).onSyncServiceStopped() }
         observeJob?.cancel()
         observeJob = null
         engineObserveJob?.cancel()

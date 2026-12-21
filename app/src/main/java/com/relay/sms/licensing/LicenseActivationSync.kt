@@ -81,7 +81,7 @@ object LicenseActivationSync {
      * The user opened the Relay Pro screen: re-check the
      * claim now, so a website renew / plan change they
      * just started is picked up (renewing with the key
-     * still installed clears the cancelled countdown), a
+     * still installed clears the cancelled state), a
      * claim owed from an offline install lands, and an
      * already-cancelled state is shown. A pending
      * cancellation or refund is NOT confirmed here —

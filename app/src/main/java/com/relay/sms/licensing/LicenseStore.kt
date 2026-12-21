@@ -225,7 +225,7 @@ object LicenseStore {
         // the renew path (Kristin 2026-12-19). The grant is
         // kept as a fallback until the claim answers — then
         // it clears either way (renewed: cancel false; still
-        // cancelled: the key carries the countdown). Until
+        // cancelled: the key carries the cancelled state). Until
         // that verdict, the card keeps showing the cancelled
         // plan rather than claiming auto-renewal the server
         // has not confirmed.
@@ -565,9 +565,9 @@ object LicenseStore {
             keyPlan = outcome.plan ?: facts.keyPlan,
             // A cancelled renewal keeps Pro until
             // expiry. Renewing names false and clears
-            // the countdown; still cancelled names
-            // true and the progress card shows with
-            // the key installed; an older server's
+            // the cancelled state; still cancelled
+            // names true and the cancelled card shows
+            // with the key installed; an older server's
             // silence keeps the last known state.
             keyCancelAtPeriodEnd = if (deactivatedForRefund) {
                 false
@@ -580,7 +580,7 @@ object LicenseStore {
             // grant clears — renewed (cancel false
             // clears it outright) or still cancelled
             // (cancel true, the key carries the
-            // countdown). Kept only while a legacy
+            // cancelled state). Kept only while a legacy
             // key still has no signed claims of its
             // own to grant with and the server has
             // not said the cancellation is off.

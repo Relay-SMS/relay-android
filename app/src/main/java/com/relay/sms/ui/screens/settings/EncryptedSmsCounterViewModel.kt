@@ -7,10 +7,14 @@
 
 package com.relay.sms.ui.screens.settings
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
+import com.relay.sms.data.carrier.BatteryDiagnostics
+import com.relay.sms.data.carrier.BatterySnapshot
 import com.relay.sms.data.carrier.EncryptedSmsCounter
 import com.relay.sms.data.carrier.EncryptedSmsSnapshot
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
@@ -25,19 +29,30 @@ import javax.inject.Inject
 @HiltViewModel
 class EncryptedSmsCounterViewModel @Inject constructor(
     private val counter: EncryptedSmsCounter,
+    @ApplicationContext context: Context,
 ) : ViewModel() {
+
+    private val battery = BatteryDiagnostics.get(context)
 
     private val _snapshot = MutableStateFlow(counter.snapshot())
 
     /** This month's totals, as of the last [refresh]. */
     val snapshot: StateFlow<EncryptedSmsSnapshot> = _snapshot
 
+    private val _batterySnapshot = MutableStateFlow(battery.snapshot())
+
+    /** Device battery + Relay activity since the last reset. */
+    val batterySnapshot: StateFlow<BatterySnapshot> = _batterySnapshot
+
     fun refresh() {
         _snapshot.value = counter.snapshot()
+        _batterySnapshot.value = battery.snapshot()
     }
 
+    /** Resets the SMS counts and the battery measurement together. */
     fun reset() {
         counter.reset()
+        battery.reset()
         refresh()
     }
 

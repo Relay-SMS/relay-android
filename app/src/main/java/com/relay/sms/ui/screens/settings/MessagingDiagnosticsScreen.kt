@@ -60,6 +60,7 @@ fun MessagingDiagnosticsContent(
     viewModel: EncryptedSmsCounterViewModel = hiltViewModel(),
 ) {
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val battery by viewModel.batterySnapshot.collectAsStateWithLifecycle()
     var resetDayPickerOpen by remember { mutableStateOf(false) }
     // Live counts while the screen is open (2026-12-16):
     // Kristin watched the automatic total climb between
@@ -84,6 +85,10 @@ fun MessagingDiagnosticsContent(
         DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
     }
     val numberFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
+    val dateTimeFormat = remember(locale) {
+        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+            .withLocale(locale)
+    }
     val average = String.format(locale, "%.1f", snapshot.averageSegmentsPerMessage)
 
     Column(
@@ -321,9 +326,189 @@ fun MessagingDiagnosticsContent(
             onDismiss = { resetDayPickerOpen = false },
         )
     }
+    BatteryDiagnosticsGroups(battery, numberFormat, dateTimeFormat)
     Spacer(Modifier.height(12.dp))
     Text(
         text = stringResource(R.string.diagnostics_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 20.dp),
+    )
+}
+
+/** Battery + Relay activity groups (see [MessagingDiagnosticsContent]). */
+@Composable
+private fun BatteryDiagnosticsGroups(
+    battery: com.relay.sms.data.carrier.BatterySnapshot,
+    numberFormat: NumberFormat,
+    dateTimeFormat: DateTimeFormatter,
+) {
+    // Battery since reset (2026-12-21): device-wide drain
+    // first, then Relay-only activity proxies, kept in
+    // separate groups so other apps polluting the device
+    // total are never read as Relay's own drain.
+    Spacer(Modifier.height(16.dp))
+    RelaySettingsGroup {
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_battery_title),
+                subtitle = battery.currentPercent?.let { percent ->
+                    stringResource(
+                        if (battery.chargingNow) {
+                            R.string.diagnostics_battery_charging
+                        } else {
+                            R.string.diagnostics_battery_not_charging
+                        },
+                        percent,
+                    )
+                } ?: stringResource(R.string.diagnostics_battery_unknown),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_battery_since),
+                subtitle = java.time.Instant.ofEpochMilli(battery.measuringSinceMs)
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .format(dateTimeFormat),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_battery_measured_time),
+                subtitle = formatDiagnosticsDuration(battery.measuredMs),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_battery_used),
+                subtitle = stringResource(
+                    R.string.diagnostics_battery_percent_value,
+                    battery.percentUsed,
+                ),
+            )
+        }
+        battery.percentPerHour?.let { rate ->
+            item {
+                RelaySettingRow(
+                    title = stringResource(R.string.diagnostics_battery_drain_rate),
+                    subtitle = stringResource(
+                        R.string.diagnostics_battery_percent_per_hour,
+                        rate,
+                    ),
+                )
+            }
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_battery_charge_used),
+                subtitle = battery.chargeUsedMah?.let { mah ->
+                    stringResource(R.string.diagnostics_battery_mah_value, mah)
+                } ?: stringResource(R.string.diagnostics_battery_unknown),
+            )
+        }
+        battery.averageMa?.let { ma ->
+            item {
+                RelaySettingRow(
+                    title = stringResource(
+                        R.string.diagnostics_battery_average_current,
+                    ),
+                    subtitle = stringResource(R.string.diagnostics_battery_ma_value, ma),
+                )
+            }
+        }
+        battery.energyUsedMwh?.let { mwh ->
+            item {
+                RelaySettingRow(
+                    title = stringResource(R.string.diagnostics_battery_energy_used),
+                    subtitle = stringResource(R.string.diagnostics_battery_mwh_value, mwh),
+                )
+            }
+        }
+        battery.averageMw?.let { mw ->
+            item {
+                RelaySettingRow(
+                    title = stringResource(R.string.diagnostics_battery_average_power),
+                    subtitle = stringResource(R.string.diagnostics_battery_mw_value, mw),
+                )
+            }
+        }
+        if (battery.excludedMs > 0L) {
+            item {
+                RelaySettingRow(
+                    title = stringResource(R.string.diagnostics_battery_excluded),
+                    subtitle = formatDiagnosticsDuration(battery.excludedMs),
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    RelaySettingsGroup {
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_relay_activity_title),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_relay_cpu),
+                subtitle = formatDiagnosticsDuration(battery.relay.cpuMs),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_relay_foreground),
+                subtitle = formatDiagnosticsDuration(battery.relay.foregroundMs),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_relay_sync_service),
+                subtitle = formatDiagnosticsDuration(battery.relay.syncServiceMs),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_relay_wakelock),
+                subtitle = stringResource(
+                    R.string.diagnostics_relay_wakelock_value,
+                    formatDiagnosticsDuration(battery.relay.wakeLockHeldMs),
+                    battery.relay.wakeLockAcquires,
+                ),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_relay_network),
+                subtitle = if (
+                    battery.relay.networkRxBytes != null &&
+                    battery.relay.networkTxBytes != null
+                ) {
+                    stringResource(
+                        R.string.diagnostics_relay_network_value,
+                        formatDiagnosticsBytes(battery.relay.networkRxBytes ?: 0L),
+                        formatDiagnosticsBytes(battery.relay.networkTxBytes ?: 0L),
+                    )
+                } else {
+                    stringResource(R.string.diagnostics_battery_unknown)
+                },
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_relay_process_starts),
+                subtitle = numberFormat.format(battery.relay.processStarts),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = stringResource(R.string.diagnostics_battery_note),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 20.dp),
@@ -348,4 +533,24 @@ private fun DiagnosticsStat(value: String, label: String, modifier: Modifier = M
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+/** Compact duration for Diagnostics rows: `3h 12m`, `12m 5s`, `5s`. */
+private fun formatDiagnosticsDuration(ms: Long): String {
+    val totalSeconds = (ms / 1_000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3_600L
+    val minutes = (totalSeconds % 3_600L) / 60L
+    val seconds = totalSeconds % 60L
+    return when {
+        hours > 0L -> "${hours}h ${minutes}m"
+        minutes > 0L -> "${minutes}m ${seconds}s"
+        else -> "${seconds}s"
+    }
+}
+
+/** Compact byte count for Diagnostics rows: `12.4 MB`, `3.1 KB`, `512 B`. */
+private fun formatDiagnosticsBytes(bytes: Long): String = when {
+    bytes >= 1_000_000L -> String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
+    bytes >= 1_000L -> String.format(Locale.US, "%.1f KB", bytes / 1_000.0)
+    else -> "$bytes B"
 }

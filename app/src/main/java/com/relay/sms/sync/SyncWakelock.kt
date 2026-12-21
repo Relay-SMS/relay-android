@@ -10,6 +10,7 @@ package com.relay.sms.sync
 import android.content.Context
 import android.os.PowerManager
 import androidx.core.content.getSystemService
+import com.relay.sms.data.carrier.BatteryDiagnostics
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import javax.inject.Inject
@@ -63,6 +64,8 @@ class PowerManagerSyncWakelock @Inject constructor(
     @ApplicationContext context: Context,
 ) : SyncWakelock {
 
+    private val appContext: Context = context.applicationContext
+
     private val wakeLock: PowerManager.WakeLock? = runCatching {
         context.getSystemService<PowerManager>()
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG)
@@ -86,7 +89,13 @@ class PowerManagerSyncWakelock @Inject constructor(
         synchronized(countLock) {
             if (holders == 0) {
                 runCatching { lock.acquire(ACQUIRE_TIMEOUT_MS) }
-                    .onSuccess { holders = 1 }
+                    .onSuccess {
+                        holders = 1
+                        // Battery Diagnostics proxy counter.
+                        runCatching {
+                            BatteryDiagnostics.get(appContext).onWakeLockAcquired()
+                        }
+                    }
                     .onFailure { t -> Timber.w(t, "SyncWakelock: acquire failed") }
             } else {
                 holders++
@@ -109,6 +118,7 @@ class PowerManagerSyncWakelock @Inject constructor(
             // so a throw means "not held" — and a stuck count would
             // block every later acquire.
             holders = 0
+            runCatching { BatteryDiagnostics.get(appContext).onWakeLockReleased() }
         }
     }
 

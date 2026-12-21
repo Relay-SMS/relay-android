@@ -142,7 +142,7 @@ import kotlin.math.ceil
  * website cancellation or refund is confirmed (Kristin
  * 2026-12-19): a confirmed monthly/annual cancellation
  * removes the key and activation but keeps Pro until the
- * paid period ends, with the days-left card, Manage and
+ * paid period ends, with the cancelled card, Manage and
  * Renew, and the key entry / scan below to re-add the key
  * when renewing.
  * There is no onboarding and no purchase flow in this
@@ -543,12 +543,13 @@ fun RelayProScreen(onBack: () -> Unit) {
  * card, "Relay Pro" left and the plan right (Lifetime / Annual /
  * Monthly), the installed-key pill (check glyph, #1A3BA6 at 50%
  * fill, white text at 75%), the full-width Remove license key pill,
- * and the active / expiry line centered below. An auto-renewing
- * subscription has no progress bar — Kristin wants it forgettable,
- * not a countdown. A cancelled monthly/annual plan is the one
- * exception (Kristin 2026-12-19): it reuses the trial card's bar,
- * with Monthly/Annual left and days left right, because the paid
- * period is now finite. Confirming the cancellation removes
+ * and the active / expiry line centered below. A subscription
+ * has no progress bar and no days-left count — Kristin wants
+ * it forgettable, not a countdown, cancelled or not (Kristin
+ * 2026-12-20): a cancelled monthly/annual plan keeps this
+ * same activated header ("Relay Pro" left, Monthly/Annual
+ * right), and only the status line below names the date Pro
+ * stays active until. Confirming the cancellation removes
  * the key and activation (Remove, as the website instructs)
  * while Pro stays until expiry; a legacy key still installed
  * shows the same card with its Remove button. The
@@ -579,8 +580,6 @@ private fun ProCard(
     val trial = entitlement.onTrial ||
         (entitlement.pro && entitlement.plan == PLAN_TRIAL)
     val activated = entitlement.pro && !trial
-    val cancelledSubscription = activated &&
-        showsRenewButton(entitlement)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -595,10 +594,10 @@ private fun ProCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = when {
-                    trial -> stringResource(R.string.pro_free_trial)
-                    cancelledSubscription -> planLabel(entitlement)
-                    else -> stringResource(R.string.pro_title)
+                text = if (trial) {
+                    stringResource(R.string.pro_free_trial)
+                } else {
+                    stringResource(R.string.pro_title)
                 },
                 color = onCard,
                 fontSize = 15.sp,
@@ -614,15 +613,6 @@ private fun ProCard(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                cancelledSubscription -> Text(
-                    text = stringResource(
-                        R.string.pro_trial_days_left,
-                        trialDaysLeft(entitlement.expiresAtMs, nowMs),
-                    ),
-                    color = onCard,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                )
                 activated -> Text(
                     text = planLabel(entitlement),
                     color = onCard,
@@ -630,16 +620,6 @@ private fun ProCard(
                     fontWeight = FontWeight.Bold,
                 )
             }
-        }
-        if (cancelledSubscription) {
-            Spacer(Modifier.height(12.dp))
-            ProProgressBar(
-                progress = cancelledSubscriptionProgress(
-                    entitlement.plan,
-                    entitlement.expiresAtMs,
-                    nowMs,
-                ),
-            )
         }
         if (activated) {
             ActivatedCardBody(
@@ -855,8 +835,9 @@ private fun planLabel(entitlement: Entitlement): String =
 
 /**
  * The activated paid card body (Kristin mockup, 2026-12-17):
- * installed-key pill, full-width Remove pill, active line. The
- * cancelled-plan progress bar sits above this body in [ProCard].
+ * installed-key pill, full-width Remove pill, Renew pill on a
+ * cancelled plan, and the status line (cancelled plans name
+ * the date Pro stays active until there, never a countdown).
  */
 @Composable
 private fun ActivatedCardBody(
@@ -981,7 +962,8 @@ private fun ActivatedCardBody(
 
 /**
  * A cancelled monthly/annual plan still in its paid period: the
- * blue card shows the days-left progress bar and a Renew pill.
+ * blue card keeps the normal activated header and shows a
+ * Renew pill, with the cancelled status line below it.
  * Renew opens the same destination as Manage (Licenses & orders,
  * or Play subscriptions for Play-bought plans), where renewal
  * resumes and the key/QR is available to re-add below if the key
@@ -1218,7 +1200,7 @@ private fun manageAccountSubtitle(entitlement: Entitlement): Int =
         ManageAccountKind.FREE -> R.string.pro_manage_free_subtitle
     }
 
-/** The trial card's 9dp progress bar, reused for a cancelled plan. */
+/** The trial card's 9dp progress bar. */
 @Composable
 private fun ProProgressBar(progress: Float) {
     val onCard = onBrandBlue()
@@ -1251,26 +1233,6 @@ internal fun trialProgress(trialEndsAtMs: Long?, nowMs: Long): Float {
     val ends = trialEndsAtMs ?: return 0f
     val remaining = (ends - nowMs).coerceIn(0L, TRIAL_LENGTH_MS)
     return 1f - remaining.toFloat() / TRIAL_LENGTH_MS.toFloat()
-}
-
-/**
- * Elapsed fraction of a cancelled monthly/annual period. The
- * server names expiry, not period start, so the nominal plan
- * length is the scale; an extended period simply starts nearer
- * empty. Same direction as the trial bar: fuller as expiry nears.
- */
-internal fun cancelledSubscriptionProgress(
-    plan: String?,
-    expiresAtMs: Long?,
-    nowMs: Long,
-): Float {
-    val ends = expiresAtMs ?: return 0f
-    val periodMs = when (plan) {
-        "annual" -> 365L * 24L * 60L * 60L * 1000L
-        else -> 30L * 24L * 60L * 60L * 1000L
-    }
-    val remaining = (ends - nowMs).coerceIn(0L, periodMs)
-    return 1f - remaining.toFloat() / periodMs.toFloat()
 }
 
 /** The one-line plan status under the Relay Pro title. */

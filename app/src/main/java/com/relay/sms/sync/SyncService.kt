@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import com.relay.sms.MainActivity
 import com.relay.sms.R
+import com.relay.sms.data.carrier.BatteryDiagnostics
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -169,6 +170,7 @@ class SyncService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching { BatteryDiagnostics.get(this).onSyncServiceStarted() }
         ensureChannel()
         registerDefaultSmsReceiver()
         registerVpnNetworkCallback()
@@ -228,6 +230,7 @@ class SyncService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { BatteryDiagnostics.get(this).onSyncServiceStopped() }
         // Synchronous, not in the coroutine below: the lock must be
         // released even if the scope is cancelled before the server
         // stop runs.
