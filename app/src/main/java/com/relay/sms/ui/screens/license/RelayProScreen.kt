@@ -543,12 +543,14 @@ fun RelayProScreen(onBack: () -> Unit) {
  * card, "Relay Pro" left and the plan right (Lifetime / Annual /
  * Monthly), the installed-key pill (check glyph, #1A3BA6 at 50%
  * fill, white text at 75%), the full-width Remove license key pill,
- * and the active / expiry line centered below. A subscription
- * has no progress bar and no days-left count — Kristin wants
- * it forgettable, not a countdown, cancelled or not (Kristin
- * 2026-12-20): a cancelled monthly/annual plan keeps this
- * same activated header ("Relay Pro" left, Monthly/Annual
- * right), and only the status line below names the date Pro
+ * and the active / expiry line centered below. An active
+ * auto-renewing subscription has no progress bar or days-left
+ * count — Kristin wants it forgettable, not a countdown. A
+ * cancelled monthly/annual plan keeps this same activated
+ * header ("Relay Pro" left, Monthly/Annual right) but DOES
+ * show days left and a progress bar for the final period, so
+ * the user sees what is left for that month (Kristin
+ * 2026-12-21); the status line below names the date Pro
  * stays active until. Confirming the cancellation removes
  * the key and activation (Remove, as the website instructs)
  * while Pro stays until expiry; a legacy key still installed
@@ -625,6 +627,7 @@ private fun ProCard(
             ActivatedCardBody(
                 entitlement = entitlement,
                 maskedKey = maskedKey,
+                nowMs = nowMs,
                 onRemoveKey = onRemoveKey,
                 onManage = onManage,
             )
@@ -836,19 +839,42 @@ private fun planLabel(entitlement: Entitlement): String =
 /**
  * The activated paid card body (Kristin mockup, 2026-12-17):
  * installed-key pill, full-width Remove pill, Renew pill on a
- * cancelled plan, and the status line (cancelled plans name
- * the date Pro stays active until there, never a countdown).
+ * cancelled plan, and the status line. Cancelled monthly/
+ * annual also shows days left + progress bar; active
+ * auto-renewing plans show neither.
  */
 @Composable
 private fun ActivatedCardBody(
     entitlement: Entitlement,
     maskedKey: String?,
+    nowMs: Long,
     onRemoveKey: () -> Unit,
     onManage: () -> Unit,
 ) {
     val onCard = onBrandBlue()
     val localKey = entitlement.source == EntitlementSource.LICENSE_KEY &&
         maskedKey != null
+    if (showsRenewButton(entitlement)) {
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = stringResource(
+                R.string.pro_trial_days_left,
+                cancelledDaysLeft(entitlement.expiresAtMs, nowMs),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+            color = onCard,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.End,
+        )
+        Spacer(Modifier.height(12.dp))
+        ProProgressBar(
+            progress = cancelledSubscriptionProgress(
+                entitlement.expiresAtMs,
+                nowMs,
+            ),
+        )
+    }
     Spacer(Modifier.height(20.dp))
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -962,8 +988,9 @@ private fun ActivatedCardBody(
 
 /**
  * A cancelled monthly/annual plan still in its paid period: the
- * blue card keeps the normal activated header and shows a
- * Renew pill, with the cancelled status line below it.
+ * blue card keeps the normal activated header, shows days
+ * left + progress bar, a Renew pill, and the cancelled
+ * status line below it.
  * Renew opens the same destination as Manage (Licenses & orders,
  * or Play subscriptions for Play-bought plans), where renewal
  * resumes and the key/QR is available to re-add below if the key
@@ -1226,6 +1253,25 @@ internal fun trialDaysLeft(trialEndsAtMs: Long?, nowMs: Long): Int {
     val remaining = (trialEndsAtMs ?: return 0) - nowMs
     if (remaining <= 0) return 0
     return ceil(remaining.toDouble() / (24L * 60L * 60L * 1000L)).toInt()
+}
+
+/** Cancelled monthly/annual only: whole days left, rounded up. */
+internal fun cancelledDaysLeft(expiresAtMs: Long?, nowMs: Long): Int =
+    trialDaysLeft(expiresAtMs, nowMs)
+
+/**
+ * Cancelled monthly/annual only: elapsed fraction of the final
+ * monthly period (annual cancellation ends at the current
+ * monthly cycle end), for the progress bar.
+ */
+internal fun cancelledSubscriptionProgress(
+    expiresAtMs: Long?,
+    nowMs: Long,
+): Float {
+    val ends = expiresAtMs ?: return 0f
+    val periodMs = 30L * 24L * 60L * 60L * 1000L
+    val remaining = (ends - nowMs).coerceIn(0L, periodMs)
+    return 1f - remaining.toFloat() / periodMs.toFloat()
 }
 
 /** Elapsed fraction of the trial, 0f..1f, for the progress bar. */

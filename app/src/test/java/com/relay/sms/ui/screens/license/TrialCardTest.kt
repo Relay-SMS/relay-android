@@ -33,6 +33,17 @@ class TrialCardTest {
         assertThat(trialProgress(null, 0L)).isEqualTo(0f)
     }
 
+    @Test fun `cancelled countdown maths`() {
+        assertThat(cancelledDaysLeft(12 * day, 0L)).isEqualTo(12)
+        assertThat(cancelledDaysLeft(11 * day + 1, 0L)).isEqualTo(12)
+        assertThat(cancelledDaysLeft(0L, 0L)).isEqualTo(0)
+        assertThat(cancelledDaysLeft(null, 0L)).isEqualTo(0)
+        assertThat(cancelledSubscriptionProgress(30 * day, 0L)).isEqualTo(0f)
+        assertThat(cancelledSubscriptionProgress(15 * day, 0L)).isEqualTo(0.5f)
+        assertThat(cancelledSubscriptionProgress(0L, 0L)).isEqualTo(1f)
+        assertThat(cancelledSubscriptionProgress(null, 0L)).isEqualTo(0f)
+    }
+
     @Test fun `renew button shows only for a cancelled paid period`() {
         val cancelled = Entitlement(
             pro = true,
