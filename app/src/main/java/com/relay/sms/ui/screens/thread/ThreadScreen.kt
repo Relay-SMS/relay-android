@@ -230,7 +230,6 @@ import com.relay.sms.ui.components.resolveGroupTypingAvatars
 import com.relay.sms.ui.components.resolveQuoteTap
 import com.relay.sms.ui.components.shouldShowMapProviderSheet
 import com.relay.sms.ui.components.showError
-import com.relay.sms.ui.components.stickerSendUri
 import com.relay.sms.ui.components.toPlaybackUri
 import com.relay.sms.ui.components.toggleReaction
 import com.relay.sms.ui.screens.clientcall.ClientCallStatusRow
@@ -3485,21 +3484,6 @@ fun ThreadScreen(
                         viewModel.updateDraft(
                             (state.editingMessage?.text ?: state.draft) + emoji,
                         )
-                    },
-                    onStickerSelected = { unicode ->
-                        // E2E edit/delete — no sticker send while
-                        // editing; the session owns the composer.
-                        if (state.editingMessage != null) {
-                            emojiPickerOpen = false
-                            return@StickerPackPickerHost
-                        }
-                        onPickerTabSelected(EmojiPickerTab.STICKER)
-                        scope.launch {
-                            stickerSendUri(context, unicode)?.let { uri ->
-                                viewModel.sendStickerNow(uri)
-                            }
-                        }
-                        emojiPickerOpen = false
                     },
                     onGifSelected = { uri ->
                         if (state.editingMessage != null) {

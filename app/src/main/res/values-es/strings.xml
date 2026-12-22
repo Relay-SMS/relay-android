@@ -1950,6 +1950,11 @@
     <string name="pro_remove_confirm_title">¿Quitar la clave de licencia?</string>
     <string name="pro_remove_confirm_body">Relay Pro se quitará de este teléfono. Tu clave permanece en tu cuenta de Relay, en Licencias y pedidos, si la necesitas de nuevo.</string>
     <string name="pro_remove_confirm_body_subscription">Si empezaste a cancelar en el sitio web, quitar tu clave confirma la cancelación: la clave y su activación se quitan de este teléfono, y Relay Pro sigue activo hasta el final de tu periodo pagado. Puedes renovar añadiendo tu clave de nuevo. Si no empezaste una cancelación, Relay Pro se quitará ahora. Tu clave permanece en tu cuenta de Relay, en Licencias y pedidos, si la necesitas de nuevo.</string>
+    <string name="pro_pending_cancel_waiting">Cancelación en espera: empezaste a cancelar en el sitio web. Toca Quitar clave de licencia abajo para confirmarla. Relay Pro sigue activo hasta el final de tu periodo pagado.</string>
+    <string name="pro_pending_refund_waiting">Reembolso en espera: empezaste un reembolso Lifetime en el sitio web. Toca Quitar clave de licencia abajo para confirmarlo. Relay Pro se desactiva aquí primero y luego se envía el reembolso.</string>
+    <string name="pro_remove_confirm_body_pending_cancel">Esto confirma la cancelación que empezaste en el sitio web: la clave y su activación se quitan de este teléfono, y Relay Pro sigue activo hasta el final de tu periodo pagado. Puedes renovar añadiendo tu clave de nuevo.</string>
+    <string name="pro_remove_confirm_body_pending_refund">Esto confirma el reembolso Lifetime que empezaste en el sitio web: Relay Pro se desactiva en este teléfono primero y luego se envía el reembolso. Después de un reembolso, la clave no se puede añadir de nuevo.</string>
+    <string name="pro_remove_superseded">Esta licencia está activa en otro teléfono, así que no se quitó nada aquí. Confirma en ese teléfono o añade la clave aquí de nuevo para moverla.</string>
     <string name="pro_remove_action">Quitar</string>
     <string name="pro_remove_offline_title">Conéctate para quitar tu clave</string>
     <string name="pro_remove_offline_body">Relay no pudo contactar con getrelaysms.com, así que tu clave sigue activa en este teléfono. Activa internet o abre una conexión e inténtalo de nuevo: así tu cuenta y este teléfono se mantienen sincronizados.</string>

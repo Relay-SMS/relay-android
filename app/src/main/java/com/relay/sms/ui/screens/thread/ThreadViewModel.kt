@@ -2763,6 +2763,23 @@ class ThreadViewModel @Inject constructor(
      * a tablet STOP is async the same way, but NonCancellable
      * ([sendClientTypingNow]), so it lands from [onCleared] too.
      */
+    /**
+     * A message went out: end the typing episode WITHOUT a
+     * STOP packet (Kristin 2026-12-22, saves 1 segment per
+     * message — the arriving message clears the receiver's
+     * typing, expiry is the safety net). Heartbeat cancelled,
+     * flag reset, so the next keystroke starts fresh. STOP
+     * still goes out for draft-emptied / leave / idle /
+     * scheduled (no message arriving yet) via [stopTyping].
+     */
+    private fun clearTypingAfterSend() {
+        typingRetryJob?.cancel()
+        typingRetryJob = null
+        typingActive = false
+        typingHeartbeatJob?.cancel()
+        typingHeartbeatJob = null
+    }
+
     private fun stopTyping() {
         // A pending refused-START retry dies with the episode,
         // even when no START ever went out.
@@ -2983,6 +3000,7 @@ class ThreadViewModel @Inject constructor(
      * the same as the group typing STOP.
      */
     private fun startPresence() {
+        if (!threadVisible) return
         // A return inside the flap grace keeps the episode:
         // cancel the pending STOP, send nothing new. The
         // heartbeat never stopped, so the peer's signal is
@@ -3853,7 +3871,7 @@ class ThreadViewModel @Inject constructor(
             // Round 32 — avec un bodyOverride, le draft n'a pas servi : on ne l'efface pas.
             if (bodyOverride == null) {
                 effacerBrouillonSiIntact(revisionEnvoyee)
-                // Round 62 — the draft is gone: the typing signal stops.
+                // Scheduled: no message arriving yet, STOP stays.
                 stopTyping()
             }
             _events.tryEmit(
@@ -4120,8 +4138,8 @@ class ThreadViewModel @Inject constructor(
         }
         if (optimisticCleared) {
             effacerBrouillonSiIntact(revisionEnvoyee)
-            // Round 62 — the draft is gone: the typing signal stops.
-            stopTyping()
+            // Message going out: no typing STOP (2026-12-22).
+            clearTypingAfterSend()
         }
         try {
             // v1.26.1 (audit H8) — l'envoi ne doit PLUS pouvoir être annulé à mi-parcours.
@@ -4550,6 +4568,7 @@ class ThreadViewModel @Inject constructor(
                 }
                 _events.tryEmit(Event.SendError(res.error))
             }
+            if (res is Outcome.Success) clearTypingAfterSend()
             finishOptimisticSend(optimisticId, res is Outcome.Success)
         }
     }
@@ -5135,8 +5154,7 @@ class ThreadViewModel @Inject constructor(
                 // v1.28.3 (F22) — le texte reçoit enfin le même traitement que les pièces
                 // jointes ci-dessus, qui l'avaient depuis la v1.3.4.
                 effacerBrouillonSiIntact(revisionEnvoyee)
-                // Round 62 — the draft is gone: the typing signal stops.
-                stopTyping()
+                clearTypingAfterSend()
                 // v1.28.3 (F21) — l'envoi partiel se dit ici AUSSI. Le succes annonce et le
                 // brouillon efface pendant qu'un destinataire n'a rien recu, c'est le meme
                 // silence que sur la voie SMS ; le corriger d'un seul cote serait reproduire le
@@ -7243,7 +7261,7 @@ class ThreadViewModel @Inject constructor(
                 it.copy(pendingAttachments = it.pendingAttachments - pending)
             }
             effacerBrouillonSiIntact(revisionEnvoyee)
-            stopTyping()
+            clearTypingAfterSend()
         } else if (encryptRefused) {
             restage()
             _events.tryEmit(
