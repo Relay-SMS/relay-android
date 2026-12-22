@@ -1903,9 +1903,15 @@ object SyncProtocol {
 
     /**
      * Sticker recents sync (Kristin 2026-12-19) — one entry of
-     * the Recently used sticker row: a built-in sticker is its
-     * emoji alone ([packId]/[file] null); a pack sticker is its
-     * pack + file, with the emoji kept for the label.
+     * the Recently used sticker row: a built-in Relay Mix
+     * sticker is its [file] alone (`1.webp`..`96.webp`, no
+     * [packId] — every Relay Mix sticker maps to the same
+     * emoji, so the file is the identity); a pack sticker is
+     * its pack + file, with the emoji kept for the label. The
+     * legacy built-in shape (both null, the old Twemoji emoji
+     * alone) still parses so an older linked device's frame
+     * is not malformed, but receivers drop those entries:
+     * those stickers no longer exist.
      */
     @Serializable
     data class SyncedStickerRecent(
@@ -1915,19 +1921,23 @@ object SyncProtocol {
     ) {
         /** Identity key, mirroring the picker's own. */
         val key: String
-            get() = if (packId == null) "builtin:$emoji" else "$packId/$file"
+            get() = if (packId == null) "builtin:${file ?: emoji}" else "$packId/$file"
 
-        /** Emoji present and bounded; pack/file both set (safe names) or both absent. */
+        /**
+         * Emoji present and bounded; a pack sticker carries
+         * both ids (safe names), a built-in its file alone
+         * (safe name), or the legacy both-absent shape.
+         */
         fun isValid(): Boolean =
             emoji.isNotBlank() &&
                 emoji.length <= 64 &&
-                (
-                    (packId == null && file == null) ||
-                        (
-                            packId != null && file != null &&
-                                isSafePackComponent(packId) && isSafePackComponent(file)
-                            )
-                    )
+                when {
+                    packId == null && file == null -> true
+                    packId == null -> isSafePackComponent(file!!)
+                    file == null -> false
+                    else -> isSafePackComponent(packId) &&
+                        isSafePackComponent(file)
+                }
     }
 
     /**
@@ -3338,6 +3348,16 @@ object SyncProtocol {
         @EncodeDefault(EncodeDefault.Mode.ALWAYS)
         @SerialName("avatar_mms_dispatched") val avatarMmsDispatched: Long = 0L,
         @SerialName("encrypted_messages_sent") val encryptedMessagesSent: Long,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("encrypted_media_images") val encryptedMediaImages: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("encrypted_media_videos") val encryptedMediaVideos: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("encrypted_media_gifs") val encryptedMediaGifs: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("encrypted_media_stickers") val encryptedMediaStickers: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("encrypted_media_other") val encryptedMediaOther: Long = 0L,
         @SerialName("cycle_start") val cycleStart: String,
         @SerialName("next_reset") val nextReset: String,
         @SerialName("reset_day") val resetDay: Int,
@@ -3388,7 +3408,10 @@ object SyncProtocol {
                 internalMutationSegments >= 0 && internalOtherSegments >= 0 &&
                 mediaKeySegments >= 0 && mmsDispatched >= 0 &&
                 avatarMmsDispatched >= 0 && avatarMmsDispatched <= mmsDispatched &&
-                encryptedMessagesSent >= 0 && resetDay in 1..31 &&
+                encryptedMessagesSent >= 0 && encryptedMediaImages >= 0 &&
+                encryptedMediaVideos >= 0 && encryptedMediaGifs >= 0 &&
+                encryptedMediaStickers >= 0 && encryptedMediaOther >= 0 &&
+                resetDay in 1..31 &&
                 repairRuns >= 0 && repairAttempted >= 0 &&
                 repairRecovered >= 0 && repairFailed >= 0 &&
                 repairSmsSegments >= 0 &&

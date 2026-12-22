@@ -95,6 +95,7 @@ class E2eMediaGateImpl @Inject constructor(
     // message is accepted, so the receiver can ask for it back
     // by file id).
     private val mediaKeys: E2eMediaKeyStore,
+    private val smsCounter: com.relay.sms.data.carrier.EncryptedSmsCounter? = null,
 ) : E2eMediaGate {
 
     override suspend fun prepareMediaSend(
@@ -132,7 +133,18 @@ class E2eMediaGateImpl @Inject constructor(
                 runCatching { mediaCapability.announceIfNeeded(address, subId) }
                 E2eMediaGate.PrepareResult.Plain
             }
-            else -> encryptAll(address, files, maxTotalBytes, date, subId, caption, messageId)
+            else -> {
+                // Capability bits added after this peer was last
+                // announced (compact binary, Kristin 2026-12-22:
+                // media key costing 2 segments on current peers)
+                // never re-declared on an existing session, so the
+                // peer never declared back and every media key
+                // stayed on the 2-segment form. Re-declare once
+                // here; the announce-back lands before the next
+                // media send, whose key then fits one segment.
+                runCatching { mediaCapability.announceIfNeeded(address, subId) }
+                encryptAll(address, files, maxTotalBytes, date, subId, caption, messageId)
+            }
         }
     }
 
@@ -243,6 +255,21 @@ class E2eMediaGateImpl @Inject constructor(
             if (keyFailure != null) {
                 fallback(prepared, keyFailure)
             } else {
+                prepared.forEach { item ->
+                    smsCounter?.recordEncryptedMedia(
+                        when {
+                            item.key.fileName?.startsWith("sticker-", true) == true ->
+                                com.relay.sms.data.carrier.EncryptedMediaKind.STICKER
+                            item.key.mime == "image/gif" ->
+                                com.relay.sms.data.carrier.EncryptedMediaKind.GIF
+                            item.key.mime.startsWith("image/") ->
+                                com.relay.sms.data.carrier.EncryptedMediaKind.IMAGE
+                            item.key.mime.startsWith("video/") ->
+                                com.relay.sms.data.carrier.EncryptedMediaKind.VIDEO
+                            else -> com.relay.sms.data.carrier.EncryptedMediaKind.OTHER
+                        },
+                    )
+                }
                 E2eMediaGate.PrepareResult.Encrypted(
                     messageId = mediaMessageId,
                     attachments = prepared.map {

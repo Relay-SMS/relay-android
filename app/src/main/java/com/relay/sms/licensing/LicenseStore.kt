@@ -13,6 +13,7 @@ import com.relay.sms.domain.licensing.Entitlement
 import com.relay.sms.domain.licensing.LicenseFacts
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.licensing.evaluateEntitlement
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.security.MessageDigest
 import java.util.UUID
@@ -45,37 +46,45 @@ import java.util.UUID
  * to the phone/license identity, so a wipe cannot reset it
  * once the backend exists.
  */
-object LicenseStore {
+private const val KEY_PENDING_REMOVE_ID = "pending_remove_id"
+private const val KEY_PENDING_REMOVE_ACTION = "pending_remove_action"
+private const val KEY_PENDING_REMOVE_EXPIRES =
+    "pending_remove_expires_at_ms"
+private const val KEY_PENDING_REMOVE_KEY_HASH =
+    "pending_remove_key_hash"
 
-    private const val PREFS_NAME = "relay_license"
-    private const val KEY_KEY = "license_key"
-    private const val KEY_TRIAL_STARTED = "trial_started_at_ms"
-    private const val KEY_SYNCED_PRO = "synced_pro"
-    private const val KEY_SYNCED_CLOUD = "synced_cloud"
-    private const val KEY_SYNCED_EXPIRES = "synced_expires_at_ms"
-    private const val KEY_MAX_SEEN = "max_seen_ms"
-    private const val KEY_SYNCED_TRIAL_USED = "synced_trial_used"
-    private const val KEY_SYNCED_TRIAL_ENDS = "synced_trial_ends_at_ms"
-    private const val KEY_ACTIVATION_ID = "activation_id"
-    private const val KEY_BLOCKED_REASON = "key_blocked_reason"
-    private const val KEY_BLOCKED_KEY_HASH = "key_blocked_key_hash"
-    private const val KEY_CLAIM_PENDING = "claim_pending"
-    private const val KEY_LAST_ATTEMPT = "activation_last_attempt_ms"
-    private const val KEY_LAST_CHECK = "activation_last_check_ms"
-    private const val KEY_SERVER_VALID_UNTIL = "key_server_valid_until_ms"
-    private const val KEY_PLAN = "key_plan"
-    private const val KEY_SYNCED_PLAN = "synced_plan"
-    private const val KEY_CANCEL_AT_PERIOD_END = "key_cancel_at_period_end"
-    private const val KEY_SYNCED_CANCEL_AT_PERIOD_END =
-        "synced_cancel_at_period_end"
-    private const val KEY_SYNC_VERSION = "key_sync_version"
-    private const val KEY_PENDING_CHANGE_ID = "pending_change_id"
-    private const val KEY_PENDING_CHANGE_ACTION = "pending_change_action"
-    private const val KEY_PENDING_CHANGE_KEY_HASH = "pending_change_key_hash"
-    private const val KEY_CANCELLED_GRANT_PLAN = "cancelled_grant_plan"
-    private const val KEY_CANCELLED_GRANT_TIER = "cancelled_grant_tier"
-    private const val KEY_CANCELLED_GRANT_EXPIRES =
-        "cancelled_grant_expires_at_ms"
+private const val PREFS_NAME = "relay_license"
+private const val KEY_KEY = "license_key"
+private const val KEY_TRIAL_STARTED = "trial_started_at_ms"
+private const val KEY_SYNCED_PRO = "synced_pro"
+private const val KEY_SYNCED_CLOUD = "synced_cloud"
+private const val KEY_SYNCED_EXPIRES = "synced_expires_at_ms"
+private const val KEY_MAX_SEEN = "max_seen_ms"
+private const val KEY_SYNCED_TRIAL_USED = "synced_trial_used"
+private const val KEY_SYNCED_TRIAL_ENDS = "synced_trial_ends_at_ms"
+private const val KEY_ACTIVATION_ID = "activation_id"
+private const val KEY_BLOCKED_REASON = "key_blocked_reason"
+private const val KEY_BLOCKED_KEY_HASH = "key_blocked_key_hash"
+private const val KEY_CLAIM_PENDING = "claim_pending"
+private const val KEY_LAST_ATTEMPT = "activation_last_attempt_ms"
+private const val KEY_LAST_CHECK = "activation_last_check_ms"
+private const val KEY_SERVER_VALID_UNTIL = "key_server_valid_until_ms"
+private const val KEY_PLAN = "key_plan"
+private const val KEY_SYNCED_PLAN = "synced_plan"
+private const val KEY_CANCEL_AT_PERIOD_END = "key_cancel_at_period_end"
+private const val KEY_SYNCED_CANCEL_AT_PERIOD_END =
+    "synced_cancel_at_period_end"
+private const val KEY_SYNC_VERSION = "key_sync_version"
+private const val KEY_PENDING_CHANGE_ID = "pending_change_id"
+private const val KEY_PENDING_CHANGE_ACTION = "pending_change_action"
+private const val KEY_PENDING_CHANGE_KEY_HASH = "pending_change_key_hash"
+private const val KEY_CANCELLED_GRANT_PLAN = "cancelled_grant_plan"
+private const val KEY_CANCELLED_GRANT_TIER = "cancelled_grant_tier"
+private const val KEY_CANCELLED_GRANT_EXPIRES =
+    "cancelled_grant_expires_at_ms"
+private const val GRACE_MS: Long = 7L * 24 * 60 * 60 * 1000
+
+object LicenseStore {
 
     private var prefs: SharedPreferences? = null
     private var facts: LicenseFacts = LicenseFacts()
@@ -107,6 +116,19 @@ object LicenseStore {
     // the server nothing.
     private var pendingChangeStored: PendingLicenseChange? = null
     private var pendingChangeKeyHash: String? = null
+
+    // A website cancellation/refund waiting for Remove on
+    // this phone (24-hour window, Kristin 2026-12-22). Learned
+    // only at existing explicit check moments and persisted
+    // for display; it owes no ack and causes no server contact.
+    private var pendingRemoveStored: PendingLicenseChange? = null
+    private var pendingRemoveKeyHash: String? = null
+    private val pendingRemoveFlow =
+        MutableStateFlow<PendingLicenseChange?>(null)
+
+    /** Pending website cancel/refund Remove confirms, if any. */
+    val pendingRemoveChange: StateFlow<PendingLicenseChange?>
+        get() = pendingRemoveFlow
 
     /** The effective entitlement (the same flow the gates read). */
     val entitlement: StateFlow<Entitlement> get() = ProEntitlement.state
@@ -142,6 +164,13 @@ object LicenseStore {
                     // only Remove confirms those now.
                     !isRemoveConfirmedAction(it.action)
             }
+        pendingRemoveKeyHash =
+            store.getString(KEY_PENDING_REMOVE_KEY_HASH, null)
+        pendingRemoveStored = loadPendingRemove(
+            store,
+            installedKey?.let { keyHash(it) },
+            pendingRemoveKeyHash,
+        )
         val keyCancelled = installedKey != null &&
             store.getBoolean(KEY_CANCEL_AT_PERIOD_END, false)
         val syncedCancelled =
@@ -254,9 +283,15 @@ object LicenseStore {
         if (!sameKey) {
             pendingChangeStored = null
             pendingChangeKeyHash = null
+            pendingRemoveStored = null
+            pendingRemoveKeyHash = null
             editor?.remove(KEY_PENDING_CHANGE_ID)
             editor?.remove(KEY_PENDING_CHANGE_ACTION)
             editor?.remove(KEY_PENDING_CHANGE_KEY_HASH)
+            editor?.remove(KEY_PENDING_REMOVE_ID)
+            editor?.remove(KEY_PENDING_REMOVE_ACTION)
+            editor?.remove(KEY_PENDING_REMOVE_EXPIRES)
+            editor?.remove(KEY_PENDING_REMOVE_KEY_HASH)
             // A different key's record version is unknown
             // until its own claim answers.
             syncVersionStored = null
@@ -359,6 +394,8 @@ object LicenseStore {
         syncVersionStored = null
         pendingChangeStored = null
         pendingChangeKeyHash = null
+        pendingRemoveStored = null
+        pendingRemoveKeyHash = null
         facts = facts.copy(
             keyTier = null,
             keyExpiresAtMs = null,
@@ -394,6 +431,10 @@ object LicenseStore {
             ?.remove(KEY_PENDING_CHANGE_ID)
             ?.remove(KEY_PENDING_CHANGE_ACTION)
             ?.remove(KEY_PENDING_CHANGE_KEY_HASH)
+            ?.remove(KEY_PENDING_REMOVE_ID)
+            ?.remove(KEY_PENDING_REMOVE_ACTION)
+            ?.remove(KEY_PENDING_REMOVE_EXPIRES)
+            ?.remove(KEY_PENDING_REMOVE_KEY_HASH)
             ?.putBoolean(KEY_CLAIM_PENDING, false)
             ?.putLong(KEY_LAST_CHECK, 0L)
         if (grant == null) {
@@ -545,6 +586,22 @@ object LicenseStore {
                 pendingChangeKeyHash =
                     keyHash(installedKey ?: forKey)
             }
+        // Pending cancel/refund: display state only. Store it
+        // so Relay Pro can say Remove confirms it; clear it
+        // when the server names no pending change or a result
+        // for it. No ack is owed and nothing deactivates here.
+        val pendingRemove = outcome.pendingChange
+            ?.takeIf { isRemoveConfirmedAction(it.action) }
+        if (pendingRemove != null) {
+            pendingRemoveStored = pendingRemove
+            pendingRemoveKeyHash = keyHash(installedKey ?: forKey)
+        } else if (outcome.pendingChange == null ||
+            !isRemoveConfirmedAction(outcome.pendingChange.action) ||
+            result?.id == pendingRemoveStored?.id
+        ) {
+            pendingRemoveStored = null
+            pendingRemoveKeyHash = null
+        }
         val deactivatedForRefund =
             pendingChangeStored?.requiresDeactivation == true &&
                 !isRemoveConfirmedAction(
@@ -618,6 +675,11 @@ object LicenseStore {
                 pendingChangeKeyHash,
             )
         }
+        persistPendingRemove(
+            editor,
+            pendingRemoveStored,
+            pendingRemoveKeyHash,
+        )
         if (facts.keyPlan != null) {
             editor?.putString(KEY_PLAN, facts.keyPlan)
         }
@@ -676,6 +738,8 @@ object LicenseStore {
                 }
                 blockedReasonStored = outcome.reason
                 blockedKeyHash = keyHash(forKey)
+                pendingRemoveStored = null
+                pendingRemoveKeyHash = null
                 facts = facts.copy(
                     keyBlockedReason = outcome.reason,
                     keyServerValidUntilMs = null,
@@ -698,6 +762,10 @@ object LicenseStore {
                     ?.remove(KEY_PENDING_CHANGE_ID)
                     ?.remove(KEY_PENDING_CHANGE_ACTION)
                     ?.remove(KEY_PENDING_CHANGE_KEY_HASH)
+                    ?.remove(KEY_PENDING_REMOVE_ID)
+                    ?.remove(KEY_PENDING_REMOVE_ACTION)
+                    ?.remove(KEY_PENDING_REMOVE_EXPIRES)
+                    ?.remove(KEY_PENDING_REMOVE_KEY_HASH)
                     ?.putLong(KEY_SYNC_VERSION, syncVersionStored ?: -1L)
                     ?.putBoolean(KEY_CLAIM_PENDING, false)
                     ?.putLong(KEY_LAST_CHECK, nowMs)
@@ -837,6 +905,11 @@ object LicenseStore {
             facts = facts.copy(maxSeenMs = now)
             prefs?.edit()?.putLong(KEY_MAX_SEEN, now)?.apply()
         }
+        pendingRemoveFlow.value = pendingRemoveStored?.takeIf {
+            installedKey != null &&
+                keyHash(installedKey!!) == pendingRemoveKeyHash &&
+                (it.expiresAtMs == null || it.expiresAtMs > now)
+        }
         ProEntitlement.publish(evaluateEntitlement(facts, now))
     }
 
@@ -845,7 +918,54 @@ object LicenseStore {
         MessageDigest.getInstance("SHA-256")
             .digest(key.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
+}
 
-    /** The server's post-expiry grace window (7 days). */
-    private const val GRACE_MS: Long = 7L * 24 * 60 * 60 * 1000
+/** Persisted pending cancel/refund (display only, 24h window). */
+private fun loadPendingRemove(
+    store: SharedPreferences,
+    installedKeyHash: String?,
+    pendingKeyHash: String?,
+): PendingLicenseChange? =
+    store.getString(KEY_PENDING_REMOVE_ID, null)?.let { id ->
+        store.getString(KEY_PENDING_REMOVE_ACTION, null)
+            ?.let { action ->
+                PendingLicenseChange(
+                    id = id,
+                    action = action,
+                    requiresDeactivation = true,
+                    expiresAtMs = store.getLong(
+                        KEY_PENDING_REMOVE_EXPIRES,
+                        0L,
+                    ).takeIf { it > 0L },
+                )
+            }
+    }?.takeIf {
+        installedKeyHash != null &&
+            installedKeyHash == pendingKeyHash &&
+            isRemoveConfirmedAction(it.action) &&
+            (
+                it.expiresAtMs == null ||
+                    it.expiresAtMs > System.currentTimeMillis()
+                )
+    }
+
+private fun persistPendingRemove(
+    editor: SharedPreferences.Editor?,
+    pending: PendingLicenseChange?,
+    pendingKeyHash: String?,
+) {
+    if (pending == null) {
+        editor?.remove(KEY_PENDING_REMOVE_ID)
+        editor?.remove(KEY_PENDING_REMOVE_ACTION)
+        editor?.remove(KEY_PENDING_REMOVE_EXPIRES)
+        editor?.remove(KEY_PENDING_REMOVE_KEY_HASH)
+    } else {
+        editor?.putString(KEY_PENDING_REMOVE_ID, pending.id)
+        editor?.putString(KEY_PENDING_REMOVE_ACTION, pending.action)
+        editor?.putLong(
+            KEY_PENDING_REMOVE_EXPIRES,
+            pending.expiresAtMs ?: 0L,
+        )
+        editor?.putString(KEY_PENDING_REMOVE_KEY_HASH, pendingKeyHash)
+    }
 }

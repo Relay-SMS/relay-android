@@ -72,15 +72,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackItem
+import com.relay.sms.stickers.BuiltinRelayMixItem
 import com.relay.sms.stickers.BuiltinStickerPackStore
 import com.relay.sms.stickers.StickerImage
+import com.relay.sms.stickers.builtinRelayMixMatchesQuery
+import com.relay.sms.stickers.builtinRelayMixPack
 import com.relay.sms.stickers.builtinRelayMixVisible
 import com.relay.sms.stickers.relayMixInsertIndex
+import com.relay.sms.stickers.rememberBuiltinRelayMixArtwork
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.pickerPanelColor
 import com.relay.sms.ui.theme.pickerTabIndicatorColor
@@ -89,8 +91,8 @@ import java.io.File
 
 /**
  * Sticker tab of the picker: one titled section per pack — the
- * built-in "Relay" pack (the expressive Twemoji subset,
- * [STICKER_EMOJIS]) and every installed custom pack — in the
+ * built-in Relay Mix pack (the flat 96-sticker WebP pack) and
+ * every installed custom pack — in the
  * repository's display order (the user's manual drag order when
  * set, alphabetical otherwise; Relay Mix keeps its dragged spot).
  *
@@ -103,12 +105,14 @@ import java.io.File
  * manage screen, Kristin 2026-12-14), counts toward the Free pack
  * limit while installed, and its section plus its recents
  * disappear while removed or while a real Relay Mix file pack
- * replaces it (Kristin 2026-12-14). Tapping a built-in sticker calls
- * [onStickerSelected] with the emoji Unicode string; tapping a
- * custom sticker calls [onCustomStickerSelected] with the pack +
- * item (the host resolves the send URI — plain MMS first-frame PNG,
- * E2E the original). Animated custom stickers animate in the grid
- * ([StickerImage]).
+ * replaces it (Kristin 2026-12-14). Tapping any sticker —
+ * built-in included — calls [onCustomStickerSelected] with the
+ * pack + item (the built-in pack is the synthetic Relay Mix
+ * pack; the host resolves the send URI — plain MMS PNG
+ * conversion/downscale, E2E the original WebP). Animated
+ * custom stickers animate in the grid ([StickerImage]). The
+ * built-in artwork extracts lazily while its section is
+ * visible; until then the section shows its header only.
  *
  * Live search: while [query] is non-blank the sections collapse to
  * a flat list across packs (titles hidden), the same as the emoji
@@ -131,7 +135,6 @@ fun StickerGrid(
     modifier: Modifier = Modifier,
     query: String = "",
     packs: List<StickerPack> = emptyList(),
-    onStickerSelected: (String) -> Unit,
     onCustomStickerSelected: (StickerPack, StickerPackItem) -> Unit = { _, _ -> },
     onViewPack: (StickerPack) -> Unit = {},
     onSharePack: (StickerPack) -> Unit = {},
@@ -143,7 +146,6 @@ fun StickerGrid(
     onAddPackClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val imageLoader = rememberTwemojiImageLoader()
     val builtinTitle = stringResource(R.string.sticker_pack_relay_title)
     val builtinStore = remember(context) {
         BuiltinStickerPackStore(context.applicationContext)
@@ -156,13 +158,18 @@ fun StickerGrid(
     )
     val trimmedQuery = query.trim()
     val searching = trimmedQuery.isNotEmpty()
-    val builtinResults = remember(trimmedQuery, builtinVisible) {
-        when {
-            !builtinVisible -> emptyList()
-            trimmedQuery.isEmpty() -> STICKER_EMOJIS
-            else -> STICKER_EMOJIS.filter { emojiMatchesQuery(it, trimmedQuery) }
+    // Extracts only while the section is visible (a removed or
+    // shadowed Relay Mix extracts nothing); null until ready.
+    val builtinArtwork by rememberBuiltinRelayMixArtwork(builtinVisible)
+    val builtinResults: List<BuiltinRelayMixItem> =
+        remember(trimmedQuery, builtinVisible, builtinArtwork) {
+            val artwork = builtinArtwork
+            when {
+                !builtinVisible || artwork == null -> emptyList()
+                builtinRelayMixMatchesQuery(trimmedQuery) -> artwork.items
+                else -> emptyList()
+            }
         }
-    }
     // Packs arrive in display order from the repository (manual
     // drag order when set, alphabetical otherwise) — preserve it.
     val packResults = remember(trimmedQuery, packs) {
@@ -207,15 +214,25 @@ fun StickerGrid(
         packs,
         searching,
         builtinVisible,
+        builtinArtwork,
+        builtinTitle,
     ) {
         if (searching) {
             emptyList()
         } else {
             storedRecents.mapNotNull { recent ->
                 if (recent.packId == null) {
-                    // Built-in recents go with the built-in pack.
-                    if (builtinVisible) {
-                        ResolvedStickerRecent(recent, null, null)
+                    // Built-in recents go with the built-in pack,
+                    // keyed by sticker file; they resolve through
+                    // the synthetic pack like a custom sticker.
+                    val item = builtinArtwork?.items
+                        ?.firstOrNull { it.file == recent.file }
+                    if (builtinVisible && item != null) {
+                        ResolvedStickerRecent(
+                            recent,
+                            builtinRelayMixPack(builtinTitle),
+                            item.toPackItem(),
+                        )
                     } else {
                         null
                     }
@@ -343,7 +360,9 @@ fun StickerGrid(
                     drawLayer(backdropLayer)
                 },
         ) {
-            val empty = builtinResults.isEmpty() && packResults.all { it.items.isEmpty() }
+            val empty = builtinResults.isEmpty() &&
+                packResults.all { it.items.isEmpty() } &&
+                !(builtinVisible && builtinArtwork == null && !searching)
             if (empty) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(
@@ -368,11 +387,9 @@ fun StickerGrid(
                 item(span = { GridItemSpan(maxLineSpan) }, key = "recents-row") {
                     RecentStickersRow(
                         resolvedRecents = resolvedRecents,
-                        imageLoader = imageLoader,
                         onRecord = { recent ->
                             scope.launch { recentsStore.recordSticker(recent) }
                         },
-                        onStickerSelected = onStickerSelected,
                         onCustomStickerSelected = onCustomStickerSelected,
                         onInactivePack = onInactivePack,
                     )
@@ -458,28 +475,31 @@ fun StickerGrid(
                                 }
                             }
                         }
-                        items(builtinResults, key = { "builtin-$it" }) { emoji ->
+                        items(builtinResults, key = { "builtin-${it.file}" }) { item ->
                             Box(
                                 modifier = Modifier
                                     .aspectRatio(1f)
                                     .clickable {
                                         scope.launch {
                                             recentsStore.recordSticker(
-                                                StickerRecent(null, null, emoji),
+                                                StickerRecent(
+                                                    null,
+                                                    item.file,
+                                                    item.emoji,
+                                                ),
                                             )
                                         }
-                                        onStickerSelected(emoji)
+                                        onCustomStickerSelected(
+                                            builtinRelayMixPack(builtinTitle),
+                                            item.toPackItem(),
+                                        )
                                     }
                                     .padding(8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context)
-                                        .data(twemojiSvgAssetUri(emoji))
-                                        .size(288)
-                                        .build(),
-                                    imageLoader = imageLoader,
-                                    contentDescription = emoji,
+                                StickerImage(
+                                    model = item.artworkFile,
+                                    contentDescription = item.emoji,
                                     modifier = Modifier.size(STICKER_IMAGE_DP.dp),
                                 )
                             }
@@ -578,6 +598,7 @@ fun StickerGrid(
         StickerPackBar(
             sections = sections,
             builtinTitle = builtinTitle,
+            builtinCoverFile = builtinArtwork?.coverFile,
             activeSection = activeSection,
             backdropLayer = backdropLayer,
             packBarBlurEffect = packBarBlurEffect,
@@ -757,6 +778,7 @@ private fun CustomStickerCell(
 private fun StickerPackBar(
     sections: List<StickerPack?>,
     builtinTitle: String,
+    builtinCoverFile: File?,
     activeSection: Int,
     backdropLayer: GraphicsLayer,
     packBarBlurEffect: BlurEffect,
@@ -816,6 +838,7 @@ private fun StickerPackBar(
                 PackBarIcon(
                     pack = pack,
                     title = pack?.title ?: builtinTitle,
+                    builtinCoverFile = builtinCoverFile,
                     selected = index == activeSection,
                     onClick = { onPackTap(index) },
                 )
@@ -829,6 +852,7 @@ private fun StickerPackBar(
 private fun PackBarIcon(
     pack: StickerPack?,
     title: String,
+    builtinCoverFile: File?,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -847,15 +871,14 @@ private fun PackBarIcon(
         // it keeps its own rounded shape).
         val iconModifier = Modifier.size(PACK_ICON_DP.dp)
         if (pack == null) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(twemojiSvgAssetUri(STICKER_EMOJIS.first()))
-                    .size(108)
-                    .build(),
-                imageLoader = rememberTwemojiImageLoader(),
-                contentDescription = title,
-                modifier = iconModifier,
-            )
+            // The Relay Mix cover, once its artwork is extracted.
+            builtinCoverFile?.let { cover ->
+                StickerImage(
+                    model = cover,
+                    contentDescription = title,
+                    modifier = iconModifier,
+                )
+            }
         } else {
             StickerImage(
                 model = File(
@@ -917,13 +940,10 @@ private data class ResolvedStickerRecent(
 @Composable
 private fun RecentStickersRow(
     resolvedRecents: List<ResolvedStickerRecent>,
-    imageLoader: coil.ImageLoader,
     onRecord: (StickerRecent) -> Unit,
-    onStickerSelected: (String) -> Unit,
     onCustomStickerSelected: (StickerPack, StickerPackItem) -> Unit,
     onInactivePack: (StickerPack) -> Unit,
 ) {
-    val context = LocalContext.current
     LazyRow(modifier = Modifier.fillMaxWidth()) {
         itemsIndexed(
             resolvedRecents,
@@ -936,29 +956,7 @@ private fun RecentStickersRow(
                     .width(STICKER_CELL_MIN_DP.dp)
                     .alpha(if (pack == null || pack.active) 1f else 0.5f),
             ) {
-                if (pack == null || item == null) {
-                    val emoji = resolved.recent.emoji
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clickable {
-                                onRecord(resolved.recent)
-                                onStickerSelected(emoji)
-                            }
-                            .padding(8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(twemojiSvgAssetUri(emoji))
-                                .size(288)
-                                .build(),
-                            imageLoader = imageLoader,
-                            contentDescription = emoji,
-                            modifier = Modifier.size(STICKER_IMAGE_DP.dp),
-                        )
-                    }
-                } else {
+                if (pack != null && item != null) {
                     CustomStickerCell(
                         pack = pack,
                         item = item,

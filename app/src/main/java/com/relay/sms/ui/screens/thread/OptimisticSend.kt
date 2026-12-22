@@ -225,8 +225,15 @@ internal fun OptimisticSendTile(
     videoImageLoader: ImageLoader,
     modifier: Modifier = Modifier,
 ) {
+    // Media tile = still preparing/compressing until the real
+    // row lands and sending actually starts: Processing for
+    // image and video alike (Kristin 2026-12-22); stickers and
+    // files keep Sending.
     val sending = stringResource(
-        if (send.mimeType.startsWith("video/")) {
+        if (
+            send.mimeType.startsWith("video/") ||
+            (send.mimeType.startsWith("image/") && !send.isSticker)
+        ) {
             R.string.thread_status_processing
         } else {
             R.string.thread_status_pending

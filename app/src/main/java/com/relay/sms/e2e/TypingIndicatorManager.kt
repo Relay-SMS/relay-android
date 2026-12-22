@@ -111,6 +111,23 @@ class TypingIndicatorManager @Inject constructor(
         record(conversationId, senderKey = senderAddress.canonicalPhone(), typing, nowMs)
     }
 
+    /**
+     * A message from the sender arrived: their typing episode
+     * is over (senders no longer send STOP on send, Kristin
+     * 2026-12-22 — the message itself clears it, expiry is
+     * only the safety net). Clears both the 1:1 slot and the
+     * group sender slot for [senderAddress] when known.
+     */
+    fun onMessageReceived(
+        conversationId: Long,
+        senderAddress: String? = null,
+    ) {
+        clear(conversationId, senderKey = "")
+        if (senderAddress != null) {
+            clear(conversationId, senderAddress.canonicalPhone())
+        }
+    }
+
     /** For tests: whether [conversationId] currently shows as typing. */
     fun isTyping(conversationId: Long): Boolean = _typingConversationIds.value.contains(conversationId)
 

@@ -43,7 +43,9 @@ import kotlinx.coroutines.launch
  * [EmojiPickerPanel] directly: it owns the pack state (the installed
  * packs flow, the install sheet, the pack detail dialog, the remove
  * confirmation, the share-to-Relay-contact picker) and forwards the plain
- * emoji/GIF/built-in-sticker callbacks untouched.
+ * emoji/GIF callbacks untouched. Built-in Relay Mix stickers
+ * arrive here as the synthetic pack, through the same custom
+ * send path as every other pack.
  *
  * The plus icon is the LEADING slot of the composer's search bar
  * ([EmojiPickerPanel.onAddPackClick]): it opens the install sheet.
@@ -64,7 +66,6 @@ fun StickerPackPickerHost(
     onTabSelected: (EmojiPickerTab) -> Unit,
     onClose: () -> Unit,
     onEmojiSelected: (String) -> Unit,
-    onStickerSelected: (String) -> Unit,
     onGifSelected: (String) -> Unit,
     onCustomStickerReady: (Uri) -> Unit,
     /**
@@ -114,6 +115,12 @@ fun StickerPackPickerHost(
             return
         }
         scope.launch {
+            // A built-in tap can land before the lazy artwork
+            // extraction finished (recents row); make sure the
+            // file is on disk before resolving the send URI.
+            if (pack.id == BUILTIN_RELAY_MIX_PACK_ID) {
+                BuiltinRelayMixArtworkLoader.ensure(context)
+            }
             when (val result = customStickerSendUri(context, pack.id, item, isE2eEncrypted, enforceMmsCap)) {
                 is CustomStickerSendResult.Ready -> {
                     detailPack = null
@@ -153,7 +160,6 @@ fun StickerPackPickerHost(
         onTabSelected = onTabSelected,
         onClose = onClose,
         onEmojiSelected = onEmojiSelected,
-        onStickerSelected = onStickerSelected,
         onGifSelected = onGifSelected,
         modifier = modifier,
         packs = packs,

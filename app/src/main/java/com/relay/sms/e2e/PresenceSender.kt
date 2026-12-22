@@ -324,10 +324,21 @@ class PresenceSender @Inject constructor(
             // already holds needs no packet (one device left,
             // another still bottom/scrolled as before).
             val redundantLeave = !signal.viewing && sameState
-            return if (coalesced || redundantLeave) {
-                Decision.Suppress
-            } else {
-                Decision.Send(effective)
+            return when {
+                coalesced || redundantLeave -> Decision.Suppress
+                // One origin leaving while another remains in
+                // a different state: hold the transition for
+                // the flap grace instead of sending at once
+                // (screen-off +2, Kristin 2026-12-22: phone
+                // away sent ViewingScrolled for the remaining
+                // desktop origin, then Away when it left).
+                // Expiry re-decides: still viewing -> one
+                // transition packet; gone -> one away.
+                !signal.viewing && stopGrace -> Decision.Hold(
+                    maxClaim(listOfNotNull(signal, departing?.signal))
+                        .copy(state = PresenceState.Away),
+                )
+                else -> Decision.Send(effective)
             }
         }
         val away = maxClaim(

@@ -238,6 +238,36 @@ fun MessagingDiagnosticsContent(
         }
         item {
             RelaySettingRow(
+                title = stringResource(R.string.diagnostics_encrypted_media),
+                subtitle = numberFormat.format(snapshot.encryptedMediaTotal),
+            )
+        }
+        for (kind in com.relay.sms.data.carrier.EncryptedMediaKind.entries) {
+            item {
+                RelaySettingRow(
+                    title = stringResource(
+                        when (kind) {
+                            com.relay.sms.data.carrier.EncryptedMediaKind.IMAGE ->
+                                R.string.diagnostics_media_images
+                            com.relay.sms.data.carrier.EncryptedMediaKind.VIDEO ->
+                                R.string.diagnostics_media_videos
+                            com.relay.sms.data.carrier.EncryptedMediaKind.GIF ->
+                                R.string.diagnostics_media_gifs
+                            com.relay.sms.data.carrier.EncryptedMediaKind.STICKER ->
+                                R.string.diagnostics_media_stickers
+                            com.relay.sms.data.carrier.EncryptedMediaKind.OTHER ->
+                                R.string.diagnostics_media_other
+                        },
+                    ),
+                    subtitle = numberFormat.format(
+                        snapshot.encryptedMediaSent[kind] ?: 0L,
+                    ),
+                    modifier = Modifier.padding(start = 16.dp),
+                )
+            }
+        }
+        item {
+            RelaySettingRow(
                 title = stringResource(R.string.diagnostics_avatar_mms),
                 subtitle = numberFormat.format(snapshot.avatarMmsDispatched),
                 modifier = Modifier.padding(start = 16.dp),

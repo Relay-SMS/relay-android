@@ -113,7 +113,6 @@ import com.relay.sms.ui.components.RelaySnackbarVisuals
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.shouldShowMapProviderSheet
-import com.relay.sms.ui.components.stickerSendUri
 import com.relay.sms.ui.screens.details.NoteDetailsPanel
 import com.relay.sms.ui.screens.thread.ImageGroup
 import com.relay.sms.ui.screens.thread.computeImageGroups
@@ -1056,8 +1055,6 @@ private fun NoteThreadBottomBar(
     picker: NotePickerState,
     topBarHeightPx: Int,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     // Round 74 CI lint fix — the custom-sticker failure label, hoisted at
     // composition like the labels in NoteThreadScreen: `onCustomStickerFailed`
     // below is passed directly to the picker composable, so the
@@ -1069,15 +1066,6 @@ private fun NoteThreadBottomBar(
     val onEmojiSelected: (String) -> Unit = { emoji ->
         picker.onTabSelected(EmojiPickerTab.EMOJI)
         viewModel.updateDraft(state.draft + emoji)
-    }
-    val onStickerSelected: (String) -> Unit = { unicode ->
-        picker.onTabSelected(EmojiPickerTab.STICKER)
-        scope.launch {
-            stickerSendUri(context, unicode)?.let { uri ->
-                viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
-            }
-        }
-        picker.onClose()
     }
     val onGifSelected: (String) -> Unit = { uri ->
         picker.onTabSelected(EmojiPickerTab.GIF)
@@ -1173,7 +1161,6 @@ private fun NoteThreadBottomBar(
                 onTabSelected = picker.onTabSelected,
                 onClose = picker.onClose,
                 onEmojiSelected = onEmojiSelected,
-                onStickerSelected = onStickerSelected,
                 onGifSelected = onGifSelected,
                 // Round A — notes save the sticker into the note, never
                 // as MMS: no E2E, no MMS cap (enforceMmsCap = false).

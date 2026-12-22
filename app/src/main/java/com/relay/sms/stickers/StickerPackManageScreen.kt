@@ -82,8 +82,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.data.stickers.SUGGESTED_STICKER_SOURCES
 import com.relay.sms.data.stickers.StickerImportSummary
@@ -101,8 +99,6 @@ import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.RenamePackDialog
 import com.relay.sms.ui.components.STICKER_EMOJIS
-import com.relay.sms.ui.components.rememberTwemojiImageLoader
-import com.relay.sms.ui.components.twemojiSvgAssetUri
 import com.relay.sms.ui.screens.license.ProExplainDialog
 import com.relay.sms.ui.screens.license.ProLicenseNavigator
 import com.relay.sms.ui.screens.license.ProPill
@@ -1274,10 +1270,10 @@ private fun InstalledPackRows(
  * built-in sticker's artwork — 15sp title, sticker count),
  * with the same drag handle and 3-dot menu as every other
  * pack (Kristin 2026-12-14). Tapping the row (or View pack
- * in the menu) opens the built-in pack view showing all 38
+ * in the menu) opens the built-in pack view showing all 96
  * stickers (Kristin 2026-12-17 — the row used to do
- * nothing); the menu also holds Remove. No rename for a
- * pack with no files. Removing frees a Free pack slot;
+ * nothing); the menu also holds Remove. No rename for the
+ * built-in pack. Removing frees a Free pack slot;
  * Discover reinstalls it locally.
  */
 @Composable
@@ -1287,9 +1283,11 @@ private fun BuiltinRelayMixRow(
     onView: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     var menuOpen by remember { mutableStateOf(false) }
+    // The row is only composed while Relay Mix is installed
+    // and visible, so extracting here respects removal.
+    val artwork by rememberBuiltinRelayMixArtwork(enabled = true)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1316,15 +1314,17 @@ private fun BuiltinRelayMixRow(
             )
         }
         Spacer(modifier = Modifier.width(6.dp))
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(twemojiSvgAssetUri(STICKER_EMOJIS.first()))
-                .size(156)
-                .build(),
-            imageLoader = rememberTwemojiImageLoader(),
-            contentDescription = stringResource(R.string.sticker_pack_relay_title),
-            modifier = Modifier.size(52.dp),
-        )
+        Box(modifier = Modifier.size(52.dp)) {
+            artwork?.let { loaded ->
+                StickerImage(
+                    model = loaded.coverFile,
+                    contentDescription = stringResource(
+                        R.string.sticker_pack_relay_title,
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             MarqueeText(
@@ -1334,7 +1334,7 @@ private fun BuiltinRelayMixRow(
             MarqueeText(
                 text = stringResource(
                     R.string.sticker_pack_count,
-                    STICKER_EMOJIS.size,
+                    BUILTIN_RELAY_MIX_STICKER_COUNT,
                 ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurfaceVariant,
@@ -1635,7 +1635,7 @@ private fun BuiltinInstallResultRow(
     onViewPack: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val artwork by rememberBuiltinRelayMixArtwork(enabled = true)
     InstallResultCard(
         text = stringResource(
             if (alreadyInstalled) {
@@ -1645,21 +1645,21 @@ private fun BuiltinInstallResultRow(
             },
         ),
         title = stringResource(R.string.sticker_pack_relay_title),
-        stickerCount = STICKER_EMOJIS.size,
+        stickerCount = BUILTIN_RELAY_MIX_STICKER_COUNT,
         topSpacingDp = topSpacingDp,
         bottomSpacingDp = bottomSpacingDp,
         cover = {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(twemojiSvgAssetUri(STICKER_EMOJIS.first()))
-                    .size(156)
-                    .build(),
-                imageLoader = rememberTwemojiImageLoader(),
-                contentDescription = stringResource(
-                    R.string.sticker_pack_relay_title,
-                ),
-                modifier = Modifier.size(52.dp),
-            )
+            Box(modifier = Modifier.size(52.dp)) {
+                artwork?.let { loaded ->
+                    StickerImage(
+                        model = loaded.coverFile,
+                        contentDescription = stringResource(
+                            R.string.sticker_pack_relay_title,
+                        ),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         },
         onViewPack = onViewPack,
         onDismiss = onDismiss,

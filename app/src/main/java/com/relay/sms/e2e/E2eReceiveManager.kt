@@ -423,6 +423,15 @@ class E2eReceiveManager @Inject constructor(
                             activityDeps.profileSender?.announceIfChanged(address, subId)
                         }
                     }
+                } else if (!fromRepair) {
+                    // Existing session, already ENCRYPTED: a
+                    // capability bit added since our last
+                    // declaration (compact binary) still needs
+                    // one re-declare, or the peer never declares
+                    // back and media keys stay 2 segments
+                    // (Kristin 2026-12-22). announceIfNeeded is
+                    // a no-op once every bit is announced.
+                    mediaCapability.announceIfNeeded(address, subId, now)
                 }
                 when (payload.payloadType) {
                     E2eWireFormat.PayloadType.TEXT ->
@@ -713,6 +722,7 @@ class E2eReceiveManager @Inject constructor(
             sentAtMs = messageDateMs ?: now,
             nowMs = now,
         )
+        activityDeps.typingManager?.onMessageReceived(conversationId, address)
         val peer = peers.getPeer(address)
         if (peer?.state != StoredPeerState.ENCRYPTED) return
         // Round 47 — the peer could only have flipped after our first
@@ -825,6 +835,7 @@ class E2eReceiveManager @Inject constructor(
         // A reply that fell through to a bubble lands here too,
         // so it stamps the same way.
         activityDeps.presenceManager?.onMessageReceived(conversationId, sentAtMs = dateMs, nowMs = now)
+        activityDeps.typingManager?.onMessageReceived(conversationId, address)
         if (newSession) {
             // Round 57 — "[Name] is on Relay!": only a genuinely
             // NEW activation earns the popup (see the bundle path in
@@ -1136,6 +1147,7 @@ class E2eReceiveManager @Inject constructor(
             sentAtMs = dateMs,
             nowMs = now,
         )
+        activityDeps.typingManager?.onMessageReceived(conversationId, address)
         groupSessions.recordGroupActivated(conversationId, now)
         // Edit/delete — apply a mutation that arrived before
         // this original before notifying (see [insertDecryptedText]).

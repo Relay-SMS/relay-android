@@ -31,8 +31,9 @@ import java.io.File
  * `content://` URI the MMS send path can read.
  *
  * The staged file ALWAYS lives in `cacheDir/mms_outgoing/` with a
- * `sticker-` name (the same shape as [stickerSendUri] for the
- * built-in Twemoji): the staging copy in `ThreadViewModel` keeps
+ * `sticker-` name (the built-in Relay Mix stickers stage
+ * through here too, as the synthetic pack): the staging copy
+ * in `ThreadViewModel` keeps
  * the prefix only when the source display name starts with it, and
  * the pack file itself is named `0.webp` — so the pack file is
  * never handed to the send path directly.

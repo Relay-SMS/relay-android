@@ -59,19 +59,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.domain.stickers.StickerPack
-import com.relay.sms.domain.stickers.StickerPackItem
-import com.relay.sms.domain.stickers.StickerPackSource
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RoundedSquareActionButton
 import com.relay.sms.ui.components.RoundedSquareActionRow
-import com.relay.sms.ui.components.STICKER_EMOJIS
-import com.relay.sms.ui.components.rememberTwemojiImageLoader
-import com.relay.sms.ui.components.twemojiSvgAssetUri
 import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.launch
 
@@ -249,15 +242,16 @@ fun StickerPackDetailScreen(
 /**
  * The built-in Relay Mix pack view (Kristin 2026-12-17):
  * tapping its Installed row used to do nothing because the
- * built-in pack has no files and no [StickerPack] row. Same
- * full-screen geometry as [StickerPackDetailScreen] — cover,
- * title, count, Send / Share / Remove, then all 38 stickers
- * in the same grid, view-only like every pack view. Send
- * goes through the Relay-only contact picker as the pack's
- * one catalog link (a synthetic pack carrying the slug);
- * Share sends the catalog link to the OS chooser (there is
- * no zip to export); Remove is the same immediate built-in
- * removal as the row menu, freeing a Free pack slot.
+ * built-in pack has no [StickerPack] row. Same full-screen
+ * geometry as [StickerPackDetailScreen] — cover, title,
+ * count, Send / Share / Remove, then all 96 stickers in the
+ * same grid, view-only like every pack view. The artwork
+ * extracts lazily while this view is open. Send goes through
+ * the Relay-only contact picker as the pack's one catalog
+ * link (the synthetic pack carrying the slug + 96 items);
+ * Share sends the catalog link to the OS chooser; Remove is
+ * the same immediate built-in removal as the row menu,
+ * freeing a Free pack slot.
  */
 @Composable
 internal fun BuiltinRelayMixDetailScreen(
@@ -269,6 +263,7 @@ internal fun BuiltinRelayMixDetailScreen(
     var sendResult by remember { mutableStateOf<PackSendResult?>(null) }
     val context = LocalContext.current
     val title = stringResource(R.string.sticker_pack_relay_title)
+    val artwork by rememberBuiltinRelayMixArtwork(enabled = true)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -313,15 +308,15 @@ internal fun BuiltinRelayMixDetailScreen(
                             .padding(horizontal = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(twemojiSvgAssetUri(STICKER_EMOJIS.first()))
-                                .size(336)
-                                .build(),
-                            imageLoader = rememberTwemojiImageLoader(),
-                            contentDescription = title,
-                            modifier = Modifier.size(112.dp),
-                        )
+                        Box(modifier = Modifier.size(112.dp)) {
+                            artwork?.let { loaded ->
+                                StickerImage(
+                                    model = loaded.coverFile,
+                                    contentDescription = title,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = title,
@@ -332,7 +327,7 @@ internal fun BuiltinRelayMixDetailScreen(
                         Text(
                             text = stringResource(
                                 R.string.sticker_pack_count,
-                                STICKER_EMOJIS.size,
+                                BUILTIN_RELAY_MIX_STICKER_COUNT,
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -387,20 +382,19 @@ internal fun BuiltinRelayMixDetailScreen(
                                 .fillMaxSize()
                                 .padding(horizontal = 16.dp),
                         ) {
-                            items(STICKER_EMOJIS, key = { it }) { emoji ->
+                            items(
+                                artwork?.items.orEmpty(),
+                                key = { it.file },
+                            ) { item ->
                                 Box(
                                     modifier = Modifier
                                         .aspectRatio(1f)
                                         .padding(8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(twemojiSvgAssetUri(emoji))
-                                            .size(336)
-                                            .build(),
-                                        imageLoader = rememberTwemojiImageLoader(),
-                                        contentDescription = emoji,
+                                    StickerImage(
+                                        model = item.artworkFile,
+                                        contentDescription = item.emoji,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
@@ -452,21 +446,6 @@ internal fun BuiltinRelayMixDetailScreen(
         )
     }
 }
-
-/** The built-in pack as a synthetic [StickerPack] for the send picker. */
-private fun builtinRelayMixPack(title: String): StickerPack = StickerPack(
-    id = RELAY_MIX_SLUG,
-    title = title,
-    author = "Relay",
-    coverFile = "",
-    source = StickerPackSource.BUILTIN,
-    createdAt = 0,
-    stickerCount = STICKER_EMOJIS.size,
-    items = STICKER_EMOJIS.mapIndexed { index, emoji ->
-        StickerPackItem(file = emoji, emoji = emoji, sortOrder = index)
-    },
-    relayCatalogSlug = RELAY_MIX_SLUG,
-)
 
 /**
  * The Details-panel bar treatment: the dialog owns its window, so

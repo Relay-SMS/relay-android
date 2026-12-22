@@ -198,8 +198,10 @@ class ClientStickerPackMirror @Inject constructor(
      */
     suspend fun onStickerRecents(value: SyncProtocol.StickerRecents) {
         val incoming = StickerRecentsState(
-            recents = value.recents.map {
+            // Legacy emoji-only built-in recents drop here.
+            recents = value.recents.mapNotNull {
                 StickerRecent(packId = it.packId, file = it.file, emoji = it.emoji)
+                    .takeIf { recent -> recent.isCurrentShape }
             },
             updatedAt = value.updatedAt,
         )

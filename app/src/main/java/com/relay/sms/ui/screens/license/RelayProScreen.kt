@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.domain.licensing.Entitlement
 import com.relay.sms.domain.licensing.EntitlementSource
@@ -102,6 +103,7 @@ import com.relay.sms.licensing.LicenseActivationSync
 import com.relay.sms.licensing.LicenseKey
 import com.relay.sms.licensing.LicenseStore
 import com.relay.sms.licensing.OTHER_PHONE_REASONS
+import com.relay.sms.licensing.PendingLicenseChange
 import com.relay.sms.licensing.RemoveKeyResult
 import com.relay.sms.ui.components.QrScannerScreen
 import com.relay.sms.ui.components.RelayDestructiveButton
@@ -189,14 +191,13 @@ private fun ProScreenLicenseCheck(onClientKnown: (Boolean) -> Unit) {
 @Composable
 fun RelayProScreen(onBack: () -> Unit) {
     val entitlement = rememberEntitlement()
+    val pendingRemove by LicenseStore.pendingRemoveChange.collectAsStateWithLifecycle()
     var keyText by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var scannerOpen by remember { mutableStateOf(false) }
     var removeState by remember { mutableStateOf(RemoveUiState.HIDDEN) }
     var scanError by remember { mutableStateOf<String?>(null) }
-    // The analyzer decodes the same code frame after frame; only a
-    // new payload is acted on, so an invalid code shows its error
-    // once and pointing at a different code still works.
+    // Analyzer decodes frame after frame; only new payloads act.
     var lastScannedText by remember { mutableStateOf<String?>(null) }
     val invalidText = stringResource(R.string.pro_key_invalid)
     val unavailableText = stringResource(R.string.pro_key_unavailable)
@@ -206,6 +207,8 @@ fun RelayProScreen(onBack: () -> Unit) {
     val revokedText = stringResource(R.string.pro_key_revoked)
     val expiredText = stringResource(R.string.pro_status_expired)
     val clientModeText = stringResource(R.string.pro_key_client_mode)
+    val removeSupersededText =
+        stringResource(R.string.pro_remove_superseded)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // A linked device inherits Pro from the hub phone and
@@ -275,6 +278,10 @@ fun RelayProScreen(onBack: () -> Unit) {
                 }
                 RemoveKeyResult.NEEDS_CONNECTION ->
                     RemoveUiState.NEEDS_CONNECTION
+                RemoveKeyResult.SUPERSEDED -> {
+                    message = removeSupersededText
+                    RemoveUiState.HIDDEN
+                }
             }
         }
     }
@@ -310,6 +317,7 @@ fun RelayProScreen(onBack: () -> Unit) {
                 .verticalScroll(scrollState)
                 .padding(bottom = 32.dp),
         ) {
+            PendingRemoveHint(pendingRemove)
             ProCard(
                 entitlement = entitlement,
                 maskedKey = LicenseStore.maskedKey(),
@@ -495,18 +503,15 @@ fun RelayProScreen(onBack: () -> Unit) {
     }
     RemoveKeyDialogs(
         state = removeState,
-        isSubscription = manageAccountKind(entitlement) ==
-            ManageAccountKind.SUBSCRIPTION,
+        isSubscription = manageAccountKind(entitlement) == ManageAccountKind.SUBSCRIPTION,
+        pendingAction = pendingRemove?.action,
         onDismiss = { removeState = RemoveUiState.HIDDEN },
         onAttemptRemove = attemptRemove,
     )
     if (scannerOpen) {
-        BackHandler { scannerOpen = false }
-        QrScannerScreen(
-            title = stringResource(R.string.pro_key_scan_title),
-            hint = stringResource(R.string.pro_key_scan_hint),
+        LicenseQrScanner(
             scanError = scanError,
-            onQrScanned = { text ->
+            onScanned = { text ->
                 if (text != lastScannedText) {
                     lastScannedText = text
                     val key = LicenseKey.extractFromQrText(text)
@@ -546,9 +551,10 @@ fun RelayProScreen(onBack: () -> Unit) {
  * and the active / expiry line centered below. An active
  * auto-renewing subscription has no progress bar or days-left
  * count — Kristin wants it forgettable, not a countdown. A
- * cancelled monthly/annual plan keeps this same activated
- * header ("Relay Pro" left, Monthly/Annual right) but DOES
- * show days left and a progress bar for the final period, so
+ * cancelled monthly/annual plan drops the Monthly/Annual
+ * label: the header is "Relay Pro" left, days left right on
+ * the same line (Kristin 2026-12-22, one line not two), with
+ * a progress bar below for the final period, so
  * the user sees what is left for that month (Kristin
  * 2026-12-21); the status line below names the date Pro
  * stays active until. Confirming the cancellation removes
@@ -610,6 +616,18 @@ private fun ProCard(
                     text = stringResource(
                         R.string.pro_trial_days_left,
                         trialDaysLeft(entitlement.trialEndsAtMs, nowMs),
+                    ),
+                    color = onCard,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                activated && showsRenewButton(entitlement) -> Text(
+                    text = stringResource(
+                        R.string.pro_trial_days_left,
+                        cancelledDaysLeft(
+                            entitlement.expiresAtMs,
+                            nowMs,
+                        ),
                     ),
                     color = onCard,
                     fontSize = 15.sp,
@@ -815,6 +833,39 @@ private fun ProCard(
     }
 }
 
+@Composable
+private fun LicenseQrScanner(
+    scanError: String?,
+    onScanned: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    BackHandler { onClose() }
+    QrScannerScreen(
+        title = stringResource(R.string.pro_key_scan_title),
+        hint = stringResource(R.string.pro_key_scan_hint),
+        scanError = scanError,
+        onQrScanned = onScanned,
+        onClose = onClose,
+    )
+}
+
+/** Website cancel/refund waiting for Remove here (24h window). */
+@Composable
+private fun PendingRemoveHint(pending: PendingLicenseChange?) {
+    pending?.let {
+        RelayHint(
+            stringResource(
+                if (it.action == "refund") {
+                    R.string.pro_pending_refund_waiting
+                } else {
+                    R.string.pro_pending_cancel_waiting
+                },
+            ),
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
 /** Plans that read as Lifetime in the card header. */
 private val LIFETIME_PLANS = setOf("lifetime", "lifetime_cloud", "beta")
 
@@ -855,18 +906,8 @@ private fun ActivatedCardBody(
     val localKey = entitlement.source == EntitlementSource.LICENSE_KEY &&
         maskedKey != null
     if (showsRenewButton(entitlement)) {
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = stringResource(
-                R.string.pro_trial_days_left,
-                cancelledDaysLeft(entitlement.expiresAtMs, nowMs),
-            ),
-            modifier = Modifier.fillMaxWidth(),
-            color = onCard,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.End,
-        )
+        // Days left sits in the header row (Kristin
+        // 2026-12-22); only the bar remains here.
         Spacer(Modifier.height(12.dp))
         ProProgressBar(
             progress = cancelledSubscriptionProgress(
@@ -1055,6 +1096,7 @@ private enum class RemoveUiState { HIDDEN, CONFIRM, BUSY, NEEDS_CONNECTION }
 private fun RemoveKeyDialogs(
     state: RemoveUiState,
     isSubscription: Boolean,
+    pendingAction: String?,
     onDismiss: () -> Unit,
     onAttemptRemove: () -> Unit,
 ) {
@@ -1064,6 +1106,7 @@ private fun RemoveKeyDialogs(
             RemoveKeyConfirmDialog(
                 busy = state == RemoveUiState.BUSY,
                 isSubscription = isSubscription,
+                pendingAction = pendingAction,
                 onDismiss = onDismiss,
                 onRemove = onAttemptRemove,
             )
@@ -1089,6 +1132,7 @@ private fun RemoveKeyDialogs(
 private fun RemoveKeyConfirmDialog(
     busy: Boolean,
     isSubscription: Boolean,
+    pendingAction: String?,
     onDismiss: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -1098,10 +1142,16 @@ private fun RemoveKeyConfirmDialog(
         content = {
             Text(
                 stringResource(
-                    if (isSubscription) {
-                        R.string.pro_remove_confirm_body_subscription
-                    } else {
-                        R.string.pro_remove_confirm_body
+                    when (pendingAction) {
+                        "cancel" ->
+                            R.string.pro_remove_confirm_body_pending_cancel
+                        "refund" ->
+                            R.string.pro_remove_confirm_body_pending_refund
+                        else -> if (isSubscription) {
+                            R.string.pro_remove_confirm_body_subscription
+                        } else {
+                            R.string.pro_remove_confirm_body
+                        }
                     },
                 ),
             )

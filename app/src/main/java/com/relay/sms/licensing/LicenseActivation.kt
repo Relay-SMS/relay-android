@@ -99,6 +99,10 @@ data class PendingLicenseChange(
     val id: String,
     val action: String,
     val requiresDeactivation: Boolean,
+    /** When a website cancel/refund request stops being
+     *  finalizable by Remove (24 hours after it started);
+     *  null when the server does not name one. */
+    val expiresAtMs: Long? = null,
 )
 
 /** Final state of a two-phase change, as the server named it. */
@@ -320,9 +324,17 @@ fun shouldStoreRefreshedKey(
  * the server never heard, and the key must stay installed
  * here until it does: no silent offline removal, or the
  * site would keep showing this phone as the active hub.
+ * A superseded/replaced verdict is also NOT a release
+ * acknowledgement (Kristin 2026-12-22): another phone holds
+ * the activation, so this Remove finalized nothing and must
+ * not silently delete the local key or any retained grant.
  */
 fun releaseAcknowledged(outcome: ActivationOutcome): Boolean =
-    outcome != ActivationOutcome.Unavailable
+    outcome != ActivationOutcome.Unavailable &&
+        !(
+            outcome is ActivationOutcome.Blocked &&
+                outcome.reason in OTHER_PHONE_REASONS
+            )
 
 /**
  * The paid period retained after a Remove round confirms a
@@ -460,6 +472,9 @@ enum class RemoveKeyResult {
 
     /** No key was installed; nothing to do. */
     NO_KEY,
+
+    /** Another phone holds the activation; nothing removed. */
+    SUPERSEDED,
 }
 
 /**
@@ -475,6 +490,11 @@ suspend fun removeKeyWithRelease(
     removeLocal: (ActivationOutcome) -> Unit,
 ): RemoveKeyResult {
     val outcome = release()
+    if (outcome is ActivationOutcome.Blocked &&
+        outcome.reason in OTHER_PHONE_REASONS
+    ) {
+        return RemoveKeyResult.SUPERSEDED
+    }
     if (!releaseAcknowledged(outcome)) {
         return RemoveKeyResult.NEEDS_CONNECTION
     }
@@ -638,6 +658,12 @@ private fun parsePendingChange(body: String): PendingLicenseChange? {
         requiresDeactivation = Regex(
             """"requires_deactivation"\s*:\s*true""",
         ).containsMatchIn(body) || action == "refund",
+        expiresAtMs = nestedJsonField(body, "pending_change", "expires_at")
+            ?.let {
+                runCatching {
+                    java.time.Instant.parse(it).toEpochMilli()
+                }.getOrNull()
+            },
     )
 }
 

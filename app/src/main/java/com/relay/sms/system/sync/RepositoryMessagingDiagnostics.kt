@@ -7,6 +7,7 @@
 
 package com.relay.sms.system.sync
 
+import com.relay.sms.data.carrier.EncryptedMediaKind
 import com.relay.sms.data.carrier.EncryptedSmsCounter
 import com.relay.sms.data.carrier.EncryptedSmsSnapshot
 import com.relay.sms.data.carrier.InternalSignalBucket
@@ -69,6 +70,11 @@ private fun EncryptedSmsSnapshot.toSynced(): SyncProtocol.MessagingDiagnostics =
         mmsDispatched = mmsDispatched,
         avatarMmsDispatched = avatarMmsDispatched,
         encryptedMessagesSent = encryptedMessagesSent,
+        encryptedMediaImages = encryptedMediaSent[EncryptedMediaKind.IMAGE] ?: 0L,
+        encryptedMediaVideos = encryptedMediaSent[EncryptedMediaKind.VIDEO] ?: 0L,
+        encryptedMediaGifs = encryptedMediaSent[EncryptedMediaKind.GIF] ?: 0L,
+        encryptedMediaStickers = encryptedMediaSent[EncryptedMediaKind.STICKER] ?: 0L,
+        encryptedMediaOther = encryptedMediaSent[EncryptedMediaKind.OTHER] ?: 0L,
         cycleStart = cycleStart.toString(),
         nextReset = nextReset.toString(),
         resetDay = resetDay,

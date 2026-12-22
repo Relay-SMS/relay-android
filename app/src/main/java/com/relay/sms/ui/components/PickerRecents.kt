@@ -69,9 +69,14 @@ internal const val MAX_RECENT_STICKERS = 16
 internal const val MAX_RECENT_GIFS = 12
 
 /**
- * One recent sticker. A null [packId] is the built-in Relay pack
- * (the emoji alone identifies it); a custom sticker is identified
- * by its pack + file, with the emoji kept for the label.
+ * One recent sticker. A null [packId] is the built-in Relay
+ * Mix pack, identified by its sticker [file] (`1.webp`..
+ * `96.webp` — every Relay Mix sticker maps to the same emoji,
+ * so the emoji alone cannot identify one); a custom sticker
+ * is identified by its pack + file, with the emoji kept for
+ * the label. The pre-2026-12-21 built-in shape (no file, the
+ * old Twemoji emoji alone) is dropped on decode/apply: those
+ * stickers no longer exist.
  */
 data class StickerRecent(
     val packId: String?,
@@ -79,7 +84,20 @@ data class StickerRecent(
     val emoji: String,
 ) {
     val key: String
-        get() = if (packId == null) "builtin:$emoji" else "$packId/$file"
+        get() = if (packId == null) "builtin:$file" else "$packId/$file"
+
+    /** The current shape: a pack sticker, or a Relay Mix file. */
+    val isCurrentShape: Boolean
+        get() = when {
+            packId != null -> file != null
+            else -> isBuiltinRelayMixFile(file)
+        }
+}
+
+/** True for a built-in Relay Mix sticker file name (`1.webp`..`96.webp`). */
+internal fun isBuiltinRelayMixFile(file: String?): Boolean {
+    val number = file?.removeSuffix(".webp")?.toIntOrNull() ?: return false
+    return file == "$number.webp" && number in 1..96
 }
 
 /**
@@ -151,6 +169,7 @@ class PickerRecentsStore @Inject constructor(
     }
 
     suspend fun recordSticker(recent: StickerRecent) {
+        if (!recent.isCurrentShape) return
         runCatching {
             dataStore.edit { prefs ->
                 val current = prefs[KEY_STICKER].decodeLines()
@@ -182,7 +201,8 @@ class PickerRecentsStore @Inject constructor(
                 val localMarker = prefs[KEY_STICKER_UPDATED_AT] ?: 0L
                 val local = prefs[KEY_STICKER].decodeLines()
                     .mapNotNull { decodeStickerRecent(it) }
-                val incoming = recents.distinctBy { it.key }.take(MAX_RECENT_STICKERS)
+                val incoming = recents.filter { it.isCurrentShape }
+                    .distinctBy { it.key }.take(MAX_RECENT_STICKERS)
                 applied = when {
                     updatedAt > localMarker -> true
                     updatedAt == localMarker && hubWinsTie -> true
@@ -246,7 +266,7 @@ class PickerRecentsStore @Inject constructor(
 private fun String?.decodeLines(): List<String> =
     this?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
 
-/** `packId<TAB>file<TAB>emoji`; built-in stickers leave both ids empty. */
+/** `packId<TAB>file<TAB>emoji`; built-in stickers leave the pack id empty. */
 internal fun encodeStickerRecent(recent: StickerRecent): String =
     listOf(recent.packId ?: "", recent.file ?: "", recent.emoji).joinToString("\t")
 
@@ -255,8 +275,10 @@ internal fun decodeStickerRecent(line: String): StickerRecent? {
     if (parts.size != 3 || parts[2].isBlank()) return null
     val packId = parts[0].takeIf { it.isNotBlank() }
     val file = parts[1].takeIf { it.isNotBlank() }
-    if (packId != null && file == null) return null
-    return StickerRecent(packId = packId, file = file, emoji = parts[2])
+    val recent = StickerRecent(packId = packId, file = file, emoji = parts[2])
+    // Drops the old emoji-only built-in recents (no file) and
+    // any half-set pack shape; see [StickerRecent].
+    return recent.takeIf { it.isCurrentShape }
 }
 
 /**

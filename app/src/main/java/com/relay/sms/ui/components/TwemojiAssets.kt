@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import coil.ImageLoader
 import coil.decode.GifDecoder
-import coil.decode.SvgDecoder
 import com.caverock.androidsvg.SVG
 import com.relay.sms.R
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +28,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Emoji data for the picker, plus the Twemoji sticker subset.
+ * Emoji data for the picker, plus the legacy Twemoji subset.
  *
  * The emoji drawer/search/reaction picker render Unicode emoji with the
  * device's system emoji font (Kristin, 2026-12-15), matching the
@@ -38,18 +37,22 @@ import java.io.File
  * its own system fallback. The emoji sent in a text or reaction is just
  * Unicode either way.
  *
- * Twemoji graphics remain only for the built-in Relay Mix sticker subset
- * ([STICKER_EMOJIS]), from the jdecked/twemoji fork (Unicode 17), NOT the
- * original twitter/twemoji (unmaintained since 2023, Unicode 14 only).
+ * Twemoji graphics ([STICKER_EMOJIS]) are no longer the
+ * built-in Relay Mix pack — that is the flat 96-sticker WebP
+ * pack in `stickers/BuiltinRelayMixArtwork.kt` (Kristin
+ * 2026-12-21). They remain bundled for exactly one live path:
+ * a linked desktop that still sends a built-in sticker as its
+ * emoji alone (`sticker_emoji`, no bytes) has the phone render
+ * it here ([stickerSendUri]); removing the assets would break
+ * that send until desktop moves to the new pack. From the
+ * jdecked/twemoji fork (Unicode 17), NOT the original
+ * twitter/twemoji (unmaintained since 2023, Unicode 14 only).
  * Graphics CC-BY 4.0 — see THIRD_PARTY_NOTICES.md and the
- * `twemoji_attribution` string shown on the License screen. A sticker is
- * sent as an MMS image attachment, so the send path gets a PNG
- * ([stickerSendUri]), never an SVG (carriers expect image/png).
+ * `twemoji_attribution` string shown on the License screen.
  *
  * Assets, bundled from the fork's `assets/svg/` and `assets/72x72/`:
- * - `assets/twemoji/svg/<codepoint>.svg` — Relay Mix subset only,
- *   rendered by Coil (`coil-svg`) in the sticker grid and to a 512px PNG
- *   at send time.
+ * - `assets/twemoji/svg/<codepoint>.svg` — the 38-emoji subset,
+ *   rendered to a 512px PNG at send time.
  * - `assets/twemoji/png/<codepoint>.png` — 72x72 PNG, same subset, the
  *   send-time fallback if the SVG render fails.
  *
@@ -391,6 +394,13 @@ private const val EMOJI_KEYCAP_MARK = 0x20E3
 private val EMOJI_SKIN_TONES = 0x1F3FB..0x1F3FF
 private val EMOJI_REGIONAL_INDICATORS = 0x1F1E6..0x1F1FF
 
+/**
+ * The legacy 38-emoji set: the emoji-slot choices when
+ * assembling a custom pack from images (rendered with the
+ * system font there), and the emojis a linked desktop can
+ * still send by emoji alone for the phone to render from the
+ * bundled Twemoji graphics. Not the Relay Mix pack anymore.
+ */
 val STICKER_EMOJIS: List<String> = listOf(
     "😂",
     "🤣",
@@ -1132,26 +1142,8 @@ private fun renderStickerSvg(context: Context, name: String, target: File): Bool
 private const val STICKER_SEND_PX = 512
 
 /**
- * Local Coil loader with the SVG decoder, remembered for the lifetime of
- * the calling composable. Same pattern as the video-frame loader in
- * [MediaAttachmentBubble]: a local loader leaves the app-wide Coil setup
- * untouched, and `RealImageLoader` appends the default fetchers/decoders
- * on top of the added factory.
- */
-@Composable
-fun rememberTwemojiImageLoader(): ImageLoader {
-    val context = LocalContext.current
-    return remember(context) {
-        ImageLoader.Builder(context)
-            .components { add(SvgDecoder.Factory()) }
-            .build()
-    }
-}
-
-/**
  * Local Coil loader with the GIF decoder, remembered for the lifetime of
- * the calling composable. Same pattern as [rememberTwemojiImageLoader]:
- * a local loader leaves the app-wide Coil setup untouched, and
+ * the calling composable. A local loader leaves the app-wide Coil setup untouched, and
  * `RealImageLoader` appends the default fetchers/decoders on top of the
  * added factory. Used by the GIF search grid ([GifGrid]) so thumbnails
  * animate instead of showing a static first frame.

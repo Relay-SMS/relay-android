@@ -37,7 +37,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.relay.sms.R
+import com.relay.sms.stickers.HD_TILE_DECODE_PX
 import com.relay.sms.stickers.StickerImage
+import com.relay.sms.stickers.rememberVideoImageLoader
 import java.io.File
 
 /**
@@ -132,7 +134,17 @@ private fun AttachmentChip(
                     modifier = Modifier.fillMaxSize(),
                 )
                 isImage -> AsyncImage(
-                    model = ImageRequest.Builder(context).data(chip.file).crossfade(true).build(),
+                    // Same loader + decode size as the optimistic
+                    // send tile: the staged decode warms the cache
+                    // so tapping send paints the actual image in
+                    // the first frame, not a gray placeholder
+                    // (Kristin 2026-12-22).
+                    model = ImageRequest.Builder(context)
+                        .data(chip.file)
+                        .size(HD_TILE_DECODE_PX)
+                        .crossfade(false)
+                        .build(),
+                    imageLoader = rememberVideoImageLoader(),
                     contentDescription = chip.displayName,
                     // A staged GIF shows its whole frame; photos
                     // keep the square crop.
@@ -146,12 +158,31 @@ private fun AttachmentChip(
                     },
                     modifier = Modifier.fillMaxSize().clip(shape),
                 )
-                isVideo -> Icon(
-                    imageVector = Icons.Outlined.PlayCircleOutline,
-                    contentDescription = stringResource(R.string.attachment_video_label),
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp),
-                )
+                isVideo -> Box(modifier = Modifier.fillMaxSize()) {
+                    // First-frame poster, same loader/size as the
+                    // send tile (cache warmed while staged).
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(chip.file)
+                            .size(HD_TILE_DECODE_PX)
+                            .crossfade(false)
+                            .build(),
+                        imageLoader = rememberVideoImageLoader(),
+                        contentDescription = stringResource(
+                            R.string.attachment_video_label,
+                        ),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(shape),
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.PlayCircleOutline,
+                        contentDescription = null,
+                        tint = androidx.compose.ui.graphics.Color.White,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(28.dp),
+                    )
+                }
                 else -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(4.dp),
