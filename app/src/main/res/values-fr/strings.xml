@@ -2063,6 +2063,12 @@
     <string name="diagnostics_automatic_mutations">Modifications et suppressions</string>
     <string name="diagnostics_automatic_other">Autres / avant le détail</string>
     <string name="diagnostics_media_key_segments">Segments de clés média</string>
+    <string name="diagnostics_encrypted_media">Médias chiffrés envoyés</string>
+    <string name="diagnostics_media_images">Images</string>
+    <string name="diagnostics_media_videos">Vidéos</string>
+    <string name="diagnostics_media_gifs">GIF</string>
+    <string name="diagnostics_media_stickers">Autocollants</string>
+    <string name="diagnostics_media_other">Autres médias</string>
     <string name="diagnostics_avatar_mms">MMS d\'avatar envoyés</string>
     <string name="diagnostics_month">Mois</string>
     <string name="diagnostics_note">Compte chaque segment SMS transmis à la radio pendant ce cycle : SMS ordinaires, messages chiffrés, signaux automatiques et clés média. Les MMS sont affichés séparément et ne sont pas ajoutés au total SMS. Stocké uniquement sur cet appareil.</string>
