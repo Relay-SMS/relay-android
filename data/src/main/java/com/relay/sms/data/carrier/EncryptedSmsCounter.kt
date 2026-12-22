@@ -88,6 +88,9 @@ enum class InternalSignalBucket {
     OTHER,
 }
 
+/** Encrypted media kind for the diagnostics media breakdown. */
+enum class EncryptedMediaKind { IMAGE, VIDEO, GIF, STICKER, OTHER }
+
 /** One cycle's local diagnostic totals. MMS is tracked separately, never as SMS. */
 data class EncryptedSmsSnapshot(
     val month: String,
@@ -99,6 +102,8 @@ data class EncryptedSmsSnapshot(
     /** Of [mmsDispatched], invisible avatar MMS (attribution, not addition). */
     val avatarMmsDispatched: Long = 0L,
     val encryptedMessagesSent: Long = 0L,
+    /** Encrypted media files sent by kind (attribution; MMS/media-key rows carry the cost). */
+    val encryptedMediaSent: Map<EncryptedMediaKind, Long> = emptyMap(),
     /** Automatic segments by signal kind; sums to [internalSegments]. */
     val internalBreakdown: Map<InternalSignalBucket, Long> = emptyMap(),
     /** First day of the current counting cycle (carrier-aligned). */
@@ -133,6 +138,9 @@ data class EncryptedSmsSnapshot(
     val repairFailed: Long = 0L,
     val repairSmsSegments: Long = 0L,
 ) {
+    /** Total encrypted media files sent, all kinds. */
+    val encryptedMediaTotal: Long get() = encryptedMediaSent.values.sum()
+
     /** Encrypted-communication segments only (excludes plain SMS). */
     val encryptedSegments: Long
         get() = userMessageSegments + internalSegments + mediaKeySegments
@@ -245,6 +253,7 @@ class EncryptedSmsCounter internal constructor(
     private var mmsDispatched = 0L
     private var avatarMmsDispatched = 0L
     private var encryptedMessagesSent = 0L
+    private val encryptedMediaByKind = mutableMapOf<EncryptedMediaKind, Long>()
     private val internalByBucket = mutableMapOf<InternalSignalBucket, Long>()
     private val perAddress = mutableMapOf<String, Long>()
     private var repairRuns = 0L
@@ -299,6 +308,14 @@ class EncryptedSmsCounter internal constructor(
      * fragments all went out; a group message counts once per
      * member dispatch, matching the segment attribution).
      */
+    /** Counts one dispatched encrypted media file of [kind]. */
+    @Synchronized
+    fun recordEncryptedMedia(kind: EncryptedMediaKind) {
+        rollCycleIfNeeded()
+        encryptedMediaByKind[kind] = (encryptedMediaByKind[kind] ?: 0L) + 1L
+        persist()
+    }
+
     @Synchronized
     fun recordEncryptedMessage() {
         rollCycleIfNeeded()
@@ -363,6 +380,9 @@ class EncryptedSmsCounter internal constructor(
             mmsDispatched = mmsDispatched,
             avatarMmsDispatched = avatarMmsDispatched,
             encryptedMessagesSent = encryptedMessagesSent,
+            encryptedMediaSent = EncryptedMediaKind.entries.associateWith {
+                encryptedMediaByKind[it] ?: 0L
+            },
             internalBreakdown = InternalSignalBucket.entries.associateWith {
                 internalByBucket[it] ?: 0L
             },
@@ -468,6 +488,7 @@ class EncryptedSmsCounter internal constructor(
         mmsDispatched = 0L
         avatarMmsDispatched = 0L
         encryptedMessagesSent = 0L
+        encryptedMediaByKind.clear()
         internalByBucket.clear()
         perAddress.clear()
         repairRuns = 0L
@@ -498,6 +519,13 @@ class EncryptedSmsCounter internal constructor(
                 "mms" -> mmsDispatched = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "avatarMms" -> avatarMmsDispatched = parts.getOrNull(1)?.toLongOrNull() ?: 0L
                 "messages" -> encryptedMessagesSent = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+                "mediaKind" -> {
+                    val kind = parts.getOrNull(1)?.let { name ->
+                        EncryptedMediaKind.entries.firstOrNull { it.name == name }
+                    }
+                    val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                    if (kind != null && count > 0L) encryptedMediaByKind[kind] = count
+                }
                 "internalKind" -> {
                     val bucket = parts.getOrNull(1)?.let { name ->
                         if (name == "HANDSHAKE_KEYS") {
@@ -568,6 +596,10 @@ class EncryptedSmsCounter internal constructor(
                 append("repairRecovered\t").append(repairRecovered).append('\n')
                 append("repairFailed\t").append(repairFailed).append('\n')
                 append("repairSms\t").append(repairSmsSegments).append('\n')
+                for (kind in EncryptedMediaKind.entries) {
+                    append("mediaKind\t").append(kind.name).append('\t')
+                        .append(encryptedMediaByKind[kind] ?: 0L).append('\n')
+                }
                 for (bucket in InternalSignalBucket.entries) {
                     append("internalKind\t").append(bucket.name).append('\t')
                         .append(internalByBucket[bucket] ?: 0L).append('\n')

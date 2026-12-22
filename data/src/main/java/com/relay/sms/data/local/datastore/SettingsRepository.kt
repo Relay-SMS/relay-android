@@ -559,6 +559,10 @@ class SettingsRepository(
                 // Round 67 — presence / last-active, same
                 // absent-reads-true rule as typing indicators.
                 presenceIndicators = p[K.presenceIndicators] ?: true,
+                // Round 68 — read receipts, separate toggle,
+                // same absent-reads-true rule. (Was never
+                // persisted: the toggle snapped back on.)
+                readReceipts = p[K.readReceipts] ?: true,
                 // Avatar SMS fallback: absent reads as false
                 // (off by default, Kristin 2026-12-15).
                 avatarSmsFallback = p[K.avatarSmsFallback] ?: false,
@@ -728,6 +732,7 @@ class SettingsRepository(
         this[K.typingIndicators] = s.encryption.typingIndicators
         // Round 67 — presence / last-active (one toggle, both directions).
         this[K.presenceIndicators] = s.encryption.presenceIndicators
+        this[K.readReceipts] = s.encryption.readReceipts
         this[K.avatarSmsFallback] = s.encryption.avatarSmsFallback
         // v1.9.0 — Safety call. La config est éclatée en 5 clés flat (cf.
         // doc [SecuritySettings.safetyCall]). Seuls [contacts] passent par un
@@ -1048,6 +1053,7 @@ class SettingsRepository(
         // Round 67 — presence / last-active, default ON (same
         // absent-reads-true rule as typing indicators).
         val presenceIndicators = booleanPreferencesKey("e2e.presenceIndicators")
+        val readReceipts = booleanPreferencesKey("e2e.readReceipts")
         val avatarSmsFallback = booleanPreferencesKey("e2e.avatarSmsFallback")
         val blockUnknown = booleanPreferencesKey("block.unknown")
         val blockShort = booleanPreferencesKey("block.short")

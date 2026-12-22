@@ -8,13 +8,22 @@
 package com.relay.sms.stickers
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.domain.stickers.StickerPackSource
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * The built-in Relay Mix pack (Kristin 2026-12-14): visible
  * while installed, replaced (not duplicated) by a real file
  * pack of the same title, and counting toward the Free
  * 3-pack limit only while visible — removing it frees a slot.
+ * Since 2026-12-21 it is the flat 96-sticker WebP pack: the
+ * synthetic pack, its search rule and the verified atomic
+ * extraction of the bundled ZIP are locked here too.
  */
 class BuiltinStickerPackTest {
 
@@ -71,4 +80,136 @@ class BuiltinStickerPackTest {
         // Anchor pack removed: alphabetical fallback.
         assertThat(relayMixInsertIndex(ids, titles, "gone")).isEqualTo(3)
     }
+
+    @Test
+    fun `synthetic pack carries the slug and all 96 items`() {
+        val pack = builtinRelayMixPack()
+        assertThat(pack.id).isEqualTo(BUILTIN_RELAY_MIX_PACK_ID)
+        assertThat(pack.title).isEqualTo(RELAY_MIX_TITLE)
+        assertThat(pack.author).isEqualTo("Relay")
+        assertThat(pack.coverFile).isEqualTo("1.webp")
+        assertThat(pack.source).isEqualTo(StickerPackSource.BUILTIN)
+        assertThat(pack.relayCatalogSlug).isEqualTo(RELAY_MIX_SLUG)
+        assertThat(pack.stickerCount).isEqualTo(96)
+        assertThat(pack.items).hasSize(96)
+        assertThat(pack.items.first().file).isEqualTo("1.webp")
+        assertThat(pack.items.last().file).isEqualTo("96.webp")
+        assertThat(pack.items.map { it.sortOrder })
+            .containsExactlyElementsIn(0..95).inOrder()
+        assertThat(pack.items.all { it.emoji == "😀" }).isTrue()
+    }
+
+    @Test
+    fun `search matches the pack as a whole or not at all`() {
+        assertThat(builtinRelayMixMatchesQuery("")).isTrue()
+        assertThat(builtinRelayMixMatchesQuery("relay")).isTrue()
+        assertThat(builtinRelayMixMatchesQuery("Relay Mix")).isTrue()
+        assertThat(builtinRelayMixMatchesQuery("smile")).isTrue()
+        assertThat(builtinRelayMixMatchesQuery("😀")).isTrue()
+        assertThat(builtinRelayMixMatchesQuery("cat")).isFalse()
+        assertThat(builtinRelayMixMatchesQuery("relay cat")).isFalse()
+    }
+
+    @Test
+    fun `extraction installs the verified pack atomically`() {
+        val packsDir = Files.createTempDirectory("relay-mix").toFile()
+        try {
+            val zip = craftedPackZip()
+            val artwork = BuiltinRelayMixArtworkLoader.extract(
+                zip,
+                packsDir,
+                sha256Hex(zip),
+            )
+            assertThat(artwork).isNotNull()
+            assertThat(artwork!!.items).hasSize(96)
+            assertThat(artwork.coverFile.name).isEqualTo("1.webp")
+            assertThat(artwork.items.all { it.artworkFile.length() > 0L })
+                .isTrue()
+            assertThat(
+                BuiltinRelayMixArtworkLoader.isComplete(
+                    artwork.dir,
+                    sha256Hex(zip),
+                ),
+            ).isTrue()
+            // No staging/trash siblings are left behind.
+            assertThat(packsDir.list()?.toList())
+                .containsExactly(BUILTIN_RELAY_MIX_PACK_ID)
+        } finally {
+            packsDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `extraction refuses a digest mismatch and installs nothing`() {
+        val packsDir = Files.createTempDirectory("relay-mix").toFile()
+        try {
+            val zip = craftedPackZip()
+            assertThat(
+                BuiltinRelayMixArtworkLoader.extract(zip, packsDir, "0".repeat(64)),
+            ).isNull()
+            assertThat(packsDir.list()?.toList() ?: emptyList<String>()).isEmpty()
+        } finally {
+            packsDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `extraction refuses extra entries and a wrong manifest`() {
+        val packsDir = Files.createTempDirectory("relay-mix").toFile()
+        try {
+            val extra = craftedPackZip(extraEntry = "../evil.webp")
+            assertThat(
+                BuiltinRelayMixArtworkLoader.extract(
+                    extra,
+                    packsDir,
+                    sha256Hex(extra),
+                ),
+            ).isNull()
+            val wrongTitle = craftedPackZip(title = "Not Relay Mix")
+            assertThat(
+                BuiltinRelayMixArtworkLoader.extract(
+                    wrongTitle,
+                    packsDir,
+                    sha256Hex(wrongTitle),
+                ),
+            ).isNull()
+            assertThat(packsDir.list()?.toList() ?: emptyList<String>()).isEmpty()
+        } finally {
+            packsDir.deleteRecursively()
+        }
+    }
+
+    /** A pack ZIP in the bundled shape, with tiny sticker bytes. */
+    private fun craftedPackZip(
+        title: String = RELAY_MIX_TITLE,
+        extraEntry: String? = null,
+    ): ByteArray {
+        val stickers = (1..96).joinToString(",") { index ->
+            """{"file":"$index.webp","emoji":"😀"}"""
+        }
+        val manifest = """{"format":"relay-sticker-pack","version":1,""" +
+            """"title":"$title","author":"Relay","cover":"1.webp",""" +
+            """"stickers":[$stickers]}"""
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(manifest.toByteArray())
+            zip.closeEntry()
+            for (index in 1..96) {
+                zip.putNextEntry(ZipEntry("$index.webp"))
+                zip.write(byteArrayOf(1, 2, 3, index.toByte()))
+                zip.closeEntry()
+            }
+            if (extraEntry != null) {
+                zip.putNextEntry(ZipEntry(extraEntry))
+                zip.write(byteArrayOf(9))
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
 }

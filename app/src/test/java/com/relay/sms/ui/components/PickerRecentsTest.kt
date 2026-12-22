@@ -43,11 +43,29 @@ class PickerRecentsTest {
 
     @Test
     fun `sticker encoding round-trips built-in and custom`() {
-        val builtin = StickerRecent(packId = null, file = null, emoji = "😀")
+        // Built-in Relay Mix recents key by sticker file: every
+        // sticker maps to the same emoji.
+        val builtin = StickerRecent(packId = null, file = "12.webp", emoji = "😀")
+        val otherBuiltin = StickerRecent(packId = null, file = "13.webp", emoji = "😀")
         val custom = StickerRecent(packId = "pack-1", file = "a.webp", emoji = "😀")
         assertThat(decodeStickerRecent(encodeStickerRecent(builtin))).isEqualTo(builtin)
         assertThat(decodeStickerRecent(encodeStickerRecent(custom))).isEqualTo(custom)
+        assertThat(builtin.key).isNotEqualTo(otherBuiltin.key)
         assertThat(builtin.key).isNotEqualTo(custom.key)
+    }
+
+    @Test
+    fun `old emoji-only built-in recents are dropped`() {
+        // The pre-96-pack shape: no file, the Twemoji emoji alone.
+        assertThat(decodeStickerRecent("\t\t🔥")).isNull()
+        assertThat(
+            StickerRecent(packId = null, file = null, emoji = "🔥").isCurrentShape,
+        ).isFalse()
+        assertThat(isBuiltinRelayMixFile("1.webp")).isTrue()
+        assertThat(isBuiltinRelayMixFile("96.webp")).isTrue()
+        assertThat(isBuiltinRelayMixFile("97.webp")).isFalse()
+        assertThat(isBuiltinRelayMixFile("0.webp")).isFalse()
+        assertThat(isBuiltinRelayMixFile("../1.webp")).isFalse()
     }
 
     @Test

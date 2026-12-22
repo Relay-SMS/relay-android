@@ -10,9 +10,9 @@ package com.relay.sms.domain.stickers
 /**
  * Round A (mobile only) — a custom sticker pack.
  *
- * The built-in Relay Mix pack (the Twemoji in
- * [com.relay.sms.ui.components.STICKER_EMOJIS]) is NOT a
- * [StickerPack]: it stays a hardcoded list with no Room row, but
+ * The built-in Relay Mix pack (the flat 96-sticker WebP pack
+ * bundled in the app) is NOT a stored [StickerPack]: it has
+ * no Room row (the UI builds a synthetic pack for it), but
  * since Kristin 2026-12-14 it is removable from the manage
  * screen (freeing a Free pack slot) and reinstallable from
  * Discover, tracked by a local installed-state store. Every

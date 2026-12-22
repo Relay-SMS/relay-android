@@ -102,6 +102,31 @@ class TypingIndicatorManagerTest {
         assertThat(manager.isTyping(otherId)).isTrue()
     }
 
+    @Test
+    fun `an arriving message clears typing with no STOP`() = runTest {
+        val manager = TypingIndicatorManager(this)
+        manager.onTypingReceived(conversationId, typing = true, nowMs = 1_000L)
+        assertThat(manager.isTyping(conversationId)).isTrue()
+        manager.onMessageReceived(conversationId, "+15551234567")
+        assertThat(manager.isTyping(conversationId)).isFalse()
+        // Group: only that sender clears.
+        manager.onGroupTypingReceived(
+            conversationId,
+            "+15551234567",
+            typing = true,
+            nowMs = 2_000L,
+        )
+        manager.onGroupTypingReceived(
+            conversationId,
+            "+15557654321",
+            typing = true,
+            nowMs = 2_000L,
+        )
+        manager.onMessageReceived(conversationId, "+15551234567")
+        assertThat(manager.typingSendersFor(conversationId))
+            .containsExactly("5557654321")
+    }
+
     // ──────────────────── groups (round 65) ────────────────────
 
     @Test

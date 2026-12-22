@@ -266,10 +266,18 @@ class LicenseActivationTest {
             200,
             """{"valid":true,"status":"active","sync_version":9,""" +
                 """"pending_change":{"id":"chg_1","action":"refund",""" +
+                """"expires_at":"2026-12-23T00:00:00.000Z",""" +
                 """"requires_deactivation":true}}""",
         ) as ActivationOutcome.Claimed
         assertThat(outcome.pendingChange).isEqualTo(
-            PendingLicenseChange("chg_1", "refund", true),
+            PendingLicenseChange(
+                "chg_1",
+                "refund",
+                true,
+                expiresAtMs = java.time.Instant.parse(
+                    "2026-12-23T00:00:00.000Z",
+                ).toEpochMilli(),
+            ),
         )
         val json = activationRequestJson(
             ActivationRequest(
@@ -561,8 +569,21 @@ class LicenseActivationTest {
         // Prompt state: needs connection, nothing removed.
         assertThat(offline).isEqualTo(RemoveKeyResult.NEEDS_CONNECTION)
         assertThat(removedLocally).isFalse()
-        // Any definitive verdict acknowledges the release:
-        // claimed, already blocked (refunded), or unknown.
+        // Superseded/replaced: another phone holds the
+        // activation, so Remove finalized nothing and the
+        // local key must stay (Kristin 2026-12-22).
+        for (reason in listOf("superseded", "replaced")) {
+            removedLocally = false
+            val result = removeKeyWithRelease(
+                release = { ActivationOutcome.Blocked(reason) },
+                removeLocal = { removedLocally = true },
+            )
+            assertThat(result).isEqualTo(RemoveKeyResult.SUPERSEDED)
+            assertThat(removedLocally).isFalse()
+        }
+        // Any other definitive verdict acknowledges the
+        // release: claimed, already blocked (refunded), or
+        // unknown.
         for (verdict in listOf(
             claimed(),
             ActivationOutcome.Blocked("refunded"),

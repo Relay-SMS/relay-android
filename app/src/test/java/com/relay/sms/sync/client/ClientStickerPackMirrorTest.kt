@@ -502,7 +502,7 @@ class ClientStickerPackMirrorTest {
         every { recentsStore.stickerRecentsState } returns flowOf(
             StickerRecentsState(
                 recents = listOf(
-                    com.relay.sms.ui.components.StickerRecent(null, null, "🔥"),
+                    com.relay.sms.ui.components.StickerRecent(null, "12.webp", "😀"),
                 ),
                 updatedAt = 99L,
             ),

@@ -169,7 +169,7 @@ class E2eMediaGateImplTest {
     }
 
     @Test
-    fun `capable ENCRYPTED peer does not re-declare on a media send`() = runTest {
+    fun `capable ENCRYPTED peer re-declares once on a media send`() = runTest {
         val harness = Harness(tempDir)
         harness.seedPeer()
         val file = mediaFile("photo.jpg", plaintextBytes(100))
@@ -183,7 +183,11 @@ class E2eMediaGateImplTest {
         )
 
         assertThat(result).isInstanceOf(E2eMediaGate.PrepareResult.Encrypted::class.java)
-        coVerify(exactly = 0) { harness.mediaCapability.announceIfNeeded(any(), any(), any()) }
+        // Kristin 2026-12-22: capability bits added after the peer
+        // was last announced never re-declared, so media keys
+        // stayed 2 segments. The gate re-declares on media send;
+        // announceIfNeeded itself dedupes when nothing changed.
+        coVerify(exactly = 1) { harness.mediaCapability.announceIfNeeded(BOB, SUB_ID, any()) }
     }
 
     @Test

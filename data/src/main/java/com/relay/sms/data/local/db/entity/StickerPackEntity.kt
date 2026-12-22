@@ -15,8 +15,9 @@ import com.relay.sms.domain.stickers.StickerPackSource
 /**
  * Round A (schema v38) — one installed custom sticker pack.
  *
- * The built-in "Relay" pack is NOT a row here: it stays the hardcoded
- * `STICKER_EMOJIS` list. The pack id is the random UUID assigned at
+ * The built-in Relay Mix pack is NOT a row here: its artwork
+ * ships in the app and the UI builds a synthetic pack for it.
+ * The pack id is the random UUID assigned at
  * import (stable per device, the dedup key): installing a pack whose
  * id already exists reports "already installed" instead of duplicating.
  *

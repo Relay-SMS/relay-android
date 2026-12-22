@@ -171,6 +171,11 @@ class LicenseSyncFlowTest {
             )
             assertThat(LicenseStore.pendingChangeAck).isNull()
             assertThat(LicenseStore.blockedReason).isNull()
+            // Display state only: Relay Pro can say Remove
+            // confirms the waiting request (24-hour window).
+            assertThat(
+                LicenseStore.pendingRemoveChange.value?.action,
+            ).isEqualTo(action)
         }
         // Every other prepared action still records its ack.
         LicenseStore.applyActivationOutcome(
@@ -187,6 +192,7 @@ class LicenseSyncFlowTest {
             legacyKey,
         )
         assertThat(LicenseStore.pendingChangeAck?.id).isEqualTo("chg_plan")
+        assertThat(LicenseStore.pendingRemoveChange.value).isNull()
         // Its result clears the ack owed.
         LicenseStore.applyActivationOutcome(
             ActivationOutcome.Claimed(

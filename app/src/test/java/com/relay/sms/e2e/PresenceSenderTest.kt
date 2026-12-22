@@ -269,6 +269,40 @@ class PresenceSenderTest {
     }
 
     @Test
+    fun `phone away with linked scrolled remaining holds transition`() {
+        // Screen-off +2 (Kristin 2026-12-22): phone bottom +
+        // linked scrolled, phone leaves with flap grace — the
+        // bottom->scrolled transition must ride the grace,
+        // not send at once (then Away again when linked left).
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
+        presence.sendPresence(
+            address,
+            subId = null,
+            PresenceSignal(PresenceState.ViewingBottom),
+        )
+        now += 5_000L
+        presence.sendPresence(
+            address,
+            subId = null,
+            PresenceSignal(PresenceState.ViewingScrolled),
+            linkedOrigin = true,
+        )
+        val before = sender.sent.size
+        now += 5_000L
+        assertThat(
+            presence.sendPresence(
+                address,
+                subId = null,
+                PresenceSignal(PresenceState.Away),
+                stopGrace = true,
+            ),
+        ).isTrue()
+        assertThat(sender.sent).hasSize(before)
+    }
+
+    @Test
     fun `a linked-only STOP sends and clears coalescing`() {
         var now = 1_000_000L
         val sender = RecordingDataSmsSender()

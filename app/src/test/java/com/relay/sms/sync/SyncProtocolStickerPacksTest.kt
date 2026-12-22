@@ -499,7 +499,8 @@ class SyncProtocolStickerPacksTest {
                 SyncProtocol.StickerRecents(
                     recents = listOf(
                         SyncProtocol.SyncedStickerRecent("pack-1", "0.webp", "😀"),
-                        SyncProtocol.SyncedStickerRecent(emoji = "🔥"),
+                        // Built-in Relay Mix: file alone, no pack id.
+                        SyncProtocol.SyncedStickerRecent(null, "12.webp", "😀"),
                     ),
                     updatedAt = 42L,
                 ),
@@ -512,10 +513,18 @@ class SyncProtocolStickerPacksTest {
         val parsed = SyncProtocol.parse(
             """{"type":"set_sticker_recents","recents":[""" +
                 """{"pack_id":"pack-1","file":"0.webp","emoji":"😀"},""" +
-                """{"pack_id":null,"file":null,"emoji":"🔥"}],"updated_at":42}""",
+                """{"pack_id":null,"file":"12.webp","emoji":"😀"}],"updated_at":42}""",
         ) as SyncProtocol.Parsed.SetStickerRecents
         assertThat(parsed.value.recents).hasSize(2)
         assertThat(parsed.value.updatedAt).isEqualTo(42L)
+
+        // The legacy emoji-only built-in shape still parses
+        // (receivers drop it); it must not malform the frame.
+        val legacy = SyncProtocol.parse(
+            """{"type":"set_sticker_recents","recents":[""" +
+                """{"pack_id":null,"file":null,"emoji":"🔥"}],"updated_at":43}""",
+        ) as SyncProtocol.Parsed.SetStickerRecents
+        assertThat(legacy.value.recents).hasSize(1)
 
         // Unsafe pack name, half-set pack/file, duplicate, negative marker.
         for (bad in listOf(
@@ -525,6 +534,9 @@ class SyncProtocolStickerPacksTest {
                 """ "emoji":"😀"}],"updated_at":1}""",
             """{"type":"set_sticker_recents","recents":[{"emoji":"🔥"},""" +
                 """ {"emoji":"🔥"}],"updated_at":1}""",
+            """{"type":"set_sticker_recents","recents":""" +
+                """[{"file":"12.webp","emoji":"😀"},""" +
+                """{"file":"12.webp","emoji":"😀"}],"updated_at":1}""",
             """{"type":"set_sticker_recents","recents":[],"updated_at":-1}""",
         )) {
             assertThat(SyncProtocol.parse(bad))

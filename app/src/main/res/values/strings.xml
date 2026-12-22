@@ -1942,6 +1942,11 @@
     <string name="pro_remove_confirm_title">Remove license key?</string>
     <string name="pro_remove_confirm_body">Relay Pro will be removed from this phone. Your key stays in your Relay account under Licenses &amp; orders if you need it again.</string>
     <string name="pro_remove_confirm_body_subscription">If you started cancelling on the website, removing your key confirms the cancellation: the key and its activation are removed from this phone, and Relay Pro stays active until the end of your paid period. You can renew by adding your key again. If you did not start a cancellation, Relay Pro will be removed now. Your key stays in your Relay account under Licenses &amp; orders if you need it again.</string>
+    <string name="pro_pending_cancel_waiting">Cancellation waiting: you started cancelling on the website. Tap Remove license key below to confirm it. Relay Pro stays active until the end of your paid period.</string>
+    <string name="pro_pending_refund_waiting">Refund waiting: you started a Lifetime refund on the website. Tap Remove license key below to confirm it. Relay Pro turns off here first, then the refund is sent.</string>
+    <string name="pro_remove_confirm_body_pending_cancel">This confirms the cancellation you started on the website: the key and its activation are removed from this phone, and Relay Pro stays active until the end of your paid period. You can renew by adding your key again.</string>
+    <string name="pro_remove_confirm_body_pending_refund">This confirms the Lifetime refund you started on the website: Relay Pro turns off on this phone first, then the refund is sent. After a refund the key cannot be added again.</string>
+    <string name="pro_remove_superseded">This license is active on another phone, so nothing was removed here. Confirm on that phone, or add the key here again to move it.</string>
     <string name="pro_remove_action">Remove</string>
     <string name="pro_remove_offline_title">Connect to remove your key</string>
     <string name="pro_remove_offline_body">Relay couldn’t reach getrelaysms.com, so your key is still active on this phone. Turn the internet on or open a connection, then try again — that way your account and this phone stay in sync.</string>
@@ -2054,8 +2059,8 @@
     <string name="settings_diagnostics">Diagnostics</string>
     <string name="diagnostics_title">Relay messaging diagnostics</string>
     <string name="diagnostics_sms_segments">SMS segments sent</string>
-    <string name="diagnostics_encrypted_messages">Encrypted messages sent</string>
-    <string name="diagnostics_average_segments">Average encrypted segments per message</string>
+    <string name="diagnostics_encrypted_messages">Encrypted text messages sent</string>
+    <string name="diagnostics_average_segments">Average segments per encrypted text</string>
     <string name="diagnostics_mms_messages">MMS messages sent</string>
     <string name="diagnostics_plain_segments">Plain SMS segments</string>
     <string name="diagnostics_message_segments">Encrypted message segments</string>
@@ -2075,6 +2080,12 @@
     <string name="diagnostics_automatic_mutations">Edits &amp; deletes</string>
     <string name="diagnostics_automatic_other">Other / before breakdown</string>
     <string name="diagnostics_media_key_segments">Media key segments</string>
+    <string name="diagnostics_encrypted_media">Encrypted media sent</string>
+    <string name="diagnostics_media_images">Images</string>
+    <string name="diagnostics_media_videos">Videos</string>
+    <string name="diagnostics_media_gifs">GIFs</string>
+    <string name="diagnostics_media_stickers">Stickers</string>
+    <string name="diagnostics_media_other">Other media</string>
     <string name="diagnostics_avatar_mms">Avatar MMS sent</string>
     <string name="diagnostics_month">Month</string>
     <string name="diagnostics_note">Counts every SMS segment Relay handed to the radio this cycle: plain SMS, encrypted messages, automatic signals, and media keys. MMS is shown separately and is not added to the SMS total. Stored only on this device.</string>
