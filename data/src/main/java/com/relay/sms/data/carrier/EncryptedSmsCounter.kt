@@ -502,47 +502,8 @@ class EncryptedSmsCounter internal constructor(
         val lines = runCatching { file?.readLines() }.getOrNull() ?: return
         for (line in lines) {
             val parts = line.split('\t')
-            when (parts.firstOrNull()) {
-                "month" -> month = parts.getOrNull(1) ?: month
-                "resetDay" -> {
-                    resetDay = (parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, 31)
-                }
-                "cycleStart" -> {
-                    cycleStart =
-                        parts.getOrNull(1)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                            ?: cycleStart
-                }
-                "plain" -> plainSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-                "user" -> userMessageSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-                "internal" -> internalSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-                "mediaKey" -> mediaKeySegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-                "mms" -> mmsDispatched = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-                "avatarMms" -> avatarMmsDispatched = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-                "messages" -> encryptedMessagesSent = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-                "mediaKind" -> {
-                    val kind = parts.getOrNull(1)?.let { name ->
-                        EncryptedMediaKind.entries.firstOrNull { it.name == name }
-                    }
-                    val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
-                    if (kind != null && count > 0L) encryptedMediaByKind[kind] = count
-                }
-                "internalKind" -> {
-                    val bucket = parts.getOrNull(1)?.let { name ->
-                        if (name == "HANDSHAKE_KEYS") {
-                            InternalSignalBucket.HANDSHAKE_LEGACY
-                        } else {
-                            InternalSignalBucket.entries.firstOrNull { it.name == name }
-                        }
-                    }
-                    val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
-                    if (bucket != null && count > 0L) internalByBucket[bucket] = count
-                }
-                "addr" -> {
-                    val address = parts.getOrNull(1).orEmpty()
-                    val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
-                    if (address.isNotEmpty() && count > 0L) perAddress[address] = count
-                }
-                else -> loadRepairCount(parts)
+            if (!loadScalar(parts) && !loadBreakdown(parts)) {
+                loadRepairCount(parts)
             }
         }
         // A pre-cycle file (calendar month only) migrates to a
@@ -563,6 +524,61 @@ class EncryptedSmsCounter internal constructor(
             }.getOrDefault(cycleStart)
         }
         rollCycleIfNeeded()
+    }
+
+    /** One scalar line from the counter file; false if not scalar. */
+    private fun loadScalar(parts: List<String>): Boolean {
+        when (parts.firstOrNull()) {
+            "month" -> month = parts.getOrNull(1) ?: month
+            "resetDay" -> {
+                resetDay = (parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, 31)
+            }
+            "cycleStart" -> {
+                cycleStart =
+                    parts.getOrNull(1)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                        ?: cycleStart
+            }
+            "plain" -> plainSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            "user" -> userMessageSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            "internal" -> internalSegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            "mediaKey" -> mediaKeySegments = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            "mms" -> mmsDispatched = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            "avatarMms" -> avatarMmsDispatched = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            "messages" -> encryptedMessagesSent = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            else -> return false
+        }
+        return true
+    }
+
+    /** One breakdown line from the counter file; false if not one. */
+    private fun loadBreakdown(parts: List<String>): Boolean {
+        when (parts.firstOrNull()) {
+            "mediaKind" -> {
+                val kind = parts.getOrNull(1)?.let { name ->
+                    EncryptedMediaKind.entries.firstOrNull { it.name == name }
+                }
+                val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                if (kind != null && count > 0L) encryptedMediaByKind[kind] = count
+            }
+            "internalKind" -> {
+                val bucket = parts.getOrNull(1)?.let { name ->
+                    if (name == "HANDSHAKE_KEYS") {
+                        InternalSignalBucket.HANDSHAKE_LEGACY
+                    } else {
+                        InternalSignalBucket.entries.firstOrNull { it.name == name }
+                    }
+                }
+                val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                if (bucket != null && count > 0L) internalByBucket[bucket] = count
+            }
+            "addr" -> {
+                val address = parts.getOrNull(1).orEmpty()
+                val count = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                if (address.isNotEmpty() && count > 0L) perAddress[address] = count
+            }
+            else -> return false
+        }
+        return true
     }
 
     /** One repair-stat line from the counter file (see [load]). */
