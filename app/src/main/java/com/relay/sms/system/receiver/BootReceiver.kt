@@ -13,6 +13,8 @@ import android.content.Context
 import android.content.Intent
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.di.ApplicationScope
+import com.relay.sms.domain.licensing.LinkingServerPolicy
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.e2e.BootStatusRequester
 import com.relay.sms.sync.LinkedDeviceStore
@@ -174,10 +176,23 @@ class BootReceiver : BroadcastReceiver() {
                         linkedDeviceStore.serverEnabled.first()
                     }.getOrDefault(false)
                 } ?: false
+                // Downgrade gate (Kristin, 2026-12-22): load the
+                // persisted entitlement fresh (this receiver can run
+                // without a full Application cold start) and never
+                // restart the server on Free, even if the remembered
+                // toggle preference is on.
+                runCatching {
+                    com.relay.sms.licensing.LicenseStore.init(context)
+                }
                 // Client mode — the server only restarts on a hub; the
                 // toggle value is kept across a mode switch but ignored
                 // in client mode.
-                if (mode == DeviceMode.HUB && syncEnabled) {
+                if (LinkingServerPolicy.shouldRun(
+                        isHub = mode == DeviceMode.HUB,
+                        preferenceEnabled = syncEnabled,
+                        isPro = ProEntitlement.isPro,
+                    )
+                ) {
                     SyncService.start(context)
                 }
                 // Client mode — the mirror of the server start above:

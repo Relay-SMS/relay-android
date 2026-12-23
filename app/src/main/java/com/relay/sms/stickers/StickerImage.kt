@@ -123,6 +123,14 @@ fun stickerImageLoader(context: android.content.Context): ImageLoader =
                     add(ImageDecoderDecoder.Factory())
                 }
                 add(GifDecoder.Factory())
+                // Video first frames decode through the SAME
+                // loader (and memory cache) as stills: the
+                // staged chip, optimistic tile and real bubble
+                // must share one cache or each transition
+                // re-decodes through a grey tile (Kristin
+                // 2026-12-22). The decoder only claims video
+                // mime types, so stills are unaffected.
+                add(VideoFrameDecoder.Factory())
             }
             .build()
             .also { sharedStickerImageLoader = it }
@@ -150,20 +158,14 @@ internal fun rememberVideoImageLoader(): ImageLoader {
     return remember(context) { videoImageLoader(context) }
 }
 
-/** The one shared video-frame loader (see [rememberVideoImageLoader]). */
-@Volatile
-private var sharedVideoImageLoader: ImageLoader? = null
-
 internal fun videoImageLoader(context: android.content.Context): ImageLoader =
-    sharedVideoImageLoader ?: synchronized(VideoImageLoaderLock) {
-        sharedVideoImageLoader ?: ImageLoader.Builder(context.applicationContext)
-            .components { add(VideoFrameDecoder.Factory()) }
-            .build()
-            .also { sharedVideoImageLoader = it }
-    }
-
-/** Lock for building [sharedVideoImageLoader] exactly once. */
-private object VideoImageLoaderLock
+    // One shared loader for stills AND video frames (see
+    // [stickerImageLoader]): separate loaders meant separate
+    // memory caches, so the bitmap the staged chip decoded
+    // was invisible to the optimistic tile and again to the
+    // real bubble — grey tile, then flash, on every send
+    // (Kristin 2026-12-22).
+    stickerImageLoader(context)
 
 /**
  * Stable cache identity for a video first frame across scroll

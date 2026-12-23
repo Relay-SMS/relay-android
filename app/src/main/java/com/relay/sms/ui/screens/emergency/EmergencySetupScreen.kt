@@ -66,6 +66,7 @@ import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.components.RelayWarningCard
 import com.relay.sms.ui.components.rememberPermissionLocalisation
 import com.relay.sms.ui.screens.license.ProLicenseNavigator
 import com.relay.sms.ui.screens.license.proFeatureName
@@ -347,13 +348,16 @@ fun EmergencySetupScreen(
                     )
                 }
                 if (draft.includeLocation && !locationGranted) {
-                    item {
-                        RelaySettingRow(
+                    item(containerColor = pageBackground) {
+                        RelayWarningCard(
                             icon = Icons.Outlined.LocationOn,
                             title = stringResource(
-                                R.string.emergency_setup_location_permission_warning,
+                                R.string.emergency_location_warning_title,
                             ),
-                            titleColor = MaterialTheme.colorScheme.error,
+                            body = stringResource(
+                                R.string.emergency_location_warning_body,
+                            ),
+                            modifier = Modifier.padding(top = 8.dp),
                         )
                     }
                 } else if (draft.includeLocation && !localisation.exacte) {
@@ -402,7 +406,8 @@ fun EmergencySetupScreen(
             }
 
             // Bouton de save — bleu de la marque, texte blanc.
-            Spacer(Modifier.height(8.dp))
+            // 24dp above Save, matching the category details screen.
+            Spacer(Modifier.height(24.dp))
             RelayPrimaryButton(
                 text = stringResource(R.string.action_save),
                 onClick = viewModel::save,

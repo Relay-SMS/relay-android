@@ -90,6 +90,32 @@ internal const val HD_TILE_DECODE_PX = 480
 internal fun hdTileCacheKey(transferId: String): String =
     "relay-hd-tile-$transferId"
 
+/**
+ * Shared Coil memory-cache key for one outgoing media file's
+ * tile bitmap, identical on every surface that paints it:
+ * the staged chip, the optimistic Processing tile and the
+ * real bubble. Keyed on length + mtime, NOT path: promotion
+ * RENAMES the staged file into durable storage in the send
+ * tap (OutgoingAttachmentStoreImpl.promoteToDurable), so a
+ * path key — or Coil's generated key, which the chip warmed
+ * under a different identity than the tile read — misses,
+ * and the tile's preview file no longer exists to decode:
+ * the solid grey Processing tile Kristin filmed 2026-12-22
+ * on 4a7afd45, image appearing only when the real row
+ * landed. Rename preserves length and mtime, so this key
+ * survives promotion; with the one shared loader
+ * (stickerImageLoader) and an EXPLICIT memoryCacheKey, Coil
+ * Compose resolves the chip's decode synchronously and the
+ * tile paints the actual image on its first frame.
+ * Pure, unit-tested.
+ */
+internal fun mediaTileCacheKey(lengthBytes: Long, lastModifiedMs: Long): String =
+    "relay-media-tile:$lengthBytes:$lastModifiedMs"
+
+/** [mediaTileCacheKey] for a staged / durable media [file]. */
+internal fun mediaTileCacheKey(file: File): String =
+    mediaTileCacheKey(file.length(), file.lastModified())
+
 /** How long the completion dim fades out (Kristin 2026-12-11). */
 internal const val HD_COMPLETION_FADE_MS = 300
 
@@ -517,6 +543,11 @@ internal fun CompressingVideoTile(
                     .data(file)
                     .size(HD_TILE_DECODE_PX)
                     .crossfade(false)
+                    // The staged chip's entry: first frame
+                    // paints immediately, no grey shimmer
+                    // while it re-decodes (Kristin 2026-12-22).
+                    .memoryCacheKey(mediaTileCacheKey(file))
+                    .diskCachePolicy(coil.request.CachePolicy.DISABLED)
                     .build(),
                 imageLoader = videoImageLoader,
                 contentDescription = null,

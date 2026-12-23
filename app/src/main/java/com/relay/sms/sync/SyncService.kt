@@ -31,6 +31,7 @@ import androidx.core.content.getSystemService
 import com.relay.sms.MainActivity
 import com.relay.sms.R
 import com.relay.sms.data.carrier.BatteryDiagnostics
+import com.relay.sms.domain.licensing.ProEntitlement
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -178,6 +179,14 @@ class SyncService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Downgrade gate (Kristin, 2026-12-22): a sticky restart or
+        // a stale boot start must never resurrect the linking
+        // server on Free. The entitlement was loaded in
+        // Application.onCreate before any service can start.
+        if (!ProEntitlement.isPro) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         try {
             ServiceCompat.startForeground(
                 this,

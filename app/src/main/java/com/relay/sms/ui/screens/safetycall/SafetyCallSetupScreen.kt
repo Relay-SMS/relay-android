@@ -9,11 +9,9 @@
 package com.relay.sms.ui.screens.safetycall
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -50,7 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -86,11 +82,11 @@ import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
+import com.relay.sms.ui.components.RelayWarningCard
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.screens.license.ProLicenseNavigator
 import com.relay.sms.ui.screens.license.proFeatureName
 import com.relay.sms.ui.screens.license.rememberIsPro
-import com.relay.sms.ui.theme.BrandWarning
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.util.libelleDeDuree
@@ -307,9 +303,8 @@ fun SafetyCallSetupScreen(
             Spacer(Modifier.size(8.dp))
             // v1.27.3 — l'avertissement se lit JUSTE AVANT le geste qui engage. Demande de Patrice
             // le 2026-08-06, après que deux de ses propres tests se soient arrêtés là-dessus.
-            // Il garde son fond orange : la teinte est délibérée (avertissement de sécurité, pas
-            // un bandeau décoratif) et le texte noir dessus est le seul couple qui passe le
-            // seuil AA — voir le KDoc de TimerResetWarning.
+            // Shared warning card (Kristin 2026-12-22): soft error tint,
+            // small title + body, no dismiss — the rule must stay readable.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -317,7 +312,8 @@ fun SafetyCallSetupScreen(
             ) {
                 TimerResetWarning()
             }
-            Spacer(Modifier.size(8.dp))
+            // 24dp above Save, matching the category details screen.
+            Spacer(Modifier.size(24.dp))
             RelayPrimaryButton(
                 text = stringResource(R.string.safety_call_setup_save),
                 onClick = viewModel::save,
@@ -699,52 +695,11 @@ private fun TemplateOption(
  */
 @Composable
 private fun TimerResetWarning() {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(BrandWarning, shape = RoundedCornerShape(8.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        // 🔴 v1.27.3 (relecture Codex du 2026-08-06, SC-UI-1273-02) — **noir, pas blanc.**
-        //
-        // La première version posait du blanc sur cet orange en s'appuyant sur un contraste de
-        // 4,87:1 que j'avais écrit dans le code. **Ce chiffre était faux.** Calcul WCAG refait :
-        //
-        //   luminance relative de #E65100 .... 0,22708
-        //   blanc opaque ..................... 3,79:1   ← sous le seuil AA de 4,5:1
-        //   blanc à 85 % composé ............. 3,12:1   ← pire encore
-        //   noir opaque ...................... 5,54:1   ← conforme
-        //
-        // Le titre est en `bodyMedium` et le corps en `bodySmall` : ni l'un ni l'autre n'entre dans
-        // la définition du « grand texte », le seuil applicable est donc bien 4,5:1.
-        //
-        // Et **plus d'opacité sur le corps** : c'est la phrase qui porte la règle complète — ouvrir
-        // ET déverrouiller remet le minuteur à zéro, se servir du téléphone pour autre chose ne
-        // change rien. La dégrader était exactement le mauvais arbitrage.
-        //
-        // Le fond orange et l'alias [BrandWarning] sont conservés : la teinte est délibérée, et
-        // toucher `BrandBlocked` globalement affecterait d'autres écrans.
-        Icon(
-            imageVector = Icons.Outlined.WarningAmber,
-            contentDescription = null,
-            tint = Color.Black,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.size(8.dp))
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = stringResource(R.string.safety_call_reset_warning_title),
-                color = Color.Black,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            )
-            Spacer(Modifier.size(4.dp))
-            Text(
-                text = stringResource(R.string.safety_call_reset_warning_body),
-                color = Color.Black,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
+    RelayWarningCard(
+        icon = Icons.Outlined.WarningAmber,
+        title = stringResource(R.string.safety_call_reset_warning_title),
+        body = stringResource(R.string.safety_call_reset_warning_body),
+    )
 }
 
 /**

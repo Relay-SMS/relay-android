@@ -35,10 +35,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.stickers.HD_TILE_DECODE_PX
 import com.relay.sms.stickers.StickerImage
+import com.relay.sms.stickers.mediaTileCacheKey
 import com.relay.sms.stickers.rememberVideoImageLoader
 import java.io.File
 
@@ -134,15 +136,27 @@ private fun AttachmentChip(
                     modifier = Modifier.fillMaxSize(),
                 )
                 isImage -> AsyncImage(
-                    // Same loader + decode size as the optimistic
-                    // send tile: the staged decode warms the cache
-                    // so tapping send paints the actual image in
-                    // the first frame, not a gray placeholder
-                    // (Kristin 2026-12-22).
+                    // Same loader, decode size AND explicit
+                    // memory-cache key as the optimistic send
+                    // tile and the real bubble: the staged
+                    // decode warms the one shared cache entry
+                    // every later surface reads synchronously,
+                    // so tapping send paints the actual image
+                    // in the first frame, not a gray
+                    // placeholder. Without the explicit key
+                    // the chip warmed Coil's generated key,
+                    // which no later surface ever read — and
+                    // promotion renames the staged file in the
+                    // tap, so the tile had nothing left to
+                    // decode (Kristin 2026-12-22, 4a7afd45).
+                    // Memory only: no plaintext thumbnail copy
+                    // in Coil's disk cache.
                     model = ImageRequest.Builder(context)
                         .data(chip.file)
                         .size(HD_TILE_DECODE_PX)
                         .crossfade(false)
+                        .memoryCacheKey(mediaTileCacheKey(chip.file))
+                        .diskCachePolicy(CachePolicy.DISABLED)
                         .build(),
                     imageLoader = rememberVideoImageLoader(),
                     contentDescription = chip.displayName,
@@ -166,6 +180,8 @@ private fun AttachmentChip(
                             .data(chip.file)
                             .size(HD_TILE_DECODE_PX)
                             .crossfade(false)
+                            .memoryCacheKey(mediaTileCacheKey(chip.file))
+                            .diskCachePolicy(CachePolicy.DISABLED)
                             .build(),
                         imageLoader = rememberVideoImageLoader(),
                         contentDescription = stringResource(

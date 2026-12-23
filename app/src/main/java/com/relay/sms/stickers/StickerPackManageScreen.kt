@@ -13,6 +13,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1934,32 +1935,62 @@ private fun DiscoverSection(
         }
         is CatalogUiState.Loaded -> {
             // Discover shows only the packs Kristin selects
-            // (Featured in Admin, Kristin 2026-12-18): no
-            // Featured/All packs headings, and the full
-            // user-submitted catalog lives on the sticker
-            // site behind the Browse card below.
-            val featured = state.packs.filter { it.featured }
+            // with Show in app in Admin (2026-12-22): the
+            // Featured heading over featured in-app packs,
+            // then More packs over the other in-app packs
+            // (headings restored 2026-12-22; website store
+            // keeps Featured/All packs). Featured orders,
+            // never gates, this list, no pack appears twice,
+            // and the full user-submitted catalog lives on
+            // the sticker site behind the Browse card below.
+            val (featuredPacks, morePacks) =
+                state.packs.partition { it.featured }
             Column(verticalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp)) {
-                if (featured.isEmpty()) {
+                if (featuredPacks.isEmpty() && morePacks.isEmpty()) {
                     Text(
                         text = stringResource(R.string.sticker_pack_catalog_empty),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 16.dp),
                     )
                 }
-                featured.forEach { pack ->
-                    DiscoverPackRow(
-                        pack = pack,
-                        installed = pack.title.lowercase() in installedTitles ||
-                            (pack.slug == RELAY_MIX_SLUG && builtinRelayMixInstalled),
-                        installing = state.installingSlug == pack.slug,
-                        onInstall = { onInstall(pack) },
-                    )
+                if (featuredPacks.isNotEmpty()) {
+                    DiscoverHeading(R.string.sticker_pack_catalog_featured)
+                    featuredPacks.forEach { pack ->
+                        DiscoverPackRow(
+                            pack = pack,
+                            installed = pack.title.lowercase() in installedTitles ||
+                                (pack.slug == RELAY_MIX_SLUG && builtinRelayMixInstalled),
+                            installing = state.installingSlug == pack.slug,
+                            onInstall = { onInstall(pack) },
+                        )
+                    }
+                }
+                if (morePacks.isNotEmpty()) {
+                    DiscoverHeading(R.string.sticker_pack_catalog_more_packs)
+                    morePacks.forEach { pack ->
+                        DiscoverPackRow(
+                            pack = pack,
+                            installed = pack.title.lowercase() in installedTitles ||
+                                (pack.slug == RELAY_MIX_SLUG && builtinRelayMixInstalled),
+                            installing = state.installingSlug == pack.slug,
+                            onInstall = { onInstall(pack) },
+                        )
+                    }
                 }
                 BrowseMoreStickersCard()
             }
         }
     }
+}
+
+@Composable
+private fun DiscoverHeading(@StringRes textRes: Int) {
+    Text(
+        text = stringResource(textRes),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+    )
 }
 
 /**

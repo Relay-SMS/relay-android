@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Dp
 import coil.request.ImageRequest
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.stickers.hdTileCacheKey
+import com.relay.sms.stickers.mediaTileCacheKey
 import com.relay.sms.stickers.stickerImageLoader
 import kotlin.math.roundToInt
 
@@ -45,6 +46,30 @@ internal fun imagePreviewModelCacheKey(
     hasOverride -> null
     systemPartUri != null -> "mms-part:$systemPartUri:${attachment.sizeBytes}"
     else -> imagePreviewCacheKey(attachment)
+}
+
+/**
+ * The Coil MEMORY cache key for a photo preview: the staged
+ * chip / optimistic tile entry (length+mtime, survives the
+ * promotion rename) for a local file, so the real bubble
+ * paints the SAME bitmap on its first frame instead of
+ * reloading through a blank/crossfade — the flash at the
+ * Processing -> Sending swap (Kristin 2026-12-22). HD tiles
+ * keep the transfer key; overrides/system parts keep theirs
+ * ([imagePreviewModelCacheKey], also the disk key).
+ * Pure, unit-tested.
+ */
+internal fun imagePreviewMemoryCacheKey(
+    hasOverride: Boolean,
+    systemPartUri: android.net.Uri?,
+    isHdTile: Boolean,
+    attachment: Attachment,
+): String? {
+    if (!hasOverride && systemPartUri == null && !isHdTile) {
+        val file = attachment.modeleImage() as? java.io.File
+        if (file != null && file.isFile) return mediaTileCacheKey(file)
+    }
+    return imagePreviewModelCacheKey(hasOverride, systemPartUri, attachment)
 }
 
 internal fun loadedGifSizeOrNull(

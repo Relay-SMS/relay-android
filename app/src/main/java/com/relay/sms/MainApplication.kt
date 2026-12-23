@@ -36,6 +36,8 @@ import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sync.TelephonySyncManager
 import com.relay.sms.di.ApplicationScope
+import com.relay.sms.domain.licensing.LinkingServerPolicy
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.safetycall.SafetyCallNotice
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.ownnumber.OwnNumberAutoFill
@@ -59,6 +61,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -732,11 +735,23 @@ class MainApplication : Application(), Configuration.Provider {
         // Client mode — the server also needs the device to BE a hub:
         // the toggle value is kept across a mode switch but ignored
         // in client mode, so a linked device never serves.
+        // Downgrade (Kristin, 2026-12-22) — the toggle is only a
+        // preference: when Pro/trial/a retained grant ends, the
+        // effective server turns off here, SyncService stops and
+        // linked sessions disconnect. The preference is remembered,
+        // so re-upgrading restores it only if it was on before.
         appScope.launch {
             combine(
                 settingsRepository.flow.map { it.mode },
                 linkedDeviceStore.serverEnabled,
-            ) { mode, enabled -> mode == DeviceMode.HUB && enabled }
+                ProEntitlement.state.map { it.pro },
+            ) { mode, enabled, isPro ->
+                LinkingServerPolicy.shouldRun(
+                    isHub = mode == DeviceMode.HUB,
+                    preferenceEnabled = enabled,
+                    isPro = isPro,
+                )
+            }
                 .distinctUntilChanged()
                 .onEach { shouldRun ->
                     if (shouldRun) {
@@ -746,6 +761,22 @@ class MainApplication : Application(), Configuration.Provider {
                     }
                 }
                 .collect()
+        }
+
+        // Entitlement expiry while the process lives: re-evaluate
+        // at the expiry instant so a trial/subscription ending
+        // stops the linking server then, not at next launch or
+        // Relay Pro screen visit. Local clock only, no server
+        // contact. collectLatest cancels the wait whenever a
+        // newer entitlement (renewal, refund, removal) lands.
+        appScope.launch {
+            ProEntitlement.state.collectLatest { entitlement ->
+                val expiresAt = entitlement.expiresAtMs ?: return@collectLatest
+                if (!entitlement.pro) return@collectLatest
+                val waitMs = expiresAt - System.currentTimeMillis()
+                if (waitMs > 0) delay(waitMs + 250L)
+                com.relay.sms.licensing.LicenseStore.refresh()
+            }
         }
 
         // Client mode — the mirror of the server observer above: a
@@ -931,6 +962,7 @@ class MainApplication : Application(), Configuration.Provider {
                 // device, so a contact edit must not build the server
                 // graph there (the toggle value is kept but ignored).
                 if (settingsRepository.hydratedOrNull()?.mode == DeviceMode.HUB &&
+                    ProEntitlement.isPro &&
                     linkedDeviceStore.serverEnabled.first()
                 ) {
                     syncServerLazy.get().notifyContactsChanged()

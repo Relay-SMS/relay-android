@@ -78,6 +78,7 @@ import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.stickers.IndeterminateTransferProgress
 import com.relay.sms.stickers.StickerImage
+import com.relay.sms.stickers.mediaTileCacheKey
 import com.relay.sms.stickers.rememberStickerImageLoader
 import com.relay.sms.stickers.rememberVideoImageLoader
 import com.relay.sms.stickers.videoFrameCacheKey
@@ -2205,11 +2206,13 @@ private fun ImagePreview(
                     .data(modelOverride ?: systemPartUri ?: attachment.modeleImage())
                     .size(THUMBNAIL_PX)
                     .crossfade(
+                        // A just-sent photo must never fade in
+                        // over the tile it replaces.
                         imagePreviewCrossfade(
                             uniformTile,
                             naturalAspect,
                             isHdTile = isHdTile,
-                        ),
+                        ) && attachment.localUri.isBlank(),
                     )
                     // HD stack front/peek: the reassembled cache
                     // file lands AFTER first compose at the same
@@ -2218,7 +2221,12 @@ private fun ImagePreview(
                     // of staying grey until scroll remounts it
                     // (Kristin 2026-12-04).
                     .memoryCacheKey(
-                        imagePreviewModelCacheKey(hasOverride, systemPartUri, attachment),
+                        imagePreviewMemoryCacheKey(
+                            hasOverride,
+                            systemPartUri,
+                            isHdTile,
+                            attachment,
+                        ),
                     )
                     .diskCacheKey(
                         imagePreviewModelCacheKey(hasOverride, systemPartUri, attachment),
@@ -2384,8 +2392,19 @@ private fun VideoPreview(
                     // Kristin reported); a memory hit paints
                     // instantly either way.
                     .crossfade(false)
+                    // Same length+mtime entry the staged chip
+                    // and optimistic tile decoded (see
+                    // ImagePreview): the first frame paints
+                    // from cache at the swap, no grey tile.
                     .memoryCacheKey(
-                        if (hasOverride) null else videoFrameCacheKey(attachment),
+                        if (hasOverride) {
+                            null
+                        } else {
+                            (attachment.modeleImage() as? java.io.File)
+                                ?.takeIf { it.isFile }
+                                ?.let { mediaTileCacheKey(it) }
+                                ?: videoFrameCacheKey(attachment)
+                        },
                     )
                     .diskCacheKey(
                         if (hasOverride) null else videoFrameCacheKey(attachment),

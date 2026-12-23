@@ -8,21 +8,13 @@
 
 package com.relay.sms.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,17 +22,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.domain.smishing.SmishingReason
-import com.relay.sms.ui.theme.BrandDanger
 
 /**
  * v1.11.0 — Sujet 3 anti-smishing : bandeau rouge "⚠️ Possiblement frauduleux"
@@ -53,10 +41,8 @@ import com.relay.sms.ui.theme.BrandDanger
  * l'information est posée AVANT que la personne tappe sur un lien dans
  * la précipitation.
  *
- * **Design** : fond rouge marque [BrandDanger] + texte blanc — cohérent
- * avec tous les éléments destructifs/d'alerte dans l'app (boutons nuke,
- * snackbar erreur, etc.). Forme arrondie pour rester soft visuellement
- * et ne pas créer de "carré rouge" qui agresse l'œil.
+ * **Design** : shared [RelayWarningCard] (Kristin 2026-12-22) — soft
+ * error tint, small title + body, tap opens the explanation.
  */
 @Composable
 fun SmishingBanner(
@@ -65,43 +51,18 @@ fun SmishingBanner(
 ) {
     if (reasons.isEmpty()) return
     var explainOpen by remember { mutableStateOf(false) }
-    // v1.11.0 audit U4 — retour haptique au tap : alerte de sécurité =
-    // signal sensoriel cohérent avec le pattern Relay (cf. mode
-    // urgence HoldButton + boutons destructifs Settings).
     val haptic = LocalHapticFeedback.current
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .background(BrandDanger, shape = RoundedCornerShape(8.dp))
-            .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                explainOpen = true
-            }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.WarningAmber,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.size(8.dp))
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = stringResource(R.string.smishing_banner_title),
-                color = Color.White,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            )
-            Text(
-                text = stringResource(R.string.smishing_banner_subtitle),
-                color = Color.White.copy(alpha = 0.85f),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
+    RelayWarningCard(
+        icon = Icons.Outlined.WarningAmber,
+        title = stringResource(R.string.smishing_warning_title),
+        body = stringResource(R.string.smishing_banner_subtitle),
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            explainOpen = true
+        },
+    )
 
     if (explainOpen) {
         SmishingExplainDialog(reasons = reasons, onDismiss = { explainOpen = false })

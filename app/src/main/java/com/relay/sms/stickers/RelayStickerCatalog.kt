@@ -138,18 +138,22 @@ internal fun catalogCoverIsFresh(fetchedAtMs: Long, nowMs: Long): Boolean =
     fetchedAtMs > 0 && nowMs - fetchedAtMs in 0 until CATALOG_CACHE_TTL_MS
 
 object RelayStickerCatalog {
-
     const val BASE_URL = "https://getrelaysms.com"
     private const val MAX_CATALOG_BYTES = 512 * 1024
     private const val MAX_PACK_BYTES = 25 * 1024 * 1024
-    private const val CACHE_FILE_NAME = "sticker_catalog_cache.json"
+
+    // v2: pre-2026-12-22 cached bodies hold the featured-only
+    // catalog; a new name forces one fresh fetch so Discover
+    // shows every Show-in-app pack immediately after update.
+    private const val CACHE_FILE_NAME = "sticker_catalog_cache_v2.json"
     private const val COVER_CACHE_DIR = "sticker_catalog_covers"
     private const val MAX_COVER_BYTES = 2 * 1024 * 1024
     private const val MAX_COVER_CACHE_BYTES = 20L * 1024 * 1024
     private const val MAX_COVER_CACHE_FILES = 200
 
     /**
-     * Published catalog packs, featured first; null on
+     * Published Show-in-app catalog packs, featured first,
+     * then sort order and newest; null on
      * failure with no cache to fall back on. A fresh cached
      * catalog (under [CATALOG_CACHE_TTL_MS]) is served with
      * zero network unless [force]; a stale one revalidates

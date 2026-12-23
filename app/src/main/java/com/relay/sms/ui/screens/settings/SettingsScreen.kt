@@ -89,6 +89,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -320,10 +321,18 @@ fun SettingsScreen(
     // opens its sub-screen in place (same Scaffold, same ViewModel, same
     // dialogs — the security dialogs stay at this level so their event
     // collection and snackbars keep working). `null` = the landing.
-    var openSection by remember { mutableStateOf<SettingsSection?>(null) }
+    // Kristin 2026-12-22 — saveable, not plain remember: opening a
+    // third-level screen (Safety call, Emergency…) disposes this
+    // destination's composition, and plain remember reset the section to
+    // the landing, so Back skipped the sub-screen the user came from
+    // (two levels up instead of one). See SettingsNavigationState.
+    var openSection by rememberSaveable(stateSaver = settingsSectionSaver) {
+        mutableStateOf<SettingsSection?>(null)
+    }
     // Diagnostics (2026-12-15): a sub-screen of Sending, reached
-    // from its bottom row; back returns to Sending.
-    var showDiagnostics by remember { mutableStateOf(false) }
+    // from its bottom row; back returns to Sending. Saveable for the
+    // same reason as the section above.
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     // Round 24 — system back returns to the landing instead of leaving Settings.
     BackHandler(enabled = showDiagnostics) { showDiagnostics = false }
     BackHandler(enabled = openSection != null && !showDiagnostics) { openSection = null }
@@ -462,19 +471,42 @@ fun SettingsScreen(
                         snackbarHost = snackbarHost,
                     )
                 }
-                SettingsSection.SENDING -> SettingsPageColumn(padding) {
-                    if (showDiagnostics) {
-                        MessagingDiagnosticsContent()
-                    } else {
-                        SendingSectionContent(
-                            sending = state.sending,
-                            encryption = state.encryption,
-                            onUpdate = viewModel::update,
-                            onOpenDefaultRegionPicker = { dialogs.defaultRegionPickerOpen = true },
-                            onOpenReactionFormatPicker = { dialogs.reactionFormatPickerOpen = true },
-                            onOpenSendDelayPicker = { dialogs.sendDelayPickerOpen = true },
-                            onOpenDiagnostics = { showDiagnostics = true },
-                        )
+                SettingsSection.SENDING -> AnimatedContent(
+                    // Kristin 2026-12-22 — Diagnostics is a third-level
+                    // screen (landing → Sending → Diagnostics), so it
+                    // zooms in from the center like the other third-level
+                    // screens instead of sliding (see
+                    // ThirdLevelTransitions). Back reverses the zoom.
+                    targetState = showDiagnostics,
+                    transitionSpec = {
+                        if (targetState) {
+                            com.relay.sms.ui.zoomFromCenterEnter togetherWith
+                                com.relay.sms.ui.zoomUnderExit
+                        } else {
+                            com.relay.sms.ui.zoomUnderPopEnter togetherWith
+                                com.relay.sms.ui.zoomToCenterPopExit
+                        }
+                    },
+                    label = "diagnosticsZoom",
+                ) { diagnostics ->
+                    SettingsPageColumn(padding) {
+                        if (diagnostics) {
+                            MessagingDiagnosticsContent()
+                        } else {
+                            SendingSectionContent(
+                                sending = state.sending,
+                                encryption = state.encryption,
+                                onUpdate = viewModel::update,
+                                onOpenDefaultRegionPicker = {
+                                    dialogs.defaultRegionPickerOpen = true
+                                },
+                                onOpenReactionFormatPicker = {
+                                    dialogs.reactionFormatPickerOpen = true
+                                },
+                                onOpenSendDelayPicker = { dialogs.sendDelayPickerOpen = true },
+                                onOpenDiagnostics = { showDiagnostics = true },
+                            )
+                        }
                     }
                 }
                 SettingsSection.NOTIFICATIONS -> SettingsPageColumn(padding) {

@@ -7,6 +7,8 @@
 
 package com.relay.sms.sync
 
+import com.relay.sms.domain.licensing.ProEntitlement
+import com.relay.sms.licensing.LicenseSync
 import com.relay.sms.sync.calls.CallDialer
 import com.relay.sms.sync.calls.CallEvent
 import com.relay.sms.sync.calls.CallStateObserver
@@ -287,6 +289,19 @@ class SyncServer @Inject constructor(
     /** Stops the engine, the watchdog and mDNS. Idempotent. */
     suspend fun stop() {
         startStopMutex.withLock {
+            // Downgrade (Kristin, 2026-12-22): when this stop is
+            // because Pro ended, push the free entitlement frame
+            // BEFORE closing sessions, so desktop/tablet clear
+            // their synced grant instead of keeping stale Pro
+            // until expiry or reconnect. A manual toggle-off
+            // while Pro sends nothing extra.
+            if (!ProEntitlement.isPro) {
+                runCatching {
+                    broadcast(
+                        LicenseSync.currentFrame(),
+                    )
+                }
+            }
             // Not-running first: an in-flight contact re-check
             // re-tests this after its provider read and must not
             // seed or broadcast into a stopped (or restarted)

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.domain.model.Attachment
@@ -52,6 +53,7 @@ import com.relay.sms.stickers.HdDimScrim
 import com.relay.sms.stickers.IndeterminateTransferProgress
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.stickers.hdTileCacheKey
+import com.relay.sms.stickers.mediaTileCacheKey
 import com.relay.sms.ui.components.isStickerAttachment
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
@@ -194,6 +196,37 @@ internal fun pruneLandedOptimisticSends(
 }
 
 /**
+ * Message id -> optimistic tile id for sends whose real row
+ * just landed, so the thread list can key the real row with
+ * the TILE's item key. The swap then keeps the LazyColumn
+ * anchor (same key, same height) instead of removing the
+ * anchor item and inserting a new one — which restored the
+ * pre-send scroll position for a frame: the whole-screen
+ * flash Kristin filmed 2026-12-22. Same one-row-retires-one
+ * -tile rule as [pruneLandedOptimisticSends]. Pure,
+ * unit-tested.
+ */
+internal fun landedOptimisticKeyPairs(
+    sends: List<OptimisticSend>,
+    messages: List<Message>,
+): Map<Long, Long> {
+    if (sends.isEmpty()) return emptyMap()
+    val consumedRowIds = mutableSetOf<Long>()
+    val pairs = mutableMapOf<Long, Long>()
+    for (send in sends) {
+        val landedRow = messages.firstOrNull { message ->
+            message.id !in consumedRowIds &&
+                optimisticSendMatchesRow(send, message)
+        }
+        if (landedRow != null) {
+            consumedRowIds += landedRow.id
+            pairs[landedRow.id] = send.id
+        }
+    }
+    return pairs
+}
+
+/**
  * Kristin 2026-12-19 — a single-MMS photo/video send shows the
  * same loading bar as a chunked HD transfer while it is sending,
  * just without the close/cancel button (one MMS already handed
@@ -307,10 +340,39 @@ internal fun OptimisticSendTile(
             val tilePainter = ColorPainter(
                 MaterialTheme.colorScheme.surfaceContainerHigh,
             )
-            val tileCacheKey = if (send.matchByToken) {
+            // The staged chip's cache entry (length+mtime key,
+            // survives the promotion rename): Coil Compose
+            // resolves an explicit memoryCacheKey
+            // synchronously, so the actual image paints on
+            // the tile's first frame even though the staged
+            // path is already gone. The old shape keyed
+            // chunked tiles by transfer id and plain tiles
+            // not at all — neither matched the chip's entry,
+            // so every send sat grey until the real row
+            // landed (Kristin 2026-12-22, 4a7afd45).
+            val tileCacheKey = send.previewFile?.let { mediaTileCacheKey(it) }
+            // A chunked send's Sending card and sent bubble
+            // read the transfer-id key; warm it from the
+            // staged file now, while it still exists, so
+            // Processing -> Sending paints from cache too.
+            val context = LocalContext.current
+            val hdCacheKey = if (send.matchByToken) {
                 send.matchNames.firstOrNull()?.let { hdTileCacheKey(it) }
             } else {
                 null
+            }
+            androidx.compose.runtime.LaunchedEffect(hdCacheKey, send.previewFile) {
+                val file = send.previewFile
+                if (hdCacheKey != null && file != null) {
+                    videoImageLoader.enqueue(
+                        ImageRequest.Builder(context)
+                            .data(file)
+                            .size(HD_TILE_DECODE_PX)
+                            .memoryCacheKey(hdCacheKey)
+                            .diskCachePolicy(CachePolicy.DISABLED)
+                            .build(),
+                    )
+                }
             }
             Box(
                 modifier = Modifier
@@ -327,7 +389,7 @@ internal fun OptimisticSendTile(
                         .size(HD_TILE_DECODE_PX)
                         .crossfade(false)
                         .memoryCacheKey(tileCacheKey)
-                        .diskCacheKey(tileCacheKey)
+                        .diskCachePolicy(CachePolicy.DISABLED)
                         .build(),
                     // The shared video-frame loader also decodes
                     // still images (it only adds a decoder).

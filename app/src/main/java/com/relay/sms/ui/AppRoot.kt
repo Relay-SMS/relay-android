@@ -462,13 +462,23 @@ fun AppRoot() {
         }
         vaultDestination(nav)
         announcementsDestination(nav)
-        composable<Blocked> { BlockedNumbersScreen(onBack = { nav.popBackStack() }) }
+        blockedDestination(nav, fonduEntrant, fonduSortant)
         customCategoriesDestination(nav)
         // Feedback round 8 — Settings slides in from the right like the
         // thread (300 ms horizontal slide, see `glissementEntrant` above),
         // instead of the NavHost-level 80 ms fade that read as a snap.
+        // Kristin 2026-12-22 — but a third-level screen opened from a
+        // section sub-screen (Safety call, Emergency, Backup…) zooms in
+        // from the center over Settings, which recedes under it and
+        // returns on Back (see ThirdLevelTransitions).
         composable<Settings>(
             enterTransition = { glissementEntrant },
+            exitTransition = {
+                underThirdLevelExit(targetState.destination.route, fonduSortant)
+            },
+            popEnterTransition = {
+                underThirdLevelPopEnter(initialState.destination.route, fonduEntrant)
+            },
             popExitTransition = { glissementSortant },
         ) {
             SettingsScreen(
@@ -499,39 +509,7 @@ fun AppRoot() {
         linkedDevicesDestination(nav)
         proLicenseDestination(nav)
         scheduledDestination(nav, isPanicDecoy)
-        composable<SafetyCallSetup> {
-            // 🔴 v1.27.3 (relecture Codex du 2026-08-06, SC-1273-03) — GARDE SYNCHRONE, EN PLUS DU
-            // DÉPILAGE.
-            //
-            // Le dépilage ci-dessus vit dans un `LaunchedEffect` : c'est une réaction
-            // **post-composition**, pas une interdiction d'accès. Quand le mode leurre s'engage alors
-            // que cet écran est déjà ouvert — ou qu'il est restauré sous l'écran de verrouillage —
-            // le ViewModel est créé et l'écran composé AVANT que la route soit retirée. Depuis
-            // v1.27.3 cet écran affiche l'historique des déclenchements : sous contrainte, les dates
-            // et les noms du réseau de soutien pouvaient donc être révélés le temps d'une frame.
-            //
-            // Ne rien composer est la seule garde qui porte sur l'ACCÈS. Le dépilage reste, pour
-            // ramener l'utilisateur à la liste des conversations.
-            if (!isPanicDecoy) {
-                com.relay.sms.ui.screens.safetycall.SafetyCallSetupScreen(
-                    onBack = { nav.popBackStack() },
-                )
-            }
-        }
-        composable<Emergency> {
-            com.relay.sms.ui.screens.emergency.EmergencyScreen(
-                onBack = { nav.popBackStack() },
-                onOpenSetup = { nav.navigate(EmergencySetup) },
-            )
-        }
-        composable<EmergencySetup> {
-            com.relay.sms.ui.screens.emergency.EmergencySetupScreen(
-                onBack = { nav.popBackStack() },
-                onOpenSafetyCallSetup = { nav.navigate(SafetyCallSetup) },
-            )
-        }
-        composable<Backup> { BackupScreen(onBack = { nav.popBackStack() }) }
-        composable<Migration> { MigrationScreen(onBack = { nav.popBackStack() }) }
+        safetyEmergencyBackupDestinations(nav, isPanicDecoy, fonduEntrant, fonduSortant)
         // v1.26.1 (audit C4) — `isPanicDecoy` est passé sans valeur par défaut, volontairement :
         // un défaut `false` serait un repli permissif (l'écran nommerait le coffre et le mode
         // panique tant que l'état n'est pas transmis). Le compilateur exige donc que tout futur
@@ -541,6 +519,14 @@ fun AppRoot() {
         // NavHost default fade.
         composable<About>(
             enterTransition = { glissementEntrant },
+            // License is third-level from here: About recedes under its
+            // center zoom and returns on Back.
+            exitTransition = {
+                underThirdLevelExit(targetState.destination.route, fonduSortant)
+            },
+            popEnterTransition = {
+                underThirdLevelPopEnter(initialState.destination.route, fonduEntrant)
+            },
             popExitTransition = { glissementSortant },
         ) {
             AboutScreen(
@@ -550,10 +536,12 @@ fun AppRoot() {
             )
         }
         // Feedback round 8 — License / copyright notice screen, reached
-        // from the License link on About. Same slide as Help and About.
+        // from the License link on About. Kristin 2026-12-22 — third
+        // level (Settings → About → License), so it zooms in from the
+        // center instead of a third left-slide.
         composable<License>(
-            enterTransition = { glissementEntrant },
-            popExitTransition = { glissementSortant },
+            enterTransition = { zoomFromCenterEnter },
+            popExitTransition = { zoomToCenterPopExit },
         ) {
             com.relay.sms.ui.screens.about.LicenseScreen(
                 onBack = { nav.popBackStack() },
@@ -572,6 +560,14 @@ fun AppRoot() {
         // Help, so opening Advanced from Settings feels the same.
         composable<Advanced>(
             enterTransition = { glissementEntrant },
+            // Error log is third-level from here: Advanced recedes under
+            // its center zoom and returns on Back.
+            exitTransition = {
+                underThirdLevelExit(targetState.destination.route, fonduSortant)
+            },
+            popEnterTransition = {
+                underThirdLevelPopEnter(initialState.destination.route, fonduEntrant)
+            },
             popExitTransition = { glissementSortant },
         ) {
             AdvancedScreen(
@@ -579,11 +575,12 @@ fun AppRoot() {
                 onOpenErrorLog = { nav.navigate(ErrorLog) },
             )
         }
-        // Error log screen, reached from Advanced: same slide-in
-        // transition as Advanced itself.
+        // Error log screen, reached from Advanced. Kristin 2026-12-22 —
+        // third level (Settings → Advanced → Error log), so it zooms in
+        // from the center instead of a third left-slide.
         composable<ErrorLog>(
-            enterTransition = { glissementEntrant },
-            popExitTransition = { glissementSortant },
+            enterTransition = { zoomFromCenterEnter },
+            popExitTransition = { zoomToCenterPopExit },
         ) {
             ErrorLogScreen(onBack = { nav.popBackStack() })
         }
@@ -1079,6 +1076,105 @@ private fun NavController.navigateToVaultGate(conversationId: Long) {
  * Media gallery destination, extracted from [AppRoot]
  * (Detekt LongMethod, like [customCategoriesDestination]).
  */
+/**
+ * Safety call, Emergency, Emergency setup, Backup and Migration
+ * destinations, extracted from [AppRoot] (Detekt LongMethod). All
+ * five are third-level Settings screens and zoom in from the center
+ * (Kristin 2026-12-22, see ThirdLevelTransitions).
+ */
+private fun NavGraphBuilder.safetyEmergencyBackupDestinations(
+    nav: NavController,
+    isPanicDecoy: Boolean,
+    fadeEnter: EnterTransition,
+    fadeExit: ExitTransition,
+) {
+    // Kristin 2026-12-22 — third-level screens zoom in from the
+    // center (Safety call, Emergency, Emergency setup, Backup,
+    // Migration here; Error log and License below).
+    composable<SafetyCallSetup>(
+        enterTransition = { zoomFromCenterEnter },
+        popExitTransition = { zoomToCenterPopExit },
+    ) {
+        // 🔴 v1.27.3 (relecture Codex du 2026-08-06, SC-1273-03) — GARDE SYNCHRONE, EN PLUS DU
+        // DÉPILAGE.
+        //
+        // Le dépilage ci-dessus vit dans un `LaunchedEffect` : c'est une réaction
+        // **post-composition**, pas une interdiction d'accès. Quand le mode leurre s'engage alors
+        // que cet écran est déjà ouvert — ou qu'il est restauré sous l'écran de verrouillage —
+        // le ViewModel est créé et l'écran composé AVANT que la route soit retirée. Depuis
+        // v1.27.3 cet écran affiche l'historique des déclenchements : sous contrainte, les dates
+        // et les noms du réseau de soutien pouvaient donc être révélés le temps d'une frame.
+        //
+        // Ne rien composer est la seule garde qui porte sur l'ACCÈS. Le dépilage reste, pour
+        // ramener l'utilisateur à la liste des conversations.
+        if (!isPanicDecoy) {
+            com.relay.sms.ui.screens.safetycall.SafetyCallSetupScreen(
+                onBack = { nav.popBackStack() },
+            )
+        }
+    }
+    composable<Emergency>(
+        enterTransition = { zoomFromCenterEnter },
+        exitTransition = {
+            underThirdLevelExit(targetState.destination.route, fadeExit)
+        },
+        popEnterTransition = {
+            underThirdLevelPopEnter(initialState.destination.route, fadeEnter)
+        },
+        popExitTransition = { zoomToCenterPopExit },
+    ) {
+        com.relay.sms.ui.screens.emergency.EmergencyScreen(
+            onBack = { nav.popBackStack() },
+            onOpenSetup = { nav.navigate(EmergencySetup) },
+        )
+    }
+    composable<EmergencySetup>(
+        enterTransition = { zoomFromCenterEnter },
+        exitTransition = {
+            underThirdLevelExit(targetState.destination.route, fadeExit)
+        },
+        popEnterTransition = {
+            underThirdLevelPopEnter(initialState.destination.route, fadeEnter)
+        },
+        popExitTransition = { zoomToCenterPopExit },
+    ) {
+        com.relay.sms.ui.screens.emergency.EmergencySetupScreen(
+            onBack = { nav.popBackStack() },
+            onOpenSafetyCallSetup = { nav.navigate(SafetyCallSetup) },
+        )
+    }
+    composable<Backup>(
+        enterTransition = { zoomFromCenterEnter },
+        popExitTransition = { zoomToCenterPopExit },
+    ) { BackupScreen(onBack = { nav.popBackStack() }) }
+    composable<Migration>(
+        enterTransition = { zoomFromCenterEnter },
+        popExitTransition = { zoomToCenterPopExit },
+    ) { MigrationScreen(onBack = { nav.popBackStack() }) }
+}
+
+/**
+ * Blocked numbers destination, extracted from [AppRoot] (Detekt
+ * LongMethod). Kristin 2026-12-22 — Blocked is third-level from
+ * Settings (landing → Security & privacy → Blocked) and zooms in from
+ * the center there; from the conversation list it is level 2 and keeps
+ * the fade. See ThirdLevelTransitions.
+ */
+private fun NavGraphBuilder.blockedDestination(
+    nav: NavController,
+    fadeEnter: EnterTransition,
+    fadeExit: ExitTransition,
+) {
+    composable<Blocked>(
+        enterTransition = {
+            thirdLevelEnterFromSettings(initialState.destination.route, fadeEnter)
+        },
+        popExitTransition = {
+            thirdLevelPopExitToSettings(targetState.destination.route, fadeExit)
+        },
+    ) { BlockedNumbersScreen(onBack = { nav.popBackStack() }) }
+}
+
 /** Relay Official — the built-in, view-only announcement
  * conversation, same slide as a thread. */
 private fun NavGraphBuilder.announcementsDestination(nav: NavController) {
@@ -1119,15 +1215,20 @@ private fun NavGraphBuilder.mediaGalleryDestination(nav: NavController) {
  * from [AppRoot] (Detekt LongMethod: the root NavHost function sat at
  * 306 lines after this destination was added). The screen itself
  * (create / rename / reorder / delete) is reached from the tab row's
- * "Manage" pill and from Settings → Appearance, and slides in like
- * the other Settings sub-screens.
+ * "Manage" pill and from Settings → Appearance. Kristin 2026-12-22 —
+ * from Appearance it is third-level and zooms in from the center; from
+ * the tab row it is level 2 and keeps its slide.
  */
 private fun NavGraphBuilder.customCategoriesDestination(
     nav: NavController,
 ) {
     composable<CustomCategories>(
-        enterTransition = { glissementEntrant },
-        popExitTransition = { glissementSortant },
+        enterTransition = {
+            thirdLevelEnterFromSettings(initialState.destination.route, glissementEntrant)
+        },
+        popExitTransition = {
+            thirdLevelPopExitToSettings(targetState.destination.route, glissementSortant)
+        },
     ) {
         CustomCategoriesScreen(onBack = { nav.popBackStack() })
     }
