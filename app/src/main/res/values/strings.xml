@@ -529,9 +529,9 @@
     <string name="channel_emergency_shortcut_label">Emergency shortcut</string>
     <!-- v1.14.8 audit P2 — texte mis à jour : depuis v1.14.2 l'action "URGENCE" en un tap a été retirée (risque de déclenchement accidentel). Seules les actions 112/17 restent. -->
     <!-- v1.28.12 - the police number changes from country to country: neither description names it. -->
-    <string name="channel_emergency_shortcut_desc">Silent persistent notification with quick-dial actions (112 and, where there is one, the emergency number for your country). Tap the body to open the Emergency screen, then hold 3 s to send the alert.</string>
+    <string name="channel_emergency_shortcut_desc">Silent persistent notification with quick-dial actions (the emergency number for your country and, where there is a distinct one, a second local emergency number). Tap the body to open the Emergency screen, then hold 3 s to send the alert.</string>
     <string name="emergency_shortcut_notif_title">Relay — emergency shortcut</string>
-    <string name="emergency_shortcut_notif_text">Tap to open the emergency page, or dial 112.</string>
+    <string name="emergency_shortcut_notif_text">Tap to open the emergency page, or dial %1$s.</string>
     <!-- v1.28.12 — one label for both quick actions: the police number changes from country to
          country, so it can no longer be written into the string. -->
     <string name="emergency_shortcut_action_dial">Dial %1$s</string>
@@ -540,10 +540,10 @@
     <string name="emergency_saved_disabled">Emergency mode disabled</string>
     <string name="emergency_setup_unsaved_body">Emergency mode is not saved yet. Leaving now would keep it in its previous state.</string>
     <!-- v1.14.8 audit P2 — texte mis à jour pour refléter v1.14.2 (action URGENCE retirée de la notif). -->
-    <string name="settings_emergency_shortcut_desc">Show a persistent notification with quick-dial actions (112 and, where there is one, the emergency number for your country) accessible without unlocking. Tap the body to open the Emergency screen. Off by default.</string>
+    <string name="settings_emergency_shortcut_desc">Show a persistent notification, accessible without unlocking, with a quick-dial action for %1$s. Tap the body to open the Emergency screen. On by default when Emergency mode is on.</string>
     <string name="emergency_shortcut_no_app_to_dial">No app installed to place the call</string>
     <string name="settings_emergency_call_police_title">Local emergency number in lock-screen notif</string>
-    <string name="settings_emergency_call_police_desc">Add the emergency number for your country as a second quick action on the persistent lock-screen notification: the police in most countries, the general emergency line in the UK and Ireland. It is left out where the country has no number of its own. The in-app Emergency page always shows every number regardless of this setting. Off by default.</string>
+    <string name="settings_emergency_call_police_desc">Add a second quick action on the shortcut notification to dial %1$s. The Emergency page always shows every number for your country. Off by default.</string>
 
     <!-- Backup / restore dialogs -->
     <string name="backup_explainer">Encrypted backup uses AES-256-GCM with PBKDF2-HMAC-SHA512 key derivation. Pick a strong passphrase — without it the file cannot be recovered.</string>
@@ -823,6 +823,7 @@
     <string name="emergency_triggered_all_failed">Emergency send failed (%1$d). Check your default SMS app.</string>
     <string name="emergency_setup_enable_title">Enable emergency mode</string>
     <string name="emergency_setup_enable_desc">When on, an emergency button appears in the dedicated screen. Hold 3s to send an SMS to your emergency contacts, with your location if enabled and available.</string>
+    <string name="emergency_setup_shortcut_note">When on, Relay keeps an emergency shortcut in your notifications.</string>
     <string name="emergency_setup_template_title">Message template</string>
     <string name="emergency_setup_template_need_help">I need help</string>
     <string name="emergency_setup_template_danger">Danger</string>
@@ -1225,6 +1226,10 @@
     <string name="settings_section_scheduled">Scheduled messages</string>
     <string name="scheduled_title">Scheduled messages</string>
     <string name="scheduled_empty">No scheduled messages</string>
+    <string name="scheduled_filter_one_time">One-Time</string>
+    <string name="scheduled_filter_recurring">Recurring</string>
+    <string name="scheduled_recurring_empty">No recurring messages yet</string>
+    <string name="scheduled_recurring_empty_explainer">Great for birthday wishes, rent reminders, medication reminders, and weekly check-ins. Schedule one from a conversation and choose how often it repeats.</string>
     <!-- v1.15.1 — Inline how-to shown alongside the empty state, so the user discovers
          the entry point even before reading AboutScreen. -->
     <string name="scheduled_empty_explainer">To schedule an SMS: type your message, then ⋮ → Schedule, or long press ➤. The SMS will be sent automatically at that time, even if the app is closed.</string>
@@ -1344,7 +1349,7 @@
     <string name="about_help_emergency_title">Use Emergency mode</string>
     <string name="about_help_emergency_step1">Settings → Emergency mode: enable + add at least one Safety call contact</string>
     <string name="about_help_emergency_step2">Emergency page: direct calls to your country\'s emergency numbers; red button held 3 s → SMS to relatives</string>
-    <string name="about_help_emergency_step3">Lockscreen notification (opt-in): shortcuts to 112 and, where there is one, to the emergency number for your country, without unlocking</string>
+    <string name="about_help_emergency_step3">Lock-screen notification (opt-in): shortcuts to your country\'s emergency numbers, without unlocking</string>
     <string name="about_help_emergency_step4">\"I am OK\" in the conversation list resets the cooldown and, unless you turned the SMS off, tells your contacts it was a false alert</string>
     <string name="about_help_update_title">Check for an update</string>
     <string name="about_help_update_step1">\"View updates\" button at the top of this page</string>
@@ -1927,6 +1932,8 @@
     <string name="pro_trial_button">Start 7-day free trial</string>
     <string name="pro_trial_note">No payment needed. The trial unlocks every Pro feature on this device and linked devices.</string>
     <string name="pro_key_label">License key</string>
+    <string name="pro_key_deeplink_title">Add this license to Relay?</string>
+    <string name="pro_key_deeplink_body">This adds the license key ending %1$s to Relay on this phone and activates Relay Pro.</string>
     <string name="pro_key_hint">Enter your key</string>
     <string name="pro_key_activate">Activate</string>
     <string name="pro_key_remove">Remove</string>

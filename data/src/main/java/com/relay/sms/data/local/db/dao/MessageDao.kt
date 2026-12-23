@@ -466,12 +466,24 @@ interface MessageDao {
      * "Read …" too. The live-read path is gated separately (see
      * [com.relay.sms.e2e.ReadReceiptPolicy]); this is the durable
      * leave-receipt half. No-op for all-plain threads.
+     *
+     * A read receipt is terminal proof of delivery, stronger
+     * than the MMS sent-callback: the same update promotes
+     * PENDING/SENT/FAILED to DELIVERED (2) and clears the
+     * error. Without it a lost sent-callback left the row
+     * PENDING forever and the bubble kept its Sending loader
+     * over a "Read ..." timestamp (Kristin 2026-12-23,
+     * partner had received and read the image). RECEIVED /
+     * SCHEDULED rows are untouched.
      */
     @Query(
         """
-        UPDATE messages SET read_at = :readAtMs
-        WHERE conversation_id = :conversationId AND direction = 1
-          AND date <= :readUpToMs AND read_at IS NULL AND encrypted = 1
+        UPDATE messages
+           SET read_at = :readAtMs,
+               status = CASE WHEN status IN (0, 1, 3) THEN 2 ELSE status END,
+               error_code = CASE WHEN status IN (0, 1, 3) THEN NULL ELSE error_code END
+         WHERE conversation_id = :conversationId AND direction = 1
+           AND date <= :readUpToMs AND read_at IS NULL AND encrypted = 1
         """,
     )
     suspend fun markOutgoingReadUpTo(conversationId: Long, readUpToMs: Long, readAtMs: Long): Int
@@ -1267,10 +1279,30 @@ interface MessageDao {
            SET status = 3, error_code = -2
          WHERE status = 0
            AND direction = 1
+           AND read_at IS NULL
            AND date < :olderThanMs
         """,
     )
     suspend fun timeoutStalePending(olderThanMs: Long): Int
+
+    /**
+     * A peer read receipt is terminal proof the message arrived, even
+     * when the sent-callback was lost and a watchdog already flipped
+     * the row to FAILED (Kristin 2026-12-23: image read on the phone,
+     * Failed on desktop). Heal any outgoing PENDING/SENT/FAILED row
+     * carrying read_at to DELIVERED and clear its error; the states
+     * watch then syncs the terminal status to linked devices.
+     */
+    @Query(
+        """
+        UPDATE messages
+           SET status = 2, error_code = NULL
+         WHERE direction = 1
+           AND status IN (0, 1, 3)
+           AND read_at IS NOT NULL
+        """,
+    )
+    suspend fun promoteReadOutgoingToDelivered(): Int
 
     /**
      * Stale outgoing MMS rows that still carry their system row id, for
@@ -1286,6 +1318,7 @@ interface MessageDao {
          WHERE status = 0
            AND direction = 1
            AND type = 1
+           AND read_at IS NULL
            AND mms_system_id IS NOT NULL
            AND date < :olderThanMs
          LIMIT 64
@@ -2039,7 +2072,7 @@ interface MessageDao {
         """
         SELECT id, conversation_id, status, reaction_emoji,
           reaction_by_address, reaction_is_own, read, starred, read_at,
-          body, edited_at, edit_revision, e2e_message_id FROM messages
+          body, edited_at, edit_revision, e2e_message_id, error_code FROM messages
         WHERE id IN (:ids)
           AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
         """,

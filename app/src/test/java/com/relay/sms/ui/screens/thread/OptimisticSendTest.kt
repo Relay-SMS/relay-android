@@ -16,6 +16,7 @@ import com.relay.sms.stickers.HD_MEDIA_TILE_HEIGHT_DP
 import com.relay.sms.stickers.HD_MEDIA_TILE_WIDTH_DP
 import com.relay.sms.stickers.mediaTileCacheKey
 import org.junit.jupiter.api.Test
+import java.io.File
 
 /**
  * Kristin 2026-12-09 — the instant bubble retires exactly when
@@ -265,5 +266,54 @@ class OptimisticSendTest {
             .isNotEqualTo(mediaTileCacheKey(123_457L, 1_700_000_000_000L))
         assertThat(mediaTileCacheKey(123_456L, 1_700_000_000_000L))
             .isNotEqualTo(mediaTileCacheKey(123_456L, 1_700_000_000_001L))
+    }
+
+    @Test
+    fun `preview cache key captured in the tap survives promotion rename`() {
+        // Kristin 2026-12-23 (7485018d): the tile computed its
+        // key in composition, after promotion had renamed the
+        // staged file away — length/mtime read 0:0, the chip's
+        // decode missed, solid grey Processing tile. The key
+        // captured before dispatch must still name the chip
+        // entry after the rename.
+        val staged = File.createTempFile("staged", ".jpg")
+        try {
+            staged.writeBytes(ByteArray(940_000) { 7 })
+            val captured = optimisticPreviewCacheKey(staged)
+            val durable = File(staged.parentFile, "durable-${staged.name}")
+            assertThat(staged.renameTo(durable)).isTrue()
+            try {
+                assertThat(captured).isNotNull()
+                assertThat(captured).isNotEqualTo("relay-media-tile:0:0")
+                assertThat(captured).isEqualTo(mediaTileCacheKey(durable))
+                // The old composition-time read, for the record:
+                assertThat(optimisticPreviewCacheKey(staged)).isNull()
+            } finally {
+                durable.delete()
+            }
+        } finally {
+            staged.delete()
+        }
+        assertThat(optimisticPreviewCacheKey(null)).isNull()
+    }
+
+    @Test
+    fun `sending loader hides once the peer has read the media`() {
+        // Kristin 2026-12-23: partner received and read the
+        // image ("Read 11:16") while the Sending loader stayed
+        // over it — the MMS sent-callback never landed, so the
+        // row still said PENDING. A read receipt is terminal.
+        val pending = message(11L, fileName = "photo.jpg")
+        assertThat(
+            mediaSendingProgressVisible(pending, pending.attachments),
+        ).isTrue()
+        val read = pending.copy(readAt = 2_000L)
+        assertThat(
+            mediaSendingProgressVisible(read, read.attachments),
+        ).isFalse()
+        val sent = pending.copy(status = Message.Status.SENT)
+        assertThat(
+            mediaSendingProgressVisible(sent, sent.attachments),
+        ).isFalse()
     }
 }

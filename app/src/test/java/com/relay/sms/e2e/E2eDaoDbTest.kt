@@ -435,6 +435,48 @@ class E2eDaoDbTest {
         assertThat(messageDao.findById(incomingId)?.readAt).isNull()
     }
 
+    /**
+     * Kristin 2026-12-23 — partner received and read the image
+     * while the bubble kept its Sending loader: the MMS
+     * sent-callback never landed, the row stayed PENDING, and
+     * the receipt only stamped read_at. A read receipt is
+     * terminal proof of delivery: the same update promotes
+     * PENDING to DELIVERED.
+     */
+    @Test fun `markOutgoingReadUpTo promotes pending to delivered`() = runTest {
+        val conversationId = db.conversationDao().insert(
+            ConversationEntity(
+                threadId = null,
+                addressesCsv = address,
+                displayName = null,
+                lastMessageAt = 0,
+                lastMessagePreview = null,
+            ),
+        )
+        val messageDao = db.messageDao()
+        val pendingId = messageDao.insert(
+            MessageEntity(
+                conversationId = conversationId,
+                telephonyUri = null,
+                address = address,
+                body = "",
+                type = MessageType.MMS,
+                direction = MessageDirection.OUTGOING,
+                date = now,
+                dateSent = null,
+                status = MessageStatus.PENDING,
+                encrypted = true,
+            ),
+        )
+
+        val stamped = messageDao.markOutgoingReadUpTo(conversationId, now, now)
+
+        assertThat(stamped).isEqualTo(1)
+        assertThat(messageDao.findById(pendingId)?.readAt).isEqualTo(now)
+        assertThat(messageDao.findById(pendingId)?.status)
+            .isEqualTo(MessageStatus.DELIVERED)
+    }
+
     private fun session(
         sessionId: String,
         isCurrent: Boolean = false,

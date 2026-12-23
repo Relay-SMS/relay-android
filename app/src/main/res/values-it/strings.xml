@@ -523,9 +523,9 @@
     <string name="channel_emergency_shortcut_label">Scorciatoia di emergenza</string>
     <!-- v1.14.8 audit P2 — texte mis à jour : depuis v1.14.2 l'action "URGENCE" en un tap a été retirée (risque de déclenchement accidentel). Seules les actions 112/17 restent. -->
     <!-- v1.28.12 - the police number changes from country to country: neither description names it. -->
-    <string name="channel_emergency_shortcut_desc">Notifica permanente silenziosa con scorciatoie di chiamata (112 e, se esiste, il numero di emergenza proprio del suo paese). Tocchi il corpo per aprire la schermata di emergenza, poi tenga premuto 3 s per inviare l\'allarme.</string>
+    <string name="channel_emergency_shortcut_desc">Notifica permanente silenziosa con scorciatoie di chiamata (il numero di emergenza del suo paese e, se ne esiste uno distinto, un secondo numero locale di emergenza). Tocchi il corpo per aprire la schermata di emergenza, poi tenga premuto 3 s per inviare l\'allarme.</string>
     <string name="emergency_shortcut_notif_title">Relay — scorciatoia di emergenza</string>
-    <string name="emergency_shortcut_notif_text">Tocchi per aprire la pagina di emergenza, o chiami il 112.</string>
+    <string name="emergency_shortcut_notif_text">Tocchi per aprire la pagina di emergenza, o chiami il %1$s.</string>
     <!-- v1.28.12 — one label for both quick actions: the police number changes from country to
          country, so it can no longer be written into the string. -->
     <string name="emergency_shortcut_action_dial">Chiama %1$s</string>
@@ -534,10 +534,10 @@
     <string name="emergency_saved_disabled">Modalità emergenza disattivata</string>
     <string name="emergency_setup_unsaved_body">La modalità emergenza non è ancora salvata. Uscendo adesso resterebbe nello stato precedente.</string>
     <!-- v1.14.8 audit P2 — texte mis à jour pour refléter v1.14.2 (action URGENCE retirée de la notif). -->
-    <string name="settings_emergency_shortcut_desc">Mostra una notifica permanente con scorciatoie di chiamata (112 e, se esiste, il numero di emergenza proprio del suo paese), raggiungibile senza sbloccare. Tocchi il corpo per aprire la schermata di emergenza. Disattivata per impostazione predefinita.</string>
+    <string name="settings_emergency_shortcut_desc">Mostra una notifica permanente, raggiungibile senza sbloccare, con chiamata rapida al %1$s. Tocchi il corpo per aprire la schermata di emergenza. Attivo per impostazione predefinita quando la modalità emergenza è attiva.</string>
     <string name="emergency_shortcut_no_app_to_dial">Nessuna app installata per effettuare la chiamata</string>
     <string name="settings_emergency_call_police_title">Numero di emergenza locale nella notifica di blocco</string>
-    <string name="settings_emergency_call_police_desc">Aggiunge il numero di emergenza proprio del suo paese come seconda azione rapida alla notifica di emergenza permanente sulla schermata di blocco: la polizia nella maggior parte dei paesi, la linea generale di emergenza nel Regno Unito e in Irlanda. Viene omesso quando il paese non ha un numero proprio. La pagina Emergenza dell\'app mostra sempre tutti i numeri, indipendentemente da questa impostazione. Disattivata per impostazione predefinita.</string>
+    <string name="settings_emergency_call_police_desc">Aggiunge una seconda azione rapida alla notifica scorciatoia per chiamare il %1$s. La pagina Emergenza mostra sempre tutti i numeri del suo paese. Disattivata per impostazione predefinita.</string>
 
     <!-- Backup / restore dialogs -->
     <string name="backup_explainer">Il backup cifrato usa AES-256-GCM con derivazione della chiave PBKDF2-HMAC-SHA512. Scelga una passphrase robusta — senza di essa il file non è recuperabile.</string>
@@ -821,6 +821,7 @@
     <string name="emergency_triggered_all_failed">Invio dell\'emergenza non riuscito (%1$d). Controlli quale sia la sua app SMS predefinita.</string>
     <string name="emergency_setup_enable_title">Attiva la modalità emergenza</string>
     <string name="emergency_setup_enable_desc">Quando è attiva, un pulsante di emergenza compare nella schermata dedicata. Lo tenga premuto 3 s per inviare un SMS ai suoi contatti di emergenza, con la sua posizione se è attivata e disponibile.</string>
+    <string name="emergency_setup_shortcut_note">Quando è attivo, Relay mantiene una scorciatoia di emergenza nelle sue notifiche.</string>
     <string name="emergency_setup_template_title">Modello di messaggio</string>
     <string name="emergency_setup_template_need_help">Ho bisogno di aiuto</string>
     <string name="emergency_setup_template_danger">Pericolo</string>
@@ -1229,6 +1230,10 @@
     <string name="settings_section_scheduled">Messaggi programmati</string>
     <string name="scheduled_title">Messaggi programmati</string>
     <string name="scheduled_empty">Nessun messaggio programmato</string>
+    <string name="scheduled_filter_one_time">Una volta</string>
+    <string name="scheduled_filter_recurring">Ricorrenti</string>
+    <string name="scheduled_recurring_empty">Nessun messaggio ricorrente per ora</string>
+    <string name="scheduled_recurring_empty_explainer">Ideale per auguri di compleanno, promemoria dell\'affitto, promemoria per le medicine e messaggi settimanali. Programane uno da una conversazione e scegli ogni quanto si ripete.</string>
     <!-- v1.15.1 — Inline how-to shown alongside the empty state, so the user discovers
          the entry point even before reading AboutScreen. -->
     <string name="scheduled_empty_explainer">Per programmare un SMS: scriva il suo messaggio, poi ⋮ → Programma, oppure tenga premuto ➤. L\'SMS verrà inviato automaticamente in quel momento, anche se l\'app è chiusa.</string>
@@ -1484,7 +1489,7 @@
     <string name="about_help_emergency_title">Usare la modalità emergenza</string>
     <string name="about_help_emergency_step1">Impostazioni → Modalità emergenza: la attivi e aggiunga almeno un contatto Safety call</string>
     <string name="about_help_emergency_step2">Pagina Emergenza: chiamate dirette ai numeri di emergenza del suo paese; pulsante rosso tenuto premuto 3 s → SMS ai suoi cari</string>
-    <string name="about_help_emergency_step3">Notifica sulla schermata di blocco (facoltativa): scorciatoie al 112 e, se esiste, al numero di emergenza proprio del suo paese, senza sbloccare</string>
+    <string name="about_help_emergency_step3">Notifica sulla schermata di blocco (facoltativa): scorciatoie ai numeri di emergenza del suo paese, senza sbloccare</string>
     <string name="about_help_emergency_step4">«Sto bene» nell\'elenco delle conversazioni azzera il tempo di attesa e, se non ha disattivato l\'SMS, avvisa i suoi contatti che era un falso allarme</string>
     <string name="about_help_update_title">Cercare un aggiornamento</string>
     <string name="about_help_update_step1">Pulsante «Vedi gli aggiornamenti» in cima a questa pagina</string>
@@ -1935,6 +1940,8 @@
     <string name="pro_trial_button">Inizia la prova gratuita di 7 giorni</string>
     <string name="pro_trial_note">Nessun pagamento. La prova sblocca ogni funzione Pro su questo dispositivo e quelli collegati.</string>
     <string name="pro_key_label">Chiave di licenza</string>
+    <string name="pro_key_deeplink_title">Aggiungere questa licenza a Relay?</string>
+    <string name="pro_key_deeplink_body">La chiave di licenza che termina con %1$s verrà aggiunta a Relay su questo telefono e Relay Pro verrà attivato.</string>
     <string name="pro_key_hint">Inserisci la tua chiave</string>
     <string name="pro_key_activate">Attiva</string>
     <string name="pro_key_remove">Rimuovi</string>

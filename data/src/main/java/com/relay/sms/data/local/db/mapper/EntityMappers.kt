@@ -188,6 +188,7 @@ fun MessageStateRow.toDomain(): MessageState = MessageState(
     editedAt = editedAt,
     editRevision = editRevision,
     e2eMessageId = e2eMessageId,
+    errorCode = errorCode,
 )
 
 fun QuickReplyEntity.toDomain(): QuickReply = QuickReply(

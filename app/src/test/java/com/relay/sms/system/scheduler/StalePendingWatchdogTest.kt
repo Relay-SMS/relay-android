@@ -34,6 +34,8 @@ class StalePendingWatchdogTest {
 
     @Test fun `runOnce passes a 15-minute cutoff to the DAO and returns its count`() = runTest {
         val dao = mockk<MessageDao>()
+        coEvery { dao.promoteReadOutgoingToDelivered() } returns 0
+        coEvery { dao.stalePendingMmsSystemRows(any()) } returns emptyList()
         coEvery { dao.timeoutStalePending(any()) } returns 2
         val watchdog = StalePendingWatchdog(dao)
 
@@ -58,6 +60,8 @@ class StalePendingWatchdogTest {
 
     @Test fun `runOnce returns zero when nothing was stale`() = runTest {
         val dao = mockk<MessageDao>()
+        coEvery { dao.promoteReadOutgoingToDelivered() } returns 0
+        coEvery { dao.stalePendingMmsSystemRows(any()) } returns emptyList()
         coEvery { dao.timeoutStalePending(any()) } returns 0
         val watchdog = StalePendingWatchdog(dao)
 
@@ -67,6 +71,7 @@ class StalePendingWatchdogTest {
 
     @Test fun `runOnce reconciles a stale MMS already SENT in the system store`() = runTest {
         val dao = mockk<MessageDao>()
+        coEvery { dao.promoteReadOutgoingToDelivered() } returns 0
         val writeback = mockk<MmsSystemWriteback>()
         coEvery { dao.stalePendingMmsSystemRows(any()) } returns
             listOf(StalePendingMmsRow(id = 5L, mmsSystemId = 50L), StalePendingMmsRow(id = 6L, mmsSystemId = 60L))
@@ -75,24 +80,45 @@ class StalePendingWatchdogTest {
         coEvery {
             dao.promoteStatusMonotonic(5L, MessageStatus.SENT, MessageStatus.SENT.rawValue, null, null)
         } returns 1
+        coEvery {
+            dao.promoteStatusMonotonic(
+                6L,
+                MessageStatus.FAILED,
+                MessageStatus.FAILED.rawValue,
+                StalePendingWatchdog.WATCHDOG_ERROR_CODE,
+                null,
+            )
+        } returns 1
+        coEvery { writeback.delete(60L) } returns true
         coEvery { dao.timeoutStalePending(any()) } returns 1
         val watchdog = StalePendingWatchdog(dao, writeback)
 
         val flipped = watchdog.runOnce()
 
-        // Only the unreconciled row flips to FAILED.
-        assertThat(flipped).isEqualTo(1)
+        // The unreconciled MMS flips to FAILED on the MMS
+        // clock (and its outbox row is deleted, clearing the
+        // serial queue head); the bulk timeout adds its row.
+        assertThat(flipped).isEqualTo(2)
+        coVerify(exactly = 1) { writeback.delete(60L) }
         coVerify(exactly = 1) {
             dao.promoteStatusMonotonic(5L, MessageStatus.SENT, MessageStatus.SENT.rawValue, null, null)
         }
-        coVerify(exactly = 0) {
-            dao.promoteStatusMonotonic(6L, any(), any(), any(), any())
+        coVerify(exactly = 1) {
+            dao.promoteStatusMonotonic(
+                6L,
+                MessageStatus.FAILED,
+                MessageStatus.FAILED.rawValue,
+                StalePendingWatchdog.WATCHDOG_ERROR_CODE,
+                null,
+            )
         }
     }
 
-    @Test fun `tickForever runs the check every five minutes, starting after the first interval`() =
+    @Test fun `tickForever runs the check every minute, starting after the first interval`() =
         runTest {
             val dao = mockk<MessageDao>()
+            coEvery { dao.promoteReadOutgoingToDelivered() } returns 0
+            coEvery { dao.stalePendingMmsSystemRows(any()) } returns emptyList()
             coEvery { dao.timeoutStalePending(any()) } returns 0
             val watchdog = StalePendingWatchdog(dao)
 
@@ -113,6 +139,8 @@ class StalePendingWatchdogTest {
 
     @Test fun `tickForever keeps ticking after a failed check`() = runTest {
         val dao = mockk<MessageDao>()
+        coEvery { dao.promoteReadOutgoingToDelivered() } returns 0
+        coEvery { dao.stalePendingMmsSystemRows(any()) } returns emptyList()
         var calls = 0
         coEvery { dao.timeoutStalePending(any()) } coAnswers {
             calls++

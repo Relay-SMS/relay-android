@@ -51,6 +51,19 @@ class MessageStatusLineTest {
     }
 
     @Test
+    fun `watchdog and ambiguous failures say may have sent`() {
+        assertThat(
+            libelleDeStatut(message(Message.Type.MMS, Message.Status.FAILED, SendErrorCode.WATCHDOG_TIMEOUT)),
+        ).isEqualTo(LibelleDeStatut(R.string.thread_status_maybe_sent))
+        assertThat(
+            libelleDeStatut(message(Message.Type.SMS, Message.Status.FAILED, SendErrorCode.WATCHDOG_TIMEOUT)),
+        ).isEqualTo(LibelleDeStatut(R.string.thread_status_maybe_sent))
+        assertThat(
+            libelleDeStatut(message(Message.Type.MMS, Message.Status.FAILED, SendErrorCode.AMBIGUOUS_MMS_FAILURE)),
+        ).isEqualTo(LibelleDeStatut(R.string.thread_status_maybe_sent))
+    }
+
+    @Test
     fun `statuts ordinaires - libelles inchanges`() {
         assertThat(libelleDeStatut(message(Message.Type.MMS, Message.Status.SENT)))
             .isEqualTo(LibelleDeStatut(R.string.thread_status_sent))

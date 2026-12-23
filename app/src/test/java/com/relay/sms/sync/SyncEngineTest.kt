@@ -485,10 +485,11 @@ class SyncEngineTest {
                 11L to MessageState(
                     id = 11,
                     conversationId = 1,
-                    status = "delivered",
+                    status = "failed",
                     reaction = null,
                     read = false,
                     starred = false,
+                    errorCode = -2,
                 ),
             )
             advanceUntilIdle()
@@ -497,7 +498,10 @@ class SyncEngineTest {
             val update = updates.first().asObject()
             assertThat(update["message_id"]?.jsonPrimitive?.content).isEqualTo("11")
             assertThat(update["conversation_id"]?.jsonPrimitive?.content).isEqualTo("1")
-            assertThat(update["status"]?.jsonPrimitive?.content).isEqualTo("delivered")
+            assertThat(update["status"]?.jsonPrimitive?.content).isEqualTo("failed")
+            // Terminal error rides along: clients render May have
+            // sent for watchdog -2, not definite Failed.
+            assertThat(update["error_code"]?.jsonPrimitive?.content).isEqualTo("-2")
             assertThat(update.containsKey("reaction")).isFalse()
             assertThat(update.containsKey("reaction_removed")).isFalse()
             assertThat(update.containsKey("read")).isFalse()

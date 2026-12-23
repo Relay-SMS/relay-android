@@ -20,20 +20,46 @@ class EmergencyNumbersTest {
 
     // ──────────────── Les invariants qui valent pour TOUS les pays ────────────────
 
-    @Test fun `le 112 est propose dans chaque pays de la table`() {
-        for (pays in EmergencyNumbers.PAYS_COUVERTS) {
-            assertThat(EmergencyNumbers.pourLePays(pays).map { it.number }).contains("112")
-        }
-    }
-
-    @Test fun `le 112 est TOUJOURS en premier`() {
-        // Il est le seul numéro correct partout, et le seul joignable sans SIM : il doit être
-        // la premiere tuile sous le pouce, pas la quatrieme.
+    @Test fun `le numero general du pays est TOUJOURS en premier`() {
+        // La premiere tuile sous le pouce est le numero general DU PAYS : 112 en Europe,
+        // 911 aux Etats-Unis. Jamais une tuile europeenne hors d'Europe.
         for (pays in EmergencyNumbers.PAYS_COUVERTS + setOf("zz", "")) {
+            val premier = EmergencyNumbers.pourLePays(pays).first()
+            assertThat(premier.service).isAnyOf(
+                EmergencyNumbers.Service.EUROPEAN,
+                EmergencyNumbers.Service.NATIONAL,
+            )
+        }
+        for (pays in listOf("fr", "de", "at", "ch", "it", "es", "be", "lu", "pt", "gb", "ie")) {
             val premier = EmergencyNumbers.pourLePays(pays).first()
             assertThat(premier.service).isEqualTo(EmergencyNumbers.Service.EUROPEAN)
             assertThat(premier.number).isEqualTo("112")
         }
+    }
+
+    @Test fun `hors Europe pas de tuile 112 - 911 000 111`() {
+        // Le defaut signale sur appareil US : la table ne couvrait que l'Europe, donc un
+        // telephone enregistre aux Etats-Unis retombait sur le 112 seul, etiquete europeen.
+        for (pays in listOf("us", "ca", "mx")) {
+            val dials = EmergencyNumbers.pourLePays(pays)
+            assertThat(dials.map { it.number }).containsExactly("911")
+            assertThat(dials.single().service).isEqualTo(EmergencyNumbers.Service.NATIONAL)
+        }
+        assertThat(EmergencyNumbers.pourLePays("au").map { it.number }).containsExactly("000")
+        assertThat(EmergencyNumbers.pourLePays("nz").map { it.number }).containsExactly("111")
+        for (pays in listOf("us", "ca", "mx", "au", "nz")) {
+            assertThat(EmergencyNumbers.pourLePays(pays).map { it.number }).doesNotContain("112")
+        }
+    }
+
+    @Test fun `choix du pays - reseau puis SIM puis region de la locale`() {
+        // Le reseau suit le voyageur ; la SIM couvre l'absence de couverture ; la region de
+        // la locale ne tranche que sans reseau ni SIM (tablette Wi-Fi US -> 911, pas 112).
+        assertThat(EmergencyNumbers.choisirPays("fr", "us", "US")).isEqualTo("fr")
+        assertThat(EmergencyNumbers.choisirPays("", "us", "FR")).isEqualTo("us")
+        assertThat(EmergencyNumbers.choisirPays(null, " ", "US")).isEqualTo("us")
+        assertThat(EmergencyNumbers.choisirPays("", "", "")).isEqualTo("")
+        assertThat(EmergencyNumbers.choisirPays(null, null, null)).isEqualTo("")
     }
 
     @Test fun `aucun pays ne propose deux fois le meme numero`() {
@@ -82,7 +108,7 @@ class EmergencyNumbersTest {
     // ──────────────── Un pays inconnu, et la casse ────────────────
 
     @Test fun `un pays absent de la table recoit le 112 seul`() {
-        assertThat(EmergencyNumbers.pourLePays("jp")).isEqualTo(EmergencyNumbers.PAR_DEFAUT)
+        assertThat(EmergencyNumbers.pourLePays("zz")).isEqualTo(EmergencyNumbers.PAR_DEFAUT)
         assertThat(EmergencyNumbers.pourLePays("")).isEqualTo(EmergencyNumbers.PAR_DEFAUT)
     }
 
@@ -173,14 +199,27 @@ class EmergencyNumbersTest {
 
     // ──────────────── Le filet de l'OS, et ce qu'il n'a pas le droit de retirer ────────────────
 
-    @Test fun `le 112 traverse le filtre de l OS meme quand l OS refuse TOUT`() {
+    @Test fun `le numero general traverse le filtre de l OS meme quand l OS refuse TOUT`() {
         // LA propriete la plus critique du fichier. Elle tenait a l'ordre des operandes d'un `||`
         // que rien ne verrouillait : `pour()` exige un Context, donc aucun test JVM ne pouvait
         // l'atteindre. Deux audits independants l'ont releve le meme jour.
         for (pays in EmergencyNumbers.PAYS_COUVERTS) {
-            val filtres = EmergencyNumbers.filtrerParLOS(EmergencyNumbers.pourLePays(pays)) { false }
-            assertThat(filtres.map { it.number }).containsExactly("112")
+            val attendus = EmergencyNumbers.pourLePays(pays)
+            val filtres = EmergencyNumbers.filtrerParLOS(attendus) { false }
+            // Exactement les numeros generaux (112 et/ou ligne nationale), jamais un ecran vide :
+            // aux Etats-Unis le 911 NATIONAL doit survivre a un OS qui refuse tout.
+            assertThat(filtres).containsExactlyElementsIn(
+                attendus.filter {
+                    it.service == EmergencyNumbers.Service.EUROPEAN ||
+                        it.service == EmergencyNumbers.Service.NATIONAL
+                },
+            )
+            assertThat(filtres).isNotEmpty()
         }
+        assertThat(
+            EmergencyNumbers.filtrerParLOS(EmergencyNumbers.pourLePays("us")) { false }
+                .map { it.number },
+        ).containsExactly("911")
     }
 
     @Test fun `un OS qui reconnait tout ne retire rien`() {
@@ -231,6 +270,14 @@ class EmergencyNumbersTest {
         val portugal = EmergencyNumbers.raccourciDans(EmergencyNumbers.pourLePays("pt"))
         assertThat(portugal.number).isEqualTo("112")
         assertThat(portugal.service).isEqualTo(EmergencyNumbers.Service.EUROPEAN)
+    }
+
+    @Test fun `le raccourci et le principal composent le 911 aux Etats-Unis`() {
+        val us = EmergencyNumbers.pourLePays("us")
+        assertThat(EmergencyNumbers.principalDans(us).number).isEqualTo("911")
+        assertThat(EmergencyNumbers.raccourciDans(us).number).isEqualTo("911")
+        assertThat(EmergencyNumbers.raccourciDans(us).service)
+            .isEqualTo(EmergencyNumbers.Service.NATIONAL)
     }
 
     @Test fun `le raccourci ne ment jamais sur le service qu il compose`() {

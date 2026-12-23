@@ -44,4 +44,6 @@ data class MessageState(
     val editRevision: Int = 0,
     /** E2E edit/delete — the stable E2E identity, null for plain / legacy rows. */
     val e2eMessageId: String? = null,
+    /** Terminal send error (watchdog/ambiguous vs definite); null = none/cleared. */
+    val errorCode: Int? = null,
 )

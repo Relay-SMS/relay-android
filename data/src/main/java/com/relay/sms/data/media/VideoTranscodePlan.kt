@@ -28,12 +28,14 @@ fun scaledVideoDimensions(
     width: Int,
     height: Int,
     durationMs: Long,
+    maxLongSide: Int = 0,
 ): Pair<Int, Int> {
     if (width <= 0 || height <= 0) return 0 to 0
-    val maxLong = if (durationMs > TRANSCODE_LONG_VIDEO_SECONDS * 1000) {
-        TRANSCODE_LONG_VIDEO_MAX_LONG_SIDE
-    } else {
-        TRANSCODE_MAX_LONG_SIDE
+    val maxLong = when {
+        maxLongSide > 0 -> maxLongSide
+        durationMs > TRANSCODE_LONG_VIDEO_SECONDS * 1000 ->
+            TRANSCODE_LONG_VIDEO_MAX_LONG_SIDE
+        else -> TRANSCODE_MAX_LONG_SIDE
     }
     val long = maxOf(width, height)
     val scale = if (long > maxLong) maxLong.toFloat() / long else 1f
@@ -50,11 +52,28 @@ fun targetVideoBitrate(
     capBytes: Long,
     durationMs: Long,
     audioBitrate: Int,
+    minBitrate: Int = MIN_VIDEO_BITRATE,
 ): Int {
-    if (capBytes <= 0 || durationMs <= 0) return MIN_VIDEO_BITRATE
+    if (capBytes <= 0 || durationMs <= 0) return minBitrate
     val totalBps = capBytes * 8.0 * 0.92 / (durationMs / 1000.0)
     val videoBps = totalBps - audioBitrate.coerceAtLeast(0)
-    return videoBps.toInt().coerceIn(MIN_VIDEO_BITRATE, MAX_VIDEO_BITRATE)
+    return videoBps.toInt().coerceIn(minBitrate, MAX_VIDEO_BITRATE)
+}
+
+/**
+ * Long-side ceiling for a plain-MMS budget: a 280 KiB cap over a
+ * long clip leaves a tiny bitrate, and 720p at that bitrate is
+ * mush — fewer pixels at the same bits reads better.
+ */
+fun plainMmsVideoMaxLongSide(capBytes: Long, durationMs: Long): Int {
+    if (capBytes <= 0 || durationMs <= 0) return 640
+    val totalBps = capBytes * 8.0 * 0.92 / (durationMs / 1000.0)
+    return when {
+        totalBps < 250_000 -> 480
+        totalBps < 500_000 -> 640
+        totalBps < 1_000_000 -> 854
+        else -> TRANSCODE_MAX_LONG_SIDE
+    }
 }
 
 const val MIN_VIDEO_BITRATE = 150_000

@@ -114,16 +114,15 @@ class E2eGroupCapabilityTest {
     }
 
     @Test
-    fun `onDeclarationReceived without the group flag records group incapable`() = runTest {
+    fun `onDeclarationReceived without the group flag keeps recorded group capability`() = runTest {
         val harness = Harness()
         harness.seedPeer(groupCapable = true)
 
         harness.manager.onDeclarationReceived(BOB, SUB_ID, NOW, mediaCapable = true, groupCapable = false)
 
-        // The flags are the peer's own statement, recorded as
-        // decoded — a newer declaration that drops the group bit
-        // clears the flag.
-        assertThat(harness.peerDao.peers[BOB]!!.groupCapable).isFalse()
+        // Capable flags are monotonic: a stale declaration that
+        // drops the group bit must not clear recorded capability.
+        assertThat(harness.peerDao.peers[BOB]!!.groupCapable).isTrue()
     }
 
     @Test

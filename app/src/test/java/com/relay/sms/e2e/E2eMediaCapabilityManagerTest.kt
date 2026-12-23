@@ -198,9 +198,54 @@ class E2eMediaCapabilityManagerTest {
             as E2eHandshake.HandshakePacket.Capability
         assertThat(decoded.compactBinaryCapable).isTrue()
         assertThat(decoded.announceBackRequested).isTrue()
-        // Bounded: second trigger this process sends nothing.
+        // Bounded: second trigger within the hour sends nothing.
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isFalse()
         assertThat(harness.sender.sent).hasSize(1)
+        // After the interval it retries: a lost announce-back
+        // (or a peer that updated later) must not seal forever.
+        assertThat(
+            harness.manager.announceIfNeeded(BOB, SUB_ID, NOW + 60L * 60L * 1000L),
+        ).isTrue()
+        assertThat(harness.sender.sent).hasSize(2)
+    }
+
+    @Test
+    fun `refused redeclare does not consume the bound`() = runTest {
+        val harness = Harness(sender = RecordingDataSmsSender(result = false))
+        harness.seedPeer(
+            mediaAnnounced = true, groupAnnounced = true, groupMediaAnnounced = true,
+            chunkRecoveryAnnounced = true, editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true, avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true, groupRejoinAnnounced = true,
+            transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
+            compactBinaryAnnounced = true, compactBinaryCapable = false,
+            handshakeChannel = "DATA_SMS",
+        )
+        assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isFalse()
+        harness.sender.result = true
+        assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isTrue()
+        assertThat(harness.sender.sent).hasSize(2)
+    }
+
+    @Test
+    fun `stale declaration never clears compact binary capable`() = runTest {
+        val harness = Harness()
+        harness.seedPeer(
+            mediaAnnounced = true, groupAnnounced = true, groupMediaAnnounced = true,
+            chunkRecoveryAnnounced = true, editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true, avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true, groupRejoinAnnounced = true,
+            transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
+            compactBinaryAnnounced = true, compactBinaryCapable = true,
+            handshakeChannel = "DATA_SMS",
+        )
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            compactBinaryCapable = false,
+        )
+        assertThat(harness.peerDao.peers[BOB]!!.compactBinaryCapable).isTrue()
     }
 
     @Test

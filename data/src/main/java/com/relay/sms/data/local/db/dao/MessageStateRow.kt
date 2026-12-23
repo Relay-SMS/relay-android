@@ -36,4 +36,5 @@ data class MessageStateRow(
     @ColumnInfo(name = "edit_revision") val editRevision: Int = 0,
     /** E2E edit/delete — the stable E2E identity, null for plain / legacy rows. */
     @ColumnInfo(name = "e2e_message_id") val e2eMessageId: String? = null,
+    @ColumnInfo(name = "error_code") val errorCode: Int? = null,
 )
