@@ -29,14 +29,20 @@ import timber.log.Timber
  *   2. [TelephonyManager.getSimCountryIso] — le pays de la carte SIM, quand il n'y a pas de
  *      réseau (mode avion, pas de couverture). Approximation raisonnable : on est plus souvent
  *      chez soi qu'ailleurs.
- *   3. Rien du tout — pas de téléphonie, pas de SIM, pas de réseau : [PAR_DEFAUT], c'est-à-dire
- *      le 112 seul, qui est correct dans toute l'Union européenne et dans une grande partie du
- *      monde, et qui est de toute façon le seul numéro joignable sans SIM.
+ *   3. La RÉGION de la locale de l'appareil (en-US, fr-FR…) — jamais la langue seule. Elle ne
+ *      sert que sans réseau ni SIM (tablette Wi-Fi, mode avion) : un réglage régional est une
+ *      meilleure approximation du pays qu'un 112 européen affiché aux États-Unis, où le numéro
+ *      général est le 911.
+ *   4. Rien du tout : [PAR_DEFAUT], c'est-à-dire le 112 seul, correct dans toute l'Union
+ *      européenne et joignable sans SIM sur les réseaux GSM.
  *
  * Ce que la table contient, et ce qu'elle ne contient pas
  * -------------------------------------------------------
  * Un numéro d'urgence faux coûte des secondes à quelqu'un qui n'en a pas. La table ne porte donc
- * QUE des numéros nationalement uniformes et vérifiables, et le 112 partout ailleurs. Les
+ * QUE des numéros nationalement uniformes et vérifiables. En Europe le 112 est toujours là ;
+ * hors d'Europe on ne l'affiche PAS : aux États-Unis, au Canada et au Mexique le numéro général
+ * est le 911, en Australie le 000, en Nouvelle-Zélande le 111, et une tuile « European
+ * emergency » y serait au mieux déroutante. Les
  * numéros qui varient d'une région à l'autre en sont volontairement absents : en Espagne le 061
  * (sanitaire) et le 080 (pompiers) dépendent de la communauté autonome, le 112 les couvre tous.
  *
@@ -46,11 +52,12 @@ import timber.log.Timber
  * Le filet de sécurité de l'OS
  * -----------------------------
  * À partir d'Android 10, le système connaît lui-même les numéros d'urgence du réseau courant
- * ([TelephonyManager.isEmergencyNumber]). Chaque numéro NON européen de la table lui est soumis
+ * ([TelephonyManager.isEmergencyNumber]). Chaque numéro par service de la table lui est soumis
  * et retiré s'il n'est pas reconnu : une erreur de table ne peut donc pas produire une tuile
- * morte sur un appareil récent. Le 112 n'est JAMAIS retiré — c'est le dernier recours, et une
- * réponse négative de l'OS (pas de SIM, pas de réseau) ne doit pas faire disparaître le seul
- * numéro qui fonctionne quand même. En cas d'exception, on garde ce que dit la table : masquer
+ * morte sur un appareil récent. Le numéro GÉNÉRAL (112 européen ou ligne nationale comme le
+ * 911) n'est JAMAIS retiré — c'est le dernier recours, et une réponse négative de l'OS (pas de
+ * SIM, pas de réseau) ne doit pas faire disparaître le seul numéro qui fonctionne quand même,
+ * ni laisser l'écran sans aucune tuile. En cas d'exception, on garde ce que dit la table : masquer
  * une tuile par prudence serait la prudence retournée contre l'utilisateur.
  */
 object EmergencyNumbers {
@@ -111,6 +118,14 @@ object EmergencyNumbers {
         // avec un libellé qui dit ce qu'il fait.
         "gb" to listOf(EU, Dial(Service.NATIONAL, "999")),
         "ie" to listOf(EU, Dial(Service.NATIONAL, "999")),
+        // Hors Europe : PAS de tuile 112. Le numéro général national seul, sous [NATIONAL].
+        // États-Unis, Canada et Mexique — 911, le numéro d'urgence général.
+        "us" to listOf(Dial(Service.NATIONAL, "911")),
+        "ca" to listOf(Dial(Service.NATIONAL, "911")),
+        "mx" to listOf(Dial(Service.NATIONAL, "911")),
+        // Australie — 000. Nouvelle-Zélande — 111.
+        "au" to listOf(Dial(Service.NATIONAL, "000")),
+        "nz" to listOf(Dial(Service.NATIONAL, "111")),
     )
 
     /** Ce que voit un appareil sans téléphonie, sans SIM ou dans un pays non listé. */
@@ -143,21 +158,33 @@ object EmergencyNumbers {
      */
     fun pays(context: Context): String {
         val tm = runCatching { context.getSystemService(TelephonyManager::class.java) }.getOrNull()
-            ?: return ""
-        val reseau = runCatching { tm.networkCountryIso }.getOrNull().orEmpty()
-        if (reseau.isNotBlank()) return reseau.lowercase()
-        val sim = runCatching { tm.simCountryIso }.getOrNull().orEmpty()
-        return sim.lowercase()
+        val reseau = tm?.let { runCatching { it.networkCountryIso }.getOrNull() }.orEmpty()
+        val sim = tm?.let { runCatching { it.simCountryIso }.getOrNull() }.orEmpty()
+        val region = runCatching {
+            context.resources.configuration.locales[0]?.country
+        }.getOrNull().orEmpty()
+        return choisirPays(reseau, sim, region)
     }
 
     /**
-     * Les numéros à proposer sur cet appareil, ici et maintenant. Le 112 y est toujours, en
-     * premier.
+     * La partie pure du choix du pays : réseau, puis SIM, puis région de la locale.
+     * La région ne tranche que sans réseau ni SIM — elle ne peut jamais contredire le réseau
+     * sur lequel le téléphone est enregistré, donc un voyageur garde les numéros du pays visité.
+     */
+    internal fun choisirPays(reseau: String?, sim: String?, regionLocale: String?): String =
+        listOf(reseau, sim, regionLocale)
+            .firstOrNull { !it.isNullOrBlank() }
+            ?.trim()?.lowercase()
+            .orEmpty()
+
+    /**
+     * Les numéros à proposer sur cet appareil, ici et maintenant. Le numéro général du pays
+     * (112 en Europe, 911 aux États-Unis…) y est toujours, en premier.
      */
     fun pour(context: Context): List<Dial> {
         val code = pays(context)
         if (code.isNotBlank() && code !in PAR_PAYS) {
-            Timber.i("EmergencyNumbers: pays %s absent de la table, 112 seul", code)
+            Timber.i("EmergencyNumbers: pays %s absent de la table, repli 112", code)
         }
         return filtrerParLOS(pourLePays(code)) { reconnuParLOS(context, it) }
     }
@@ -166,7 +193,8 @@ object EmergencyNumbers {
      * Le filtre de l'OS, séparé de tout ce qui touche à Android pour qu'un test JVM pur puisse
      * l'exercer.
      *
-     * **Ce qu'il garantit, et pourquoi c'est ici et pas dans [pour] :** le 112 traverse le filtre
+     * **Ce qu'il garantit, et pourquoi c'est ici et pas dans [pour] :** le numéro général
+     * (EUROPEAN ou NATIONAL) traverse le filtre
      * QUOI QU'IL ARRIVE, parce que son test passe avant celui de l'OS et court-circuite. Cette
      * garantie tenait jusqu'ici à l'ordre des deux opérandes d'un `||` à l'intérieur de [pour] —
      * correct, mais qu'aucun test ne pouvait atteindre, [pour] exigeant un `Context`. Un refactor
@@ -174,7 +202,18 @@ object EmergencyNumbers {
      * personne. Deux audits indépendants l'ont relevé le 2026-09-17.
      */
     internal fun filtrerParLOS(dials: List<Dial>, reconnu: (String) -> Boolean): List<Dial> =
-        dials.filter { it.service == Service.EUROPEAN || reconnu(it.number) }
+        dials.filter {
+            it.service == Service.EUROPEAN || it.service == Service.NATIONAL || reconnu(it.number)
+        }
+
+    /**
+     * Le numéro général du pays courant : la première tuile de l'écran d'urgence et l'action
+     * principale de la notification d'écran verrouillé. 112 en Europe, 911 aux États-Unis —
+     * jamais un 112 codé en dur hors d'Europe.
+     */
+    fun principal(context: Context): Dial = principalDans(pour(context))
+
+    internal fun principalDans(dials: List<Dial>): Dial = dials.firstOrNull() ?: EU
 
     /**
      * Le raccourci « forces de l'ordre » du pays courant : son numéro ET le service qu'il
@@ -203,7 +242,7 @@ object EmergencyNumbers {
     internal fun raccourciDans(dials: List<Dial>): Dial =
         dials.firstOrNull { it.service == Service.POLICE }
             ?: dials.firstOrNull { it.service == Service.NATIONAL }
-            ?: EU
+            ?: principalDans(dials)
 
     /**
      * L'avis du système sur un numéro, quand il peut le donner. Voir l'en-tête : en cas de

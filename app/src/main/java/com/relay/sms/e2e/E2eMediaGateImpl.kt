@@ -7,17 +7,19 @@
 
 package com.relay.sms.e2e
 
+import android.content.Context
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.diagnostics.ThreadOpenDiagnostics
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.MediaFileInput
 import com.relay.sms.domain.mms.MmsAttachment
 import com.relay.sms.domain.mms.chunkedTransferMessageId
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
-
 /**
  * The [E2eMediaGate] implementation (round 48, design §3): decide +
  * encrypt + key-send for one 1:1 MMS, ahead of the PDU build.
@@ -96,7 +98,12 @@ class E2eMediaGateImpl @Inject constructor(
     // by file id).
     private val mediaKeys: E2eMediaKeyStore,
     private val smsCounter: com.relay.sms.data.carrier.EncryptedSmsCounter? = null,
+    @ApplicationContext private val context: Context? = null,
 ) : E2eMediaGate {
+
+    private fun diag(message: String) {
+        context?.let { ThreadOpenDiagnostics(it).append(message) }
+    }
 
     override suspend fun prepareMediaSend(
         address: String,
@@ -142,7 +149,13 @@ class E2eMediaGateImpl @Inject constructor(
                 // stayed on the 2-segment form. Re-declare once
                 // here; the announce-back lands before the next
                 // media send, whose key then fits one segment.
-                runCatching { mediaCapability.announceIfNeeded(address, subId) }
+                val announced = runCatching {
+                    mediaCapability.announceIfNeeded(address, subId)
+                }.isSuccess
+                diag(
+                    "media-send gate encrypted files=${files.size} " +
+                        "capabilityAnnounceOk=$announced",
+                )
                 encryptAll(address, files, maxTotalBytes, date, subId, caption, messageId)
             }
         }
@@ -239,6 +252,10 @@ class E2eMediaGateImpl @Inject constructor(
                     } else {
                         sendManager.sendMediaKey(address, item.keyPayload, date, subId)
                     }
+                    diag(
+                        "media-send key bytes=${item.keyPayload.size} " +
+                            "accepted=${sent !is Outcome.Failure}",
+                    )
                     if (sent is Outcome.Failure) {
                         keyFailure = "the media key could not be sent"
                     } else {

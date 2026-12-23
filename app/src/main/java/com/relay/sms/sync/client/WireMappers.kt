@@ -103,8 +103,19 @@ fun SyncedMessage.toData(): SyncedMessageData? {
         dateSent = dateSent,
         read = read,
         starred = starred,
-        status = parseMessageStatus(status, direction),
-        errorCode = errorCode,
+        // Older hub may sync FAILED + read_at (watchdog flip after
+        // the read stamp): read proof wins, terminal status is
+        // DELIVERED with no error, matching the phone.
+        status = if (direction == MessageDirection.OUTGOING && readAt != null) {
+            MessageStatus.DELIVERED
+        } else {
+            parseMessageStatus(status, direction)
+        },
+        errorCode = if (direction == MessageDirection.OUTGOING && readAt != null) {
+            null
+        } else {
+            errorCode
+        },
         replyToHubMessageId = replyToMessageId?.let(::parseHubId),
         // Item 7 — the quote snapshot rides the frame like the
         // reply id, verbatim (plain text, no id to parse).

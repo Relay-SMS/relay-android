@@ -38,9 +38,10 @@ import javax.inject.Singleton
  *    hold-3s + drag detection. Pour déclencher URGENCE depuis lock-screen :
  *    tap le corps de la notif → page in-app → hold 3 s sur le gros bouton.
  *
- * **Actions actuelles** : 112 (toujours visible) + le numéro de police du
- * PAYS où le téléphone est enregistré (opt-in `emergencyCallPoliceEnabled`,
- * table dans `EmergencyNumbers`). Les deux utilisent `ACTION_DIAL` (composeur
+ * **Actions actuelles** : le numéro d'urgence général du PAYS où le téléphone
+ * est enregistré (112 en Europe, 911 aux États-Unis, toujours visible) + le
+ * numéro local de ce pays quand il est distinct (opt-in
+ * `emergencyCallPoliceEnabled`, table dans `EmergencyNumbers`). Les deux utilisent `ACTION_DIAL` (composeur
  * pré-rempli, l'user confirme en appuyant sur le bouton vert du dialer —
  * pas d'auto-call, pas de permission CALL_PHONE).
  *
@@ -106,10 +107,11 @@ class EmergencyShortcutNotifier @Inject constructor(
         // ACTION_OPEN_EMERGENCY) → hold 3s sur le gros bouton URGENCE. Trois
         // gestes délibérés au lieu d'un mistap. Les quick actions d'appel
         // restent (ACTION_DIAL ouvre composeur, user confirme dans dialer).
-        val dial112PI = PendingIntent.getBroadcast(
+        val numeroPrincipal = EmergencyNumbers.principal(context)
+        val dialPrincipalPI = PendingIntent.getBroadcast(
             context,
             REQUEST_DIAL_112,
-            EmergencyShortcutReceiver.intentDial112(context),
+            EmergencyShortcutReceiver.intentDialPrincipal(context),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val dialPolicePI = if (policeEnabled) {
@@ -151,7 +153,12 @@ class EmergencyShortcutNotifier @Inject constructor(
         )
             .setSmallIcon(R.drawable.ic_notification_message)
             .setContentTitle(context.getString(R.string.emergency_shortcut_notif_title))
-            .setContentText(context.getString(R.string.emergency_shortcut_notif_text))
+            .setContentText(
+                context.getString(
+                    R.string.emergency_shortcut_notif_text,
+                    numeroPrincipal.number,
+                ),
+            )
             .setContentIntent(openEmergencyPI)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)
@@ -171,9 +178,9 @@ class EmergencyShortcutNotifier @Inject constructor(
                 R.drawable.ic_notification_message,
                 context.getString(
                     R.string.emergency_shortcut_action_dial,
-                    EmergencyShortcutReceiver.EMERGENCY_NUMBER_EU,
+                    numeroPrincipal.number,
                 ),
-                dial112PI,
+                dialPrincipalPI,
             )
         if (dialPolicePI != null) {
             // v1.28.12 — le libellé nomme le SERVICE, pas le numéro, et ce n'est pas un détail.
@@ -227,7 +234,7 @@ class EmergencyShortcutNotifier @Inject constructor(
             // « Composer le 112 » et « Urgence nationale », toutes deux vers le 112. La seconde
             // n'apportait rien et nommait un service que le pays n'a pas. Quand le raccourci EST
             // le numéro européen, il n'y a pas de second numéro à proposer.
-            if (raccourci.service != EmergencyNumbers.Service.EUROPEAN) {
+            if (raccourci.number != numeroPrincipal.number) {
                 val libelleDuRaccourci = if (raccourci.service == EmergencyNumbers.Service.POLICE) {
                     R.string.emergency_call_police_label
                 } else {

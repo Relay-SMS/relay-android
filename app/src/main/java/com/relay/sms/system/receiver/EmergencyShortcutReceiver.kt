@@ -20,12 +20,13 @@ import timber.log.Timber
  *
  * Actions restantes :
  *
- *  - **[ACTION_DIAL_112]** : ouvre le dialer pré-rempli sur 112 (numéro
- *    d'urgence européen). Utilise `Intent.ACTION_DIAL` (pas CALL_PHONE qui
- *    demanderait permission runtime + déclencherait l'appel sans confirmation).
- *    Le numéro 112 est reconnu par l'OS comme numéro d'urgence et le dialer
- *    s'ouvre même écran verrouillé sur la plupart des devices.
- *  - **[ACTION_DIAL_POLICE]** : idem pour le 17, en opt-in.
+ *  - **[ACTION_DIAL_112]** : ouvre le dialer pré-rempli sur le numéro d'urgence
+ *    GÉNÉRAL du pays où le téléphone est enregistré (112 en Europe, 911 aux
+ *    États-Unis — résolu au tap, jamais codé en dur). Utilise `Intent.ACTION_DIAL`
+ *    (pas CALL_PHONE qui demanderait permission runtime + déclencherait l'appel
+ *    sans confirmation). Le numéro est reconnu par l'OS comme numéro d'urgence
+ *    et le dialer s'ouvre même écran verrouillé sur la plupart des devices.
+ *  - **[ACTION_DIAL_POLICE]** : idem pour le numéro local (17 en France), en opt-in.
  *
  * **v1.26.1 (audit B5) — `ACTION_TRIGGER_EMERGENCY` a été RETIRÉE.**
  *
@@ -50,7 +51,10 @@ class EmergencyShortcutReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             // v1.26.1 (audit B5) — `ACTION_TRIGGER_EMERGENCY` retiree, cf. le KDoc de tete.
-            ACTION_DIAL_112 -> handleDial(context, EMERGENCY_NUMBER_EU)
+            ACTION_DIAL_112 -> handleDial(
+                context,
+                com.relay.sms.system.emergency.EmergencyNumbers.principal(context).number,
+            )
             // v1.28.12 — le numéro de police dépend du PAYS OÙ LE TÉLÉPHONE EST ENREGISTRÉ :
             // 17 en France, 110 en Allemagne, 091 en Espagne. Il n'est toujours pas passé en
             // extra — il est résolu ici, à partir d'un ensemble fermé connu à la compilation,
@@ -75,9 +79,8 @@ class EmergencyShortcutReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        /** Numéro européen unifié pour les urgences (24/24). Le seul qui ne dépend pas du pays. */
-        const val EMERGENCY_NUMBER_EU = "112"
-
+        // Nom historique conservé : des PendingIntent déjà posés portent cette action.
+        // Elle compose le numéro général du pays courant, pas forcément le 112.
         const val ACTION_DIAL_112 = "com.relay.sms.SHORTCUT_DIAL_112"
         const val ACTION_DIAL_POLICE = "com.relay.sms.SHORTCUT_DIAL_POLICE"
 
@@ -93,7 +96,7 @@ class EmergencyShortcutReceiver : BroadcastReceiver() {
         /** ID unique de la notif persistante (jamais collisionne avec celles SMS). */
         const val NOTIF_ID_EMERGENCY_SHORTCUT = 0x53484f52 // 'SHOR'
 
-        fun intentDial112(context: Context): Intent =
+        fun intentDialPrincipal(context: Context): Intent =
             Intent(context, EmergencyShortcutReceiver::class.java).apply {
                 action = ACTION_DIAL_112
                 component = ComponentName(context, EmergencyShortcutReceiver::class.java)

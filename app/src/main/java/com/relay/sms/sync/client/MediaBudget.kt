@@ -38,9 +38,8 @@ import java.io.File
  *   silent send. A photo already under its share is sent as-is
  *   (original bytes and MIME — the phone does the same).
  * - GIFs are never JPEG-compressed (re-encoding kills the
- *   animation): as-is when they fit, refused when they don't.
- * - Video is never transcoded: it must fit the remaining budget
- *   as-is.
+ *   animation): frames scale/thin via GifDownscale instead.
+ * - Video transcodes to its share (plain-MMS plan), like the hub.
  *
  * The thread UI already compresses staged photos to their share
  * before they reach the send path, so [prepare] is usually a cheap
@@ -124,7 +123,11 @@ object MediaBudget {
         var otherBytes = 0L
         var imageCount = 0
         for (att in attachments) {
-            if (isImage(att.mimeType)) imageCount++ else otherBytes += att.file.length()
+            if (isImage(att.mimeType) || att.mimeType.startsWith("video/", ignoreCase = true)) {
+                imageCount++
+            } else {
+                otherBytes += att.file.length()
+            }
         }
         shareRefusal(textBytes, otherBytes, imageCount)?.let {
             return PrepareResult.Refused(it)
@@ -162,23 +165,81 @@ object MediaBudget {
         att: SendMediaMmsUseCase.AttachmentPayload,
         share: Long,
     ): PhotoResult = when {
-        isGif(att.mimeType) -> {
-            // GIFs are never JPEG-compressed: as-is when they fit,
-            // refused when they don't.
-            if (att.file.length() > share) {
-                PhotoResult.Refused(AppError.ClientMmsCapReached)
-            } else {
-                PhotoResult.Prepared(passthrough(att))
-            }
-        }
+        isGif(att.mimeType) -> prepareGif(att, share)
         isImage(att.mimeType) -> preparePhoto(att, share)
-        // Video, audio, files: never transcoded, never recompressed
-        // — served as-is, and the total check refuses what doesn't fit.
+        att.mimeType.startsWith("video/", ignoreCase = true) -> prepareVideo(att, share)
+        // Audio, files: served as-is; the total check refuses
+        // what doesn't fit.
         // Item 9 — the wire name is the display name (the original),
         // not the staged file's generated name.
         else -> PhotoResult.Prepared(
             PreparedItem(att.file, att.mimeType, wireFileName(att), att.width, att.height, att.durationMs),
         )
+    }
+
+    /** GIF over its share: scale/thin frames, animation preserved. */
+    private suspend fun prepareGif(
+        att: SendMediaMmsUseCase.AttachmentPayload,
+        share: Long,
+    ): PhotoResult {
+        if (att.file.length() <= share) return PhotoResult.Prepared(passthrough(att))
+        return withContext(Dispatchers.IO) {
+            val shrunk = runCatching {
+                com.relay.sms.data.media.GifDownscale.shrinkToBudget(att.file.readBytes(), share)
+            }.getOrNull()
+            if (shrunk == null) {
+                PhotoResult.Refused(AppError.ClientMmsCapReached)
+            } else {
+                val out = File(att.file.parentFile, att.file.nameWithoutExtension + "-client.gif")
+                out.writeBytes(shrunk)
+                val info = com.relay.sms.data.media.GifDownscale.info(shrunk)
+                PhotoResult.Prepared(
+                    PreparedItem(
+                        out,
+                        "image/gif",
+                        wireFileName(att),
+                        info?.width ?: att.width,
+                        info?.height ?: att.height,
+                        att.durationMs,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Video over its share: transcode to MP4 under the share. */
+    private suspend fun prepareVideo(
+        att: SendMediaMmsUseCase.AttachmentPayload,
+        share: Long,
+    ): PhotoResult {
+        if (att.file.length() <= share) {
+            return PhotoResult.Prepared(
+                PreparedItem(
+                    att.file,
+                    att.mimeType,
+                    wireFileName(att),
+                    att.width,
+                    att.height,
+                    att.durationMs,
+                ),
+            )
+        }
+        return withContext(Dispatchers.IO) {
+            var done: File? = null
+            for (target in longArrayOf(share, share * 7 / 10)) {
+                val out = File(att.file.parentFile, att.file.nameWithoutExtension + "-client.mp4")
+                done = com.relay.sms.media.VideoTranscoder.transcode(att.file, out, target)
+                if (done != null) break
+            }
+            if (done == null) {
+                PhotoResult.Refused(AppError.ClientMmsCapReached)
+            } else {
+                val stem = wireFileName(att).substringBeforeLast('.', wireFileName(att))
+                PhotoResult.Prepared(
+                    PreparedItem(done, "video/mp4", "$stem.mp4", att.width, att.height, att.durationMs),
+                )
+            }
+        }
     }
 
     /**
@@ -190,6 +251,13 @@ object MediaBudget {
         budget: Long,
     ): PhotoResult {
         if (att.file.length() <= budget) return PhotoResult.Prepared(passthrough(att))
+        // Animated WebP/APNG must not flatten to a JPEG still.
+        val animated = withContext(Dispatchers.IO) {
+            runCatching {
+                com.relay.sms.data.stickers.isAnimatedSticker(att.file.readBytes())
+            }.getOrDefault(false)
+        }
+        if (animated) return PhotoResult.Refused(AppError.ClientMmsCapReached)
         return recompress(att, budget)
     }
 

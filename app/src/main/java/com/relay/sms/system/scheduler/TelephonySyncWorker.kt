@@ -152,12 +152,18 @@ class TelephonySyncWorker @AssistedInject constructor(
             // threshold is loose on purpose — a real-world carrier roundtrip is usually < 30 s,
             // anything past 15 min is almost certainly the result of a missed sent-broadcast.
             runCatching {
-                val cutoff = System.currentTimeMillis() - PENDING_TIMEOUT_MS
-                // Reconcile against the system store first: a stale MMS row
-                // whose system copy is already in the SENT box was accepted
-                // by the carrier — promote it instead of failing it.
-                StalePendingWatchdog.reconcileSystemSent(messageDao, mmsSystemWriteback, cutoff)
-                val promoted = messageDao.timeoutStalePending(cutoff)
+                val now = System.currentTimeMillis()
+                val cutoff = now - PENDING_TIMEOUT_MS
+                // MMS on its shorter clock (serial-queue head
+                // block, Kristin 2026-12-23): reconcile SENT
+                // rows, fail + clear the outbox of stuck ones.
+                val mmsFlipped = StalePendingWatchdog.failStalePendingMms(
+                    messageDao,
+                    mmsSystemWriteback,
+                    now - StalePendingWatchdog.MMS_PENDING_TIMEOUT_MS,
+                )
+                val promoted = mmsFlipped +
+                    messageDao.timeoutStalePending(cutoff)
                 if (promoted > 0) Timber.i("Watchdog: %d stale PENDING -> FAILED", promoted)
             }.onFailure { Timber.w(it, "PENDING watchdog failed") }
             // v1.2.2 audit F1: companion watchdog for the system-provider OUTBOX. The local

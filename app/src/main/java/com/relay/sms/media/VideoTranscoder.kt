@@ -14,6 +14,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import com.relay.sms.data.media.plainMmsVideoMaxLongSide
 import com.relay.sms.data.media.plannedVideoTargetBytes
 import com.relay.sms.data.media.scaledVideoDimensions
 import com.relay.sms.data.media.targetVideoBitrate
@@ -121,11 +122,37 @@ object VideoTranscoder {
             } else {
                 0L
             }
-            val (outWidth, outHeight) = scaledVideoDimensions(width, height, durationMs)
+            // Plain-MMS caps are tiny next to the HD chunk cap:
+            // fewer pixels, a lower bitrate floor, and AAC copy
+            // only when it does not eat the whole budget (a copied
+            // 128 kb/s track alone busts 280 KiB past ~17 s).
+            val smallCap = capBytes < 1024L * 1024
+            val (outWidth, outHeight) = scaledVideoDimensions(
+                width,
+                height,
+                durationMs,
+                maxLongSide = if (smallCap) {
+                    plainMmsVideoMaxLongSide(capBytes, durationMs)
+                } else {
+                    0
+                },
+            )
             require(outWidth > 0 && outHeight > 0) { "bad dimensions" }
 
-            val audio = audioTrackInfo(source)
-            val bitrate = targetVideoBitrate(capBytes, durationMs, audio?.bitrate ?: 0)
+            val totalBps = if (durationMs > 0) {
+                capBytes * 8.0 * 0.92 / (durationMs / 1000.0)
+            } else {
+                0.0
+            }
+            val audio = audioTrackInfo(source)?.takeIf {
+                !smallCap || it.bitrate <= totalBps * 0.25
+            }
+            val bitrate = targetVideoBitrate(
+                capBytes,
+                durationMs,
+                audio?.bitrate ?: 0,
+                minBitrate = if (smallCap) 40_000 else 150_000,
+            )
 
             reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 2)
             decoder = MediaCodec.createDecoderByType(

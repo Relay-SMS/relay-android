@@ -7,15 +7,17 @@
 
 package com.relay.sms.system.scheduler
 
+import android.content.Context
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.mms.MmsSystemWriteback
+import com.relay.sms.diagnostics.ThreadOpenDiagnostics
 import com.relay.sms.domain.model.MessageStatus
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
-
 /**
  * Round 36 — the stale-PENDING watchdog, foreground trigger.
  *
@@ -64,6 +66,7 @@ class StalePendingWatchdog @Inject constructor(
      * provides the real writeback.
      */
     private val systemWriteback: MmsSystemWriteback? = null,
+    @ApplicationContext private val context: Context? = null,
 ) {
 
     /**
@@ -71,9 +74,30 @@ class StalePendingWatchdog @Inject constructor(
      * flipped (0 when nothing was stale).
      */
     suspend fun runOnce(): Int {
-        val cutoff = System.currentTimeMillis() - PENDING_TIMEOUT_MS
-        systemWriteback?.let { reconcileSystemSent(messageDao, it, cutoff) }
-        return messageDao.timeoutStalePending(cutoff)
+        // Read proof wins over any earlier watchdog flip: heal
+        // FAILED/PENDING rows carrying read_at before timing out
+        // anything else, so terminal status syncs to linked devices.
+        runCatching { messageDao.promoteReadOutgoingToDelivered() }
+        val now = System.currentTimeMillis()
+        // MMS first, on its shorter clock: Android's MMS queue
+        // is serial, so one stuck dispatch head-of-line blocks
+        // every later MMS behind it (Kristin 2026-12-23: a
+        // sticker, then an image, both stuck Sending, partner
+        // received neither). Failing the stuck row AND
+        // deleting its system outbox row is the only app-level
+        // way to clear the queue head; the row keeps the
+        // watchdog error code, so retry still warns it may
+        // have sent. SMS keeps the 15-minute clock below.
+        val mmsFlipped = failStalePendingMms(
+            messageDao,
+            systemWriteback,
+            now - MMS_PENDING_TIMEOUT_MS,
+            context,
+        )
+        val flipped = messageDao.timeoutStalePending(
+            now - PENDING_TIMEOUT_MS,
+        )
+        return mmsFlipped + flipped
     }
 
     /**
@@ -141,6 +165,66 @@ class StalePendingWatchdog @Inject constructor(
          * two in sync: the foreground trigger and the worker are
          * the same watchdog on two cadences.
          */
+        /**
+         * Reconciles, then fails, outgoing MMS rows PENDING
+         * past [cutoffMs]: a row already in the system SENT
+         * box promotes to SENT (lost broadcast); any other
+         * flips to FAILED with the watchdog error code and
+         * its system outbox row is deleted, clearing the
+         * head of Android's serial MMS queue so later MMS
+         * are not blocked behind it forever. Returns rows
+         * flipped to FAILED. Shared with the
+         * [TelephonySyncWorker] backstop.
+         */
+        suspend fun failStalePendingMms(
+            messageDao: MessageDao,
+            systemWriteback: MmsSystemWriteback?,
+            cutoffMs: Long,
+            context: Context? = null,
+        ): Int {
+            var flipped = 0
+            for (row in messageDao.stalePendingMmsSystemRows(cutoffMs)) {
+                if (systemWriteback?.isInSentBox(row.mmsSystemId) == true) {
+                    messageDao.promoteStatusMonotonic(
+                        row.id,
+                        MessageStatus.SENT,
+                        MessageStatus.SENT.rawValue,
+                    )
+                    continue
+                }
+                val written = messageDao.promoteStatusMonotonic(
+                    row.id,
+                    MessageStatus.FAILED,
+                    MessageStatus.FAILED.rawValue,
+                    errorCode = WATCHDOG_ERROR_CODE,
+                )
+                if (written > 0) {
+                    flipped++
+                    systemWriteback?.delete(row.mmsSystemId)
+                    context?.let {
+                        ThreadOpenDiagnostics(it).append(
+                            "media-send watchdog mms local=${row.id} " +
+                                "stuck-pending -> failed, " +
+                                "system outbox row deleted",
+                        )
+                    }
+                }
+            }
+            return flipped
+        }
+
+        /** Watchdog timeout error code (see MessageDao). */
+        const val WATCHDOG_ERROR_CODE = -2
+
+        /**
+         * An MMS dispatch normally completes in seconds; past
+         * 3 minutes it is stuck in Android's serial queue or
+         * the carrier route, and everything behind it waits.
+         * Fail it (May-have-sent warning on retry) instead of
+         * staring at Sending for the 15-minute SMS clock.
+         */
+        const val MMS_PENDING_TIMEOUT_MS = 3L * 60L * 1_000L
+
         const val PENDING_TIMEOUT_MS = 15L * 60L * 1_000L
 
         /**
@@ -149,6 +233,6 @@ class StalePendingWatchdog @Inject constructor(
          * interval late, and the query is a cheap indexed
          * UPDATE, so 5 minutes costs nothing measurable.
          */
-        const val TICK_INTERVAL_MS = 5L * 60L * 1_000L
+        const val TICK_INTERVAL_MS = 60L * 1_000L
     }
 }

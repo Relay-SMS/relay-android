@@ -248,10 +248,26 @@ class ConversationMirrorAdapter @Inject constructor(
         val hubId = parseHubId(update.messageId) ?: return
         val existing = messageDao.findByHubMessageId(hubId) ?: return
         val direction = existing.direction
+        // Read proof is terminal and monotonic: a late watchdog
+        // FAILED frame must never demote a row the peer already
+        // read (Kristin 2026-12-23, desktop Failed vs phone Read).
+        val mergedReadAt = update.readAt ?: existing.readAt
+        val readProven = direction == com.relay.sms.domain.model.MessageDirection.OUTGOING &&
+            mergedReadAt != null
         messageDao.update(
             existing.copy(
-                status = update.status?.let { parseMessageStatus(it, direction) }
-                    ?: existing.status,
+                status = if (readProven) {
+                    com.relay.sms.domain.model.MessageStatus.DELIVERED
+                } else {
+                    update.status?.let { parseMessageStatus(it, direction) }
+                        ?: existing.status
+                },
+                errorCode = when {
+                    readProven -> null
+                    update.errorCodeCleared -> null
+                    update.errorCode != null -> update.errorCode
+                    else -> existing.errorCode
+                },
                 reactionEmoji = when {
                     update.reactionRemoved -> null
                     update.reaction != null -> update.reaction

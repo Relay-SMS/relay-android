@@ -610,6 +610,7 @@ class MainActivity : FragmentActivity() {
      *     faussement rassurant est pire que pas de commentaire : il détourne le prochain
      *     auditeur d'un contrôle qui n'existe pas.
      */
+    @Suppress("ReturnCount")
     private fun handleSharedIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
@@ -916,6 +917,10 @@ class MainActivity : FragmentActivity() {
                 // résout via [ConversationRepository.findOrCreate] → navigation directe sur
                 // le ThreadScreen (conv existante OU nouvelle).
                 val data = intent.data
+                // License activation deep link from the account
+                // page on this phone: routed to Relay Pro for a
+                // confirm tap, never activated silently.
+                if (routeLicenseDeepLink(data)) return
                 // Sticker-pack deep link (signal.art / sgnl://,
                 // t.me / tg://, Relay catalog): routed to the
                 // packs screen import, never to a conversation.
@@ -1118,6 +1123,30 @@ class MainActivity : FragmentActivity() {
      * uses, then handed to AppRoot, which opens the packs
      * screen and imports. True when [data] was one.
      */
+    /**
+     * `relay://activate?key=…` from the account page's mobile
+     * "Add to Relay" button. Only a key-shaped value is posted
+     * (same extractor the QR scanner uses); anything else is
+     * dropped without logging the value. True when [data] was
+     * an activate link, valid or not, so it never falls through
+     * to conversation routing.
+     */
+    private fun routeLicenseDeepLink(data: Uri?): Boolean {
+        if (data == null) return false
+        if (!data.scheme.equals("relay", ignoreCase = true) ||
+            !data.host.equals("activate", ignoreCase = true)
+        ) {
+            return false
+        }
+        val key = data.getQueryParameter("key")
+            ?.let { com.relay.sms.licensing.LicenseKey.extractFromQrText(it) }
+        incomingShare.clear()
+        if (key != null) {
+            pendingNav.set(PendingNavHolder.Pending(licenseKey = key))
+        }
+        return true
+    }
+
     private fun routeStickerPackLink(data: Uri?): Boolean {
         val text = data?.toString() ?: return false
         val link = com.relay.sms.data.stickers.parseSignalLink(text)?.let {

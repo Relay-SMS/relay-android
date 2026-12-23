@@ -6,6 +6,8 @@
  * under the Apache License 2.0. See LICENSE.
  */
 
+@file:Suppress("TooManyFunctions")
+
 package com.relay.sms.ui.components
 
 import android.content.Intent
@@ -13,10 +15,12 @@ import android.net.Uri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -73,12 +77,16 @@ import coil.decode.VideoFrameDecoder
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.relay.sms.R
+import com.relay.sms.diagnostics.ThreadOpenDiagnostics
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
+import com.relay.sms.stickers.HdCompletionScrim
+import com.relay.sms.stickers.HdDimScrim
 import com.relay.sms.stickers.IndeterminateTransferProgress
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.stickers.mediaTileCacheKey
+import com.relay.sms.stickers.rememberMediaTileBitmap
 import com.relay.sms.stickers.rememberStickerImageLoader
 import com.relay.sms.stickers.rememberVideoImageLoader
 import com.relay.sms.stickers.videoFrameCacheKey
@@ -106,6 +114,47 @@ import kotlin.math.roundToInt
  */
 internal val MEDIA_IMAGE_WIDTH = 240.dp
 internal val MEDIA_IMAGE_HEIGHT = 325.dp
+
+/**
+ * The single-MMS Sending surface over a real media bubble:
+ * the image at 50% under the shared dim scrim with the
+ * centred loading bar, exactly like the Processing tile it
+ * replaces (Kristin 2026-12-23: the real bubble showed the
+ * image at full opacity, so Processing -> Sending snapped
+ * brighter). Completion fades the scrim out instead of
+ * snapping 50% -> 100%. No cancel button: one MMS already
+ * handed to Android cannot be recalled.
+ */
+@Composable
+private fun BoxScope.SendingMediaOverlay(
+    sending: Boolean,
+    shape: androidx.compose.ui.graphics.Shape,
+    messageId: Long = -1L,
+) {
+    var sawSending by remember { mutableStateOf(false) }
+    if (sending) sawSending = true
+    val overlayContext = LocalContext.current
+    LaunchedEffect(sending, messageId) {
+        ThreadOpenDiagnostics(overlayContext).append(
+            "media-send loader message=$messageId visible=$sending",
+        )
+    }
+    if (sending) {
+        HdDimScrim(modifier = Modifier.matchParentSize().clip(shape))
+        Box(modifier = Modifier.align(Alignment.Center)) {
+            IndeterminateTransferProgress(
+                contentDescription = stringResource(
+                    R.string.thread_status_pending,
+                ),
+                barWidth = 160.dp,
+            )
+        }
+    } else if (sawSending) {
+        Box(modifier = Modifier.matchParentSize().clip(shape)) {
+            HdCompletionScrim(fadeFromDimmed = true)
+        }
+    }
+}
 
 /**
  * A separate media caption is a regular text bubble, so it
@@ -681,20 +730,18 @@ fun MediaAttachmentBubble(
                         outgoingTextColor = outgoingTextColor,
                         naturalImageAspect = naturalImageAspect,
                     )
-                    if (mediaSendingProgressVisible(
+                    SendingMediaOverlay(
+                        sending = mediaSendingProgressVisible(
                             message,
                             listOf(attachment) + autres,
-                        )
-                    ) {
-                        Box(modifier = Modifier.align(Alignment.Center)) {
-                            IndeterminateTransferProgress(
-                                contentDescription = stringResource(
-                                    R.string.thread_status_pending,
-                                ),
-                                barWidth = 160.dp,
-                            )
-                        }
-                    }
+                        ),
+                        shape = if (joinedCaption) {
+                            joinedMediaShape()
+                        } else {
+                            shape
+                        },
+                        messageId = message.id,
+                    )
                 }
                 // X-04 — les pièces jointes suivantes, empilées sous la première, chacune avec son
                 // propre tap-to-view. La réaction et la légende restent celles du message.
@@ -1184,22 +1231,15 @@ fun ImageGroupStackBubble(
                             // pending member is one MMS in
                             // flight (see
                             // [mediaSendingProgressVisible]).
-                            if (members.any { member ->
+                            SendingMediaOverlay(
+                                sending = members.any { member ->
                                     mediaSendingProgressVisible(
                                         member,
                                         member.attachments,
                                     )
-                                }
-                            ) {
-                                Box(modifier = Modifier.align(Alignment.Center)) {
-                                    IndeterminateTransferProgress(
-                                        contentDescription = stringResource(
-                                            R.string.thread_status_pending,
-                                        ),
-                                        barWidth = 160.dp,
-                                    )
-                                }
-                            }
+                                },
+                                shape = shape,
+                            )
                             // Timestamp pill, bottom-end of the
                             // front photo (the mockup's right
                             // side: the pill's right edge ~16dp
@@ -2011,6 +2051,7 @@ internal fun stackTileHeight(
     return smallest.coerceIn(200.dp, MEDIA_IMAGE_HEIGHT)
 }
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 private fun ImagePreview(
     attachment: Attachment,
@@ -2141,6 +2182,22 @@ private fun ImagePreview(
     val hdTilePainter = ColorPainter(
         MaterialTheme.colorScheme.surfaceContainerHigh,
     )
+    val previewMemoryCacheKey = imagePreviewMemoryCacheKey(
+        hasOverride,
+        systemPartUri,
+        isHdTile,
+        attachment,
+    )
+    // Paint the staged chip / Processing tile decode
+    // synchronously when it is already cached: AsyncImage
+    // resolves even a memory hit behind its placeholder, so
+    // the Processing -> Sending swap flashed grey/blank for
+    // a frame (Kristin 2026-12-23). Animated images keep the
+    // AsyncImage path (a still bitmap would freeze them).
+    val cachedTileBitmap = rememberMediaTileBitmap(
+        gifImageLoader,
+        if (isGif || isStickerCandidate) null else previewMemoryCacheKey,
+    )
     Box(
         modifier = Modifier
             .widthIn(min = 80.dp, max = MEDIA_IMAGE_WIDTH)
@@ -2200,6 +2257,17 @@ private fun ImagePreview(
                 error = ColorPainter(Color.Transparent),
                 fallback = ColorPainter(Color.Transparent),
             )
+        } else if (showImage && cachedTileBitmap != null) {
+            Image(
+                bitmap = cachedTileBitmap,
+                contentDescription = attachment.fileName
+                    ?: stringResource(R.string.attachment_image_label),
+                contentScale = imagePreviewContentScale(isGif),
+                modifier = Modifier.size(
+                    width = MEDIA_IMAGE_WIDTH,
+                    height = tileHeight,
+                ),
+            )
         } else if (showImage) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
@@ -2220,14 +2288,7 @@ private fun ImagePreview(
                     // size forces a reload when it lands, instead
                     // of staying grey until scroll remounts it
                     // (Kristin 2026-12-04).
-                    .memoryCacheKey(
-                        imagePreviewMemoryCacheKey(
-                            hasOverride,
-                            systemPartUri,
-                            isHdTile,
-                            attachment,
-                        ),
-                    )
+                    .memoryCacheKey(previewMemoryCacheKey)
                     .diskCacheKey(
                         imagePreviewModelCacheKey(hasOverride, systemPartUri, attachment),
                     )
@@ -2344,6 +2405,19 @@ private fun VideoPreview(
     // (a recycled list item must not keep the previous video's loaded/failed).
     var thumbLoaded by remember(attachment.localUri) { mutableStateOf(false) }
     var thumbFailed by remember(attachment.localUri) { mutableStateOf(false) }
+    val videoMemoryCacheKey = if (hasOverride) {
+        null
+    } else {
+        (attachment.modeleImage() as? java.io.File)
+            ?.takeIf { it.isFile }
+            ?.let { mediaTileCacheKey(it) }
+            ?: videoFrameCacheKey(attachment)
+    }
+    // The staged chip / Processing tile first frame, painted
+    // synchronously at the swap (AsyncImage resolves even a
+    // memory hit behind its placeholder — Kristin 2026-12-23).
+    val cachedFrameBitmap =
+        rememberMediaTileBitmap(videoImageLoader, videoMemoryCacheKey)
     // Notes — no decrypted model yet (decrypting / failed): the
     // play-icon tile, the same fallback as a failed frame decode.
     if (thumbFailed || (hasOverride && modelOverride == null)) {
@@ -2383,55 +2457,59 @@ private fun VideoPreview(
             // 4K video frame is downsampled at decode time, not on the GPU.
             // No error/fallback painter: a failed load must stay transparent
             // so the icon underneath (then the [IconAttachment] swap) shows.
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(modelOverride ?: attachment.modeleImage())
-                    .size(THUMBNAIL_PX)
-                    // No crossfade: on a cache miss it faded the
-                    // frame in over the grey tile (the snap-in
-                    // Kristin reported); a memory hit paints
-                    // instantly either way.
-                    .crossfade(false)
-                    // Same length+mtime entry the staged chip
-                    // and optimistic tile decoded (see
-                    // ImagePreview): the first frame paints
-                    // from cache at the swap, no grey tile.
-                    .memoryCacheKey(
-                        if (hasOverride) {
-                            null
-                        } else {
-                            (attachment.modeleImage() as? java.io.File)
-                                ?.takeIf { it.isFile }
-                                ?.let { mediaTileCacheKey(it) }
-                                ?: videoFrameCacheKey(attachment)
-                        },
-                    )
-                    .diskCacheKey(
-                        if (hasOverride) null else videoFrameCacheKey(attachment),
-                    )
-                    // Round 48 — an override model is decrypted
-                    // plaintext (notes / encrypted media): Coil
-                    // must never write it to its disk cache (see
-                    // [ImagePreview]).
-                    .diskCachePolicy(
-                        if (hasOverride) CachePolicy.DISABLED else CachePolicy.ENABLED,
-                    )
-                    .build(),
-                imageLoader = videoImageLoader,
-                contentDescription = attachment.fileName
-                    ?: stringResource(R.string.attachment_video_label),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(width = MEDIA_IMAGE_WIDTH, height = MEDIA_IMAGE_HEIGHT),
-                onSuccess = { thumbLoaded = true },
-                onError = {
-                    Timber.w(
-                        "MMS video thumbnail load failed for attachment %d",
-                        attachment.id,
-                    )
-                    thumbFailed = true
-                },
-            )
-            if (thumbLoaded) {
+            if (cachedFrameBitmap != null) {
+                Image(
+                    bitmap = cachedFrameBitmap,
+                    contentDescription = attachment.fileName
+                        ?: stringResource(R.string.attachment_video_label),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(
+                        width = MEDIA_IMAGE_WIDTH,
+                        height = MEDIA_IMAGE_HEIGHT,
+                    ),
+                )
+            } else {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(modelOverride ?: attachment.modeleImage())
+                        .size(THUMBNAIL_PX)
+                        // No crossfade: on a cache miss it faded the
+                        // frame in over the grey tile (the snap-in
+                        // Kristin reported); a memory hit paints
+                        // instantly either way.
+                        .crossfade(false)
+                        // Same length+mtime entry the staged chip
+                        // and optimistic tile decoded (see
+                        // ImagePreview): the first frame paints
+                        // from cache at the swap, no grey tile.
+                        .memoryCacheKey(videoMemoryCacheKey)
+                        .diskCacheKey(
+                            if (hasOverride) null else videoFrameCacheKey(attachment),
+                        )
+                        // Round 48 — an override model is decrypted
+                        // plaintext (notes / encrypted media): Coil
+                        // must never write it to its disk cache (see
+                        // [ImagePreview]).
+                        .diskCachePolicy(
+                            if (hasOverride) CachePolicy.DISABLED else CachePolicy.ENABLED,
+                        )
+                        .build(),
+                    imageLoader = videoImageLoader,
+                    contentDescription = attachment.fileName
+                        ?: stringResource(R.string.attachment_video_label),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(width = MEDIA_IMAGE_WIDTH, height = MEDIA_IMAGE_HEIGHT),
+                    onSuccess = { thumbLoaded = true },
+                    onError = {
+                        Timber.w(
+                            "MMS video thumbnail load failed for attachment %d",
+                            attachment.id,
+                        )
+                        thumbFailed = true
+                    },
+                )
+            }
+            if (thumbLoaded || cachedFrameBitmap != null) {
                 // Play icon by itself, 48dp, centred on the frame
                 // — no border/halo/scrim ring around it (Kristin
                 // 2026-12-03). No own clickable: the tap falls

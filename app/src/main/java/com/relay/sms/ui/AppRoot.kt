@@ -96,6 +96,7 @@ import com.relay.sms.ui.screens.thread.ThreadScreen
 import com.relay.sms.ui.screens.vault.VaultScreen
 import com.relay.sms.ui.screens.vault.effectiveVaultReopenId
 
+@Suppress("LongMethod")
 @androidx.compose.runtime.Composable
 fun AppRoot() {
     val rootViewModel: AppRootViewModel = hiltViewModel()
@@ -241,6 +242,9 @@ fun AppRoot() {
     // A sticker-pack link opened into Relay, once consumed from the
     // pending holder: the packs screen overlays the graph importing it.
     var stickerPackLink by remember { mutableStateOf<String?>(null) }
+    // A license key from the account page's "Add to Relay" button
+    // on this phone: Relay Pro opens with a confirm dialog.
+    var licenseDeepLinkKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(pendingNavValue, showLock, isPanicDecoy) {
         val current = pendingNavValue ?: return@LaunchedEffect
         if (showLock || isPanicDecoy) return@LaunchedEffect
@@ -251,6 +255,15 @@ fun AppRoot() {
         }
         // Sticker-pack deep link: no nav destination — consume into the
         // overlay state below. Lock/decoy guards already applied above.
+        val deepLinkKey = current.licenseKey
+        if (!deepLinkKey.isNullOrBlank()) {
+            pendingNav.consume() ?: return@LaunchedEffect
+            licenseDeepLinkKey = deepLinkKey
+            if (nav.currentDestination?.route?.contains("ProLicense") != true) {
+                nav.navigate(ProLicense)
+            }
+            return@LaunchedEffect
+        }
         val packLink = current.stickerPackLink
         if (!packLink.isNullOrBlank()) {
             pendingNav.consume() ?: return@LaunchedEffect
@@ -507,7 +520,11 @@ fun AppRoot() {
             )
         }
         linkedDevicesDestination(nav)
-        proLicenseDestination(nav)
+        proLicenseDestination(
+            nav = nav,
+            deepLinkKey = licenseDeepLinkKey,
+            onDeepLinkKeyConsumed = { licenseDeepLinkKey = null },
+        )
         scheduledDestination(nav, isPanicDecoy)
         safetyEmergencyBackupDestinations(nav, isPanicDecoy, fonduEntrant, fonduSortant)
         // v1.26.1 (audit C4) — `isPanicDecoy` est passé sans valeur par défaut, volontairement :
@@ -1193,11 +1210,21 @@ private fun NavGraphBuilder.linkedDevicesDestination(nav: NavController) {
 }
 
 /** Barebones licensing — Relay Pro screen, same slide as Settings. */
-private fun NavGraphBuilder.proLicenseDestination(nav: NavController) {
+private fun NavGraphBuilder.proLicenseDestination(
+    nav: NavController,
+    deepLinkKey: String?,
+    onDeepLinkKeyConsumed: () -> Unit,
+) {
     composable<ProLicense>(
         enterTransition = { glissementEntrant },
         popExitTransition = { glissementSortant },
-    ) { RelayProScreen(onBack = { nav.popBackStack() }) }
+    ) {
+        RelayProScreen(
+            onBack = { nav.popBackStack() },
+            deepLinkKey = deepLinkKey,
+            onDeepLinkKeyConsumed = onDeepLinkKeyConsumed,
+        )
+    }
 }
 
 private fun NavGraphBuilder.mediaGalleryDestination(nav: NavController) {

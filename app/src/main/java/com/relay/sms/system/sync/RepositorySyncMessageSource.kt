@@ -3569,6 +3569,7 @@ private fun DomainMessageState.toSynced(): MessageState = MessageState(
     editedAt = editedAt,
     editRevision = editRevision,
     e2eMessageId = e2eMessageId,
+    errorCode = errorCode,
 )
 
 /**

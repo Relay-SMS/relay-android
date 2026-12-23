@@ -45,6 +45,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
@@ -65,7 +68,6 @@ import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
-
 /** Transferred/total bytes shown in an HD transfer's bottom-right pill. */
 data class HdTransferBytes(
     val transferredBytes: Long,
@@ -115,6 +117,30 @@ internal fun mediaTileCacheKey(lengthBytes: Long, lastModifiedMs: Long): String 
 /** [mediaTileCacheKey] for a staged / durable media [file]. */
 internal fun mediaTileCacheKey(file: File): String =
     mediaTileCacheKey(file.length(), file.lastModified())
+
+/**
+ * The tile bitmap already in [loader]'s memory cache under
+ * [cacheKey], read SYNCHRONOUSLY during composition.
+ * AsyncImage alone cannot paint it on the first frame: its
+ * painter starts Empty/Loading and resolves even a memory
+ * hit asynchronously, so the grey placeholder showed for a
+ * frame or more at every Processing -> Sending swap
+ * (Kristin 2026-12-23, 7485018d). An explicit memoryCacheKey
+ * is stored verbatim by Coil (no size/transformation extras),
+ * so this direct lookup reads exactly the entry the staged
+ * chip decoded. Null on a miss / non-bitmap drawable — the
+ * caller falls back to AsyncImage. Memory only, no disk.
+ */
+@Composable
+internal fun rememberMediaTileBitmap(
+    loader: ImageLoader,
+    cacheKey: String?,
+): ImageBitmap? = remember(loader, cacheKey) {
+    cacheKey?.let { key ->
+        loader.memoryCache?.get(MemoryCache.Key(key))
+            ?.bitmap?.asImageBitmap()
+    }
+}
 
 /** How long the completion dim fades out (Kristin 2026-12-11). */
 internal const val HD_COMPLETION_FADE_MS = 300

@@ -94,7 +94,7 @@ class ThreadOpenDiagnostics(context: Context) {
         if (!enabled) return
         runCatching {
             synchronized(RING_LOCK) {
-                val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
                     .format(Date())
                 val line = "$stamp ${message.take(MAX_LINE_CHARS)}"
                 val lines = readLinesLocked() + line

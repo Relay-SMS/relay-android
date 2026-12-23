@@ -616,6 +616,12 @@ object SyncProtocol {
         @SerialName("edited_at") val editedAt: Long? = null,
         @SerialName("edit_revision") val editRevision: Int? = null,
         @SerialName("e2e_message_id") val e2eMessageId: String? = null,
+        // Terminal send error (SendErrorCode): -2 watchdog / -4
+        // ambiguous MMS = May have sent; anything else = definite
+        // failure. Absent = unchanged; [errorCodeCleared] signals a
+        // promotion (e.g. read receipt) clearing a prior error.
+        @SerialName("error_code") val errorCode: Int? = null,
+        @SerialName("error_code_cleared") val errorCodeCleared: Boolean = false,
     )
 
     /**

@@ -1976,6 +1976,7 @@ class SyncEngine(
                 editedAt = message.editedAt,
                 editRevision = message.editRevision,
                 e2eMessageId = message.e2eMessageId,
+                errorCode = message.errorCode,
             )
         }
         watchedIds.update { current -> (current + ids).distinct().takeLast(WATCHED_STATES_LIMIT) }
@@ -2506,6 +2507,11 @@ private fun buildMessageUpdated(old: MessageState, new: MessageState): String {
         e2eMessageId = new.e2eMessageId.takeIf {
             new.editRevision != old.editRevision || new.e2eMessageId != old.e2eMessageId
         },
+        // Terminal error rides the partial update so linked devices
+        // can tell May-have-sent (watchdog/ambiguous) from definite
+        // Failed; a clear needs its own flag (nulls are omitted).
+        errorCode = new.errorCode.takeIf { it != old.errorCode },
+        errorCodeCleared = old.errorCode != null && new.errorCode == null,
     )
     return SyncProtocol.encodeMessageUpdated(updated)
 }

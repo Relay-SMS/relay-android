@@ -84,6 +84,7 @@ private const val KEY_CANCELLED_GRANT_EXPIRES =
     "cancelled_grant_expires_at_ms"
 private const val GRACE_MS: Long = 7L * 24 * 60 * 60 * 1000
 
+@Suppress("TooManyFunctions")
 object LicenseStore {
 
     private var prefs: SharedPreferences? = null
@@ -221,9 +222,11 @@ object LicenseStore {
     }
 
     /** The installed key, masked for display; null when none is stored. */
-    fun maskedKey(): String? = installedKey?.let { key ->
+    fun maskedKey(): String? = installedKey?.let { maskedKeyFor(it) }
+
+    /** [key] masked for display (last 4 only), e.g. the deep-link confirm. */
+    fun maskedKeyFor(key: String): String =
         if (key.length <= 8) "••••" else "••••" + key.takeLast(4)
-    }
 
     /**
      * Verifies and, if genuine, installs [key]. Returns the verification

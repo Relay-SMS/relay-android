@@ -418,6 +418,23 @@
                 <data android:pathPrefix="/stickers/" />
             </intent-filter>
 
+            <!-- License activation deep link from the account page on
+                 this phone (Kristin 2026-12-23): the website button
+                 targets this package explicitly with an intent://
+                 URI carrying relay://activate?key=… so the key
+                 never reaches a server, log, or analytics — it
+                 travels browser -> Android intent -> this app only.
+                 MainActivity validates the key shape and routes it
+                 to Relay Pro, where the user confirms before
+                 anything activates. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="relay" />
+                <data android:host="activate" />
+            </intent-filter>
+
             <!-- v1.3.3 bug #4 — apparaît dans le chooser système "Partager" depuis la
                  Galerie, le navigateur, les apps de fichiers, etc. Le user peut envoyer
                  une image / vidéo / fichier directement vers une conversation Relay.

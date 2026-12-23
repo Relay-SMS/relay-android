@@ -177,7 +177,7 @@ private fun ManageCategoriesPill(onClick: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CategoryPill(
+internal fun CategoryPill(
     label: String,
     unreadCount: Int,
     muted: Boolean,

@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import timber.log.Timber
@@ -125,13 +126,18 @@ class E2eMediaCapabilityManager @Inject constructor(
     private val blockedRepo: BlockedNumberRepository,
     private val recorder: E2eFailureRecorder,
 ) {
-    // One bounded re-declare per peer per process when we are
-    // fully announced but the peer never declared compact
-    // binary back (deadlock: both sides announced before the
-    // bit existed / declaration lost, Kristin 2026-12-22 media
-    // key still 2 segments, capability 0). The packet asks
+    // Bounded re-declare when we are fully announced but the
+    // peer never declared compact binary back (deadlock: both
+    // sides announced before the bit existed / declaration or
+    // announce-back lost, Kristin 2026-12-22/23 media key
+    // still 2 segments, capability 0). At most one accepted
+    // re-declare per peer per hour in this process; a refused
+    // send does NOT consume the bound (the 7485018d bound was
+    // consumed before the send, so one radio refusal — or a
+    // thread-open trigger before Diagnostics reset / before
+    // the peer updated — sealed the process). The packet asks
     // for an announce-back so symmetry closes in one round.
-    private val redeclaredThisProcess = mutableSetOf<String>()
+    private val lastRedeclaredAt = mutableMapOf<String, Long>()
 
     /**
      * Thread-open trigger: sends our declaration to an ENCRYPTED
@@ -160,12 +166,29 @@ class E2eMediaCapabilityManager @Inject constructor(
     ): Boolean {
         return runCatching {
             if (peers.state(address) != E2ePeerState.ENCRYPTED) return@runCatching false
-            if (!isFullyAnnounced(address)) return@runCatching announce(address, subId, now)
             val peerCapable = peers.laterCapabilityFlags(address).compactBinaryCapable
-            if (peerCapable || !redeclaredThisProcess.add(address)) {
+            if (!isFullyAnnounced(address)) {
+                // Ask for announce-back whenever the peer has
+                // not declared compact binary: a plain
+                // declaration to a fully-announced peer on an
+                // older build gets no reply, leaving capable
+                // false forever.
+                return@runCatching announce(
+                    address,
+                    subId,
+                    now,
+                    announceBackRequested = !peerCapable,
+                )
+            }
+            if (peerCapable) return@runCatching false
+            val key = address.canonicalPhone()
+            val last = lastRedeclaredAt[key]
+            if (last != null && now - last < REDECLARE_MIN_INTERVAL_MS) {
                 return@runCatching false
             }
-            announce(address, subId, now, announceBackRequested = true)
+            val sent = announce(address, subId, now, announceBackRequested = true)
+            if (sent) lastRedeclaredAt[key] = now
+            sent
         }.getOrDefault(false)
     }
 
@@ -243,20 +266,26 @@ class E2eMediaCapabilityManager @Inject constructor(
             if (channel != null && peers.handshakeChannel(address) == null) {
                 peers.recordHandshakeChannel(address, channel, now)
             }
-            peers.setMediaCapable(address, mediaCapable, now)
-            peers.setGroupCapable(address, groupCapable, now)
+            // Capable flags are monotonic: a stale declaration
+            // from an older build (or a delayed duplicate) must
+            // never overwrite a capability the peer already
+            // declared — that re-sealed the compact-binary
+            // deadlock after it had closed.
+            val existing = peers.laterCapabilityFlags(address)
+            peers.setMediaCapable(address, mediaCapable || peers.isMediaCapable(address), now)
+            peers.setGroupCapable(address, groupCapable || peers.isGroupCapable(address), now)
             peers.setLaterCapabilityFlags(
                 address,
-                groupMediaCapable = groupMediaCapable,
-                chunkRecoveryCapable = chunkRecoveryCapable,
-                editDeleteCapable = editDeleteCapable,
-                mediaDeleteCapable = mediaDeleteCapable,
-                avatarMmsCapable = avatarMmsCapable,
-                groupLeaveCapable = groupLeaveCapable,
-                groupRejoinCapable = groupRejoinCapable,
-                transferKeyCapable = transferKeyCapable,
-                compactMediaKeyCapable = compactMediaKeyCapable,
-                compactBinaryCapable = compactBinaryCapable,
+                groupMediaCapable = groupMediaCapable || existing.groupMediaCapable,
+                chunkRecoveryCapable = chunkRecoveryCapable || existing.chunkRecoveryCapable,
+                editDeleteCapable = editDeleteCapable || existing.editDeleteCapable,
+                mediaDeleteCapable = mediaDeleteCapable || existing.mediaDeleteCapable,
+                avatarMmsCapable = avatarMmsCapable || existing.avatarMmsCapable,
+                groupLeaveCapable = groupLeaveCapable || existing.groupLeaveCapable,
+                groupRejoinCapable = groupRejoinCapable || existing.groupRejoinCapable,
+                transferKeyCapable = transferKeyCapable || existing.transferKeyCapable,
+                compactMediaKeyCapable = compactMediaKeyCapable || existing.compactMediaKeyCapable,
+                compactBinaryCapable = compactBinaryCapable || existing.compactBinaryCapable,
                 now = now,
             )
             Timber.i(
@@ -378,6 +407,9 @@ class E2eMediaCapabilityManager @Inject constructor(
     }
 
     private companion object {
+        /** Minimum spacing between accepted compact-binary re-declares per peer. */
+        const val REDECLARE_MIN_INTERVAL_MS = 60L * 60L * 1000L
+
         /** Error-log tag for a sent capability declaration. */
         const val CAPABILITY_SENT_TAG = "e2e-capability-sent"
 

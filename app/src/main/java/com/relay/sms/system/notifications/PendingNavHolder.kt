@@ -85,6 +85,15 @@ class PendingNavHolder @Inject constructor() {
          * before posting; never logged (the pack key rides in it).
          */
         val stickerPackLink: String? = null,
+        /**
+         * A license key from the account page's "Add to Relay"
+         * button on this phone (`relay://activate?key=…`).
+         * AppRoot opens Relay Pro with it and the user confirms
+         * before activation. Validated by MainActivity's parser
+         * before posting; never logged (the key itself rides
+         * here, and Pending.toString would print it).
+         */
+        val licenseKey: String? = null,
         val postedAt: Long = System.currentTimeMillis(),
     ) {
         fun isExpired(now: Long = System.currentTimeMillis()): Boolean =
@@ -93,7 +102,7 @@ class PendingNavHolder @Inject constructor() {
         /** v1.14.1 — accepte conv tap (id valid) OU emergency tap OU sms: deep-link. */
         val isValid: Boolean
             get() = conversationId > 0L || openEmergency || !sendToAddress.isNullOrBlank() ||
-                !stickerPackLink.isNullOrBlank()
+                !stickerPackLink.isNullOrBlank() || !licenseKey.isNullOrBlank()
     }
 
     private val _pending = MutableStateFlow<Pending?>(null)

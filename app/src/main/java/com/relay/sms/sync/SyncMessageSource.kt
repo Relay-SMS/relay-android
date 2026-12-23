@@ -1262,6 +1262,8 @@ data class MessageState(
     val editRevision: Int = 0,
     /** E2E edit/delete — the stable E2E identity, null for plain / legacy rows. */
     val e2eMessageId: String? = null,
+    /** Terminal send error; distinguishes May-have-sent from definite Failed on clients. */
+    val errorCode: Int? = null,
 )
 
 /** What [SyncMessageSource.readiness] reports: syncable, or why not. */

@@ -21,6 +21,7 @@ import com.relay.sms.data.mms.VerdictOperateur
 import com.relay.sms.data.mms.lireVerdictOperateur
 import com.relay.sms.data.mms.statutDeReponseMms
 import com.relay.sms.di.ApplicationScope
+import com.relay.sms.diagnostics.ThreadOpenDiagnostics
 import com.relay.sms.domain.model.MessageStatus
 import com.relay.sms.domain.model.SendErrorCode
 import com.relay.sms.domain.repository.OutgoingMessageMirror
@@ -32,7 +33,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.File
 import javax.inject.Inject
-
 /**
  * Receives the dispatch result of an outgoing MMS sent via `SmsManager.sendMultimediaMessage`.
  *
@@ -97,6 +97,14 @@ class MmsSentReceiver : BroadcastReceiver() {
         // 2026-10-29 (issue #53) — la réponse de l'opérateur, jointe par Android au résultat.
         val issue = issueDeLEnvoiMms(resultCode, intent.getByteArrayExtra(SmsManager.EXTRA_MMS_DATA))
 
+        ThreadOpenDiagnostics(context).append(
+            "media-send mms-completion local=$localId " +
+                "result=" + if (issue is IssueEnvoiMms.Envoye) {
+                    "sent"
+                } else {
+                    "failed code=${(issue as IssueEnvoiMms.Echec).code}"
+                },
+        )
         val pending = goAsync()
         scope.launch {
             try {
