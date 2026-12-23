@@ -8,6 +8,8 @@
 package com.relay.sms.ui.screens.linkeddevices
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
@@ -73,6 +76,7 @@ import com.google.accompanist.permissions.PermissionStatus
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import com.google.accompanist.permissions.rememberPermissionState
 import com.relay.sms.R
+import com.relay.sms.domain.licensing.LinkingServerPolicy
 import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.sync.DeviceKind
@@ -223,6 +227,7 @@ private fun HubLinkedDevicesScreen(
     } else {
         LinkedDevicesList(
             state = state,
+            isPro = isPro,
             snackbarHost = snackbarHost,
             onBack = onBack,
             onOpenScanner = { if (isPro) scannerOpen = true else proExplainOpen = true },
@@ -360,6 +365,7 @@ private fun HubLinkedDevicesScreen(
 @Composable
 private fun LinkedDevicesList(
     state: LinkedDevicesState,
+    isPro: Boolean,
     snackbarHost: SnackbarHostState,
     onBack: () -> Unit,
     onOpenScanner: () -> Unit,
@@ -411,6 +417,38 @@ private fun LinkedDevicesList(
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
                 )
             }
+            // Download guidance (Kristin, 2026-12-22): one row
+            // above the Server title pointing at the website's
+            // desktop-apps section, so Pro users know where the
+            // desktop apps come from before they try to link one.
+            // Deliberately NOT Pro-gated: on a Free phone this is
+            // the one row on this page that stays clickable,
+            // while enabling the server, pairing, and switching
+            // mode below still explain Pro.
+            val context = LocalContext.current
+            Spacer(Modifier.size(16.dp))
+            RelaySettingsGroup {
+                item(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(DESKTOP_DOWNLOAD_URL)),
+                            )
+                        }.onFailure {
+                            Timber.w(it, "no handler for desktop download URL")
+                        }
+                    },
+                ) {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.Download,
+                        title = stringResource(R.string.linked_devices_download_desktop_title),
+                        subtitle = stringResource(
+                            R.string.linked_devices_download_desktop_subtitle,
+                        ),
+                        chevron = true,
+                    )
+                }
+            }
             RelaySectionLabel(stringResource(R.string.linked_devices_section_server))
             // The photo row shows only after a denial (never before
             // the first ask): key the group on the gating values, as
@@ -423,16 +461,23 @@ private fun LinkedDevicesList(
             // any call permission is missing: the grant is asked
             // from here, so the row is both the prompt and the way
             // back in after a denial.
-            val showCallsRow = state.serverEnabled && !callsGranted
-            key(showContactsWriteRow, showCallsRow) {
+            // Downgrade (Kristin, 2026-12-22): the stored toggle is a
+            // remembered preference; on Free the effective server
+            // reads off and grayed, and calls/start-error rows hide.
+            val serverEffective =
+                LinkingServerPolicy.effectiveEnabled(state.serverEnabled, isPro)
+            val showCallsRow = serverEffective && !callsGranted
+            key(showContactsWriteRow, showCallsRow, isPro, serverEffective) {
                 RelaySettingsGroup {
                     item {
                         RelaySwitchRow(
                             icon = Icons.Outlined.Wifi,
                             title = stringResource(R.string.linked_devices_server_title),
                             subtitle = stringResource(R.string.linked_devices_server_subtitle),
-                            checked = state.serverEnabled,
+                            checked = serverEffective,
                             onCheckedChange = onToggleServer,
+                            enabled = isPro,
+                            showProPill = !isPro,
                         )
                     }
                     // The device link is encrypted end to end (TLS with
@@ -490,7 +535,7 @@ private fun LinkedDevicesList(
             RelayHint(stringResource(R.string.linked_devices_server_hint))
             val startError = state.lastStartError
             if (startError != null &&
-                shouldShowStartError(state.serverEnabled, state.serverRunning, startError)
+                shouldShowStartError(serverEffective, state.serverRunning, startError)
             ) {
                 StartErrorCard(
                     error = startError,
@@ -1085,6 +1130,14 @@ private fun ModeSwitchConfirmDialog(
         },
     )
 }
+
+/**
+ * The website download page, anchored to its desktop-apps section
+ * (`id="desktop"` on the download page; `/download/` redirects
+ * there and the fragment carries through). Internal so the anchor
+ * is pinned by a unit test.
+ */
+internal const val DESKTOP_DOWNLOAD_URL = "https://getrelaysms.com/download/#desktop"
 
 /**
  * Whether the start-failure card shows: only while the server is

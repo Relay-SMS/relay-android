@@ -232,6 +232,7 @@
     <string name="e2e_details_group_blocked">%1$s est bloqué</string>
     <string name="e2e_details_auto_start">Le chiffrement démarrera automatiquement quand %1$s utilisera Relay</string>
     <string name="e2e_details_retry_encryption">Réessayer le chiffrement</string>
+    <string name="warning_card_encryption_title">Chiffrement</string>
     <string name="e2e_rescue_failed_banner">Le chiffrement n\'a pas pu être réparé automatiquement. Ouvrez Détails et touchez Réessayer le chiffrement.</string>
     <string name="e2e_rescue_failed_open_details">Détails</string>
     <string name="e2e_details_retry_via_sms">Réessayer autrement</string>
@@ -473,6 +474,7 @@
     <!-- v1.11.0 — Sujet 3 anti-smishing -->
     <string name="settings_smishing_detection">Détection d\'arnaque (hors-ligne)</string>
     <string name="settings_smishing_detection_desc">Signale les SMS entrants suspects (URL raccourcies, mots d\'urgence, numéros surtaxés, domaines usurpés). Couvre les États-Unis, la France, l\'Allemagne, l\'Italie, l\'Espagne, le Royaume-Uni et l\'Irlande. 100 % local, aucun cloud. Peut produire des faux positifs.</string>
+    <string name="smishing_warning_title">Possiblement frauduleux</string>
     <string name="smishing_banner_title">⚠️ Possiblement frauduleux</string>
     <string name="smishing_banner_subtitle">Toucher pour voir pourquoi</string>
     <string name="smishing_dialog_title">Pourquoi cet avertissement ?</string>
@@ -815,6 +817,8 @@
     <string name="emergency_setup_template_discreet">Discret</string>
     <string name="emergency_setup_location_title">Inclure la position</string>
     <string name="emergency_setup_location_desc">Ajoute une URL Google Maps au SMS. Nécessite la permission Localisation. Si désactivée (ou permission refusée), le SMS est envoyé sans coordonnées.</string>
+    <string name="emergency_location_warning_title">Permission Localisation non accordée</string>
+    <string name="emergency_location_warning_body">Le SMS d\'urgence sera envoyé sans coordonnées. Accordez la permission dans les réglages Android pour corriger.</string>
     <string name="emergency_setup_location_permission_warning">Permission Localisation non accordée. Le SMS d\'urgence sera envoyé sans coordonnées. Accordez la permission dans les réglages Android pour corriger.</string>
     <string name="emergency_setup_contacts_title">Contacts d\'urgence</string>
     <string name="emergency_setup_contacts_empty">Aucun contact configuré.</string>
@@ -1285,6 +1289,8 @@
     <string name="sticker_pack_catalog_error">Impossible de charger les packs Relay. Vérifiez votre connexion et réessayez.</string>
     <string name="sticker_pack_catalog_retry">Réessayer</string>
     <string name="sticker_pack_catalog_browse_more">Découvrir plus de stickers</string>
+    <string name="sticker_pack_catalog_featured">À la une</string>
+    <string name="sticker_pack_catalog_more_packs">Plus de packs</string>
     <string name="sticker_pack_help_title">Ajouter des packs de stickers</string>
     <string name="sticker_pack_help_body">Collez ci-dessus un lien de pack Signal ou Telegram. Créer votre propre pack à partir d\'un ZIP ou d\'images relève de Relay Pro. Trouvez des packs sur :</string>
     <string name="sticker_pack_help_telegram_body">Si un pack Telegram ne peut pas être ajouté ainsi, convertissez-le sur z.tools ou ConvertStickers.com, téléchargez le ZIP, puis choisissez-le ci-dessous avec « Choisir le ZIP Telegram ». Cela installe le pack Telegram gratuitement ; la carte ZIP Ajouter un pack sert à créer votre propre pack et relève de Relay Pro.</string>
@@ -1339,6 +1345,7 @@
     <string name="carrier_blocked_send_paused">Votre opérateur bloque actuellement les messages vers ce contact — réessayez plus tard.</string>
     <string name="carrier_cooldown_title">Pause opérateur</string>
     <string name="carrier_cooldown_body">Votre opérateur a signalé un blocage pour %1$s. Cela signifie généralement que votre ligne a été signalée pour des envois rapides ou volumineux. C’est temporaire, mais cela peut durer de 24 à 48 heures, voire plus.\n\nRelay a mis en pause uniquement son trafic automatique — présence, saisie, accusés de lecture et signaux similaires — pendant 24 heures. Le mode sûr pour l’opérateur ne désactive ni les photos et vidéos HD ni ce que vous envoyez vous-même, mais votre opérateur peut les bloquer tant que le signalement dure.\n\nLe mode se désactive tout seul quand les messages refonctionnent ou à la fin de la pause. Pour le désactiver plus tôt : Réglages → Envoi → Mode sûr pour l’opérateur.</string>
+    <string name="carrier_cooldown_banner_body">Signaux automatiques de Relay en pause ; vos textes et médias HD s’envoient toujours.</string>
     <string name="carrier_cooldown_banner">Pause opérateur — signaux automatiques de Relay en pause ; vos textes et médias HD s’envoient toujours.</string>
     <string name="carrier_cooldown_banner_automatic">Pause opérateur — signaux automatiques de Relay en pause ; vos textes et médias HD s’envoient toujours.</string>
     <string name="sticker_send_failed">Impossible d\'envoyer cet autocollant.</string>
@@ -1631,6 +1638,8 @@
     <string name="linked_devices_title">Appareils liés</string>
     <string name="settings_section_linked_devices">Appareils liés</string>
     <string name="linked_devices_section_server">Serveur</string>
+    <string name="linked_devices_download_desktop_title">Télécharger les applications de bureau</string>
+    <string name="linked_devices_download_desktop_subtitle">Obtenez Relay pour Windows, macOS et Linux pour envoyer des messages depuis votre ordinateur.</string>
     <string name="linked_devices_section_devices">Appareils</string>
     <string name="linked_devices_server_title">Activer le serveur</string>
     <string name="linked_devices_server_subtitle">Autoriser d\'autres appareils à se connecter à cet appareil.</string>

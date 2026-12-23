@@ -236,6 +236,7 @@
     <string name="e2e_details_group_blocked">%1$s is blocked</string>
     <string name="e2e_details_auto_start">Encryption starts automatically when %1$s uses Relay</string>
     <string name="e2e_details_retry_encryption">Retry encryption</string>
+    <string name="warning_card_encryption_title">Encryption</string>
     <string name="e2e_rescue_failed_banner">Encryption couldn\'t be repaired automatically. Open Details and tap Retry encryption.</string>
     <string name="e2e_rescue_failed_open_details">Details</string>
     <string name="e2e_details_retry_via_sms">Retry another way</string>
@@ -488,6 +489,7 @@
     <!-- v1.11.0 — Sujet 3 anti-smishing -->
     <string name="settings_smishing_detection">Scam detection (offline)</string>
     <string name="settings_smishing_detection_desc">Flags suspicious incoming SMS (shortened URLs, urgency wording, premium-rate numbers, lookalike domains). It covers the United States, France, Germany, Italy, Spain, the United Kingdom and Ireland. 100% local, no cloud. May produce false positives.</string>
+    <string name="smishing_warning_title">Possibly fraudulent</string>
     <string name="smishing_banner_title">⚠️ Possibly fraudulent</string>
     <string name="smishing_banner_subtitle">Tap to see why</string>
     <string name="smishing_dialog_title">Why this warning?</string>
@@ -827,6 +829,8 @@
     <string name="emergency_setup_template_discreet">Discreet</string>
     <string name="emergency_setup_location_title">Include location</string>
     <string name="emergency_setup_location_desc">Adds a Google Maps URL to the SMS. Requires Location permission. If turned off (or permission denied), the SMS is sent without coordinates.</string>
+    <string name="emergency_location_warning_title">Location permission not granted</string>
+    <string name="emergency_location_warning_body">The emergency SMS will be sent without coordinates. Grant the permission in Android settings to fix this.</string>
     <string name="emergency_setup_location_permission_warning">Location permission not granted. The emergency SMS will be sent without coordinates. Grant the permission in Android settings to fix this.</string>
     <string name="emergency_setup_contacts_title">Emergency contacts</string>
     <string name="emergency_setup_contacts_empty">No contacts configured.</string>
@@ -1512,6 +1516,8 @@
     <string name="linked_devices_title">Linked devices</string>
     <string name="settings_section_linked_devices">Linked devices</string>
     <string name="linked_devices_section_server">Server</string>
+    <string name="linked_devices_download_desktop_title">Download desktop apps</string>
+    <string name="linked_devices_download_desktop_subtitle">Get Relay for Windows, macOS, and Linux to text from your computer.</string>
     <string name="linked_devices_section_devices">Devices</string>
     <string name="linked_devices_server_title">Enable server</string>
     <string name="linked_devices_server_subtitle">Allow other devices to connect to this device.</string>
@@ -1697,6 +1703,8 @@
     <string name="sticker_pack_catalog_error">Couldn\'t load Relay packs. Check your connection and try again.</string>
     <string name="sticker_pack_catalog_retry">Try again</string>
     <string name="sticker_pack_catalog_browse_more">Browse for more stickers</string>
+    <string name="sticker_pack_catalog_featured">Featured</string>
+    <string name="sticker_pack_catalog_more_packs">More packs</string>
     <string name="sticker_pack_help_title">Adding sticker packs</string>
     <string name="sticker_pack_help_body">Paste a Signal or Telegram pack link above. Making your own pack from a ZIP or images is Relay Pro. Find packs at:</string>
     <string name="sticker_pack_help_telegram_body">If a Telegram pack can\'t be added that way, convert it at z.tools or ConvertStickers.com, download the ZIP, then choose it with Choose Telegram ZIP below. That installs the Telegram pack free; the Add pack ZIP card is for making your own pack and is Relay Pro.</string>
@@ -1784,6 +1792,7 @@
     <string name="carrier_blocked_send_paused">Your carrier is blocking messages to this contact right now — try again later.</string>
     <string name="carrier_cooldown_title">Carrier cooldown</string>
     <string name="carrier_cooldown_body">Your carrier sent a message-blocking notice for %1$s. This usually means your line was flagged for rapid or large sending. It is temporary, but can last 24–48 hours or longer.\n\nRelay has paused only its automatic traffic — presence, typing, read receipts and similar signals — for 24 hours. Carrier-safe mode does not turn off HD photos &amp; videos or anything you send yourself, though your carrier may block those too while the flag lasts.\n\nCarrier-safe mode turns itself off when texting works again or the cooldown ends. To turn it off sooner, go to Settings → Sending → Carrier-safe mode.</string>
+    <string name="carrier_cooldown_banner_body">Automatic Relay signals paused; your texts and HD media still send.</string>
     <string name="carrier_cooldown_banner">Carrier cooldown — automatic Relay signals paused; your texts and HD media still send.</string>
     <string name="carrier_cooldown_banner_automatic">Carrier cooldown — automatic Relay signals paused; your texts and HD media still send.</string>
     <string name="sticker_too_large">This sticker is too large to send. If they had Relay, it could send in parts.</string>

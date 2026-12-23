@@ -238,6 +238,7 @@
     <string name="e2e_details_group_blocked">%1$s è bloccato</string>
     <string name="e2e_details_auto_start">La crittografia partirà automaticamente quando %1$s userà Relay</string>
     <string name="e2e_details_retry_encryption">Riprova la crittografia</string>
+    <string name="warning_card_encryption_title">Crittografia</string>
     <string name="e2e_rescue_failed_banner">La crittografia non è stata riparata automaticamente. Apri Dettagli e tocca Riprova crittografia.</string>
     <string name="e2e_rescue_failed_open_details">Dettagli</string>
     <string name="e2e_details_retry_via_sms">Riprova in un altro modo</string>
@@ -482,6 +483,7 @@
     <!-- v1.11.0 — Sujet 3 anti-smishing -->
     <string name="settings_smishing_detection">Rilevamento truffe (offline)</string>
     <string name="settings_smishing_detection_desc">Segnala gli SMS in arrivo sospetti (link accorciati, toni di urgenza, numeri a sovrapprezzo, domini che imitano quelli veri). Copre Stati Uniti, Francia, Germania, Italia, Spagna, Regno Unito e Irlanda. 100% locale, nessun cloud. Può produrre falsi positivi.</string>
+    <string name="smishing_warning_title">Forse fraudolento</string>
     <string name="smishing_banner_title">⚠️ Forse fraudolento</string>
     <string name="smishing_banner_subtitle">Tocchi per sapere perché</string>
     <string name="smishing_dialog_title">Perché questo avviso?</string>
@@ -825,6 +827,8 @@
     <string name="emergency_setup_template_discreet">Discreto</string>
     <string name="emergency_setup_location_title">Includi la posizione</string>
     <string name="emergency_setup_location_desc">Aggiunge all\'SMS un indirizzo Google Maps. Richiede l\'autorizzazione alla posizione. Se è disattivata (o l\'autorizzazione è negata), l\'SMS parte senza coordinate.</string>
+    <string name="emergency_location_warning_title">Autorizzazione alla posizione non concessa</string>
+    <string name="emergency_location_warning_body">L\'SMS di emergenza partirà senza coordinate. La conceda nelle impostazioni Android per risolvere.</string>
     <string name="emergency_setup_location_permission_warning">Autorizzazione alla posizione non concessa. L\'SMS di emergenza partirà senza coordinate. La conceda nelle impostazioni Android per risolvere.</string>
     <string name="emergency_setup_contacts_title">Contatti di emergenza</string>
     <string name="emergency_setup_contacts_empty">Nessun contatto configurato.</string>
@@ -1300,6 +1304,8 @@
     <string name="sticker_pack_catalog_error">Impossibile caricare i pacchetti Relay. Controlla la connessione e riprova.</string>
     <string name="sticker_pack_catalog_retry">Riprova</string>
     <string name="sticker_pack_catalog_browse_more">Scopri altri sticker</string>
+    <string name="sticker_pack_catalog_featured">In evidenza</string>
+    <string name="sticker_pack_catalog_more_packs">Altri pacchetti</string>
     <string name="sticker_pack_help_title">Aggiungere pacchetti di sticker</string>
     <string name="sticker_pack_help_body">Incolla qui sopra un link di un pacchetto Signal o Telegram. Creare il tuo pacchetto da uno ZIP o da immagini è Relay Pro. Trova pacchetti su:</string>
     <string name="sticker_pack_help_telegram_body">Se un pacchetto Telegram non può essere aggiunto in questo modo, convertilo su z.tools o ConvertStickers.com, scarica lo ZIP e sceglilo qui sotto con «Scegli lo ZIP Telegram». Questo installa il pacchetto Telegram gratis; la scheda ZIP Aggiungi pacchetto serve a creare un pacchetto tuo ed è Relay Pro.</string>
@@ -1354,6 +1360,7 @@
     <string name="carrier_blocked_send_paused">Il tuo operatore sta bloccando i messaggi a questo contatto in questo momento — riprova più tardi.</string>
     <string name="carrier_cooldown_title">Pausa operatore</string>
     <string name="carrier_cooldown_body">Il tuo operatore ha segnalato un blocco per %1$s. Di solito significa che la tua linea è stata segnalata per invii rapidi o grandi. È temporaneo, ma può durare da 24 a 48 ore o più.\n\nRelay ha messo in pausa solo il suo traffico automatico — presenza, digitazione, conferme di lettura e segnali simili — per 24 ore. La modalità sicura per l’operatore non disattiva foto e video HD né ciò che invii tu, ma l’operatore potrebbe bloccarli finché dura la segnalazione.\n\nLa modalità si disattiva da sola quando i messaggi tornano a funzionare o la pausa finisce. Per disattivarla prima: Impostazioni → Invio → Modalità sicura per l’operatore.</string>
+    <string name="carrier_cooldown_banner_body">Segnali automatici di Relay in pausa; i tuoi testi e media HD si inviano ancora.</string>
     <string name="carrier_cooldown_banner">Pausa operatore — segnali automatici di Relay in pausa; i tuoi testi e media HD si inviano ancora.</string>
     <string name="carrier_cooldown_banner_automatic">Pausa operatore — segnali automatici di Relay in pausa; i tuoi testi e media HD si inviano ancora.</string>
     <string name="sticker_send_failed">Impossibile inviare questo adesivo.</string>
@@ -1656,6 +1663,8 @@
     <string name="linked_devices_title">Dispositivi collegati</string>
     <string name="settings_section_linked_devices">Dispositivi collegati</string>
     <string name="linked_devices_section_server">Server</string>
+    <string name="linked_devices_download_desktop_title">Scarica le app desktop</string>
+    <string name="linked_devices_download_desktop_subtitle">Ottieni Relay per Windows, macOS e Linux per inviare messaggi dal computer.</string>
     <string name="linked_devices_section_devices">Dispositivi</string>
     <string name="linked_devices_server_title">Attivare il server</string>
     <string name="linked_devices_server_subtitle">Consenti ad altri dispositivi di connettersi a questo dispositivo.</string>
