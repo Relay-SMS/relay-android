@@ -244,6 +244,9 @@ object E2eHandshake {
      */
     private const val COMPACT_BINARY_FLAG: Int = 0x08
 
+    /** Flags2 bit 4: sender asks receiver to announce back even if fully announced. */
+    private const val ANNOUNCE_BACK_REQUEST_FLAG: Int = 0x10
+
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
      * Retry (round 47). A non-const val — `0x80` does not fit a Byte
@@ -413,6 +416,8 @@ object E2eHandshake {
             val compactMediaKeyCapable: Boolean = false,
             /** Compact binary packets incl. binary media key (flags2 bit 3). */
             val compactBinaryCapable: Boolean = false,
+            /** Sender requests an announce-back (flags2 bit 4). */
+            val announceBackRequested: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -497,7 +502,7 @@ object E2eHandshake {
      * a peer with no session is meaningless, and the receiver
      * only trusts it alongside an ENCRYPTED state.
      */
-    fun encodeCapabilityDeclaration(): ByteArray {
+    fun encodeCapabilityDeclaration(announceBackRequested: Boolean = false): ByteArray {
         return ByteArray(CAPABILITY_SIZE).apply {
             MAGIC.copyInto(this, 0)
             this[4] = VERSION
@@ -512,7 +517,8 @@ object E2eHandshake {
             this[CAPABILITY_FLAGS_OFFSET + 1] =
                 (
                     GROUP_REJOIN_FLAG or TRANSFER_KEY_FLAG or
-                        COMPACT_MEDIA_KEY_FLAG or COMPACT_BINARY_FLAG
+                        COMPACT_MEDIA_KEY_FLAG or COMPACT_BINARY_FLAG or
+                        (if (announceBackRequested) ANNOUNCE_BACK_REQUEST_FLAG else 0)
                     )
                     .toByte()
         }
@@ -721,6 +727,8 @@ object E2eHandshake {
                 (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and COMPACT_MEDIA_KEY_FLAG) != 0,
                 compactBinaryCapable =
                 (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and COMPACT_BINARY_FLAG) != 0,
+                announceBackRequested =
+                (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and ANNOUNCE_BACK_REQUEST_FLAG) != 0,
             )
         }
 

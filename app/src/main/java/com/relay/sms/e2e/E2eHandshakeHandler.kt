@@ -419,6 +419,7 @@ class E2eHandshakeHandler @Inject constructor(
                     transferKeyCapable = packet.transferKeyCapable,
                     compactMediaKeyCapable = packet.compactMediaKeyCapable,
                     compactBinaryCapable = packet.compactBinaryCapable,
+                    announceBackRequested = packet.announceBackRequested,
                     channel = channel,
                 )
                 true

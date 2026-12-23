@@ -125,6 +125,13 @@ class E2eMediaCapabilityManager @Inject constructor(
     private val blockedRepo: BlockedNumberRepository,
     private val recorder: E2eFailureRecorder,
 ) {
+    // One bounded re-declare per peer per process when we are
+    // fully announced but the peer never declared compact
+    // binary back (deadlock: both sides announced before the
+    // bit existed / declaration lost, Kristin 2026-12-22 media
+    // key still 2 segments, capability 0). The packet asks
+    // for an announce-back so symmetry closes in one round.
+    private val redeclaredThisProcess = mutableSetOf<String>()
 
     /**
      * Thread-open trigger: sends our declaration to an ENCRYPTED
@@ -153,8 +160,12 @@ class E2eMediaCapabilityManager @Inject constructor(
     ): Boolean {
         return runCatching {
             if (peers.state(address) != E2ePeerState.ENCRYPTED) return@runCatching false
-            if (isFullyAnnounced(address)) return@runCatching false
-            announce(address, subId, now)
+            if (!isFullyAnnounced(address)) return@runCatching announce(address, subId, now)
+            val peerCapable = peers.laterCapabilityFlags(address).compactBinaryCapable
+            if (peerCapable || !redeclaredThisProcess.add(address)) {
+                return@runCatching false
+            }
+            announce(address, subId, now, announceBackRequested = true)
         }.getOrDefault(false)
     }
 
@@ -217,6 +228,7 @@ class E2eMediaCapabilityManager @Inject constructor(
         transferKeyCapable: Boolean = false,
         compactMediaKeyCapable: Boolean = false,
         compactBinaryCapable: Boolean = false,
+        announceBackRequested: Boolean = false,
         channel: HandshakeChannel? = null,
     ) {
         runCatching {
@@ -260,7 +272,9 @@ class E2eMediaCapabilityManager @Inject constructor(
             // recorded this packet under `e2e-capability-received`
             // (with the address and the flags) before calling us —
             // one incoming packet, one entry.
-            if (peers.state(address) == E2ePeerState.ENCRYPTED && !isFullyAnnounced(address)) {
+            if (peers.state(address) == E2ePeerState.ENCRYPTED &&
+                (announceBackRequested || !isFullyAnnounced(address))
+            ) {
                 announce(address, subId, now)
             }
         }.onFailure { Timber.w(it, "E2E: capability declaration handling failed") }
@@ -292,7 +306,12 @@ class E2eMediaCapabilityManager @Inject constructor(
      * Returns `true` when at least one send went out. Blocked
      * peers get nothing.
      */
-    private suspend fun announce(address: String, subId: Int?, now: Long): Boolean {
+    private suspend fun announce(
+        address: String,
+        subId: Int?,
+        now: Long,
+        announceBackRequested: Boolean = false,
+    ): Boolean {
         if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
             recorder.recordEvent(
                 CAPABILITY_BLOCKED_TAG,
@@ -300,7 +319,7 @@ class E2eMediaCapabilityManager @Inject constructor(
             )
             return false
         }
-        val packet = E2eHandshake.encodeCapabilityDeclaration()
+        val packet = E2eHandshake.encodeCapabilityDeclaration(announceBackRequested)
         // Which channels accepted the declaration, for the log
         // line: the no-proven-channel branch attempts BOTH, so
         // both names can appear even when only one was accepted.

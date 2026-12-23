@@ -443,6 +443,7 @@ class E2eHandshakeHandlerSessionTest {
                 true,
                 true,
                 true,
+                false,
                 HandshakeChannel.DATA_SMS,
             )
         }
@@ -476,6 +477,7 @@ class E2eHandshakeHandlerSessionTest {
                 true,
                 true,
                 true,
+                false,
                 HandshakeChannel.TEXT_SMS,
             )
         }

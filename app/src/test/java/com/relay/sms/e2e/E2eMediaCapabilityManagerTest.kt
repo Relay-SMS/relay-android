@@ -65,6 +65,7 @@ class E2eMediaCapabilityManagerTest {
             transferKeyAnnounced: Boolean = false,
             compactMediaKeyAnnounced: Boolean = false,
             compactBinaryAnnounced: Boolean = false,
+            compactBinaryCapable: Boolean = false,
             handshakeChannel: String? = null,
         ) {
             peerDao.peers[BOB] = E2ePeerEntity(
@@ -82,6 +83,7 @@ class E2eMediaCapabilityManagerTest {
                 transferKeyAnnounced = transferKeyAnnounced,
                 compactMediaKeyAnnounced = compactMediaKeyAnnounced,
                 compactBinaryAnnounced = compactBinaryAnnounced,
+                compactBinaryCapable = compactBinaryCapable,
                 handshakeChannel = handshakeChannel,
                 updatedAt = NOW,
             )
@@ -165,6 +167,7 @@ class E2eMediaCapabilityManagerTest {
             transferKeyAnnounced = true,
             compactMediaKeyAnnounced = true,
             compactBinaryAnnounced = true,
+            compactBinaryCapable = true,
         )
 
         val sent = harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)
@@ -175,6 +178,54 @@ class E2eMediaCapabilityManagerTest {
         // A no-op records nothing: every thread-open on an
         // announced peer would otherwise spam the log.
         verify(exactly = 0) { harness.recorder.recordEvent(any(), any()) }
+    }
+
+    @Test
+    fun `fully announced but peer never declared compact binary redeclares once asking announce back`() = runTest {
+        val harness = Harness()
+        harness.seedPeer(
+            mediaAnnounced = true, groupAnnounced = true, groupMediaAnnounced = true,
+            chunkRecoveryAnnounced = true, editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true, avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true, groupRejoinAnnounced = true,
+            transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
+            compactBinaryAnnounced = true, compactBinaryCapable = false,
+            handshakeChannel = "DATA_SMS",
+        )
+        assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isTrue()
+        assertThat(harness.sender.sent).hasSize(1)
+        val decoded = E2eHandshake.decode(harness.sender.sent[0].data)
+            as E2eHandshake.HandshakePacket.Capability
+        assertThat(decoded.compactBinaryCapable).isTrue()
+        assertThat(decoded.announceBackRequested).isTrue()
+        // Bounded: second trigger this process sends nothing.
+        assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isFalse()
+        assertThat(harness.sender.sent).hasSize(1)
+    }
+
+    @Test
+    fun `announce back request fires even when fully announced`() = runTest {
+        val harness = Harness()
+        harness.seedPeer(
+            mediaAnnounced = true, groupAnnounced = true, groupMediaAnnounced = true,
+            chunkRecoveryAnnounced = true, editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true, avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true, groupRejoinAnnounced = true,
+            transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
+            compactBinaryAnnounced = true, compactBinaryCapable = true,
+            handshakeChannel = "DATA_SMS",
+        )
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            compactBinaryCapable = true,
+            announceBackRequested = true,
+        )
+        assertThat(harness.sender.sent).hasSize(1)
+        val decoded = E2eHandshake.decode(harness.sender.sent[0].data)
+            as E2eHandshake.HandshakePacket.Capability
+        assertThat(decoded.announceBackRequested).isFalse()
     }
 
     @Test

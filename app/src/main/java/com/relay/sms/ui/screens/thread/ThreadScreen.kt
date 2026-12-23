@@ -1109,7 +1109,11 @@ fun ThreadScreen(
             leadingItemCount,
         )
         val leaderInfo = listState.layoutInfo.visibleItemsInfo
-            .firstOrNull { it.key == key }
+            .firstOrNull {
+                it.key == key ||
+                    it.key == state.landedOptimisticKeys[key]
+                        ?.let { tileId -> "optimistic-send-$tileId" }
+            }
         val leaderSize = leaderInfo?.size ?: 0
         val bottomContentPaddingPx = bottomBarHeightPx +
             with(expansionDensity) { 24.dp.roundToPx() }
@@ -1233,7 +1237,11 @@ fun ThreadScreen(
             val anchorJob = scope.launch {
                 snapshotFlow {
                     val leader = listState.layoutInfo.visibleItemsInfo
-                        .firstOrNull { item -> item.key == key }
+                        .firstOrNull { item ->
+                            item.key == key ||
+                                item.key == state.landedOptimisticKeys[key]
+                                    ?.let { tileId -> "optimistic-send-$tileId" }
+                        }
                     Triple(progress.value, leader?.offset, leader?.size)
                 }.collect { (_, leaderOffset, leaderSize) ->
                     if (
@@ -2509,7 +2517,10 @@ fun ThreadScreen(
         items(
             visibleOptimisticSends.asReversed(),
             key = { "optimistic-send-${it.id}" },
-            contentType = { "optimistic-send" },
+            // Same bucket as the real media row it swaps
+            // with, so the item composition is reused in
+            // place at the swap instead of recycled.
+            contentType = { "media" },
         ) { send ->
             OptimisticSendTile(
                 send = send,
@@ -2596,7 +2607,16 @@ fun ThreadScreen(
         // chronological index is `lastIndex - index` (see below).
         itemsIndexed(
             reversedMessages,
-            key = { _, m -> m.id },
+            // A just-landed media row keeps its optimistic
+            // tile's item key: same key + same height at the
+            // swap keeps the LazyColumn anchor, instead of
+            // removing the anchor item and flashing the
+            // pre-send scroll position for a frame (Kristin
+            // 2026-12-22).
+            key = { _, m ->
+                state.landedOptimisticKeys[m.id]
+                    ?.let { "optimistic-send-$it" } ?: m.id
+            },
             // Audit PERF-M1 (v1.14.8) — `contentType` indique au recycleur Compose que
             // les bulles audio / media / texte sont 3 layouts distincts. Sans ce hint
             // Compose tente de réutiliser des compositions incompatibles → allocations

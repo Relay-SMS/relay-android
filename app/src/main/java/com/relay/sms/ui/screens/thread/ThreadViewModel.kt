@@ -898,6 +898,14 @@ class ThreadViewModel @Inject constructor(
          */
         val optimisticSends: List<OptimisticSend> = emptyList(),
         /**
+         * Real-row message id -> retired optimistic tile id,
+         * so the list keys the landed row with the tile's
+         * item key and the swap keeps the scroll anchor
+         * (see landedOptimisticKeyPairs). Bounded, newest
+         * kept.
+         */
+        val landedOptimisticKeys: Map<Long, Long> = emptyMap(),
+        /**
          * Kristin 2026-12-08 — a picked file over 64 MB waiting on
          * the large-file warning (its size in bytes), or null.
          * Proceed resumes staging it; Cancel drops it. Several
@@ -1898,6 +1906,11 @@ class ThreadViewModel @Inject constructor(
                     // real row lands in the window.
                     optimisticSends =
                     pruneLandedOptimisticSends(it.optimisticSends, msgs),
+                    landedOptimisticKeys = (
+                        it.landedOptimisticKeys +
+                            landedOptimisticKeyPairs(it.optimisticSends, msgs)
+                        ).entries.toList().takeLast(LANDED_OPTIMISTIC_KEY_LIMIT)
+                        .associate { entry -> entry.key to entry.value },
                     hasMoreMessages = window.hasMore,
                     hasMoreNewerMessages = window.hasMoreNewer,
                     // Only the emission carrying the widened newer
@@ -2298,15 +2311,34 @@ class ThreadViewModel @Inject constructor(
      * landed; the delayed removal is only a bound so a row
      * whose name never matches cannot leave a stuck tile.
      */
-    private fun finishOptimisticSend(id: Long?, @Suppress("UNUSED_PARAMETER") success: Boolean) {
+    private fun finishOptimisticSend(id: Long?, success: Boolean) {
         if (id == null) return
-        // Success means the real row is mirrored already: retire
-        // the tile NOW. The old 4s linger showed the optimistic
-        // tile and the real bubble side by side (duplicate
-        // sticker at two sizes, Kristin 2026-12-10) whenever the
-        // name match missed (encrypted rows carry a wire name,
-        // not the display name).
-        removeOptimisticSend(id)
+        if (!success) {
+            removeOptimisticSend(id)
+            return
+        }
+        // Success means the real row is mirrored in the
+        // database, but the window emission carrying it may
+        // not have reached state yet. Removing the tile now
+        // left a frame with NEITHER tile nor row — the list
+        // collapsed by one tile height and flashed the
+        // pre-send position (Kristin 2026-12-22). Retire
+        // only once the row is in state (the prune in the
+        // window collector does that atomically, with the
+        // landed-key anchor); the delayed removal is only a
+        // bound for a row whose match never lands, so no
+        // stuck tile. A duplicate can show only in that
+        // missed-match bound, never on the normal path.
+        val send = _state.value.optimisticSends.firstOrNull { it.id == id }
+            ?: return
+        if (optimisticSendLanded(send, _state.value.messages)) {
+            removeOptimisticSend(id)
+            return
+        }
+        viewModelScope.launch {
+            delay(OPTIMISTIC_SEND_LINGER_MS)
+            removeOptimisticSend(id)
+        }
     }
 
     /**
@@ -8008,6 +8040,12 @@ class ThreadViewModel @Inject constructor(
         // over 64 MB warns (Kristin 2026-12-08), over 512 MB refuses.
 
         private const val COPIE_TAMPON_BYTES = 64 * 1024
+
+        /** Bound for a successful tile whose row match never lands. */
+        private const val OPTIMISTIC_SEND_LINGER_MS = 4_000L
+
+        /** Landed-row anchor keys kept (newest sends). */
+        private const val LANDED_OPTIMISTIC_KEY_LIMIT = 32
 
         /**
          * X2 audit v1.3.1 — fenêtre de dédup pour les envois SMS de réaction. Un user qui

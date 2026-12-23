@@ -14,6 +14,7 @@ import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.stickers.HD_MEDIA_TILE_HEIGHT_DP
 import com.relay.sms.stickers.HD_MEDIA_TILE_WIDTH_DP
+import com.relay.sms.stickers.mediaTileCacheKey
 import org.junit.jupiter.api.Test
 
 /**
@@ -238,5 +239,31 @@ class OptimisticSendTest {
         )
         val pruned = pruneLandedOptimisticSends(listOf(first, second), listOf(row))
         assertThat(pruned).containsExactly(second)
+    }
+
+    @Test
+    fun `landed row pairs with its tile id for the list anchor`() {
+        // Kristin 2026-12-22 — the real row must inherit the
+        // tile's LazyColumn item key at the swap, or removing
+        // the anchor item flashes the pre-send position.
+        val pairs = landedOptimisticKeyPairs(
+            listOf(plainSend()),
+            listOf(message(11L, fileName = "photo.jpg")),
+        )
+        assertThat(pairs).containsExactly(11L, 1L)
+    }
+
+    @Test
+    fun `media tile cache key survives the promotion rename`() {
+        // Promotion renames staged -> durable in the send tap;
+        // length+mtime are preserved by rename, path is not.
+        // Chip, Processing tile and real bubble must read the
+        // one cache entry the chip decoded.
+        assertThat(mediaTileCacheKey(123_456L, 1_700_000_000_000L))
+            .isEqualTo(mediaTileCacheKey(123_456L, 1_700_000_000_000L))
+        assertThat(mediaTileCacheKey(123_456L, 1_700_000_000_000L))
+            .isNotEqualTo(mediaTileCacheKey(123_457L, 1_700_000_000_000L))
+        assertThat(mediaTileCacheKey(123_456L, 1_700_000_000_000L))
+            .isNotEqualTo(mediaTileCacheKey(123_456L, 1_700_000_000_001L))
     }
 }
