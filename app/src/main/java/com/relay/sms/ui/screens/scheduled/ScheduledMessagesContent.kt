@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -211,7 +210,8 @@ private fun SectionHeader(
  * the 6dp tail on the speaker side ([scheduledBubbleShape], the same
  * values as [com.relay.sms.ui.components.MessageBubble]'s Solo
  * shape), the same vertical gradient over the fill, the same
- * 16dp / 12dp inner padding, the same 320dp max width, the same
+ * 16dp / 12dp inner padding, the full row width (Kristin
+ * 2026-12-23: no large empty gap on the right), the same
  * body text style — and NO alpha modifier anywhere, so it renders
  * at full opacity, unlike the item-21 inline display.
  *
@@ -282,7 +282,7 @@ private fun ScheduledRow(
         Column(modifier = Modifier.weight(1f)) {
             Box(
                 modifier = Modifier
-                    .widthIn(min = 32.dp, max = 320.dp)
+                    .fillMaxWidth()
                     .semantics { testTag = "scheduled-bubble-${message.id}" }
                     .clip(scheduledBubbleShape())
                     .drawBehind { drawRect(outgoingBrush) }

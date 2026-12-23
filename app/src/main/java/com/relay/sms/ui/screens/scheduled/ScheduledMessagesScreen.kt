@@ -9,10 +9,16 @@
 package com.relay.sms.ui.screens.scheduled
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -41,6 +47,7 @@ import com.relay.sms.core.ext.oneShotEvents
 import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ScheduledMessageRepository
@@ -60,7 +67,12 @@ import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.TopSearchPill
 import com.relay.sms.ui.components.bottomMenuSelectAction
 import com.relay.sms.ui.components.bottomMenuVisible
+import com.relay.sms.ui.screens.conversations.CategoryPill
 import com.relay.sms.ui.screens.conversations.MainMenuViewModel
+import com.relay.sms.ui.screens.license.ProExplainDialog
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.util.rememberChatFormatters
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -373,47 +385,67 @@ fun ScheduledMessagesScreen(
     // happens here, in front of [ScheduledMessagesContent], so the
     // content file itself is untouched.
     var scheduledQuery by rememberSaveable { mutableStateOf("") }
-    val visiblePending = remember(scheduledQuery, pending, recipients) {
-        if (scheduledQuery.isBlank()) {
-            pending
-        } else {
-            pending.filter { scheduledQueryMatches(it, recipients[it.id].orEmpty(), scheduledQuery) }
+    // Kristin 2026-12-23 — All | One-Time | Recurring pills below
+    // the search, in the category buttons' exact style, shown at
+    // all times so people see the feature. Recurring stays Pro
+    // (one-time free — boundary unchanged): on Free its pill is
+    // dimmed with the PRO tag and tapping explains instead of
+    // filtering, and a filter left on Recurring when Pro lapses
+    // falls back to All so existing schedules stay visible there.
+    var scheduledFilterName by rememberSaveable {
+        mutableStateOf(ScheduledFilter.ALL.name)
+    }
+    val isPro = rememberIsPro()
+    val scheduledFilter = ScheduledFilter.entries
+        .firstOrNull { it.name == scheduledFilterName }
+        ?.takeIf { isPro || it != ScheduledFilter.RECURRING }
+        ?: ScheduledFilter.ALL
+    val visiblePending = remember(scheduledQuery, scheduledFilter, pending, recipients) {
+        pending.filter {
+            scheduledFilterMatches(it, scheduledFilter) &&
+                scheduledQueryMatches(it, recipients[it.id].orEmpty(), scheduledQuery)
         }
     }
-    val visibleFailed = remember(scheduledQuery, failed, recipients) {
-        if (scheduledQuery.isBlank()) {
-            failed
-        } else {
-            failed.filter { scheduledQueryMatches(it, recipients[it.id].orEmpty(), scheduledQuery) }
+    val visibleFailed = remember(scheduledQuery, scheduledFilter, failed, recipients) {
+        failed.filter {
+            scheduledFilterMatches(it, scheduledFilter) &&
+                scheduledQueryMatches(it, recipients[it.id].orEmpty(), scheduledQuery)
         }
     }
 
     Scaffold(
         topBar = {
-            // Round 72 — no title bar and no back button on a
-            // top-level tab: the top is the search pill, like the
-            // conversation list's.
-            TopSearchPill(
-                query = scheduledQuery,
-                onQueryChange = { scheduledQuery = it },
-                trailingMenu = {
-                    val sortMode by mainMenuViewModel.sortMode.collectAsStateWithLifecycle()
-                    val menuClientMode by mainMenuViewModel.isClientMode
-                        .collectAsStateWithLifecycle()
-                    MainOverflowMenuButton(
-                        sortMode = sortMode,
-                        isClientMode = menuClientMode,
-                        archived = false,
-                        snackbarHost = snackbarHost,
-                        onMarkAllRead = mainMenuViewModel::markAllAsRead,
-                        onNewGroup = onComposeGroup,
-                        onNewNote = onNewNote,
-                        onOpenArchived = onOpenArchived,
-                        onOpenSettings = onOpenSettings,
-                        onSortModeChange = mainMenuViewModel::setSortMode,
-                    )
-                },
-            )
+            Column {
+                // Round 72 — no title bar and no back button on a
+                // top-level tab: the top is the search pill, like the
+                // conversation list's.
+                TopSearchPill(
+                    query = scheduledQuery,
+                    onQueryChange = { scheduledQuery = it },
+                    trailingMenu = {
+                        val sortMode by mainMenuViewModel.sortMode.collectAsStateWithLifecycle()
+                        val menuClientMode by mainMenuViewModel.isClientMode
+                            .collectAsStateWithLifecycle()
+                        MainOverflowMenuButton(
+                            sortMode = sortMode,
+                            isClientMode = menuClientMode,
+                            archived = false,
+                            snackbarHost = snackbarHost,
+                            onMarkAllRead = mainMenuViewModel::markAllAsRead,
+                            onNewGroup = onComposeGroup,
+                            onNewNote = onNewNote,
+                            onOpenArchived = onOpenArchived,
+                            onOpenSettings = onOpenSettings,
+                            onSortModeChange = mainMenuViewModel::setSortMode,
+                        )
+                    },
+                )
+                ScheduledFilterRow(
+                    selected = scheduledFilter,
+                    isPro = isPro,
+                    onSelect = { scheduledFilterName = it.name },
+                )
+            }
         },
         // Round 17 — the shared host: rounded bar + red for errors, like
         // every other screen (the plain host rendered square and blue).
@@ -456,7 +488,24 @@ fun ScheduledMessagesScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (scheduledQuery.isNotBlank()) {
+                if (
+                    scheduledQuery.isBlank() &&
+                    scheduledFilter == ScheduledFilter.RECURRING
+                ) {
+                    // Kristin 2026-12-23 — the Recurring tab's empty
+                    // state sells the idea with examples.
+                    RelayEmptyState(
+                        iconRes = R.drawable.ic_empty_scheduled,
+                        headline = stringResource(R.string.scheduled_recurring_empty),
+                        body = stringResource(
+                            R.string.scheduled_recurring_empty_explainer,
+                        ),
+                        iconSize = 67.dp,
+                    )
+                } else if (
+                    scheduledQuery.isNotBlank() ||
+                    scheduledFilter != ScheduledFilter.ALL
+                ) {
                     // Round 72 — a query with no matches says so,
                     // instead of the "no scheduled messages"
                     // explainer (schedules exist — the filter just
@@ -564,6 +613,66 @@ fun ScheduledMessagesScreen(
                     onClick = { confirmDeleteFor = null },
                 )
             },
+        )
+    }
+}
+
+/**
+ * Kristin 2026-12-23 — All | One-Time | Recurring below the
+ * search pill, always shown, reusing the conversation list's
+ * [CategoryPill] itself (48dp row, 16dp side padding, 8dp gaps,
+ * grey unselected / brand-blue selected) so the buttons match
+ * the category buttons exactly, not approximately. On Free the
+ * Recurring pill follows the existing Pro pattern: dimmed to
+ * 50%, PRO tag badging its corner, tap opens the explain dialog
+ * instead of filtering.
+ */
+@Composable
+private fun ScheduledFilterRow(
+    selected: ScheduledFilter,
+    isPro: Boolean,
+    onSelect: (ScheduledFilter) -> Unit,
+) {
+    var explainOpen by remember { mutableStateOf(false) }
+    val labels = listOf(
+        ScheduledFilter.ALL to stringResource(R.string.category_all),
+        ScheduledFilter.ONE_TIME to stringResource(R.string.scheduled_filter_one_time),
+        ScheduledFilter.RECURRING to stringResource(R.string.scheduled_filter_recurring),
+    )
+    LazyRow(
+        modifier = Modifier.height(48.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(labels, key = { it.first.name }) { (filter, label) ->
+            val gated = filter == ScheduledFilter.RECURRING && !isPro
+            Box(contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.proDim(!gated)) {
+                    CategoryPill(
+                        label = label,
+                        unreadCount = 0,
+                        muted = false,
+                        selected = filter == selected,
+                        onSelect = {
+                            if (gated) explainOpen = true else onSelect(filter)
+                        },
+                        onLongPress = {},
+                    )
+                }
+                if (gated) {
+                    ProPill(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+    if (explainOpen) {
+        ProExplainDialog(
+            feature = ProFeature.RECURRING_SCHEDULED,
+            onDismiss = { explainOpen = false },
         )
     }
 }

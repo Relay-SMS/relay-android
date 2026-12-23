@@ -200,6 +200,46 @@ class EmergencyViewModel @Inject constructor(
         _draft.value = _draft.value.copy(includeLocation = include)
     }
 
+    // ──────────── Emergency settings moved out of Security & privacy ────────────
+    // These toggles apply immediately (as they did in Settings); they are not
+    // part of the setup draft, so leaving without Save does not undo them.
+
+    val shortcutEnabled: StateFlow<Boolean> = settings.flow
+        .map { it.security.emergencyShortcutEnabled }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
+
+    val localNumberEnabled: StateFlow<Boolean> = settings.flow
+        .map { it.security.emergencyCallPoliceEnabled }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
+
+    val sendIAmOkSms: StateFlow<Boolean> = settings.flow
+        .map { it.security.sendIAmOkSmsOnReset }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), true)
+
+    fun setShortcutEnabled(enabled: Boolean) {
+        appScope.launch {
+            settings.update { s ->
+                s.copy(security = s.security.copy(emergencyShortcutEnabled = enabled))
+            }
+        }
+    }
+
+    fun setLocalNumberEnabled(enabled: Boolean) {
+        appScope.launch {
+            settings.update { s ->
+                s.copy(security = s.security.copy(emergencyCallPoliceEnabled = enabled))
+            }
+        }
+    }
+
+    fun setSendIAmOkSms(enabled: Boolean) {
+        appScope.launch {
+            settings.update { s ->
+                s.copy(security = s.security.copy(sendIAmOkSmsOnReset = enabled))
+            }
+        }
+    }
+
     /**
      * Sauvegarde la config draft. v1.10.0 audit S3 — préserve
      * `lastTriggeredAt` + `monotonicLastTriggeredAt` live (le draft
@@ -245,8 +285,14 @@ class EmergencyViewModel @Inject constructor(
                             monotonicLastTriggeredAt =
                             if (disabling) 0L else live.monotonicLastTriggeredAt,
                         ),
-                        emergencyShortcutEnabled =
-                        if (disabling) false else s.security.emergencyShortcutEnabled,
+                        // Turning Emergency mode ON turns the lock-screen shortcut on
+                        // by default. Re-saving while already on respects a manual
+                        // off; disabling still cascade-clears it.
+                        emergencyShortcutEnabled = when {
+                            disabling -> false
+                            !live.enabled -> true
+                            else -> s.security.emergencyShortcutEnabled
+                        },
                         emergencyCallPoliceEnabled =
                         if (disabling) false else s.security.emergencyCallPoliceEnabled,
                     ),

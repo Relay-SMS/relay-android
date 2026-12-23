@@ -61,7 +61,6 @@ import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
@@ -114,7 +113,6 @@ import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.invite.InviteFriends
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.system.locale.ouvrirLaLangueDeLApplication
-import com.relay.sms.system.notifications.CANAL_DU_RACCOURCI_D_URGENCE
 import com.relay.sms.system.notifications.canalDesMessages
 import com.relay.sms.system.notifications.canauxVisibles
 import com.relay.sms.system.settings.ouvrirLesNotificationsDeLApplication
@@ -246,26 +244,6 @@ fun SettingsScreen(
     // désormais demandée directement depuis EmergencyScreen au 1er tap d'un
     // bouton d'appel (pas dans Settings). Le setting `emergencyCallBehavior`
     // n'est plus lu par UI → permission peut être demandée hors picker.
-
-    // v1.14.5 — Launcher permission ACCESS_FINE_LOCATION pour le ToggleRow
-    // "Inclure position GPS" du Mode urgence. Audit SEC-1 fix : si l'user
-    // refuse la permission, on REVERT `includeLocation = false` en DataStore
-    // pour éviter un état sale (toggle ON mais SMS sans coords). Pattern
-    // miroir de `revertCallBehaviorIfPermissionRevoked` (v1.10.0/v1.14.1).
-    // v1.28.13 — exacte ET approximative demandées ensemble ; l'une OU l'autre suffit, cf.
-    // [rememberPermissionLocalisation]. Un « Approximative » ne remet plus l'option à OFF.
-    val localisation = rememberPermissionLocalisation { granted ->
-        if (!granted) {
-            viewModel.update {
-                it.copy(security = it.security.copy(
-                    emergency = it.security.emergency.copy(includeLocation = false),
-                ))
-            }
-            rootScope.launch {
-                snackbarHost.showError(ctx.getString(R.string.settings_emergency_include_location_denied))
-            }
-        }
-    }
 
     // Feedback round 8 — the Safety call recap's "I'm OK" action,
     // built here (it needs the ViewModel, the snackbar host and the
@@ -553,8 +531,6 @@ fun SettingsScreen(
                         onSafetyCallImOk = onSafetyCallImOk,
                         onOpenEmergencySetup = onOpenEmergencySetup,
                         onOpenEmergency = onOpenEmergency,
-                        positionAccordee = localisation.accordee,
-                        onRequestLocationPermission = localisation.demander,
                     )
                 }
                 SettingsSection.BACKUP -> SettingsPageColumn(padding) {
@@ -3137,8 +3113,6 @@ private fun SecuritySection(
     onSafetyCallImOk: () -> Unit,
     onOpenEmergencySetup: () -> Unit,
     onOpenEmergency: () -> Unit,
-    positionAccordee: Boolean,
-    onRequestLocationPermission: () -> Unit,
 ) {
     // Round 40 — hoisted above the group: the group content lambda is
     // plain (not @Composable), so @Composable calls cannot live inside it.
@@ -3449,93 +3423,8 @@ private fun SecuritySection(
                     )
                 }
             }
-            // v1.12.0 — Toggle raccourci urgence en notification persistante lock-screen.
-            // Disponible uniquement si emergency.enabled (un raccourci qui ouvre dans le vide
-            // n'a aucun sens).
-            if (emergency.enabled) {
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.Notifications,
-                        title = stringResource(R.string.settings_emergency_shortcut_title),
-                        subtitle = stringResource(R.string.settings_emergency_shortcut_desc),
-                        checked = security.emergencyShortcutEnabled,
-                        onCheckedChange = { v ->
-                            onUpdate {
-                                it.copy(security = it.security.copy(emergencyShortcutEnabled = v))
-                            }
-                        },
-                    )
-                }
-                // v1.28.13 — le raccourci EST une notification : sans elles, l'interrupteur reste sur
-                // « activé » alors que rien n'apparaît sur l'écran verrouillé. The
-                // banner fills its own segment (see the notifications one).
-                if (security.emergencyShortcutEnabled) {
-                    item {
-                        BanniereNotificationsCoupees(
-                            message = stringResource(R.string.notifications_off_emergency_shortcut),
-                            canaux = listOf(CANAL_DU_RACCOURCI_D_URGENCE),
-                        )
-                    }
-                }
-                // v1.12.0 — Toggle de l'action police dans la notification d'urgence.
-                // Audit fix S2 : disponible uniquement si le raccourci urgence est lui-même ON.
-                // Sans raccourci, il resterait un orphelin qui dupliquerait juste 112.
-                // v1.28.12 — le numéro suit le pays du réseau, et la tuile police de l'écran
-                // Urgence ne dépend plus de ce réglage : elle s'affiche selon le pays.
-                if (security.emergencyShortcutEnabled) {
-                    item {
-                        RelaySwitchRow(
-                            icon = Icons.Outlined.Phone,
-                            title = stringResource(R.string.settings_emergency_call_police_title),
-                            subtitle = stringResource(R.string.settings_emergency_call_police_desc),
-                            checked = security.emergencyCallPoliceEnabled,
-                            onCheckedChange = { v ->
-                                onUpdate {
-                                    it.copy(security = it.security.copy(emergencyCallPoliceEnabled = v))
-                                }
-                            },
-                        )
-                    }
-                }
-                // v1.14.0 — opt-in SMS "Je vais bien" sur kill-switch.
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.ChatBubbleOutline,
-                        title = stringResource(R.string.settings_send_i_am_ok_sms_title),
-                        subtitle = stringResource(R.string.settings_send_i_am_ok_sms_desc),
-                        checked = security.sendIAmOkSmsOnReset,
-                        onCheckedChange = { v ->
-                            onUpdate {
-                                it.copy(security = it.security.copy(sendIAmOkSmsOnReset = v))
-                            }
-                        },
-                    )
-                }
-                // v1.14.5 — Toggle "Inclure position GPS dans le SMS" accessible directement
-                // depuis Settings (avant : seul EmergencySetupScreen exposait ce toggle, l'user
-                // devait y naviguer pour activer la géoloc). Quand l'user passe OFF→ON, on
-                // demande la permission ACCESS_FINE_LOCATION runtime immédiatement (avec les
-                // mêmes considérations que dans EmergencySetupScreen).
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.PushPin,
-                        title = stringResource(R.string.settings_emergency_include_location_title),
-                        subtitle = stringResource(R.string.settings_emergency_include_location_desc),
-                        checked = emergency.includeLocation,
-                        onCheckedChange = { v ->
-                            onUpdate {
-                                it.copy(security = it.security.copy(
-                                    emergency = it.security.emergency.copy(includeLocation = v),
-                                ))
-                            }
-                            // Au passage OFF→ON sans perm déjà accordée → demande runtime.
-                            if (v && !positionAccordee) {
-                                onRequestLocationPermission()
-                            }
-                        },
-                    )
-                }
-            }
+            // Emergency settings (shortcut, local number, I-am-OK SMS, GPS)
+            // live on the Emergency mode setup screen, not here.
         }
         // Blocking — an ordinary feature, visible in a decoy session like
         // the rest of this card.

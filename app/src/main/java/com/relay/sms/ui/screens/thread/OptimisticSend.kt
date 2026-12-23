@@ -9,6 +9,7 @@
 
 package com.relay.sms.ui.screens.thread
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +47,7 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.relay.sms.R
+import com.relay.sms.diagnostics.ThreadOpenDiagnostics
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.stickers.HD_MEDIA_TILE_HEIGHT_DP
@@ -54,6 +58,7 @@ import com.relay.sms.stickers.IndeterminateTransferProgress
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.stickers.hdTileCacheKey
 import com.relay.sms.stickers.mediaTileCacheKey
+import com.relay.sms.stickers.rememberMediaTileBitmap
 import com.relay.sms.ui.components.isStickerAttachment
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
@@ -106,6 +111,17 @@ data class OptimisticSend(
     val id: Long,
     /** Staged / sticker-pack file to preview, when one exists. */
     val previewFile: File? = null,
+    /**
+     * [mediaTileCacheKey] captured in the send tap, BEFORE
+     * dispatch. Promotion renames [previewFile] away on an IO
+     * thread that can win the race against the tile's first
+     * composition; computing the key in composition then read
+     * length 0 / mtime 0 and missed the staged chip's cache
+     * entry every time — the solid grey Processing tile on
+     * 7485018d (Kristin 2026-12-23). Captured here, the key
+     * names the chip's decode no matter when the tile composes.
+     */
+    val previewCacheKey: String? = null,
     /** Content URI to preview (a sticker tap, before its copy). */
     val previewUri: String? = null,
     val mimeType: String,
@@ -241,7 +257,22 @@ internal fun mediaSendingProgressVisible(
     attachments: List<Attachment>,
 ): Boolean = message.isOutgoing &&
     message.status == Message.Status.PENDING &&
+    // A read receipt is terminal proof of delivery even when
+    // the MMS sent-callback never landed and the row still
+    // says PENDING: never keep the Sending loader over a
+    // bubble already showing "Read ..." (Kristin 2026-12-23).
+    message.readAt == null &&
     attachments.any { (it.isImage || it.isVideo) && !it.isStickerAttachment() }
+
+/**
+ * The preview cache key for [file] as it exists RIGHT NOW, or
+ * null when there is no readable file. Called in the send tap
+ * (see [OptimisticSend.previewCacheKey]); pure, unit-tested
+ * against the rename-away race.
+ */
+internal fun optimisticPreviewCacheKey(file: File?): String? =
+    file?.takeIf { it.isFile && it.length() > 0L }
+        ?.let { mediaTileCacheKey(it) }
 
 /**
  * The instant bubble itself: the media / sticker preview at the
@@ -350,7 +381,55 @@ internal fun OptimisticSendTile(
             // not at all — neither matched the chip's entry,
             // so every send sat grey until the real row
             // landed (Kristin 2026-12-22, 4a7afd45).
-            val tileCacheKey = send.previewFile?.let { mediaTileCacheKey(it) }
+            // Captured in the tap, never recomputed here: by
+            // first composition promotion may already have
+            // renamed the staged file away, and a live
+            // length/mtime read then keys 0:0 and misses the
+            // chip's decode (7485018d grey Processing tile).
+            val tileCacheKey = send.previewCacheKey
+                ?: optimisticPreviewCacheKey(send.previewFile)
+            val cachedTileBitmap =
+                rememberMediaTileBitmap(videoImageLoader, tileCacheKey)
+            val tileContext = LocalContext.current
+            LaunchedEffect(send.id) {
+                val diagnostics = ThreadOpenDiagnostics(tileContext)
+                diagnostics.append(
+                    "media-send tile id=${send.id} " +
+                        "cacheKey=$tileCacheKey " +
+                        "cacheHit=${cachedTileBitmap != null} " +
+                        "previewExists=${send.previewFile?.isFile} " +
+                        "previewBytes=${send.previewFile?.length()}",
+                )
+                if (!diagnostics.enabled) return@LaunchedEffect
+                // Frame gaps while the tile is up: the lag /
+                // glitch Kristin sees during a send, measured
+                // on the tile's own lifetime. One summary line
+                // when it retires; no per-frame logging.
+                var lastFrameNs = 0L
+                var frames = 0
+                var slowFrames = 0
+                var maxGapMs = 0L
+                try {
+                    while (true) {
+                        withFrameNanos { frameNs ->
+                            if (lastFrameNs != 0L) {
+                                val gapMs =
+                                    (frameNs - lastFrameNs) / 1_000_000L
+                                if (gapMs > maxGapMs) maxGapMs = gapMs
+                                if (gapMs > 32L) slowFrames++
+                            }
+                            lastFrameNs = frameNs
+                            frames++
+                        }
+                    }
+                } finally {
+                    diagnostics.append(
+                        "media-send tile id=${send.id} retired " +
+                            "frames=$frames slowFrames=$slowFrames " +
+                            "maxFrameGapMs=$maxGapMs",
+                    )
+                }
+            }
             // A chunked send's Sending card and sent bubble
             // read the transfer-id key; warm it from the
             // staged file now, while it still exists, so
@@ -383,24 +462,51 @@ internal fun OptimisticSendTile(
                         MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
             ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(model)
-                        .size(HD_TILE_DECODE_PX)
-                        .crossfade(false)
-                        .memoryCacheKey(tileCacheKey)
-                        .diskCachePolicy(CachePolicy.DISABLED)
-                        .build(),
-                    // The shared video-frame loader also decodes
-                    // still images (it only adds a decoder).
-                    imageLoader = videoImageLoader,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    placeholder = tilePainter,
-                    error = tilePainter,
-                    fallback = tilePainter,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                if (cachedTileBitmap != null) {
+                    // The staged chip's decode, painted
+                    // synchronously on the first frame.
+                    // AsyncImage resolves even a memory hit
+                    // asynchronously behind its placeholder.
+                    Image(
+                        bitmap = cachedTileBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(model)
+                            .size(HD_TILE_DECODE_PX)
+                            .crossfade(false)
+                            .memoryCacheKey(tileCacheKey)
+                            .diskCachePolicy(CachePolicy.DISABLED)
+                            .build(),
+                        // The shared video-frame loader also
+                        // decodes still images (it only adds a
+                        // decoder).
+                        imageLoader = videoImageLoader,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        placeholder = tilePainter,
+                        error = tilePainter,
+                        fallback = tilePainter,
+                        modifier = Modifier.fillMaxSize(),
+                        onSuccess = {
+                            ThreadOpenDiagnostics(tileContext).append(
+                                "media-send tile id=${send.id} " +
+                                    "decode=success source=" +
+                                    "${it.result.dataSource}",
+                            )
+                        },
+                        onError = {
+                            ThreadOpenDiagnostics(tileContext).append(
+                                "media-send tile id=${send.id} " +
+                                    "decode=error",
+                            )
+                        },
+                    )
+                }
                 HdDimScrim()
                 Box(modifier = Modifier.align(Alignment.Center)) {
                     IndeterminateTransferProgress(

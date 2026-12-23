@@ -2266,9 +2266,22 @@ class ThreadViewModel @Inject constructor(
         matchByToken: Boolean = false,
     ): Long {
         val id = nextOptimisticSendId++
+        // Capture the preview cache key NOW, in the tap, while
+        // the staged file still exists: dispatch promotes
+        // (renames) it away on IO, possibly before the tile's
+        // first composition, and a key computed then reads
+        // 0:0 and misses the staged chip's decode — the grey
+        // Processing tile on 7485018d (Kristin 2026-12-23).
+        val previewCacheKey = optimisticPreviewCacheKey(previewFile)
+        ThreadOpenDiagnostics(context).append(
+            "media-send add id=$id mime=$mimeType " +
+                "cacheKey=$previewCacheKey " +
+                "previewBytes=${previewFile?.length()}",
+        )
         val send = OptimisticSend(
             id = id,
             previewFile = previewFile,
+            previewCacheKey = previewCacheKey,
             previewUri = previewUri,
             mimeType = mimeType,
             caption = caption,
@@ -2313,6 +2326,12 @@ class ThreadViewModel @Inject constructor(
      */
     private fun finishOptimisticSend(id: Long?, success: Boolean) {
         if (id == null) return
+        val landedNow = _state.value.optimisticSends
+            .firstOrNull { it.id == id }
+            ?.let { optimisticSendLanded(it, _state.value.messages) }
+        ThreadOpenDiagnostics(context).append(
+            "media-send finish id=$id success=$success landed=$landedNow",
+        )
         if (!success) {
             removeOptimisticSend(id)
             return
@@ -4469,32 +4488,6 @@ class ThreadViewModel @Inject constructor(
     private val recentlySentReactionFor = mutableMapOf<Long, ReactionDispatch>()
 
     /**
-     * Round A — an image is JPEG-compressed only when it is a plain
-     * image over its per-image share of the carrier cap: a GIF keeps
-     * its animation, and a sticker (display name starting with
-     * `sticker-`) keeps the transparency the import check verified.
-     * An over-cap sticker is refused at the projected-total check
-     * instead of being silently flattened.
-     */
-    private fun needsJpegCompression(
-        mimeType: String,
-        displayName: String,
-        sizeBytes: Long,
-        part: Long,
-    ): Boolean {
-        if (!mimeType.startsWith("image/")) return false
-        if (mimeType.equals("image/gif", ignoreCase = true)) return false
-        if (displayName.startsWith(
-                com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
-                ignoreCase = true,
-            )
-        ) {
-            return false
-        }
-        return sizeBytes > part
-    }
-
-    /**
      * Receives an attachment URI from [com.relay.sms.ui.components.AttachmentPickerSheet]
      * (#2) and dispatches it as a multipart MMS via [SendMediaMmsUseCase].
      *
@@ -4600,6 +4593,10 @@ class ThreadViewModel @Inject constructor(
                 }
                 _events.tryEmit(Event.SendError(res.error))
             }
+            ThreadOpenDiagnostics(context).append(
+                "media-send sticker id=$optimisticId dispatch=" +
+                    if (res is Outcome.Success) "handed-off" else "failed",
+            )
             if (res is Outcome.Success) clearTypingAfterSend()
             finishOptimisticSend(optimisticId, res is Outcome.Success)
         }
@@ -4962,45 +4959,56 @@ class ThreadViewModel @Inject constructor(
         //
         // v1.3.4 — la PJ est AJOUTEE a la liste `pendingAttachments` ; l'utilisateur
         // visualise tout dans la bande du composeur et touche Envoyer quand il a fini.
-        val estImage = mime.startsWith("image/")
+        // Plain MMS (Kristin 2026-12-23): a GIF or video over the
+        // carrier budget shrinks instead of refusing — GIF frames
+        // scale/thin with animation preserved, video transcodes,
+        // stills recompress. Compressible media (image + video,
+        // never stickers) share the budget after caption bytes
+        // (UTF-8, not chars) and non-compressible parts.
+        val estSticker = displayName.startsWith(
+            com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
+            ignoreCase = true,
+        )
+        val compressible = !estSticker &&
+            (mime.startsWith("image/") || mime.startsWith("video/"))
         val enAttente = _state.value.pendingAttachments
-        val draftLen = _state.value.draft.length.toLong()
-        val autres = enAttente.filterNot { it.mimeType.startsWith("image/") }.sumOf { it.sizeBytes } +
-            (if (estImage) 0L else file.length())
-        val nombreImages = enAttente.count { it.mimeType.startsWith("image/") } + (if (estImage) 1 else 0)
+        val draftLen = _state.value.draft.toByteArray(Charsets.UTF_8).size.toLong()
+        fun pendingCompressible(pj: PendingAttachment): Boolean =
+            !pj.displayName.startsWith(
+                com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
+                ignoreCase = true,
+            ) && (pj.mimeType.startsWith("image/") || pj.mimeType.startsWith("video/"))
+        val autres = enAttente.filterNot { pendingCompressible(it) }.sumOf { it.sizeBytes } +
+            (if (compressible) 0L else file.length())
+        val nombreMedia = enAttente.count { pendingCompressible(it) } +
+            (if (compressible) 1 else 0)
         val payloadCapBytes = carrierPayloadCapBytes()
-        val part = if (nombreImages == 0) {
+        val part = if (nombreMedia == 0) {
             payloadCapBytes
         } else {
-            MmsAttachmentBudget.partParImage(payloadCapBytes, draftLen, autres, nombreImages)
+            MmsAttachmentBudget.partParImage(payloadCapBytes, draftLen, autres, nombreMedia)
         }
         if (part == null) {
             runCatching { file.delete() }
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached()))
             return
         }
-        // Round A — a sticker (display name starting with `sticker-`,
-        // staged by `stickerSendUri` / `customStickerSendUri`) is
-        // NEVER JPEG-compressed: re-encoding to JPEG would destroy
-        // the transparency the import check verified, and a GIF
-        // keeps its animation the same way. An over-cap sticker is
-        // refused at the projected-total check below with its own
-        // message instead of being silently flattened.
-        val estSticker = displayName.startsWith(
-            com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
-            ignoreCase = true,
-        )
-        val finalFile = if (needsJpegCompression(mime, displayName, file.length(), part)) {
-            compressImage(file, part) ?: file
+        val (finalFile, finalMime, finalName) = if (compressible && file.length() > part) {
+            shrinkPlainAttachment(file, mime, displayName, part)
         } else {
-            file
+            Triple(file, mime, displayName)
         }
-        // Les images deja en attente prennent leur nouvelle part. Une recompression qui
-        // echoue laisse le fichier tel quel : la projection ci-dessous tranchera.
+        // Already-staged media take their new share too.
         val reequilibrees = enAttente.map { pj ->
-            if (needsJpegCompression(pj.mimeType, pj.displayName, pj.sizeBytes, part)) {
-                val reduite = compressImage(pj.file, part) ?: pj.file
-                pj.copy(file = reduite, sizeBytes = reduite.length())
+            if (pendingCompressible(pj) && pj.sizeBytes > part) {
+                val (reduite, reduiteMime, reduiteName) =
+                    shrinkPlainAttachment(pj.file, pj.mimeType, pj.displayName, part)
+                pj.copy(
+                    file = reduite,
+                    mimeType = reduiteMime,
+                    displayName = reduiteName,
+                    sizeBytes = reduite.length(),
+                )
             } else {
                 pj
             }
@@ -5008,12 +5016,7 @@ class ThreadViewModel @Inject constructor(
         val projected = reequilibrees.sumOf { it.sizeBytes } + finalFile.length() + draftLen
         if (projected > payloadCapBytes) {
             runCatching { finalFile.delete() }
-            // Les images reequilibrees, elles, restent : leurs nouveaux fichiers sont valables
-            // et les anciens ont ete supprimes par la compression.
             _state.update { it.copy(pendingAttachments = reequilibrees) }
-            // Round A — an over-cap sticker gets its own message:
-            // it was never compressed (transparency), so the user
-            // hears "this sticker is too large", not the generic cap.
             val message = if (estSticker) snackStickerTooLarge() else snackAttachCapReached()
             _events.tryEmit(Event.ShowSnackbar(message))
             return
@@ -5022,12 +5025,128 @@ class ThreadViewModel @Inject constructor(
             it.copy(
                 pendingAttachments = reequilibrees + PendingAttachment(
                     file = finalFile,
-                    mimeType = mime,
-                    displayName = displayName,
+                    mimeType = finalMime,
+                    displayName = finalName,
                     sizeBytes = finalFile.length(),
                 ),
             )
         }
+    }
+
+    /**
+     * Shrink one plain-MMS attachment toward [budget] instead of
+     * refusing it: GIFs scale/thin frames (animation, delays and
+     * loop preserved), videos transcode to MP4, APNGs convert to
+     * animated WebP when that fits, stills recompress (alpha kept
+     * as WebP, never flattened to JPEG). Animated WebP frames
+     * cannot be decoded frame-by-frame with platform APIs, so an
+     * over-budget animated WebP returns untouched and the caller
+     * refuses honestly rather than flattening it. Failure at any
+     * step returns the original triple.
+     */
+    private suspend fun shrinkPlainAttachment(
+        file: java.io.File,
+        mime: String,
+        displayName: String,
+        budget: Long,
+    ): Triple<java.io.File, String, String> {
+        if (file.length() <= budget) return Triple(file, mime, displayName)
+        val stem = displayName.substringBeforeLast('.', displayName)
+        return when {
+            mime.equals("image/gif", ignoreCase = true) ->
+                kotlinx.coroutines.withContext(io) {
+                    val shrunk = runCatching {
+                        com.relay.sms.data.media.GifDownscale.shrinkToBudget(
+                            file.readBytes(),
+                            budget,
+                        )
+                    }.getOrNull()
+                    if (shrunk == null) {
+                        Triple(file, mime, displayName)
+                    } else {
+                        val out = java.io.File(
+                            file.parentFile,
+                            file.nameWithoutExtension + "-shrunk.gif",
+                        )
+                        out.writeBytes(shrunk)
+                        runCatching { file.delete() }
+                        Triple(out, "image/gif", "$stem.gif")
+                    }
+                }
+            mime.startsWith("video/") ->
+                kotlinx.coroutines.withContext(io) {
+                    var done: java.io.File? = null
+                    for (target in longArrayOf(budget, budget * 7 / 10)) {
+                        val out = java.io.File(
+                            file.parentFile,
+                            file.nameWithoutExtension + "-shrunk.mp4",
+                        )
+                        done = com.relay.sms.media.VideoTranscoder.transcode(
+                            file,
+                            out,
+                            target,
+                        )
+                        if (done != null) break
+                    }
+                    if (done == null) {
+                        Triple(file, mime, displayName)
+                    } else {
+                        runCatching { file.delete() }
+                        Triple(done, "video/mp4", "$stem.mp4")
+                    }
+                }
+            mime.startsWith("image/") -> shrinkPlainStill(file, mime, displayName, budget)
+            else -> Triple(file, mime, displayName)
+        }
+    }
+
+    /** Still/animated image arm of [shrinkPlainAttachment]. */
+    private suspend fun shrinkPlainStill(
+        file: java.io.File,
+        mime: String,
+        displayName: String,
+        budget: Long,
+    ): Triple<java.io.File, String, String> {
+        val stem = displayName.substringBeforeLast('.', displayName)
+        val bytes = kotlinx.coroutines.withContext(io) {
+            runCatching { file.readBytes() }.getOrNull()
+        }
+        val animated = bytes != null &&
+            com.relay.sms.data.stickers.isAnimatedSticker(bytes)
+        var result = Triple(file, mime, displayName)
+        if (animated && bytes != null) {
+            // APNG -> animated WebP when it fits; animated WebP has
+            // no frame-decode path, so it stays untouched (refused
+            // by the projection, never flattened to a still).
+            val normalizedBytes = kotlinx.coroutines.withContext(io) {
+                com.relay.sms.data.stickers.ApngStickerNormalizer.normalize(bytes)?.bytes
+            }
+            if (normalizedBytes != null && normalizedBytes.size.toLong() <= budget) {
+                val out = java.io.File(
+                    file.parentFile,
+                    file.nameWithoutExtension + "-shrunk.webp",
+                )
+                kotlinx.coroutines.withContext(io) { out.writeBytes(normalizedBytes) }
+                runCatching { file.delete() }
+                result = Triple(out, "image/webp", "$stem.webp")
+            }
+        } else {
+            val transparent = kotlinx.coroutines.withContext(io) {
+                val decoded = decoderReduite(file, 800)
+                val alpha = decoded?.let { hasTransparentPixel(it) } ?: false
+                decoded?.recycle()
+                alpha
+            }
+            val compressed = if (transparent) null else compressImage(file, budget)
+            result = when {
+                compressed != null -> Triple(compressed, "image/jpeg", "$stem.jpg")
+                else -> compressHdPhoto(file, budget)?.let { reduced ->
+                    val ext = if (reduced.second == "image/webp") "webp" else "jpg"
+                    Triple(reduced.first, reduced.second, "$stem.$ext")
+                } ?: result
+            }
+        }
+        return result
     }
 
     /**
@@ -5100,7 +5219,44 @@ class ThreadViewModel @Inject constructor(
             }
             return
         }
-        val totalBytes = pending.sumOf { it.sizeBytes } + textBody.length.toLong()
+        // Caption typed after staging can push the total over:
+        // re-shrink compressible media to the new share instead
+        // of refusing at send.
+        var pendingNow = pending
+        val captionBytes = textBody.toByteArray(Charsets.UTF_8).size.toLong()
+        if (pendingNow.sumOf { it.sizeBytes } + captionBytes > carrierPayloadCapBytes()) {
+            val cap = carrierPayloadCapBytes()
+            fun compressible(pj: PendingAttachment): Boolean =
+                !pj.displayName.startsWith(
+                    com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
+                    ignoreCase = true,
+                ) && (pj.mimeType.startsWith("image/") || pj.mimeType.startsWith("video/"))
+            val autres = pendingNow.filterNot { compressible(it) }.sumOf { it.sizeBytes }
+            val count = pendingNow.count { compressible(it) }
+            val part = if (count == 0) {
+                null
+            } else {
+                MmsAttachmentBudget.partParImage(cap, captionBytes, autres, count)
+            }
+            if (part != null) {
+                pendingNow = pendingNow.map { pj ->
+                    if (compressible(pj) && pj.sizeBytes > part) {
+                        val (reduite, reduiteMime, reduiteName) =
+                            shrinkPlainAttachment(pj.file, pj.mimeType, pj.displayName, part)
+                        pj.copy(
+                            file = reduite,
+                            mimeType = reduiteMime,
+                            displayName = reduiteName,
+                            sizeBytes = reduite.length(),
+                        )
+                    } else {
+                        pj
+                    }
+                }
+                _state.update { it.copy(pendingAttachments = pendingNow) }
+            }
+        }
+        val totalBytes = pendingNow.sumOf { it.sizeBytes } + captionBytes
         if (totalBytes > carrierPayloadCapBytes()) {
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached()))
             return
@@ -5115,7 +5271,7 @@ class ThreadViewModel @Inject constructor(
             return
         }
 
-        val payloads = pending.map { p ->
+        val payloads = pendingNow.map { p ->
             // Item 9 — the picked file's display name rides along,
             // so the durable copy keeps the original filename.
             SendMediaMmsUseCase.AttachmentPayload(
@@ -5138,18 +5294,18 @@ class ThreadViewModel @Inject constructor(
         _state.update {
             it.copy(
                 isSending = true,
-                pendingAttachments = it.pendingAttachments - pending.toSet(),
+                pendingAttachments = it.pendingAttachments - pendingNow.toSet(),
             )
         }
         // Instant bubble in the tap: the real row lands only
         // after promotion + encryption + key messages (hub) or
         // preparation + copy (linked tablet).
         val optimisticId = addOptimisticSend(
-            previewFile = pending.first().file,
-            mimeType = pending.first().mimeType,
+            previewFile = pendingNow.first().file,
+            mimeType = pendingNow.first().mimeType,
             caption = textBody,
-            attachmentCount = pending.size,
-            matchNames = pending.map { it.displayName }.toSet(),
+            attachmentCount = pendingNow.size,
+            matchNames = pendingNow.map { it.displayName }.toSet(),
         )
         val res = try {
             withContext(NonCancellable + io) {
@@ -5174,7 +5330,7 @@ class ThreadViewModel @Inject constructor(
             is Outcome.Success -> {
                 // M2 audit fix — filter, not wipe, pour préserver les PJ ajoutées
                 // pendant le dispatch async.
-                val dispatchedSet = pending.toSet()
+                val dispatchedSet = pendingNow.toSet()
                 _state.update {
                     it.copy(
                         pendingAttachments = it.pendingAttachments.filterNot { p -> p in dispatchedSet },
@@ -5209,7 +5365,7 @@ class ThreadViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         pendingAttachments = it.pendingAttachments +
-                            pending.filterNot { p -> p in it.pendingAttachments },
+                            pendingNow.filterNot { p -> p in it.pendingAttachments },
                     )
                 }
                 _events.tryEmit(Event.SendError(res.error))
@@ -7401,6 +7557,14 @@ class ThreadViewModel @Inject constructor(
             runCatching { sendFile.delete() }
             runCatching { singleFile.delete() }
         }
+        ThreadOpenDiagnostics(context).append(
+            "media-send single-mms bytes=${bytes.size} dispatch=" +
+                if (outcome is com.relay.sms.core.result.Outcome.Success) {
+                    "handed-off"
+                } else {
+                    "failed"
+                },
+        )
         if (outcome is com.relay.sms.core.result.Outcome.Failure) {
             if (isChunkEncryptRefusal(outcome)) onEncryptRefused()
             return false

@@ -187,9 +187,14 @@ private fun ProScreenLicenseCheck(onClientKnown: (Boolean) -> Unit) {
     }
 }
 
+@Suppress("LongMethod")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RelayProScreen(onBack: () -> Unit) {
+fun RelayProScreen(
+    onBack: () -> Unit,
+    deepLinkKey: String? = null,
+    onDeepLinkKeyConsumed: () -> Unit = {},
+) {
     val entitlement = rememberEntitlement()
     val pendingRemove by LicenseStore.pendingRemoveChange.collectAsStateWithLifecycle()
     var keyText by remember { mutableStateOf("") }
@@ -286,6 +291,18 @@ fun RelayProScreen(onBack: () -> Unit) {
         }
     }
     ProScreenLicenseCheck { isClient = it }
+    // Account-page "Add to Relay" deep link (Kristin
+    // 2026-12-23): the key arrives from the browser on this
+    // phone, but nothing activates until the user confirms
+    // here — a stray link tap must never swap the installed
+    // license silently. Cancel leaves everything untouched.
+    var deepLinkConfirmKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(deepLinkKey) {
+        if (!deepLinkKey.isNullOrBlank()) {
+            deepLinkConfirmKey = deepLinkKey
+            onDeepLinkKeyConsumed()
+        }
+    }
     val scrollState = rememberScrollState()
 
     Scaffold(
@@ -500,6 +517,35 @@ fun RelayProScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+    deepLinkConfirmKey?.let { key ->
+        RelayDialog(
+            onDismissRequest = { deepLinkConfirmKey = null },
+            title = stringResource(R.string.pro_key_deeplink_title),
+            content = {
+                Text(
+                    text = stringResource(
+                        R.string.pro_key_deeplink_body,
+                        LicenseStore.maskedKeyFor(key),
+                    ),
+                )
+            },
+            confirmButton = {
+                RelayPillButton(
+                    text = stringResource(R.string.pro_key_activate),
+                    onClick = {
+                        deepLinkConfirmKey = null
+                        activate(key)
+                    },
+                )
+            },
+            dismissButton = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = { deepLinkConfirmKey = null },
+                )
+            },
+        )
     }
     RemoveKeyDialogs(
         state = removeState,

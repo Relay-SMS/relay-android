@@ -20,8 +20,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Message
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -41,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -54,7 +58,10 @@ import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.relay.sms.R
 import com.relay.sms.domain.emergency.EmergencyTemplate
 import com.relay.sms.domain.licensing.ProFeature
+import com.relay.sms.system.emergency.EmergencyNumbers
+import com.relay.sms.system.notifications.CANAL_DU_RACCOURCI_D_URGENCE
 import com.relay.sms.system.safety.rememberSafetyMessageTexts
+import com.relay.sms.ui.components.BanniereNotificationsCoupees
 import com.relay.sms.ui.components.BanniereRoleSmsManquant
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPillButton
@@ -102,6 +109,9 @@ fun EmergencySetupScreen(
     // intention tant que l activation n a pas ete validee.
     val savedEnabled = viewModel.state.collectAsStateWithLifecycle().value.enabled
     val contactsCount by viewModel.safetyCallContactsCount.collectAsStateWithLifecycle()
+    val shortcutEnabled by viewModel.shortcutEnabled.collectAsStateWithLifecycle()
+    val localNumberEnabled by viewModel.localNumberEnabled.collectAsStateWithLifecycle()
+    val sendIAmOkSms by viewModel.sendIAmOkSms.collectAsStateWithLifecycle()
     // v1.25.5 — la liste elle-même, pour l'afficher au lieu d'un simple compte.
     val emergencyContacts by viewModel.safetyCallContacts.collectAsStateWithLifecycle()
     val snackbarHost = remember { SnackbarHostState() }
@@ -221,7 +231,14 @@ fun EmergencySetupScreen(
                 text = stringResource(R.string.settings_emergency_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
+                modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 16.dp),
+            )
+            Text(
+                text = stringResource(R.string.emergency_setup_shortcut_note),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
             )
             if (!isPro) {
                 RelayProViewOnlyNotice(
@@ -286,6 +303,15 @@ fun EmergencySetupScreen(
                     )
                 }
             }
+
+            EmergencyShortcutSection(
+                viewModel = viewModel,
+                isPro = isPro,
+                emergencyOn = savedEnabled || draft.enabled,
+                shortcutEnabled = shortcutEnabled,
+                localNumberEnabled = localNumberEnabled,
+                sendIAmOkSms = sendIAmOkSms,
+            )
 
             RelaySectionLabel(text = stringResource(R.string.emergency_setup_template_title))
             RelaySettingsGroup {
@@ -449,4 +475,97 @@ private fun UnsavedChangesDialog(
             )
         },
     )
+}
+
+/**
+ * Lock-screen shortcut + I-am-OK settings, moved here from Security & privacy.
+ * Detected-country numbers drive the copy: no hardcoded number in any label.
+ * The second-number toggle only exists where the country has a distinct local
+ * number (in the US the shortcut already dials the general number, so a second
+ * toggle would visibly do nothing).
+ */
+@Composable
+private fun EmergencyShortcutSection(
+    viewModel: EmergencyViewModel,
+    isPro: Boolean,
+    emergencyOn: Boolean,
+    shortcutEnabled: Boolean,
+    localNumberEnabled: Boolean,
+    sendIAmOkSms: Boolean,
+) {
+    val ctx = LocalContext.current
+    val emergencyDials = remember(ctx) { EmergencyNumbers.pour(ctx) }
+    val principalDial = EmergencyNumbers.principalDans(emergencyDials)
+    val localDial = EmergencyNumbers.raccourciDans(emergencyDials)
+    val hasDistinctLocal = localDial.number != principalDial.number
+    val notifPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { }
+    RelaySectionLabel(text = stringResource(R.string.settings_emergency_shortcut_title))
+    RelaySettingsGroup {
+        item {
+            RelaySwitchRow(
+                icon = Icons.Outlined.Notifications,
+                title = stringResource(R.string.settings_emergency_shortcut_title),
+                subtitle = stringResource(
+                    R.string.settings_emergency_shortcut_desc,
+                    principalDial.number,
+                ),
+                checked = shortcutEnabled,
+                enabled = (isPro || shortcutEnabled) && emergencyOn,
+                onCheckedChange = { value ->
+                    viewModel.setShortcutEnabled(value)
+                    if (value &&
+                        android.os.Build.VERSION.SDK_INT >=
+                        android.os.Build.VERSION_CODES.TIRAMISU &&
+                        androidx.core.content.ContextCompat.checkSelfPermission(
+                            ctx,
+                            android.Manifest.permission.POST_NOTIFICATIONS,
+                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notifPermLauncher.launch(
+                            android.Manifest.permission.POST_NOTIFICATIONS,
+                        )
+                    }
+                },
+            )
+        }
+        if (shortcutEnabled) {
+            item {
+                BanniereNotificationsCoupees(
+                    message = stringResource(
+                        R.string.notifications_off_emergency_shortcut,
+                    ),
+                    canaux = listOf(CANAL_DU_RACCOURCI_D_URGENCE),
+                )
+            }
+            if (hasDistinctLocal) {
+                item {
+                    RelaySwitchRow(
+                        icon = Icons.Outlined.Phone,
+                        title = stringResource(
+                            R.string.settings_emergency_call_police_title,
+                        ),
+                        subtitle = stringResource(
+                            R.string.settings_emergency_call_police_desc,
+                            localDial.number,
+                        ),
+                        checked = localNumberEnabled,
+                        enabled = isPro || localNumberEnabled,
+                        onCheckedChange = viewModel::setLocalNumberEnabled,
+                    )
+                }
+            }
+        }
+        item {
+            RelaySwitchRow(
+                icon = Icons.Outlined.ChatBubbleOutline,
+                title = stringResource(R.string.settings_send_i_am_ok_sms_title),
+                subtitle = stringResource(R.string.settings_send_i_am_ok_sms_desc),
+                checked = sendIAmOkSms,
+                enabled = isPro || !sendIAmOkSms,
+                onCheckedChange = viewModel::setSendIAmOkSms,
+            )
+        }
+    }
 }
