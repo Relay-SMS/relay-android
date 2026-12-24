@@ -418,6 +418,30 @@ class MmsSystemWriteback @Inject constructor(
         } ?: false
     }
 
+    /**
+     * When this system row was inserted (epoch ms), or null
+     * when absent/unreadable. The row is inserted immediately
+     * before `sendMultimediaMessage` on every attempt, so
+     * this is the dispatch-attempt clock the stale-PENDING
+     * watchdog must use: the Room row's `date` is the
+     * message's creation time, which a retry does not move,
+     * so timing out on it flipped a just-retried MMS to
+     * May-have-sent within one watchdog tick (2026-12-23).
+     */
+    suspend fun systemRowDateMs(mmsSystemId: Long): Long? = withContext(io) {
+        if (mmsSystemId <= 0L) return@withContext null
+        val uri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsSystemId)
+        safe("systemRowDateMs($mmsSystemId)") {
+            resolver.query(uri, arrayOf(Telephony.Mms.DATE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getLong(0).takeIf { it > 0L }?.times(1_000L)
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
     /** Deletes the outbox row on dispatch failure. */
     suspend fun delete(mmsSystemId: Long): Boolean = withContext(io) {
         if (mmsSystemId <= 0L) return@withContext false

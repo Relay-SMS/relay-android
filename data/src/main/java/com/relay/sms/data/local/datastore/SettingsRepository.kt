@@ -588,6 +588,7 @@ class SettingsRepository(
                 // three false at splash dismissal.
                 onboardingSetupCompleted = p[K.onboardingSetupCompleted]
                     ?: (p[K.splashShown] ?: false),
+                onboardingImportStarted = p[K.onboardingImportStarted] ?: false,
                 onboardingCoreSmsAsked = p[K.onboardingCoreSmsAsked]
                     ?: (p[K.splashShown] ?: false),
                 notificationsPermissionAsked = p[K.notificationsPermissionAsked]
@@ -798,6 +799,7 @@ class SettingsRepository(
             ?: remove(K.awayMmsWatermark)
         this[K.splashShown] = s.advanced.splashShown
         this[K.onboardingSetupCompleted] = s.advanced.onboardingSetupCompleted
+        this[K.onboardingImportStarted] = s.advanced.onboardingImportStarted
         this[K.onboardingCoreSmsAsked] = s.advanced.onboardingCoreSmsAsked
         this[K.notificationsPermissionAsked] = s.advanced.notificationsPermissionAsked
         this[K.keepAliveService] = s.advanced.keepAliveService
@@ -1101,6 +1103,8 @@ class SettingsRepository(
         val splashShown = booleanPreferencesKey("advanced.splashShown")
         val onboardingSetupCompleted =
             booleanPreferencesKey("advanced.onboardingSetupCompleted")
+        val onboardingImportStarted =
+            booleanPreferencesKey("advanced.onboardingImportStarted")
         val onboardingCoreSmsAsked =
             booleanPreferencesKey("advanced.onboardingCoreSmsAsked")
         val notificationsPermissionAsked =

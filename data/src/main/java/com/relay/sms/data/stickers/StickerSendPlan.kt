@@ -33,7 +33,7 @@ import kotlin.math.sqrt
  *   match on it.
  * - The MMS cap is the dynamic payload budget from the sending
  *   carrier's Android carrier config ([MmsSizePolicy], 280 KiB
- *   fallback, 600 KiB intercarrier ceiling).
+ *   fallback and ceiling; detection only sizes down).
  *   A plain-MMS sticker over the cap is automatically downscaled as a
  *   transparent PNG (never JPEG-flattened, never a can't-send prompt).
  *   An encrypted sticker over the cap keeps the [RefusedTooLarge]

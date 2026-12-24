@@ -850,6 +850,8 @@ data class AdvancedSettings(
      * false explicitly so the gate survives process death.
      */
     val onboardingSetupCompleted: Boolean = false,
+    /** The user tapped Import on onboarding step 2 (resume lands on progress, not the prompt). */
+    val onboardingImportStarted: Boolean = false,
     /** The core SMS permission bundle was already requested once during setup. */
     val onboardingCoreSmsAsked: Boolean = false,
     /** POST_NOTIFICATIONS was already requested once (never re-asked after denial). */
