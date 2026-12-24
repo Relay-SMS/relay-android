@@ -37,8 +37,11 @@ sealed interface TrialClaimOutcome {
     /** This device already had its trial and it has ended. */
     data object AlreadyUsed : TrialClaimOutcome
 
-    /** Offline / server unreachable: nothing was started. */
-    data object Unavailable : TrialClaimOutcome
+    /** No connection reached the server: nothing was started. */
+    data object Offline : TrialClaimOutcome
+
+    /** Server answered but could not start the trial. */
+    data object ServerUnavailable : TrialClaimOutcome
 }
 
 /** SHA-256 hex of [value] with the trial domain separator. Pure. */
@@ -52,10 +55,9 @@ fun parseTrialClaimResponse(
     statusCode: Int?,
     body: String?,
 ): TrialClaimOutcome {
-    if (statusCode == null || body == null ||
-        statusCode !in 200..299
-    ) {
-        return TrialClaimOutcome.Unavailable
+    if (statusCode == null) return TrialClaimOutcome.Offline
+    if (body == null || statusCode !in 200..299) {
+        return TrialClaimOutcome.ServerUnavailable
     }
     val status = Regex(""""status"\s*:\s*"([^"]*)"""")
         .find(body)?.groupValues?.get(1)
@@ -69,11 +71,11 @@ fun parseTrialClaimResponse(
             if (expiresMs != null) {
                 TrialClaimOutcome.Active(expiresMs)
             } else {
-                TrialClaimOutcome.Unavailable
+                TrialClaimOutcome.ServerUnavailable
             }
         }
         "already_used" -> TrialClaimOutcome.AlreadyUsed
-        else -> TrialClaimOutcome.Unavailable
+        else -> TrialClaimOutcome.ServerUnavailable
     }
 }
 
@@ -86,7 +88,9 @@ object TrialActivationClient {
 
     /**
      * Claims this device's trial. Blocking; call off the main
-     * thread. [TrialClaimOutcome.Unavailable] on any failure,
+     * thread. [TrialClaimOutcome.Offline] when no connection reaches
+     * the server and [TrialClaimOutcome.ServerUnavailable]
+     * when it answers but cannot start the trial,
      * including a missing Android ID.
      */
     fun claim(context: Context): TrialClaimOutcome {
@@ -96,7 +100,9 @@ object TrialActivationClient {
                 Settings.Secure.ANDROID_ID,
             )
         }.getOrNull()
-        if (androidId.isNullOrBlank()) return TrialClaimOutcome.Unavailable
+        if (androidId.isNullOrBlank()) {
+            return TrialClaimOutcome.ServerUnavailable
+        }
         return post(trialDeviceHash(androidId))
     }
 
@@ -144,5 +150,5 @@ object TrialActivationClient {
             } finally {
                 connection.disconnect()
             }
-        }.getOrDefault(TrialClaimOutcome.Unavailable)
+        }.getOrDefault(TrialClaimOutcome.Offline)
 }

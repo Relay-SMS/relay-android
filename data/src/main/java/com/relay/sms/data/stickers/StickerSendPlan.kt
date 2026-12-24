@@ -36,9 +36,14 @@ import kotlin.math.sqrt
  *   fallback and ceiling; detection only sizes down).
  *   A plain-MMS sticker over the cap is automatically downscaled as a
  *   transparent PNG (never JPEG-flattened, never a can't-send prompt).
- *   An encrypted sticker over the cap keeps the [RefusedTooLarge]
- *   signal so the picker can route it to the chunked Relay-to-Relay
- *   path instead of silently shrinking the original.
+ *   An encrypted sticker over the cap is shrunk to fit one MMS
+ *   instead of chunking across two (Kristin 2026-12-24: a sticker
+ *   just under the 300 KB import cap loses only a few percent to
+ *   fit the 280 KiB ceiling; revert if quality visibly suffers).
+ *   Only when shrinking cannot preserve the sticker (animated
+ *   WebP / .tgs frames cannot be re-encoded with platform APIs)
+ *   does the send fall back to the [RefusedTooLarge] signal so
+ *   the picker routes it to the chunked Relay-to-Relay path.
  * - No pack offer rides on a single send in v1.
  */
 sealed interface StickerSendPlan {
@@ -51,7 +56,16 @@ sealed interface StickerSendPlan {
     /** Send the original file untouched (E2E path only). */
     data class SendOriginal(val fileName: String, val mimeType: String) : StickerSendPlan
 
-    /** Encrypted only: over the single-MMS cap, so chunk it Relay-to-Relay. */
+    /**
+     * Encrypted only: over the single-MMS cap, so shrink it to fit
+     * one MMS (animation and transparency preserved where the
+     * format allows re-encoding) instead of chunking. A shrink
+     * that cannot preserve the sticker falls back to
+     * [RefusedTooLarge] at staging time.
+     */
+    data class ShrinkEncrypted(val fileName: String) : StickerSendPlan
+
+    /** Encrypted only: cannot shrink, so chunk it Relay-to-Relay. */
     data object RefusedTooLarge : StickerSendPlan
 }
 
@@ -79,7 +93,7 @@ fun decideStickerSend(
 ): StickerSendPlan {
     if (sizeBytes > payloadBudgetBytes) {
         return if (encrypted) {
-            StickerSendPlan.RefusedTooLarge
+            StickerSendPlan.ShrinkEncrypted(stickerSendFileName(fileName))
         } else {
             StickerSendPlan.DownscaleAsPng(stickerSendFileName(fileName, forcePng = true))
         }

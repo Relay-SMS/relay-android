@@ -55,8 +55,11 @@ import java.io.File
  * - A plain-MMS sticker over the dynamic MMS budget is automatically
  *   downscaled to a transparent PNG under the cap
  *   ([downscaleStickerForMms]) — no can't-send friction. An
- *   encrypted sticker over the cap still reports [TooLarge] so
- *   the picker routes it to the chunked Relay-to-Relay path.
+ *   encrypted sticker over the cap shrinks to fit one MMS
+ *   ([shrinkStickerForEncryptedMms], Kristin 2026-12-24) instead
+ *   of chunking; only a sticker that cannot shrink without
+ *   losing its animation reports [TooLarge] so the picker
+ *   routes it to the chunked Relay-to-Relay path.
  * - No pack offer rides on a single send in v1.
  */
 suspend fun customStickerSendUri(
@@ -151,6 +154,17 @@ suspend fun customStickerSendFile(
         )
     ) {
         StickerSendPlan.RefusedTooLarge -> CustomStickerSendFileResult.TooLarge
+        is StickerSendPlan.ShrinkEncrypted -> {
+            // Encrypted over the cap: shrink to one MMS instead
+            // of chunking. Null means the animation cannot be
+            // preserved by re-encoding (animated WebP / .tgs) —
+            // fall back to the chunked route, never flatten.
+            val shrunk = shrinkStickerForEncryptedMms(
+                sourceBytes, format, fileName, downscaleCacheDir,
+                stickerMmsTargetBytes(payloadBudgetBytes),
+            ) ?: return@withContext CustomStickerSendFileResult.TooLarge
+            CustomStickerSendFileResult.Ready(file = shrunk.first, mimeType = shrunk.second)
+        }
         is StickerSendPlan.DownscaleAsPng -> {
             // Plain MMS over the cap: shrink automatically,
             // transparency kept, first frame for animated.

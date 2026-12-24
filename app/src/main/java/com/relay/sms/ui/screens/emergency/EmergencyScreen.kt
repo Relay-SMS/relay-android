@@ -456,7 +456,7 @@ fun EmergencyScreen(
                     contentColor = RelayColors.Error,
                 ),
                 shape = RoundedCornerShape(50),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 53.dp),
             ) { Text(stringResource(R.string.emergency_disable_button)) }
             if (disableConfirmOpen) {
                 RelayDialog(

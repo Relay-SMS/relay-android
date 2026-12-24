@@ -64,6 +64,7 @@ import com.relay.sms.ui.screens.onboarding.OnboardingNoInternetIcon
 import com.relay.sms.ui.screens.onboarding.OnboardingScaffold
 import com.relay.sms.ui.screens.onboarding.OnboardingSecondaryButton
 import com.relay.sms.ui.screens.onboarding.OnboardingTrialIcon
+import com.relay.sms.ui.screens.onboarding.onboardingColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -335,8 +336,10 @@ internal fun OnboardingSetupGate(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 when (current) {
                     OnboardingStep.DefaultSms -> {
+                        // Mockup circle measures 96dp; the 120-unit viewport
+                        // pads it, so 119dp renders the circle at ~96dp.
                         OnboardingDefaultAppIcon(
-                            modifier = Modifier.size(98.dp),
+                            modifier = Modifier.size(119.dp),
                         )
                         OnboardingGap(OnboardingLayout.iconToTitleGap)
                         OnboardingTitle(stringResource(R.string.onboarding_default_title))
@@ -394,6 +397,7 @@ internal fun OnboardingSetupGate(
                             imported = state.importedCount,
                             total = state.importTotalCount,
                             phase = state.importPhase,
+                            onboarding = true,
                         )
                         OnboardingGap(OnboardingLayout.buttonToSubtextGap)
                         OnboardingSubtext(
@@ -425,7 +429,10 @@ internal fun OnboardingSetupGate(
                             onClick = { contactsResolved = true },
                             modifier = Modifier.heightIn(min = 40.dp),
                         ) {
-                            Text(stringResource(R.string.onboarding_not_now))
+                            Text(
+                                stringResource(R.string.onboarding_not_now),
+                                color = onboardingColors().link,
+                            )
                         }
                     }
                     OnboardingStep.ReservedStep3 -> {
@@ -441,7 +448,7 @@ internal fun OnboardingSetupGate(
                             stringResource(R.string.notifications_off_messages),
                         )
                         OnboardingGap(OnboardingLayout.descriptionToButtonGap)
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        CircularProgressIndicator(color = onboardingColors().progressActive)
                     }
                     OnboardingStep.Trial -> OnboardingTrialStep(
                         phase = trialPhase,
@@ -465,20 +472,28 @@ private fun OnboardingTrialStep(
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         when (phase) {
-            TrialPhase.NoInternet -> {
+            TrialPhase.NoInternet, TrialPhase.ServerUnavailable -> {
                 OnboardingNoInternetIcon(
-                    modifier = Modifier.width(176.dp).height(120.dp),
+                    modifier = Modifier.width(180.dp).height(124.dp),
                 )
                 OnboardingGap(OnboardingLayout.iconToTitleGap)
                 OnboardingTitle(
                     stringResource(
-                        R.string.onboarding_no_internet_title,
+                        if (phase == TrialPhase.ServerUnavailable) {
+                            R.string.onboarding_trial_server_title
+                        } else {
+                            R.string.onboarding_no_internet_title
+                        },
                     ),
                 )
                 OnboardingGap(OnboardingLayout.titleToDescriptionGap)
                 OnboardingDescription(
                     stringResource(
-                        R.string.onboarding_no_internet_description,
+                        if (phase == TrialPhase.ServerUnavailable) {
+                            R.string.onboarding_trial_server_description
+                        } else {
+                            R.string.onboarding_no_internet_description
+                        },
                     ),
                 )
                 OnboardingGap(OnboardingLayout.descriptionToButtonGap)
@@ -511,7 +526,7 @@ private fun OnboardingTrialStep(
             }
             TrialPhase.AlreadyUsed -> {
                 OnboardingTrialIcon(
-                    modifier = Modifier.width(166.dp).height(110.dp),
+                    modifier = Modifier.width(168.dp).height(110.dp),
                 )
                 OnboardingGap(OnboardingLayout.iconToTitleGap)
                 OnboardingTitle(
@@ -553,7 +568,7 @@ private fun OnboardingTrialStep(
             }
             TrialPhase.Idle, TrialPhase.Checking -> {
                 OnboardingTrialIcon(
-                    modifier = Modifier.width(166.dp).height(110.dp),
+                    modifier = Modifier.width(168.dp).height(110.dp),
                 )
                 OnboardingGap(OnboardingLayout.iconToTitleGap)
                 OnboardingTitle(
@@ -586,7 +601,7 @@ private fun OnboardingTrialStep(
                 OnboardingGap(OnboardingLayout.buttonToSubtextGap)
                 if (phase == TrialPhase.Checking) {
                     CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.primary,
+                        color = onboardingColors().progressActive,
                     )
                 } else {
                     OnboardingSubtext(
@@ -602,14 +617,18 @@ private fun OnboardingTrialStep(
 
 @Composable
 private fun OnboardingTitle(text: String) {
+    // Kristin 2026-12-24: light-mode titles are #1F2328, dark-mode
+    // titles white, and the size matches her "Make" reference
+    // (measured against the old 32sp title in her screenshot), not
+    // the old headline size.
     Text(
         text = text,
         style = MaterialTheme.typography.headlineLarge.copy(
             fontWeight = FontWeight.Bold,
-            fontSize = 32.sp,
-            lineHeight = 38.sp,
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
         ),
-        color = MaterialTheme.colorScheme.onSurface,
+        color = onboardingColors().title,
         textAlign = TextAlign.Center,
     )
 }
@@ -622,7 +641,7 @@ private fun OnboardingDescription(text: String) {
             fontSize = 17.sp,
             lineHeight = 25.sp,
         ),
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+        color = onboardingColors().description,
         textAlign = TextAlign.Center,
         modifier = Modifier.padding(horizontal = 12.dp),
     )
@@ -636,7 +655,7 @@ private fun OnboardingSubtext(text: String) {
             fontSize = 14.sp,
             lineHeight = 19.sp,
         ),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = onboardingColors().subtext,
         textAlign = TextAlign.Center,
         modifier = Modifier.padding(horizontal = 24.dp),
     )
@@ -683,7 +702,9 @@ internal fun CoreSmsPermissionBannerIfNeeded(
 }
 
 /** Trial claim UI phase on the onboarding trial step. */
-private enum class TrialPhase { Idle, Checking, NoInternet, AlreadyUsed }
+private enum class TrialPhase {
+    Idle, Checking, NoInternet, ServerUnavailable, AlreadyUsed
+}
 
 /** Applies a trial claim verdict; null phase means finish onboarding. */
 private fun applyTrialOutcome(outcome: TrialClaimOutcome): TrialPhase? =
@@ -696,5 +717,33 @@ private fun applyTrialOutcome(outcome: TrialClaimOutcome): TrialPhase? =
             LicenseStore.markTrialAlreadyUsed()
             TrialPhase.AlreadyUsed
         }
-        TrialClaimOutcome.Unavailable -> TrialPhase.NoInternet
+        TrialClaimOutcome.Offline -> TrialPhase.NoInternet
+        TrialClaimOutcome.ServerUnavailable ->
+            TrialPhase.ServerUnavailable
     }
+
+/** Import only once setup resolved on the hub phone. */
+internal fun canImportAfterOnboarding(
+    isDefaultSmsApp: Boolean,
+    mode: com.relay.sms.domain.settings.DeviceMode,
+    splashShown: Boolean,
+    onboardingSetupCompleted: Boolean,
+): Boolean = isDefaultSmsApp &&
+    mode != com.relay.sms.domain.settings.DeviceMode.CLIENT &&
+    splashShown &&
+    onboardingSetupCompleted
+
+internal fun requestSyncIfCanImport(
+    canImport: Boolean,
+    requestSync: () -> Unit,
+) {
+    if (canImport) requestSync()
+}
+
+internal fun requestSyncIfContactsJustGranted(
+    grantedNow: Boolean,
+    wasGranted: Boolean,
+    requestSync: () -> Unit,
+) {
+    if (grantedNow && !wasGranted) requestSync()
+}

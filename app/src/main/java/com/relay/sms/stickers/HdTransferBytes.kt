@@ -350,6 +350,42 @@ internal fun ChunkTransferProgress(
     )
 }
 
+/**
+ * Spinner + label pill for non-chunked media loads (Kristin
+ * 2026-12-24): the progress bar is reserved for chunked
+ * sends/receives with a real fraction; every other load shows
+ * this pill in the timestamp area instead of an indeterminate
+ * bar looping in the centre of the tile.
+ */
+@Composable
+internal fun ProcessingPill(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    FixedTypeSize {
+        Row(
+            modifier = modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.Black.copy(alpha = 0.5f))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .clearAndSetSemantics { contentDescription = label },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 1.5.dp,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                color = Color.White,
+                style = RelayText.BubbleMeta,
+            )
+        }
+    }
+}
+
 /** The same bar without a known fraction (pending key, compression). */
 @Composable
 internal fun IndeterminateTransferProgress(
@@ -543,7 +579,6 @@ internal fun HdTransferStatusPill(
 @Composable
 internal fun CompressingVideoTile(
     file: File,
-    progress: Float?,
     videoImageLoader: ImageLoader,
     modifier: Modifier = Modifier,
     onCancel: (() -> Unit)? = null,
@@ -585,13 +620,6 @@ internal fun CompressingVideoTile(
                 HdTransferCancelButton(
                     onCancel = onCancel,
                     modifier = Modifier.align(Alignment.TopEnd),
-                )
-            }
-            Box(modifier = Modifier.align(Alignment.Center)) {
-                IndeterminateTransferProgress(
-                    contentDescription = compressing,
-                    barWidth = 160.dp,
-                    fraction = progress,
                 )
             }
             FixedTypeSize {

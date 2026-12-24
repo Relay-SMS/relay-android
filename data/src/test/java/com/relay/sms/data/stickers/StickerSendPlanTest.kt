@@ -15,7 +15,8 @@ import org.junit.jupiter.api.Test
  * WebP → PNG (carriers expect PNG), E2E sends the original WebP
  * through the format-agnostic media path, a plain over-cap
  * sticker downscales automatically, and an encrypted over-cap
- * sticker keeps the chunked-path signal — never JPEG-compressed.
+ * sticker shrinks to fit one MMS instead of chunking — never
+ * JPEG-compressed.
  */
 class StickerSendPlanTest {
 
@@ -66,9 +67,11 @@ class StickerSendPlanTest {
     }
 
     @Test
-    fun `an over-cap sticker is refused E2E so it can chunk`() {
+    fun `an over-cap sticker shrinks E2E to fit one MMS instead of chunking`() {
         assertThat(decideStickerSend(StickerImageFormat.WEBP, encrypted = true, 300_000, "0.webp"))
-            .isEqualTo(StickerSendPlan.RefusedTooLarge)
+            .isEqualTo(StickerSendPlan.ShrinkEncrypted("sticker-0.webp"))
+        assertThat(decideStickerSend(StickerImageFormat.PNG, encrypted = true, 300_000, "0.png"))
+            .isEqualTo(StickerSendPlan.ShrinkEncrypted("sticker-0.png"))
     }
 
     @Test

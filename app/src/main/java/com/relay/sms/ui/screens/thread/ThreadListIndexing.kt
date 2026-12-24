@@ -69,9 +69,20 @@ object ThreadListIndexing {
      * [wasAtBottom] must be the PRE-insertion value: after the new
      * message lands at index 0 the anchor shifts (old index 0 → 1)
      * and the live at-bottom state already reads false.
+     *
+     * Kristin 2026-12-24 — never while [windowAnchored]: opening a
+     * list-search hit loads a window around an old match, so the
+     * window's newest message changes without anything arriving,
+     * and `wasAtBottom` still holds its initial `true`. The
+     * auto-scroll then raced the jump scroll and won, throwing her
+     * at the bottom of the anchored window instead of the match —
+     * recent matches (newest unchanged) worked, older ones in long
+     * threads did not. The jump owns the landing while anchored;
+     * clearing the anchor scrolls back to the bottom explicitly.
      */
     fun shouldAutoScrollToBottom(
         wasAtBottom: Boolean,
         newestIsOutgoing: Boolean,
-    ): Boolean = wasAtBottom || newestIsOutgoing
+        windowAnchored: Boolean = false,
+    ): Boolean = !windowAnchored && (wasAtBottom || newestIsOutgoing)
 }

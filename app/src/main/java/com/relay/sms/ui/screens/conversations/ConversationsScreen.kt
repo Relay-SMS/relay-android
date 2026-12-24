@@ -372,13 +372,14 @@ fun ConversationsScreen(
         state.settings.advanced.splashShown,
         state.settings.advanced.onboardingSetupCompleted,
     ) {
-        val canImport = listOf(
-            state.isDefaultSmsApp,
-            state.settings.mode != DeviceMode.CLIENT,
-            state.settings.advanced.splashShown,
+        val canImport = canImportAfterOnboarding(
+            isDefaultSmsApp = state.isDefaultSmsApp,
+            mode = state.settings.mode,
+            splashShown = state.settings.advanced.splashShown,
+            onboardingSetupCompleted =
             state.settings.advanced.onboardingSetupCompleted,
-        ).all { it }
-        if (canImport) {
+        )
+        requestSyncIfCanImport(canImport) {
             viewModel.requestSyncNow()
         }
     }
@@ -403,9 +404,10 @@ fun ConversationsScreen(
                 // before — the same trigger as the permission
                 // launcher's result above.
                 val grantedNow = context.contactsPermissionGranted()
-                if (grantedNow && !contactsPermissionGranted) {
-                    viewModel.requestSyncNow()
-                }
+                requestSyncIfContactsJustGranted(
+                    grantedNow = grantedNow,
+                    wasGranted = contactsPermissionGranted,
+                ) { viewModel.requestSyncNow() }
                 contactsPermissionGranted = grantedNow
             }
         }
@@ -1084,6 +1086,7 @@ fun ConversationsScreen(
                             ),
                             selected = isSelected,
                             selectionMode = state.selectionMode,
+                            searchQuery = if (searchOpen) viewModel.searchInput else "",
                         )
                     }
 
@@ -1187,6 +1190,7 @@ fun ConversationsScreen(
                                 // inclure permettrait de sélectionner sans le voir, et une
                                 // action groupée porterait sur des fils invisiblement cochés.
                                 // Elles ont leurs deux actions propres, explicites.
+                                searchQuery = if (searchOpen) viewModel.searchInput else "",
                                 onClick = { onOpenThread(conv.id) },
                                 // Client mode C3 — the long-press sheet
                                 // opens on a linked device too (Unblock
@@ -2163,6 +2167,8 @@ private fun SwipeableConversationRow(
      * Delete and Rename stay hidden there.
      */
     isClientMode: Boolean = false,
+    /** Kristin 2026-12-24 — active list-search query for row highlighting. */
+    searchQuery: String = "",
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -2279,6 +2285,7 @@ private fun SwipeableConversationRow(
                 groupMemberPhotos = groupMemberPhotos,
                 isEncrypted = isEncrypted,
                 isTyping = isTyping,
+                searchQuery = searchQuery,
                 // v1.13.1 — long-press routing :
                 //  - en mode sélection multiple → toggle de l'item (pattern Gmail).
                 //  - sinon → ActionsSheet legacy (Block/Delete/Move to vault +

@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,7 +32,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,7 +45,7 @@ import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.e2e.withMediaKey
-import com.relay.sms.stickers.IndeterminateTransferProgress
+import com.relay.sms.stickers.ProcessingPill
 import com.relay.sms.stickers.TransferShimmerBackground
 import com.relay.sms.ui.components.AudioMessageBubble
 import com.relay.sms.ui.components.BubbleMenuToggles
@@ -275,6 +280,7 @@ fun EncryptedMediaBubble(
                 showTimestamp = showTimestamp,
                 showStatus = showStatus,
                 isIncomingGroup = isIncomingGroup,
+                onClose = onDelete,
             )
             // Round 69 — the caption: the EFFECTIVE caption
             // (decrypted from the first landed key, else the
@@ -328,6 +334,7 @@ fun EncryptedMediaBubble(
             showTimestamp = showTimestamp,
             showStatus = showStatus,
             isIncomingGroup = isIncomingGroup,
+            onClose = onDelete,
         )
         return
     }
@@ -563,6 +570,7 @@ private fun PendingEncryptedMediaCard(
     showTimestamp: Boolean,
     showStatus: Boolean,
     isIncomingGroup: Boolean,
+    onClose: (() -> Unit)?,
 ) {
     val cs = MaterialTheme.colorScheme
     Box(
@@ -579,18 +587,48 @@ private fun PendingEncryptedMediaCard(
     ) {
         // Same grey shimmer + centred loader as an incoming HD
         // transfer until the key/classification lands: no centre
-        // icon, no spinner, no visible receiving text. The type
-        // and size are unknown here, so the time stays until the
-        // transfer card can show its MB pill.
+        // icon, no spinner, no visible receiving text, and no
+        // blurry preview thumb (Kristin 2026-12-24 — the thumb
+        // cost ~12 SMS fragments; receiving is shimmer + close
+        // only). The type and size are unknown here, so the
+        // time stays until the transfer card can show its MB
+        // pill.
         TransferShimmerBackground(modifier = Modifier.fillMaxSize())
-        Box(modifier = Modifier.align(Alignment.Center)) {
-            IndeterminateTransferProgress(
-                contentDescription = stringResource(
-                    R.string.e2e_media_decrypt_pending,
-                ),
-                barWidth = 160.dp,
-            )
+        // The close button, top-right like the HD transfer
+        // card's: same icon and size. There is no transfer to
+        // cancel yet (the key/leader has not landed, so no
+        // transfer id), so closing deletes this pending row
+        // through the thread's existing delete confirmation —
+        // no SMS/MMS is spent either way.
+        if (onClose != null) {
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .size(44.dp),
+            ) {
+                Icon(
+                    painter = painterResource(
+                        R.drawable.ic_hd_transfer_cancel,
+                    ),
+                    contentDescription = stringResource(
+                        R.string.action_delete,
+                    ),
+                    tint = Color.White,
+                    modifier = Modifier.size(29.dp),
+                )
+            }
         }
+        // No centre bar (Kristin 2026-12-24): not a chunked
+        // transfer yet, so spinner + Processing pill in the
+        // timestamp area instead of a looping bar.
+        ProcessingPill(
+            label = stringResource(R.string.thread_status_processing),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 32.dp),
+        )
         BubbleTimestamp(
             message = message,
             showTimestamp = showTimestamp,

@@ -1342,9 +1342,14 @@ fun ChunkedGroupCard(
                     // Decodable full photo, else the thumbnail —
                     // a bad/undecodable cache file must not cover
                     // the front photo grey (Kristin 2026-12-06).
+                    // Incoming never falls back to the blurry
+                    // thumb (Kristin 2026-12-24: receiving is the
+                    // grey shimmer + close button only); the
+                    // outgoing stack keeps it for a synced device
+                    // without the sender's preview copy.
                     val frontImage = chunkedDisplayFile(
                         frontPreview,
-                        frontThumb,
+                        if (incoming) null else frontThumb,
                         frontPreview?.extension ?: "jpg",
                     )
                     val frontIsThumb = frontImage != null &&
@@ -1625,111 +1630,6 @@ private fun ChunkedCompletePlaceholder(
 private fun thumbFile(context: Context, transferId: String): File =
     File(context.cacheDir, "chunked_media/$transferId.thumb.jpg")
 
-/**
- * Whether the receiving preview thumbnail has landed. Checked
- * as state, not just at compose time: the thumbnail file is
- * written outside composition (key arrival / sync), and a
- * compose-time-only check left the grey shimmer up until the
- * next chunk happened to recompose the card. Polls briefly
- * while absent; the grey shimmer is only the temporary state
- * until the blurry preview is available (Kristin 2026-12-06).
- */
-@Composable
-private fun rememberThumbPresent(transferId: String, enabled: Boolean): Boolean {
-    val context = LocalContext.current
-    var present by remember(transferId) {
-        mutableStateOf(
-            thumbFile(context, transferId).let { it.exists() && it.length() > 0L },
-        )
-    }
-    LaunchedEffect(transferId, present, enabled) {
-        while (enabled && !present) {
-            delay(500)
-            present = thumbFile(context, transferId)
-                .let { it.exists() && it.length() > 0L }
-        }
-    }
-    return present
-}
-
-/** Tiny blurry preview at 50% + centered progress (receiving HD). */
-@Composable
-private fun ChunkedReceivingThumbBox(
-    thumb: File,
-    transfer: com.relay.sms.data.stickers.StickerPackTransfer,
-    ui: StickerPackTransferUi,
-    onCancel: (() -> Unit)? = null,
-) {
-    val context = LocalContext.current
-    val cs = MaterialTheme.colorScheme
-    // Remembered across chunk arrivals: rebuilding the request
-    // on every recomposition restarted the preview load and
-    // flashed the tile as each chunk landed.
-    val thumbRequest = remember(thumb.absolutePath, thumb.length()) {
-        ImageRequest.Builder(context)
-            .data(thumb)
-            .size(HD_TILE_DECODE_PX)
-            .crossfade(false)
-            .memoryCacheKey(
-                "${thumb.absolutePath}:${thumb.length()}",
-            )
-            .diskCacheKey(
-                "${thumb.absolutePath}:${thumb.length()}",
-            )
-            .build()
-    }
-    Box(
-        modifier = Modifier
-            .width(HD_MEDIA_TILE_WIDTH_DP.dp)
-            .height(HD_MEDIA_TILE_HEIGHT_DP.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(cs.surfaceContainerHigh),
-    ) {
-        coil.compose.AsyncImage(
-            model = thumbRequest,
-            contentDescription = null,
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            placeholder = ColorPainter(cs.surfaceContainerHigh),
-            error = ColorPainter(cs.surfaceContainerHigh),
-            fallback = ColorPainter(cs.surfaceContainerHigh),
-            modifier = Modifier.fillMaxSize(),
-        )
-        HdDimScrim()
-        val isVideo = transfer.mediaExtension in
-            com.relay.sms.data.stickers.VIDEO_EXTENSIONS
-        Box(modifier = Modifier.align(Alignment.Center)) {
-            ChunkTransferProgress(
-                parts = transfer.parts.size,
-                total = transfer.total,
-                contentDescription = stringResource(
-                    if (isVideo) {
-                        R.string.receiving_hd_video
-                    } else {
-                        R.string.receiving_hd_image
-                    },
-                ),
-                barWidth = 160.dp,
-            )
-        }
-        HdTransferStatusPill(
-            isVideo = isVideo,
-            incoming = true,
-            bytes = ui.transferBytes,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 8.dp),
-        )
-        if (onCancel != null) {
-            HdTransferCancelButton(
-                onCancel = onCancel,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp),
-            )
-        }
-    }
-}
-
 /** Sending HD card: preview/first frame at 50%, centered loader, status pill. */
 @Composable
 private fun ChunkedSendingCard(
@@ -1888,7 +1788,6 @@ private fun ChunkedMediaProgressCard(
     val cs = MaterialTheme.colorScheme
     val transfer = ui.transfer
     var menuExpanded by remember { mutableStateOf(false) }
-    val thumbPresent = rememberThumbPresent(transfer.transferId, transfer.incoming)
     val onCancel: (() -> Unit)? = onCancelChunkedTransfer?.let { cancel ->
         {
             cancel(chunkedCancelRequest(ui, ext, false))
@@ -1945,10 +1844,14 @@ private fun ChunkedMediaProgressCard(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // Receiving is a 240x325 grey shimmer card
-                        // (the normal media tile size) until the
-                        // blurry preview lands: centred progress
+                        // (the normal media tile size) with a close
+                        // button only (Kristin 2026-12-24: no blurry
+                        // preview thumb — it cost ~12 SMS fragments
+                        // on the key message): centred progress
                         // bar, MB pill bottom-right, save disc at
-                        // 50% to the right. No centre icon/text.
+                        // 50% to the right. No centre icon/text. An
+                        // older sender's thumb file, if one landed,
+                        // is never shown while receiving.
                         // Sending shows the actual image — or the
                         // video's first frame — at 50% opacity with
                         // the bar only, no text (cleaner, her call).
@@ -1966,15 +1869,6 @@ private fun ChunkedMediaProgressCard(
                                 onRetryChunkedTransfer,
                                 onCancel,
                             )
-                        } else if (thumbPresent) {
-                            ChunkedReceivingThumbBox(
-                                thumbFile(context, transfer.transferId),
-                                transfer,
-                                ui,
-                                onCancel,
-                            )
-                            Spacer(Modifier.width(23.dp))
-                            PendingSaveDisc()
                         } else {
                             Box(
                                 modifier = Modifier

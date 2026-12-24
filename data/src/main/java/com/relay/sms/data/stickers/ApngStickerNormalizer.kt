@@ -40,21 +40,32 @@ import kotlin.math.roundToInt
  */
 object ApngStickerNormalizer {
 
-    /** Converts an oversized APNG to animated WebP, or null when it cannot help. */
-    fun normalize(bytes: ByteArray): StickerImageNormalizer.NormalizedSticker? =
-        runCatching { normalizeInternal(bytes) }.getOrNull()
+    /**
+     * Converts an oversized APNG to animated WebP, or null when it
+     * cannot help. [maxBytes] defaults to the 300 KB import cap;
+     * the encrypted single-MMS shrink passes the smaller MMS
+     * target so the result fits one carrier MMS.
+     */
+    fun normalize(
+        bytes: ByteArray,
+        maxBytes: Long = StickerPackLimits.MAX_STICKER_BYTES,
+    ): StickerImageNormalizer.NormalizedSticker? =
+        runCatching { normalizeInternal(bytes, maxBytes) }.getOrNull()
 
-    private fun normalizeInternal(bytes: ByteArray): StickerImageNormalizer.NormalizedSticker? {
+    private fun normalizeInternal(
+        bytes: ByteArray,
+        maxBytes: Long,
+    ): StickerImageNormalizer.NormalizedSticker? {
         val animation = parseApng(bytes)
             ?.takeIf { it.frames.size in 2..MAX_FRAMES }
-        val best = animation?.let { smallestCandidate(it) }
+        val best = animation?.let { smallestCandidate(it, maxBytes) }
         return best
             ?.takeIf { it.size < bytes.size }
             ?.let { StickerImageNormalizer.NormalizedSticker(it, StickerImageFormat.WEBP) }
     }
 
-    /** The first candidate under the cap, else the smallest one produced. */
-    private fun smallestCandidate(animation: ApngAnimation): ByteArray? {
+    /** The first candidate under [maxBytes], else the smallest one produced. */
+    private fun smallestCandidate(animation: ApngAnimation, maxBytes: Long): ByteArray? {
         val longest = max(animation.width, animation.height)
         var best: ByteArray? = null
         for (side in SIDE_LADDER) {
@@ -62,7 +73,7 @@ object ApngStickerNormalizer {
             for (quality in QUALITY_LADDER) {
                 val candidate = convert(animation, side, quality) ?: continue
                 if (best == null || candidate.size < best.size) best = candidate
-                if (candidate.size.toLong() <= StickerPackLimits.MAX_STICKER_BYTES) return candidate
+                if (candidate.size.toLong() <= maxBytes) return candidate
             }
         }
         return best

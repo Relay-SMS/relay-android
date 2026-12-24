@@ -83,7 +83,7 @@ import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.stickers.HdCompletionScrim
 import com.relay.sms.stickers.HdDimScrim
-import com.relay.sms.stickers.IndeterminateTransferProgress
+import com.relay.sms.stickers.ProcessingPill
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.stickers.mediaTileCacheKey
 import com.relay.sms.stickers.rememberMediaTileBitmap
@@ -141,14 +141,17 @@ private fun BoxScope.SendingMediaOverlay(
     }
     if (sending) {
         HdDimScrim(modifier = Modifier.matchParentSize().clip(shape))
-        Box(modifier = Modifier.align(Alignment.Center)) {
-            IndeterminateTransferProgress(
-                contentDescription = stringResource(
-                    R.string.thread_status_pending,
-                ),
-                barWidth = 160.dp,
-            )
-        }
+        // No centre bar (Kristin 2026-12-24): a single MMS is
+        // not a chunked transfer, so no indeterminate bar
+        // looping over the tile — spinner + Processing pill in
+        // the timestamp area, gone the moment the row is Sent
+        // or Read (mediaSendingProgressVisible).
+        ProcessingPill(
+            label = stringResource(R.string.thread_status_processing),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 8.dp),
+        )
     } else if (sawSending) {
         Box(modifier = Modifier.matchParentSize().clip(shape)) {
             HdCompletionScrim(fadeFromDimmed = true)

@@ -9,8 +9,12 @@ package com.relay.sms.stickers
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
+import com.relay.sms.data.media.GifDownscale
+import com.relay.sms.data.stickers.ApngStickerNormalizer
 import com.relay.sms.data.stickers.STICKER_MMS_TARGET_BYTES
 import com.relay.sms.data.stickers.StickerImageFormat
+import com.relay.sms.data.stickers.isAnimatedSticker
 import com.relay.sms.data.stickers.isApng
 import com.relay.sms.data.stickers.stickerMmsDownscaleSides
 import com.relay.sms.data.stickers.stickerScaledDimensions
@@ -30,10 +34,10 @@ import java.security.MessageDigest
  * contribute their first frame, exactly like the ordinary plain
  * send. Dimensions step down the pure ladder in
  * [stickerMmsDownscaleSides] until the PNG fits
- * the dynamic target (256 KiB at the 280 KiB fallback budget,
- * up to 576 KiB); PNG is lossless, so resolution is the quality
- * knob. Relay-to-Relay sends never come here — the original still
- * travels untouched or chunked.
+ * the dynamic target (256 KiB at the 280 KiB fallback budget);
+ * PNG is lossless, so resolution is the quality knob.
+ * Relay-to-Relay over-cap stickers shrink separately in
+ * [shrinkStickerForEncryptedMms], preserving animation.
  *
  * Derived files are cached under [cacheDir] keyed by a hash of the
  * source bytes, so re-sending the same large sticker is instant.
@@ -70,6 +74,126 @@ internal fun downscaleStickerForMms(
         bitmap.recycle()
     }
 }.getOrNull()
+
+/**
+ * Relay-to-Relay sticker shrink (Kristin 2026-12-24): an
+ * encrypted sticker over the single-MMS budget shrinks to fit
+ * one MMS instead of chunking across two — a sticker just under
+ * the 300 KB import cap loses only a few percent to fit the
+ * 280 KiB ceiling. Animation and transparency are preserved
+ * where the format can be re-encoded:
+ *
+ * - APNG converts to animated WebP at the MMS target
+ *   ([ApngStickerNormalizer]).
+ * - GIF shrinks through [GifDownscale], frames and loop kept.
+ * - A static sticker re-encodes as lossy WebP, quality stepping
+ *   down at the original size first (resolution is the last
+ *   knob, so the common near-cap sticker keeps its 512px).
+ * - Animated WebP and .tgs frames cannot be decoded
+ *   frame-by-frame with platform APIs, so they return null and
+ *   the caller falls back to the chunked path — never flattened
+ *   to a first frame.
+ *
+ * Derived files are cached like the plain downscale, keyed by
+ * source hash and target. Returns the staged file and its MIME
+ * type, or null when shrinking cannot preserve the sticker.
+ */
+internal fun shrinkStickerForEncryptedMms(
+    sourceBytes: ByteArray,
+    format: StickerImageFormat,
+    fileName: String,
+    cacheDir: File,
+    targetBytes: Long = STICKER_MMS_TARGET_BYTES,
+): Pair<File, String>? = runCatching {
+    val animated = isAnimatedSticker(sourceBytes)
+    if (animated && format != StickerImageFormat.PNG && format != StickerImageFormat.GIF) {
+        return@runCatching null
+    }
+    val extension = if (format == StickerImageFormat.GIF) "gif" else "webp"
+    val mimeType = if (format == StickerImageFormat.GIF) "image/gif" else "image/webp"
+    cacheDir.mkdirs()
+    val stem = stickerSendFileName(fileName).substringBeforeLast('.')
+    val cached = File(
+        cacheDir,
+        "$stem-${sourceHash(sourceBytes)}-${targetBytes / 1024}k-shrink.$extension",
+    )
+    if (cached.isFile && cached.length() in 1..targetBytes) {
+        return@runCatching cached to mimeType
+    }
+    val shrunk = when {
+        format == StickerImageFormat.GIF ->
+            GifDownscale.shrinkToBudget(sourceBytes, targetBytes)
+        isApng(sourceBytes) ->
+            ApngStickerNormalizer.normalize(sourceBytes, targetBytes)
+                ?.bytes
+                ?.takeIf { it.size.toLong() <= targetBytes }
+        else -> shrinkStaticToWebp(sourceBytes, targetBytes)
+    } ?: return@runCatching null
+    if (shrunk.size.toLong() > targetBytes) return@runCatching null
+    writeAtomically(cached, shrunk)?.let { it to mimeType }
+}.getOrNull()
+
+/**
+ * Static sticker to lossy WebP under [targetBytes]: quality
+ * steps down at the original dimensions first, then the
+ * longest side steps down the ladder. Alpha is preserved by
+ * the WebP encode. Null when undecodable or nothing fits.
+ */
+private fun shrinkStaticToWebp(sourceBytes: ByteArray, targetBytes: Long): ByteArray? {
+    val bitmap = decodeSampled(sourceBytes) ?: return null
+    try {
+        val sides = stickerMmsDownscaleSides(
+            bitmap.width,
+            bitmap.height,
+            sourceBytes.size.toLong(),
+            targetBytes,
+        ).let { ladder ->
+            // Quality first at full size: the ladder prediction
+            // assumes PNG-style area scaling, but a lossy WebP
+            // re-encode usually fits without losing resolution.
+            val full = maxOf(bitmap.width, bitmap.height)
+            (listOf(full) + ladder).distinct()
+        }
+        for (side in sides) {
+            for (quality in intArrayOf(90, 80, 70, 60, 50, 40, 30)) {
+                val candidate = encodeWebpAtSide(bitmap, side, quality) ?: continue
+                if (candidate.size.toLong() <= targetBytes) return candidate
+            }
+        }
+        return null
+    } finally {
+        bitmap.recycle()
+    }
+}
+
+/** Lossy WebP of [bitmap] scaled to longest side [side]; null on failure. */
+private fun encodeWebpAtSide(bitmap: Bitmap, side: Int, quality: Int): ByteArray? {
+    val dims = stickerScaledDimensions(bitmap.width, bitmap.height, side)
+        ?: return null
+    val scaled = if (dims.first == bitmap.width && dims.second == bitmap.height) {
+        bitmap
+    } else {
+        runCatching {
+            Bitmap.createScaledBitmap(bitmap, dims.first, dims.second, true)
+        }.getOrNull() ?: return null
+    }
+    try {
+        scaled.setHasAlpha(true)
+        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+        return runCatching {
+            val out = ByteArrayOutputStream()
+            check(scaled.compress(format, quality, out)) { "WebP compress failed" }
+            out.toByteArray()
+        }.getOrNull()
+    } finally {
+        if (scaled !== bitmap) scaled.recycle()
+    }
+}
 
 /** Short content hash naming the cached derived PNG. */
 private fun sourceHash(sourceBytes: ByteArray): String =

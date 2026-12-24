@@ -34,8 +34,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -125,8 +128,21 @@ fun ConversationRow(
      * et le balayage l'offrent déjà, et un troisième chemin alourdirait chaque ligne pour rien.
      */
     onDelete: (() -> Unit)? = null,
+    /**
+     * Kristin 2026-12-24 — the active list-search query, so a row
+     * that matched by name or last-message preview highlights the
+     * term like the message hits below it already did. Empty when
+     * not searching: no highlight, no cost.
+     */
+    searchQuery: String = "",
 ) {
     val cs = MaterialTheme.colorScheme
+    // Same highlight as MessageSearchRow: bold, white on dark,
+    // primary blue on light.
+    val searchHighlight = SpanStyle(
+        fontWeight = FontWeight.Bold,
+        color = if (cs.background.luminance() < 0.5f) Color.White else cs.primary,
+    )
     // v1.28.3 — la règle de titre vit sur le modèle (nom choisi > nom résolu > numéros).
     val title = conversation.title
     val unread = conversation.unreadCount > 0
@@ -224,7 +240,7 @@ fun ConversationRow(
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = title,
+                                text = highlightedSearchText(title, searchQuery, searchHighlight),
                                 style = RelayText.ConvoName.scaledBy(textFactor),
                                 color = cs.onSurface,
                                 maxLines = 1,
@@ -397,69 +413,74 @@ fun ConversationRow(
                                     Spacer(Modifier.size(4.dp))
                                 }
                                 Text(
-                                    text = if (!draftText.isNullOrBlank()) {
-                                        androidx.compose.ui.res.stringResource(
-                                            id = com.relay.sms.R.string.conversations_draft_prefix,
-                                            draftText,
-                                        )
-                                    } else {
-                                        // v1.27.2 (relecture Codex 2026-08-04) — repli quand l'aperçu est
-                                        // vide alors qu'un dernier message existe.
-                                        //
-                                        // `conversations.last_message_preview` se reconstruit depuis
-                                        // `messages.body`, or le corps d'un MMS SANS LÉGENDE est vide : son
-                                        // libellé utile (« 🖼️ … », sujet) n'est posé qu'à l'insertion et
-                                        // aucune colonne ne le porte par message. Tout recalcul d'aperçu le
-                                        // perd donc — à la suppression d'un message, à la purge d'historique
-                                        // comme à la réconciliation de synchro. La ligne devenait alors
-                                        // MUETTE, sans rien dire de ce qu'elle contenait.
-                                        //
-                                        // Corrigé ici plutôt qu'en base : une colonne supplémentaire
-                                        // imposerait une migration Room sur une base chiffrée contenant tous
-                                        // les messages, pour un défaut d'affichage. Le repli couvre les
-                                        // trois chemins d'un coup.
-                                        //
-                                        // `lastMessageAt > 0` distingue « message sans texte » de
-                                        // « conversation sans aucun message » — cette dernière reste muette,
-                                        // ce qui est exact.
-                                        //
-                                        // E2E — when the latest message is an undecryptable
-                                        // placeholder, its stored body is empty: the row says
-                                        // so instead of falling back to the attachment label
-                                        // (the message is not an attachment, it just could
-                                        // not be decrypted). The stored body is untouched.
-                                        val preview = hideSignalPackLink(conversation.lastMessagePreview.orEmpty())
-                                        if (shouldShowDecryptFailedPreview(
-                                                conversation.lastMessageDecryptFailed,
-                                                preview,
-                                            )
-                                        ) {
+                                    text = highlightedSearchText(
+                                        if (!draftText.isNullOrBlank()) {
                                             androidx.compose.ui.res.stringResource(
-                                                id = com.relay.sms.R.string.e2e_decrypt_failed,
+                                                id = com.relay.sms.R.string.conversations_draft_prefix,
+                                                draftText,
                                             )
-                                        } else if (preview.isBlank() && conversation.lastMessageAt > 0L) {
-                                            androidx.compose.ui.res.stringResource(
-                                                id = com.relay.sms.R.string.conversations_preview_attachment,
-                                            )
-                                        } else if (videoPreview) {
-                                            androidx.compose.ui.res.stringResource(
-                                                id = com.relay.sms.R.string.client_notif_media_video,
-                                            )
-                                        } else if (gifPreview) {
-                                            "GIF"
-                                        } else if (stickerPreview) {
-                                            preview.removePrefix("🏷️ ")
-                                                .let {
-                                                    if (it.contains("relay-sticker")) {
-                                                        "Sticker"
-                                                    } else {
-                                                        it
-                                                    }
-                                                }
                                         } else {
-                                            preview
-                                        }
-                                    },
+                                            // v1.27.2 (relecture Codex 2026-08-04) — repli quand l'aperçu est
+                                            // vide alors qu'un dernier message existe.
+                                            //
+                                            // `conversations.last_message_preview` se reconstruit depuis
+                                            // `messages.body`, or le corps d'un MMS SANS LÉGENDE est vide : son
+                                            // libellé utile (« 🖼️ … », sujet) n'est posé qu'à
+                                            // l'insertion et
+                                            // aucune colonne ne le porte par message. Tout recalcul d'aperçu le
+                                            // perd donc — à la suppression d'un message, à la purge d'historique
+                                            // comme à la réconciliation de synchro. La ligne devenait alors
+                                            // MUETTE, sans rien dire de ce qu'elle contenait.
+                                            //
+                                            // Corrigé ici plutôt qu'en base : une colonne supplémentaire
+                                            // imposerait une migration Room sur une base chiffrée contenant tous
+                                            // les messages, pour un défaut d'affichage. Le repli couvre les
+                                            // trois chemins d'un coup.
+                                            //
+                                            // `lastMessageAt > 0` distingue « message sans texte » de
+                                            // « conversation sans aucun message » — cette dernière reste muette,
+                                            // ce qui est exact.
+                                            //
+                                            // E2E — when the latest message is an undecryptable
+                                            // placeholder, its stored body is empty: the row says
+                                            // so instead of falling back to the attachment label
+                                            // (the message is not an attachment, it just could
+                                            // not be decrypted). The stored body is untouched.
+                                            val preview = hideSignalPackLink(conversation.lastMessagePreview.orEmpty())
+                                            if (shouldShowDecryptFailedPreview(
+                                                    conversation.lastMessageDecryptFailed,
+                                                    preview,
+                                                )
+                                            ) {
+                                                androidx.compose.ui.res.stringResource(
+                                                    id = com.relay.sms.R.string.e2e_decrypt_failed,
+                                                )
+                                            } else if (preview.isBlank() && conversation.lastMessageAt > 0L) {
+                                                androidx.compose.ui.res.stringResource(
+                                                    id = com.relay.sms.R.string.conversations_preview_attachment,
+                                                )
+                                            } else if (videoPreview) {
+                                                androidx.compose.ui.res.stringResource(
+                                                    id = com.relay.sms.R.string.client_notif_media_video,
+                                                )
+                                            } else if (gifPreview) {
+                                                "GIF"
+                                            } else if (stickerPreview) {
+                                                preview.removePrefix("🏷️ ")
+                                                    .let {
+                                                        if (it.contains("relay-sticker")) {
+                                                            "Sticker"
+                                                        } else {
+                                                            it
+                                                        }
+                                                    }
+                                            } else {
+                                                preview
+                                            }
+                                        },
+                                        searchQuery,
+                                        searchHighlight,
+                                    ),
                                     style = previewStyle,
                                     color = cs.onSurfaceVariant,
                                     minLines = reservedPreviewLines,

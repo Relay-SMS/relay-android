@@ -7,24 +7,47 @@
 
 package com.relay.sms.ui.screens.conversations
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.relay.sms.R
 import com.relay.sms.data.sync.TelephonySyncManager
 import com.relay.sms.stickers.ChunkTransferProgress
 import com.relay.sms.stickers.IndeterminateTransferProgress
+import com.relay.sms.ui.screens.onboarding.onboardingColors
 import com.relay.sms.ui.theme.RelayText
 
 /**
@@ -32,6 +55,12 @@ import com.relay.sms.ui.theme.RelayText
  * the bar. The bar is Kristin's HD transfer loader
  * ([ChunkTransferProgress] — 10 dp black rounded track, white
  * fill), the same one HD image/video sends and receives show.
+ * The onboarding variant instead matches her step 2b mockup
+ * (2026-12-24): measured on the 389dp-wide screen, the bar is
+ * ~293dp wide with ~48dp side insets, a white track and blue
+ * fill in light mode; dark mode keeps the existing black/white
+ * colors at the same width. Its phase/count text uses the
+ * onboarding description size (17/25), not [RelayText.Preview].
  *
  * Lives in its own file because `ConversationsScreen` sits at the
  * Detekt complexity ceiling: the count-line and determinate /
@@ -77,7 +106,18 @@ fun ImportProgressContent(
     imported: Int,
     total: Int?,
     phase: TelephonySyncManager.ImportPhase = TelephonySyncManager.ImportPhase.SMS,
+    onboarding: Boolean = false,
 ) {
+    val textStyle = if (onboarding) {
+        MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 25.sp)
+    } else {
+        RelayText.Preview
+    }
+    val textColor = if (onboarding) {
+        onboardingColors().description
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -91,12 +131,15 @@ fun ImportProgressContent(
                         R.string.conversations_importing_phase_sms
                 },
             ),
-            style = RelayText.Preview,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = textStyle,
+            color = textColor,
             textAlign = TextAlign.Center,
             // Round 56 — 12px visual title->desc = 0.72 title bottom
             // inset + 6.75dp padding + 4.54 desc top inset (see KDoc).
-            modifier = Modifier.fillMaxWidth().padding(top = 6.75.dp),
+            // Onboarding already applies the shared 16dp
+            // title-to-description gap above this content.
+            modifier = Modifier.fillMaxWidth()
+                .padding(top = if (onboarding) 0.dp else 6.75.dp),
         )
         // Round 56 — 16px visual desc->count = 0.93 desc bottom inset
         // + 10.5dp + 4.54 count top inset (see KDoc).
@@ -104,29 +147,38 @@ fun ImportProgressContent(
         if (total != null && total > 0) {
             Text(
                 text = stringResource(R.string.client_sync_count, imported, total),
-                style = RelayText.Preview,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = textStyle,
+                color = textColor,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
             // Round 56 — 23px visual count->bar = 4.54 count bottom
             // inset ("N of M" has no descenders) + 18.5dp; the bar's
             // top edge is its layout edge (see KDoc).
-            Spacer(modifier = Modifier.height(18.5.dp))
-            ChunkTransferProgress(
-                parts = imported,
-                total = total,
-                contentDescription = stringResource(
-                    R.string.conversations_importing_title,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Spacer(modifier = Modifier.height(if (onboarding) 24.dp else 18.5.dp))
+            if (onboarding) {
+                OnboardingImportProgressBar(
+                    fraction = (imported.toFloat() / total).coerceIn(0f, 1f),
+                    contentDescription = stringResource(
+                        R.string.conversations_importing_title,
+                    ),
+                )
+            } else {
+                ChunkTransferProgress(
+                    parts = imported,
+                    total = total,
+                    contentDescription = stringResource(
+                        R.string.conversations_importing_title,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         } else {
             if (imported > 0) {
                 Text(
                     text = stringResource(R.string.conversations_importing_count, imported),
-                    style = RelayText.Preview,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = textStyle,
+                    color = textColor,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -136,11 +188,93 @@ fun ImportProgressContent(
                 // its layout edge (see KDoc).
                 Spacer(modifier = Modifier.height(22.dp))
             }
-            IndeterminateTransferProgress(
-                contentDescription = stringResource(
-                    R.string.conversations_importing_title,
+            if (onboarding) {
+                OnboardingImportProgressBar(
+                    fraction = null,
+                    contentDescription = stringResource(
+                        R.string.conversations_importing_title,
+                    ),
+                )
+            } else {
+                IndeterminateTransferProgress(
+                    contentDescription = stringResource(
+                        R.string.conversations_importing_title,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Kristin's onboarding step 2b bar (2026-12-24), measured from the
+ * 389x865 mockup: ~293dp wide (~48dp insets; the onboarding scaffold
+ * already pads 16dp, so this adds 32dp each side), white track with
+ * a blue fill in light mode. The mockup track is 15dp tall with the
+ * 11dp blue fill inset 2dp (measured 2026-12-24 from the antialiased
+ * edges: track y~516.8-531.8, fill y~518.8-529.8). Dark mode keeps
+ * the existing transfer bar colors (black 55% track, white fill)
+ * at the same width and the same 15dp height.
+ * A null [fraction] slides a segment, like the indeterminate
+ * transfer bar, so an unknown total never looks stuck at zero.
+ */
+@Composable
+private fun OnboardingImportProgressBar(
+    fraction: Float?,
+    contentDescription: String,
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val trackColor = if (isDark) Color.Black.copy(alpha = 0.55f) else Color.White
+    val fillColor = if (isDark) Color.White else MaterialTheme.colorScheme.primary
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp)
+            .height(15.dp)
+            .clip(RoundedCornerShape(50))
+            .background(trackColor)
+            .semantics {
+                this.contentDescription = contentDescription
+                progressBarRangeInfo = if (fraction == null) {
+                    ProgressBarRangeInfo.Indeterminate
+                } else {
+                    ProgressBarRangeInfo(
+                        current = fraction.coerceIn(0f, 1f),
+                        range = 0f..1f,
+                    )
+                }
+            },
+    ) {
+        val inset = if (isDark) 0.dp else 2.dp
+        if (fraction != null) {
+            Box(
+                modifier = Modifier
+                    .padding(inset)
+                    .fillMaxHeight()
+                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                    .clip(RoundedCornerShape(50))
+                    .background(fillColor),
+            )
+        } else {
+            val transition = rememberInfiniteTransition(label = "onboardingImportProgress")
+            val slide by transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1200, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                label = "onboardingImportProgressSlide",
+            )
+            Box(
+                modifier = Modifier
+                    .padding(vertical = inset)
+                    .offset(x = maxWidth * (-0.35f + slide * 1.35f))
+                    .width(maxWidth * 0.35f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50))
+                    .background(fillColor),
             )
         }
     }

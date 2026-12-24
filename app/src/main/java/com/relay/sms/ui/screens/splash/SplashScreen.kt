@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -62,6 +63,7 @@ import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.screens.onboarding.OnboardingGap
 import com.relay.sms.ui.screens.onboarding.OnboardingLayout
 import com.relay.sms.ui.screens.onboarding.OnboardingScaffold
+import com.relay.sms.ui.screens.onboarding.onboardingColors
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -80,9 +82,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * inherits the hub phone's license on connect, so there is no local
  * Pro gate on that path.
  *
- * Light/dark follows the scheme: surfaceVariant background (#F5F5F5
- * light, #2A2A2A dark), blue Lottie on light, white Lottie on dark,
- * scheme primary title/link, fixed brand-blue primary button.
+ * Light/dark follows Kristin's mockup palette (onboardingColors):
+ * #F5F5F6 / #2A2A2A background, blue Lottie on light, white Lottie on
+ * dark, "Relay" title #1E4FD8 light / white dark, client link
+ * #1E4FD8 light / white dark (client link), fixed brand-blue primary button.
  */
 @Composable
 fun SplashScreen(
@@ -169,6 +172,8 @@ fun SplashScreen(
                 onClick = { settle(skipAnimation = true) },
             )
             .clearAndSetSemantics { testTag = SPLASH_TEST_TAG },
+        // Intro tap-to-skip above already consumes background taps.
+        blockBackgroundTaps = false,
         bottomContent = {
             Row(
                 modifier = Modifier
@@ -189,13 +194,13 @@ fun SplashScreen(
                         fontSize = 15.sp,
                         lineHeight = 20.sp,
                     ),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = onboardingColors().clientLink,
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = onboardingColors().clientLink,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -211,11 +216,14 @@ fun SplashScreen(
                     .graphicsLayer(translationY = logoOffsetY),
                 contentAlignment = Alignment.Center,
             ) {
+                // requiredSize: the 104dp slot would otherwise coerce the
+                // 240dp Lottie box down to 104dp, rendering the mark at
+                // roughly 45dp instead of the intended 104dp.
                 LottieAnimation(
                     composition = composition,
                     progress = { lottieAnimatable.progress },
                     modifier = Modifier
-                        .size(LOTTIE_BOX_DP.dp)
+                        .requiredSize(LOTTIE_BOX_DP.dp)
                         .graphicsLayer(
                             scaleX = INTRO_LOGO_SCALE,
                             scaleY = INTRO_LOGO_SCALE,
@@ -234,7 +242,7 @@ fun SplashScreen(
                     fontSize = 40.sp,
                     lineHeight = 44.sp,
                 ),
-                color = MaterialTheme.colorScheme.primary,
+                color = onboardingColors().introTitle,
                 modifier = contentEntrance.semantics { testTag = SPLASH_APP_NAME_TAG },
             )
             OnboardingGap(OnboardingLayout.titleToDescriptionGap)
@@ -244,7 +252,7 @@ fun SplashScreen(
                     fontSize = 17.sp,
                     lineHeight = 25.sp,
                 ),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                color = onboardingColors().description,
                 textAlign = TextAlign.Center,
                 modifier = contentEntrance
                     .padding(horizontal = 12.dp)
@@ -264,7 +272,7 @@ fun SplashScreen(
                     fontSize = 14.sp,
                     lineHeight = 19.sp,
                 ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = onboardingColors().subtext,
                 textAlign = TextAlign.Center,
                 modifier = contentEntrance.padding(horizontal = 24.dp),
             )

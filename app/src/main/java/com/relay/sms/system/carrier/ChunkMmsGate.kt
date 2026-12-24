@@ -55,9 +55,8 @@ import kotlinx.coroutines.delay
  * callback latency (EMA of bind-to-finished): fast
  * callback -> 1, slow callback -> up to [MAX_WINDOW].
  * It starts at 1 until the first completion measures the
- * carrier, so a fresh process begins with perfect cancel
- * precision and only widens when the round trip proves
- * slow. Progress feel follows Android's acceptance
+ * carrier, then widens only as the measured latency earns
+ * it. Progress feel follows Android's acceptance
  * either way; the window only decides how far ahead of
  * it Relay hands chunks over.
  *
@@ -88,6 +87,9 @@ object ChunkMmsGate {
 
     /** Widest adaptive window (slow MMSC round trip). */
     const val MAX_WINDOW: Int = 3
+
+    /** Window before the first completion measures the carrier. */
+    const val INITIAL_WINDOW: Int = 1
 
     /** Back-compat name: the window ceiling. */
     const val WINDOW: Int = MAX_WINDOW
@@ -260,7 +262,7 @@ object ChunkMmsGate {
         synchronized(lock) { callbackLatencyEmaMs }
 
     private fun windowLocked(): Int {
-        val ema = callbackLatencyEmaMs ?: return 1
+        val ema = callbackLatencyEmaMs ?: return INITIAL_WINDOW
         return when {
             ema <= FAST_CALLBACK_MS -> 1
             ema <= MEDIUM_CALLBACK_MS -> 2

@@ -302,7 +302,12 @@ fun RelayProScreen(
     // license silently. Cancel leaves everything untouched.
     var deepLinkConfirmKey by remember { mutableStateOf<String?>(null) }
     var trialChecking by remember { mutableStateOf(false) }
+    // Trial claim could not reach the service: popup, not
+    // bottom-of-screen text (Kristin 2026-12-24).
+    var trialFailureText by remember { mutableStateOf<String?>(null) }
     val trialNoInternetText = stringResource(R.string.pro_trial_no_internet)
+    val trialServerText =
+        stringResource(R.string.pro_trial_server_unavailable)
     val trialAlreadyUsedText =
         stringResource(R.string.pro_trial_already_used)
     LaunchedEffect(deepLinkKey) {
@@ -312,6 +317,31 @@ fun RelayProScreen(
         }
     }
     val scrollState = rememberScrollState()
+    fun startTrialClaim() {
+        if (trialChecking) return
+        trialChecking = true
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                TrialActivationClient.claim(context)
+            }
+            trialChecking = false
+            when (outcome) {
+                is TrialClaimOutcome.Active -> {
+                    LicenseStore.applyServerTrial(outcome.expiresAtMs)
+                    trialFailureText = null
+                }
+                TrialClaimOutcome.AlreadyUsed -> {
+                    LicenseStore.markTrialAlreadyUsed()
+                    trialFailureText = null
+                    message = trialAlreadyUsedText
+                }
+                TrialClaimOutcome.Offline ->
+                    trialFailureText = trialNoInternetText
+                TrialClaimOutcome.ServerUnavailable ->
+                    trialFailureText = trialServerText
+            }
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -347,34 +377,7 @@ fun RelayProScreen(
                 entitlement = entitlement,
                 maskedKey = LicenseStore.maskedKey(),
                 onRemoveKey = { removeState = RemoveUiState.CONFIRM },
-                onStartTrial = {
-                    // Server-checked trial (Kristin 2026-12-23):
-                    // brief connection, hashed device ID only,
-                    // once per device. Offline starts nothing.
-                    if (!trialChecking) {
-                        trialChecking = true
-                        scope.launch {
-                            val outcome = withContext(Dispatchers.IO) {
-                                TrialActivationClient.claim(context)
-                            }
-                            trialChecking = false
-                            message = when (outcome) {
-                                is TrialClaimOutcome.Active -> {
-                                    LicenseStore.applyServerTrial(
-                                        outcome.expiresAtMs,
-                                    )
-                                    null
-                                }
-                                TrialClaimOutcome.AlreadyUsed -> {
-                                    LicenseStore.markTrialAlreadyUsed()
-                                    trialAlreadyUsedText
-                                }
-                                TrialClaimOutcome.Unavailable ->
-                                    trialNoInternetText
-                            }
-                        }
-                    }
-                },
+                onStartTrial = { startTrialClaim() },
                 trialChecking = trialChecking,
                 onUpgrade = {
                     scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
@@ -473,6 +476,30 @@ fun RelayProScreen(
             message?.let {
                 Spacer(Modifier.height(8.dp))
                 RelayHint(it)
+            }
+            trialFailureText?.let { failureText ->
+                RelayDialog(
+                    onDismissRequest = { trialFailureText = null },
+                    title = stringResource(
+                        R.string.pro_trial_no_internet_title,
+                    ),
+                    content = { Text(failureText) },
+                    confirmButton = {
+                        RelayPillButton(
+                            text = stringResource(R.string.action_retry),
+                            onClick = {
+                                trialFailureText = null
+                                startTrialClaim()
+                            },
+                        )
+                    },
+                    dismissButton = {
+                        RelayTextButton(
+                            text = stringResource(R.string.action_cancel),
+                            onClick = { trialFailureText = null },
+                        )
+                    },
+                )
             }
             val masked = LicenseStore.maskedKey()
             // The activated card already shows the installed key

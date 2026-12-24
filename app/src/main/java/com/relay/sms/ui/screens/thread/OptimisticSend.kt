@@ -54,7 +54,6 @@ import com.relay.sms.stickers.HD_MEDIA_TILE_HEIGHT_DP
 import com.relay.sms.stickers.HD_MEDIA_TILE_WIDTH_DP
 import com.relay.sms.stickers.HD_TILE_DECODE_PX
 import com.relay.sms.stickers.HdDimScrim
-import com.relay.sms.stickers.IndeterminateTransferProgress
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.stickers.hdTileCacheKey
 import com.relay.sms.stickers.mediaTileCacheKey
@@ -508,13 +507,10 @@ internal fun OptimisticSendTile(
                     )
                 }
                 HdDimScrim()
-                Box(modifier = Modifier.align(Alignment.Center)) {
-                    IndeterminateTransferProgress(
-                        contentDescription = sending,
-                        barWidth = 160.dp,
-                        fraction = null,
-                    )
-                }
+                // No centre bar (Kristin 2026-12-24): the bar is
+                // chunked transfers only; this load shows the
+                // spinner + Processing pill in the timestamp
+                // area below.
                 if (send.attachmentCount > 1) {
                     FixedTypeSize {
                         Text(

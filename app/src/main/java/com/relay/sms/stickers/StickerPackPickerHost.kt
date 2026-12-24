@@ -54,9 +54,10 @@ import kotlinx.coroutines.launch
  *
  * Custom-sticker taps resolve through [customStickerSendUri] here:
  * plain MMS converts WebP → PNG (downscaling automatically when
- * over the carrier cap), E2E sends the original, and only an
- * encrypted over-cap sticker reports [onCustomStickerTooLarge]
- * (the chunked route). A successful tap stages the URI via
+ * over the carrier cap), E2E sends the original (shrinking an
+ * over-cap sticker to fit one MMS), and only an encrypted
+ * sticker that cannot shrink without losing its animation
+ * reports [onCustomStickerTooLarge] (the chunked route). A successful tap stages the URI via
  * [onCustomStickerReady] and closes the panel, like the built-in
  * sticker flow.
  */

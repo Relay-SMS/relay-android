@@ -48,6 +48,8 @@ import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.brandBlue
+import com.relay.sms.ui.theme.onBrandBlue
+import com.relay.sms.ui.theme.onBrandContainer
 
 /**
  * Round 11 — the category tab row above the conversation list.
@@ -189,10 +191,10 @@ internal fun CategoryPill(
     val cs = MaterialTheme.colorScheme
     // No outline (Kristin, 2026-12-12). Unselected = grey
     // surfaceContainerHigh with onSurface text; selected = brand
-    // blue with white text. A category with its own colour shows
-    // it at 45% opacity unselected (onSurface text) and full
-    // strength selected (white text — the palette is WCAG AA
-    // against white), so tapping it visibly changes it. The
+    // blue with onBrandBlue text. A category with its own colour
+    // shows it at 45% opacity unselected (onSurface text) and full
+    // strength selected (contrast-derived text), so tapping it
+    // visibly changes it. The
     // pre-overhaul alpha was 28%, which Kristin found hard to
     // see; the Dec 12-13 restore of the no-outline style dropped
     // the opacity step entirely, leaving coloured pills full
@@ -207,9 +209,20 @@ internal fun CategoryPill(
         },
         label = "categoryPillContainer",
     )
+    // Selected content must pair with its container: onBrandBlue
+    // is onPrimary under dynamic colours (dark text on the light
+    // dark-mode primary — hardcoded white was invisible there,
+    // Kristin 2026-12-24) and white on the fixed brand blue.
+    // A custom category colour gets whichever of black/white
+    // contrasts better against it.
+    val selectedContent = if (customColor != null) {
+        onBrandContainer(customColor)
+    } else {
+        onBrandBlue()
+    }
     val contentColor by animateColorAsState(
         targetValue = when {
-            selected -> Color.White
+            selected -> selectedContent
             else -> cs.onSurface
         },
         label = "categoryPillContent",

@@ -376,9 +376,14 @@ fun NoteThreadScreen(
                     // before-item-0 padding from `bottom`), so the
                     // composer reserve goes in `bottom` and the
                     // header reserve in `top` (the thread's rule).
+                    // The extra 24dp below the newest entry matches
+                    // the thread's last-bubble gap (Kristin
+                    // 2026-12-24): without it the composer's white
+                    // gradient feather overlays the most recent note
+                    // more than it overlays the last text bubble.
                     contentPadding = PaddingValues(
                         top = topBarHeightDp,
-                        bottom = bottomBarHeightDp,
+                        bottom = bottomBarHeightDp + 24.dp,
                     ),
                 ) {
                     itemsIndexed(

@@ -34,8 +34,9 @@ import com.relay.sms.ui.theme.onBrandBlue
 
 /**
  * Primary action button of the Relay design system: full-width, brand blue with white
- * 15sp medium text, fully rounded (pill), 52dp tall matching Kristins
- * onboarding buttons (2026-12-23). Pressed state darkens
+ * 17sp medium text, fully rounded (pill), 53dp tall (Kristin
+ * 2026-12-24: measured exact from her onboarding mockup,
+ * app-wide for full-width blue Continue/Save buttons). Pressed state darkens
  * to [brandBluePressed] and scales to 0.99.
  *
  * Round 20 — the blue is dynamic-aware ([brandBlue] / [onBrandBlue]): the fixed
@@ -63,7 +64,7 @@ fun RelayPrimaryButton(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 53.dp)
             .scale(pressScale),
         enabled = enabled,
         interactionSource = interactionSource,
@@ -86,7 +87,7 @@ fun RelayPrimaryButton(
  * pressed darkening, scale, and label style as [RelayPrimaryButton], but
  * sized to its label so it sits beside a Cancel text button in a dialog's
  * button row. Popup/banner buttons are uniformly 40dp pills; primary
- * full-width buttons are 52dp and inputs are 48dp. Cancel stays [RelayTextButton].
+ * full-width buttons are 53dp and inputs are 48dp. Cancel stays [RelayTextButton].
  */
 @Composable
 fun RelayPillButton(

@@ -203,7 +203,10 @@ class E2eMediaKeyRequester @Inject constructor(
                 leaderName = leaderName,
                 chunkBytes = com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES,
                 captionB64 = leader.captionB64,
-                thumbB64 = leader.thumbB64,
+                // No thumb re-send: it costs ~10 SMS fragments
+                // (see E2eMediaFilePreparer); the key is what
+                // recovery needs.
+                thumbB64 = null,
                 messageId = leader.messageId,
             )
             if (compactBinary) {
