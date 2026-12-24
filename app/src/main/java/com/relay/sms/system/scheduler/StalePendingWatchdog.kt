@@ -79,15 +79,17 @@ class StalePendingWatchdog @Inject constructor(
         // anything else, so terminal status syncs to linked devices.
         runCatching { messageDao.promoteReadOutgoingToDelivered() }
         val now = System.currentTimeMillis()
-        // MMS first, on its shorter clock: Android's MMS queue
-        // is serial, so one stuck dispatch head-of-line blocks
-        // every later MMS behind it (Kristin 2026-12-23: a
-        // sticker, then an image, both stuck Sending, partner
-        // received neither). Failing the stuck row AND
-        // deleting its system outbox row is the only app-level
-        // way to clear the queue head; the row keeps the
-        // watchdog error code, so retry still warns it may
-        // have sent. SMS keeps the 15-minute clock below.
+        // MMS first, reconciled against the system store,
+        // on the same 15-minute clock as SMS. A shorter
+        // 3-minute MMS clock shipped 2026-12-23 and was
+        // reverted the same day: Android's MMS service
+        // retries a dispatch internally for minutes on a
+        // slow carrier route, so 3 minutes flipped
+        // still-in-flight sends to May-have-sent, and
+        // deleting the system outbox row never cleared
+        // Android's internal queue (that queue is not the
+        // provider row) — it only destroyed the SENT-box
+        // reconciliation and the other-apps copy.
         val mmsFlipped = failStalePendingMms(
             messageDao,
             systemWriteback,
@@ -169,12 +171,15 @@ class StalePendingWatchdog @Inject constructor(
          * Reconciles, then fails, outgoing MMS rows PENDING
          * past [cutoffMs]: a row already in the system SENT
          * box promotes to SENT (lost broadcast); any other
-         * flips to FAILED with the watchdog error code and
-         * its system outbox row is deleted, clearing the
-         * head of Android's serial MMS queue so later MMS
-         * are not blocked behind it forever. Returns rows
-         * flipped to FAILED. Shared with the
-         * [TelephonySyncWorker] backstop.
+         * flips to FAILED with the watchdog error code
+         * (May-have-sent wording, duplicate warning on
+         * retry). The system outbox row is deliberately
+         * KEPT: deleting it does not cancel or unblock
+         * Android's internal MMS queue, and keeping it lets
+         * a late completion still reconcile/mark SENT; the
+         * 12-hour worker's outbox purge and the next retry
+         * clean it up. Returns rows flipped to FAILED.
+         * Shared with the [TelephonySyncWorker] backstop.
          */
         suspend fun failStalePendingMms(
             messageDao: MessageDao,
@@ -190,23 +195,33 @@ class StalePendingWatchdog @Inject constructor(
                         MessageStatus.SENT,
                         MessageStatus.SENT.rawValue,
                     )
-                    continue
-                }
-                val written = messageDao.promoteStatusMonotonic(
-                    row.id,
-                    MessageStatus.FAILED,
-                    MessageStatus.FAILED.rawValue,
-                    errorCode = WATCHDOG_ERROR_CODE,
-                )
-                if (written > 0) {
-                    flipped++
-                    systemWriteback?.delete(row.mmsSystemId)
-                    context?.let {
-                        ThreadOpenDiagnostics(it).append(
-                            "media-send watchdog mms local=${row.id} " +
-                                "stuck-pending -> failed, " +
-                                "system outbox row deleted",
+                } else {
+                    // The DAO cutoff reads the Room row's date —
+                    // message creation, which a retry never moves.
+                    // The system row is re-inserted on every
+                    // attempt, so its date is the attempt clock:
+                    // a fresh one means this dispatch is still
+                    // young, however old the message is.
+                    val dispatchedAtMs =
+                        systemWriteback?.systemRowDateMs(row.mmsSystemId)
+                    val youngDispatch =
+                        dispatchedAtMs != null && dispatchedAtMs >= cutoffMs
+                    if (!youngDispatch) {
+                        val written = messageDao.promoteStatusMonotonic(
+                            row.id,
+                            MessageStatus.FAILED,
+                            MessageStatus.FAILED.rawValue,
+                            errorCode = WATCHDOG_ERROR_CODE,
                         )
+                        if (written > 0) {
+                            flipped++
+                            context?.let {
+                                ThreadOpenDiagnostics(it).append(
+                                    "media-send watchdog mms local=${row.id} " +
+                                        "stuck-pending -> failed (may have sent)",
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -217,13 +232,11 @@ class StalePendingWatchdog @Inject constructor(
         const val WATCHDOG_ERROR_CODE = -2
 
         /**
-         * An MMS dispatch normally completes in seconds; past
-         * 3 minutes it is stuck in Android's serial queue or
-         * the carrier route, and everything behind it waits.
-         * Fail it (May-have-sent warning on retry) instead of
-         * staring at Sending for the 15-minute SMS clock.
+         * Same 15 minutes as SMS. A 3-minute MMS clock
+         * (2026-12-23) flipped dispatches Android was still
+         * retrying internally to May-have-sent; reverted.
          */
-        const val MMS_PENDING_TIMEOUT_MS = 3L * 60L * 1_000L
+        const val MMS_PENDING_TIMEOUT_MS = 15L * 60L * 1_000L
 
         const val PENDING_TIMEOUT_MS = 15L * 60L * 1_000L
 

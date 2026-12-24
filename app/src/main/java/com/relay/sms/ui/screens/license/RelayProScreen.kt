@@ -105,6 +105,8 @@ import com.relay.sms.licensing.LicenseStore
 import com.relay.sms.licensing.OTHER_PHONE_REASONS
 import com.relay.sms.licensing.PendingLicenseChange
 import com.relay.sms.licensing.RemoveKeyResult
+import com.relay.sms.licensing.TrialActivationClient
+import com.relay.sms.licensing.TrialClaimOutcome
 import com.relay.sms.ui.components.QrScannerScreen
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
@@ -118,7 +120,9 @@ import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.ceil
@@ -297,6 +301,10 @@ fun RelayProScreen(
     // here — a stray link tap must never swap the installed
     // license silently. Cancel leaves everything untouched.
     var deepLinkConfirmKey by remember { mutableStateOf<String?>(null) }
+    var trialChecking by remember { mutableStateOf(false) }
+    val trialNoInternetText = stringResource(R.string.pro_trial_no_internet)
+    val trialAlreadyUsedText =
+        stringResource(R.string.pro_trial_already_used)
     LaunchedEffect(deepLinkKey) {
         if (!deepLinkKey.isNullOrBlank()) {
             deepLinkConfirmKey = deepLinkKey
@@ -339,7 +347,35 @@ fun RelayProScreen(
                 entitlement = entitlement,
                 maskedKey = LicenseStore.maskedKey(),
                 onRemoveKey = { removeState = RemoveUiState.CONFIRM },
-                onStartTrial = { LicenseStore.startTrial() },
+                onStartTrial = {
+                    // Server-checked trial (Kristin 2026-12-23):
+                    // brief connection, hashed device ID only,
+                    // once per device. Offline starts nothing.
+                    if (!trialChecking) {
+                        trialChecking = true
+                        scope.launch {
+                            val outcome = withContext(Dispatchers.IO) {
+                                TrialActivationClient.claim(context)
+                            }
+                            trialChecking = false
+                            message = when (outcome) {
+                                is TrialClaimOutcome.Active -> {
+                                    LicenseStore.applyServerTrial(
+                                        outcome.expiresAtMs,
+                                    )
+                                    null
+                                }
+                                TrialClaimOutcome.AlreadyUsed -> {
+                                    LicenseStore.markTrialAlreadyUsed()
+                                    trialAlreadyUsedText
+                                }
+                                TrialClaimOutcome.Unavailable ->
+                                    trialNoInternetText
+                            }
+                        }
+                    }
+                },
+                trialChecking = trialChecking,
                 onUpgrade = {
                     scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
                 },
@@ -623,6 +659,7 @@ private fun ProCard(
     maskedKey: String?,
     onRemoveKey: () -> Unit,
     onStartTrial: () -> Unit,
+    trialChecking: Boolean = false,
     onUpgrade: () -> Unit,
     onManage: () -> Unit,
 ) {
@@ -852,6 +889,7 @@ private fun ProCard(
                 onClick = {
                     if (!entitlement.pro && !entitlement.trialUsed) onStartTrial() else onUpgrade()
                 },
+                enabled = !trialChecking,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp),
@@ -862,7 +900,11 @@ private fun ProCard(
                 ),
             ) {
                 Text(
-                    text = stringResource(buttonText),
+                    text = if (trialChecking) {
+                        stringResource(R.string.pro_trial_checking)
+                    } else {
+                        stringResource(buttonText)
+                    },
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )

@@ -5,13 +5,16 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <!-- Relay logo v3 (relay-new-c409acae.svg, 2026-12-23), white mark
-         on #1E4FD8 adaptive background. 72 viewport scaled to 48dp
-         mark centred in 108 viewport, inside 66dp safe circle. -->
+         on #1E4FD8 adaptive background, scaled to Kristin's launcher
+         reference (Group_54.png): white mark 64px on a 101px blue
+         circle = 63.4% of the diameter, centre offset (+1.5,-1.5)px.
+         In the 72dp visible mask of the 108 canvas that is a 45.62dp
+         mark offset (+1.07,-1.07)dp from centre. -->
     <group
-        android:translateX="30"
-        android:translateY="30"
-        android:scaleX="0.66667"
-        android:scaleY="0.66667">
+        android:translateX="32.2574"
+        android:translateY="30.1188"
+        android:scaleX="0.635525"
+        android:scaleY="0.635525">
             <path
                 android:fillColor="#FFFFFFFF"
                 android:fillType="evenOdd"

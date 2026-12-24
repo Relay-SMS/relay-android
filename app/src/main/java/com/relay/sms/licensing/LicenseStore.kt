@@ -12,6 +12,7 @@ import android.content.SharedPreferences
 import com.relay.sms.domain.licensing.Entitlement
 import com.relay.sms.domain.licensing.LicenseFacts
 import com.relay.sms.domain.licensing.ProEntitlement
+import com.relay.sms.domain.licensing.TRIAL_LENGTH_MS
 import com.relay.sms.domain.licensing.evaluateEntitlement
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,12 +40,12 @@ import java.util.UUID
  * main identity. Desktop/tablet inherit the hub trial over
  * the device link (`trial_used` / `trial_ends_at_ms` in the
  * `license_entitlement` frame) and never mint a separate
- * trial. Local limitation, documented: with no backend yet,
- * uninstalling/wiping the hub phone resets its local trial
- * record. The durable fix is the backend trial claim in
- * `docs/trial-identity.md` — a privacy-preserving claim tied
- * to the phone/license identity, so a wipe cannot reset it
- * once the backend exists.
+ * trial. The trial itself is server-checked once per device
+ * (Kristin 2026-12-23, see TrialActivation): the phone sends
+ * only a hash of its Android ID, so uninstalling/reinstalling
+ * restores the remaining days or answers already-used, never
+ * a fresh 7 days. No connection means no trial yet — the
+ * user continues Free and can start it later in Settings.
  */
 private const val KEY_PENDING_REMOVE_ID = "pending_remove_id"
 private const val KEY_PENDING_REMOVE_ACTION = "pending_remove_action"
@@ -84,7 +85,7 @@ private const val KEY_CANCELLED_GRANT_EXPIRES =
     "cancelled_grant_expires_at_ms"
 private const val GRACE_MS: Long = 7L * 24 * 60 * 60 * 1000
 
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 object LicenseStore {
 
     private var prefs: SharedPreferences? = null
@@ -796,10 +797,27 @@ object LicenseStore {
         publish()
     }
 
-    /**
-     * Starts the free trial if it has never run on this install.
-     * Returns true when the trial is now running (or already was).
-     */
+    /** Server-claimed trial ending at [expiresAtMs]; start derived
+     * from the end, so reinstall restores remaining days only. */
+    fun applyServerTrial(expiresAtMs: Long) {
+        val startedAtMs = expiresAtMs - TRIAL_LENGTH_MS
+        val current = facts.trialStartedAtMs
+        if (current != null && current <= startedAtMs) return
+        facts = facts.copy(trialStartedAtMs = startedAtMs)
+        prefs?.edit()?.putLong(KEY_TRIAL_STARTED, startedAtMs)?.apply()
+        publish()
+    }
+
+    /** Server says trial already used: record it, offer it no more. */
+    fun markTrialAlreadyUsed(nowMs: Long = System.currentTimeMillis()) {
+        if (facts.trialStartedAtMs != null) return
+        val startedAtMs = nowMs - TRIAL_LENGTH_MS - 1L
+        facts = facts.copy(trialStartedAtMs = startedAtMs)
+        prefs?.edit()?.putLong(KEY_TRIAL_STARTED, startedAtMs)?.apply()
+        publish()
+    }
+
+    /** Local trial start; production claims via TrialActivation. */
     fun startTrial(nowMs: Long = System.currentTimeMillis()): Boolean {
         // The hub trial identity wins: a linked device that
         // inherited a used hub trial never starts its own.

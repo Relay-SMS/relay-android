@@ -74,7 +74,7 @@ suspend fun customStickerSendUri(
     val targetDir = File(context.cacheDir, "mms_outgoing").apply { mkdirs() }
     val downscaleCache = File(targetDir, "sticker_downscale")
     // Dynamic budget from the sending carrier's Android carrier
-    // config (280 KiB fallback, 600 KiB intercarrier ceiling).
+    // config (280 KiB fallback and ceiling; only sizes down).
     val payloadBudgetBytes = if (enforceMmsCap) {
         CarrierMmsLimit.payloadBudgetBytes(context)
     } else {

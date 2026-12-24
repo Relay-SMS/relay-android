@@ -22,6 +22,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -244,7 +245,13 @@ fun AppRoot() {
     var stickerPackLink by remember { mutableStateOf<String?>(null) }
     // A license key from the account page's "Add to Relay" button
     // on this phone: Relay Pro opens with a confirm dialog.
-    var licenseDeepLinkKey by remember { mutableStateOf<String?>(null) }
+    // The State holder itself is passed into the nav graph, never
+    // its value: the graph builder runs once and would capture the
+    // initial null forever, so Relay Pro opened with no key and no
+    // dialog (Kristin, 2026-12-23, build 47c7d0c2). Reading the
+    // holder inside the destination content subscribes that
+    // destination to later values.
+    val licenseDeepLinkKey = remember { mutableStateOf<String?>(null) }
     LaunchedEffect(pendingNavValue, showLock, isPanicDecoy) {
         val current = pendingNavValue ?: return@LaunchedEffect
         if (showLock || isPanicDecoy) return@LaunchedEffect
@@ -258,7 +265,7 @@ fun AppRoot() {
         val deepLinkKey = current.licenseKey
         if (!deepLinkKey.isNullOrBlank()) {
             pendingNav.consume() ?: return@LaunchedEffect
-            licenseDeepLinkKey = deepLinkKey
+            licenseDeepLinkKey.value = deepLinkKey
             if (nav.currentDestination?.route?.contains("ProLicense") != true) {
                 nav.navigate(ProLicense)
             }
@@ -523,7 +530,7 @@ fun AppRoot() {
         proLicenseDestination(
             nav = nav,
             deepLinkKey = licenseDeepLinkKey,
-            onDeepLinkKeyConsumed = { licenseDeepLinkKey = null },
+            onDeepLinkKeyConsumed = { licenseDeepLinkKey.value = null },
         )
         scheduledDestination(nav, isPanicDecoy)
         safetyEmergencyBackupDestinations(nav, isPanicDecoy, fonduEntrant, fonduSortant)
@@ -715,7 +722,10 @@ fun AppRoot() {
     // ses enfants). N'apparaît qu'à la 1ʳᵉ ouverture (SplashViewModel.shouldShow) ; pour toutes les
     // suivantes, SplashScreen ne rend rien. Il n'est plus une destination du NavHost afin que
     // Conversations reste la racine non-dépilable (cf. startDestination ci-dessus).
-    SplashScreen(onFinished = {})
+    SplashScreen(
+        onFinished = {},
+        onSetUpAsClient = { nav.navigate(LinkedDevices) { launchSingleTop = true } },
+    )
 
     // Sticker-pack link overlay (deep link): above the graph, below
     // nothing else interactive. Dismiss clears it; the import state
@@ -1212,16 +1222,19 @@ private fun NavGraphBuilder.linkedDevicesDestination(nav: NavController) {
 /** Barebones licensing — Relay Pro screen, same slide as Settings. */
 private fun NavGraphBuilder.proLicenseDestination(
     nav: NavController,
-    deepLinkKey: String?,
+    deepLinkKey: State<String?>,
     onDeepLinkKeyConsumed: () -> Unit,
 ) {
     composable<ProLicense>(
         enterTransition = { glissementEntrant },
         popExitTransition = { glissementSortant },
     ) {
+        // Read inside the destination content, not in the graph
+        // builder: the builder captures once at graph creation,
+        // this read subscribes to the deep-link key arriving later.
         RelayProScreen(
             onBack = { nav.popBackStack() },
-            deepLinkKey = deepLinkKey,
+            deepLinkKey = deepLinkKey.value,
             onDeepLinkKeyConsumed = onDeepLinkKeyConsumed,
         )
     }

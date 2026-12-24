@@ -1371,8 +1371,8 @@ class ThreadViewModel @Inject constructor(
     /**
      * Dynamic plain-MMS payload budget (text + attachments) from
      * the sending carrier's Android carrier config: 280 KiB
-     * fallback, 600 KiB intercarrier ceiling (recipient carrier
-     * is unknowable). Client mode keeps the fallback — the hub
+     * fallback and ceiling alike (recipient carrier is
+     * unknowable; detection only sizes down). Client mode keeps the fallback — the hub
      * phone sends, and its budget is not synced to clients yet,
      * so a tablet must not size by its own SIM.
      */

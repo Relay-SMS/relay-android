@@ -154,9 +154,8 @@ class TelephonySyncWorker @AssistedInject constructor(
             runCatching {
                 val now = System.currentTimeMillis()
                 val cutoff = now - PENDING_TIMEOUT_MS
-                // MMS on its shorter clock (serial-queue head
-                // block, Kristin 2026-12-23): reconcile SENT
-                // rows, fail + clear the outbox of stuck ones.
+                // MMS reconciled against the system SENT box
+                // first, same 15-minute clock as SMS.
                 val mmsFlipped = StalePendingWatchdog.failStalePendingMms(
                     messageDao,
                     mmsSystemWriteback,

@@ -3,6 +3,7 @@ package com.relay.sms.ui.screens.splash
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.settings.DeviceMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +51,30 @@ class SplashViewModel @Inject constructor(
             initialValue = true,
         )
 
+    /**
+     * Intro "Set up as client": skip hub onboarding entirely and land
+     * on Linked devices in client mode. No local Pro gate: a client
+     * inherits the hub phone's license when it connects, and the hub
+     * side still enforces Pro before its server/pairing can run.
+     * [onReady] fires after the mode write so navigation never flashes
+     * the hub branch.
+     */
+    fun setupAsClient(onReady: () -> Unit) {
+        viewModelScope.launch {
+            settings.update {
+                it.copy(
+                    mode = DeviceMode.CLIENT,
+                    advanced = it.advanced.copy(
+                        splashShown = true,
+                        onboardingSetupCompleted = true,
+                        onboardingCoreSmsAsked = true,
+                    ),
+                )
+            }
+            onReady()
+        }
+    }
+
     fun markShown() {
         viewModelScope.launch {
             settings.update {
@@ -62,6 +87,7 @@ class SplashViewModel @Inject constructor(
                         // this install as already set up once the
                         // splash flag lands.
                         onboardingSetupCompleted = false,
+                        onboardingImportStarted = false,
                         onboardingCoreSmsAsked = false,
                         notificationsPermissionAsked = false,
                     ),

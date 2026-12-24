@@ -1575,6 +1575,9 @@ class ConversationsViewModel @Inject constructor(
     fun markNotificationsPermissionAsked() =
         updateAdvanced { it.copy(notificationsPermissionAsked = true) }
 
+    fun markOnboardingImportStarted() =
+        updateAdvanced { it.copy(onboardingImportStarted = true) }
+
     fun completeOnboardingSetup() =
         updateAdvanced { it.copy(onboardingSetupCompleted = true) }
 

@@ -161,10 +161,10 @@ private fun HubLinkedDevicesScreen(
     viewModel: LinkedDevicesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    // Barebones licensing — linking / local sync is Pro. Enabling the
-    // server, pairing, or switching this device to client mode explains
-    // Pro for free users; disabling and removing stay open so an
-    // already-linked setup is always manageable.
+    // Barebones licensing — the hub side of linking is Pro. Enabling
+    // the server or scanning a client QR explains Pro for free users;
+    // switching this device to client mode stays open (it inherits
+    // the hub's license), as do disabling and removing.
     val isPro = rememberIsPro()
     var proExplainOpen by remember { mutableStateOf(false) }
     var scannerOpen by rememberSaveable { mutableStateOf(false) }
@@ -251,19 +251,14 @@ private fun HubLinkedDevicesScreen(
             callsGranted = callsPermission.granted,
             onRequestCalls = callsPermission.request,
             showNudge = clientViewModel.showNudge,
+            // Becoming a client is never Pro-gated locally: the client
+            // inherits the hub phone's license when it connects. The
+            // hub side still gates its server/scanner on Pro.
             onNudgeLink = {
-                if (isPro) {
-                    openQrAfterSwitch = true
-                    modeSwitchConfirmOpen = true
-                } else {
-                    proExplainOpen = true
-                }
+                openQrAfterSwitch = true
+                modeSwitchConfirmOpen = true
             },
             onSwitchMode = {
-                if (!isPro) {
-                    proExplainOpen = true
-                    return@LinkedDevicesList
-                }
                 openQrAfterSwitch = false
                 modeSwitchConfirmOpen = true
             },
@@ -658,10 +653,9 @@ private fun ClientLinkedDevicesScreen(
     val autoLink by viewModel.autoLinkState.collectAsStateWithLifecycle()
     val syncUi by viewModel.syncUi.collectAsStateWithLifecycle()
     var unlinkConfirmOpen by remember { mutableStateOf(false) }
-    // Barebones licensing — pairing a new hub is Pro; an existing link
-    // keeps working and unlink / switch-back stay open.
-    val isPro = rememberIsPro()
-    var proExplainOpen by remember { mutableStateOf(false) }
+    // Pairing as a client is not Pro-gated on this device: it
+    // inherits the hub phone's license on connect. The hub enforces
+    // Pro before its server/pairing can run.
     var switchConfirmOpen by remember { mutableStateOf(false) }
     var resyncConfirmOpen by remember { mutableStateOf(false) }
 
@@ -682,24 +676,11 @@ private fun ClientLinkedDevicesScreen(
             contactsErrorCode = syncUi.contactsErrorCode,
             contactsErrorMessage = syncUi.contactsErrorMessage,
             onBack = onBack,
-            onOpenQr = {
-                if (isPro || link?.isLinked == true) {
-                    viewModel.openQr()
-                } else {
-                    proExplainOpen = true
-                }
-            },
+            onOpenQr = { viewModel.openQr() },
             onUnlink = { unlinkConfirmOpen = true },
             onResync = { resyncConfirmOpen = true },
             onRetryContacts = viewModel::retryContacts,
             onSwitchBack = { switchConfirmOpen = true },
-        )
-    }
-
-    if (proExplainOpen) {
-        ProExplainDialog(
-            feature = ProFeature.LINKED_DEVICES,
-            onDismiss = { proExplainOpen = false },
         )
     }
 

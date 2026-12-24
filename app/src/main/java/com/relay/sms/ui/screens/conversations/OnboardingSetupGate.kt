@@ -14,15 +14,21 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -39,35 +45,63 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.relay.sms.R
 import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.licensing.LicenseStore
+import com.relay.sms.licensing.TrialActivationClient
+import com.relay.sms.licensing.TrialClaimOutcome
+import com.relay.sms.ui.components.RelayPrimaryButton
+import com.relay.sms.ui.screens.license.rememberEntitlement
+import com.relay.sms.ui.screens.onboarding.OnboardingDefaultAppIcon
+import com.relay.sms.ui.screens.onboarding.OnboardingGap
+import com.relay.sms.ui.screens.onboarding.OnboardingImportIcon
+import com.relay.sms.ui.screens.onboarding.OnboardingLayout
+import com.relay.sms.ui.screens.onboarding.OnboardingNoInternetIcon
+import com.relay.sms.ui.screens.onboarding.OnboardingScaffold
+import com.relay.sms.ui.screens.onboarding.OnboardingSecondaryButton
+import com.relay.sms.ui.screens.onboarding.OnboardingTrialIcon
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** First-start setup steps, in order. [Done] reveals the conversation list. */
 internal enum class OnboardingStep {
     DefaultSms,
+    ImportPrompt,
     CoreSms,
     Importing,
     Contacts,
     ResolvingContacts,
-    Notifications,
+
+    /**
+     * Reserved slot for Kristin's alternate step 3 design. Today it
+     * carries only the one-shot notifications permission prompt; her
+     * designed screen drops in here without changing the sequence.
+     */
+    ReservedStep3,
+    Trial,
     Done,
 }
 
 /**
- * Pure first-start sequence decision (unit-tested):
- * default SMS -> core SMS bundle once -> import behind setup ->
- * explained contacts -> names/photos resolution -> notifications
- * once -> main list. Client (tablet) mode skips default/contacts:
- * notifications once, then the list. Denials resolve their step
- * (asked flags / [contactsResolved]) and never re-ask.
+ * Pure first-start sequence decision (unit-tested), matching Kristin's
+ * step mockups: step 1 default SMS -> step 2 import prompt/progress
+ * (core SMS bundle, contacts, name/photo resolution folded in) ->
+ * reserved step 3 slot (notifications prompt today) -> step 4 trial.
+ * Client mode skips to the notifications prompt, then the list: a
+ * client inherits the hub license, so no local trial screen.
  */
 internal fun onboardingStep(
     mode: DeviceMode,
     setupCompleted: Boolean,
     splashShown: Boolean,
     isDefaultSmsApp: Boolean,
+    importStarted: Boolean,
     coreSmsGranted: Boolean,
     coreSmsAsked: Boolean,
     importSettled: Boolean,
@@ -81,9 +115,10 @@ internal fun onboardingStep(
         if (notificationsGrantedOrNotNeeded || notificationsAsked) {
             OnboardingStep.Done
         } else {
-            OnboardingStep.Notifications
+            OnboardingStep.ReservedStep3
         }
     !isDefaultSmsApp -> OnboardingStep.DefaultSms
+    !importStarted -> OnboardingStep.ImportPrompt
     !coreSmsGranted && !coreSmsAsked -> OnboardingStep.CoreSms
     !importSettled -> OnboardingStep.Importing
     !contactsResolved ->
@@ -93,8 +128,8 @@ internal fun onboardingStep(
             OnboardingStep.Contacts
         }
     !notificationsGrantedOrNotNeeded && !notificationsAsked ->
-        OnboardingStep.Notifications
-    else -> OnboardingStep.Done
+        OnboardingStep.ReservedStep3
+    else -> OnboardingStep.Trial
 }
 
 /** Core SMS permissions requested once after becoming default (OEM role-grant fallback). */
@@ -107,8 +142,8 @@ internal val CORE_SMS_PERMISSIONS = arrayOf(
 )
 
 /**
- * First-start setup gate: a functional placeholder overlay (final
- * onboarding visuals are Kristin's design, later) that keeps the
+ * First-start setup gate: an overlay in Kristin's onboarding design
+ * (shared OnboardingLayout group/gaps) that keeps the
  * conversation list covered until the permission sequence
  * resolves, so users never land on numbers without names/avatars.
  * Contacts denial proceeds gracefully: the list reveals with
@@ -131,6 +166,7 @@ internal fun OnboardingSetupGate(
     var contactsResolved by remember { mutableStateOf(false) }
     var contactsSettling by remember { mutableStateOf(false) }
     val currentState by rememberUpdatedState(state)
+    val trialScope = androidx.compose.runtime.rememberCoroutineScope()
 
     fun granted(permission: String): Boolean =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -148,6 +184,9 @@ internal fun OnboardingSetupGate(
     val contactsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { wasGranted ->
+        // The Import tap asked contacts first; either answer starts
+        // the import (denial proceeds with numbers/initials).
+        viewModel.markOnboardingImportStarted()
         if (wasGranted) {
             // Names/photos resolve from a fresh sync + photo lookup;
             // the ResolvingContacts step waits for it to settle.
@@ -169,6 +208,7 @@ internal fun OnboardingSetupGate(
         setupCompleted = advanced.onboardingSetupCompleted,
         splashShown = advanced.splashShown,
         isDefaultSmsApp = state.isDefaultSmsApp,
+        importStarted = advanced.onboardingImportStarted,
         coreSmsGranted = coreGranted,
         coreSmsAsked = advanced.onboardingCoreSmsAsked,
         importSettled = importSettled,
@@ -216,80 +256,390 @@ internal fun OnboardingSetupGate(
                 }
                 contactsResolved = true
             }
-            OnboardingStep.Notifications -> {
-                notificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            OnboardingStep.ReservedStep3 -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    viewModel.markNotificationsPermissionAsked()
+                }
             }
             OnboardingStep.Done -> {
-                if (!advanced.onboardingSetupCompleted && advanced.splashShown) {
+                // Existing users (splash seen, setup flag absent) are
+                // marked complete by the repository inference; a fresh
+                // install completes only from the trial step actions.
+                if (!advanced.onboardingSetupCompleted && advanced.splashShown &&
+                    state.settings.mode == DeviceMode.CLIENT
+                ) {
                     viewModel.completeOnboardingSetup()
                 }
             }
-            OnboardingStep.DefaultSms, OnboardingStep.Contacts -> Unit
+            OnboardingStep.DefaultSms, OnboardingStep.ImportPrompt,
+            OnboardingStep.Contacts, OnboardingStep.Trial,
+            -> Unit
         }
     }
 
     if (step == OnboardingStep.Done) return
 
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = stringResource(R.string.onboarding_setup_title),
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            Spacer(Modifier.height(16.dp))
-            when (step) {
-                OnboardingStep.DefaultSms -> {
-                    Text(stringResource(R.string.error_not_default_app))
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onSetDefault, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(R.string.settings_set_default))
+    val entitlement = rememberEntitlement()
+    // Trial claim phase (Kristin 2026-12-23): starting the
+    // trial briefly contacts the server with a hashed device
+    // ID so reinstall cannot restart it. Offline shows her
+    // no-internet screen; Continue without Pro contacts
+    // nothing and the trial can start later in Settings.
+    var trialPhase by remember { mutableStateOf(TrialPhase.Idle) }
+    var trialToLinkedDevices by remember { mutableStateOf(false) }
+    fun finishOnboarding(toLinkedDevices: Boolean) {
+        viewModel.completeOnboardingSetup()
+        if (toLinkedDevices) onOpenLinkedDevices()
+    }
+    fun attemptTrial(toLinkedDevices: Boolean) {
+        trialToLinkedDevices = toLinkedDevices
+        if (entitlement.pro || entitlement.trialUsed) {
+            finishOnboarding(toLinkedDevices)
+            return
+        }
+        if (trialPhase == TrialPhase.Checking) return
+        trialPhase = TrialPhase.Checking
+        trialScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                TrialActivationClient.claim(context)
+            }
+            val nextPhase = applyTrialOutcome(outcome)
+            if (nextPhase == null) {
+                finishOnboarding(toLinkedDevices)
+            } else {
+                trialPhase = nextPhase
+            }
+        }
+    }
+
+    // Same centered group + uniform gaps as the intro screen
+    // (OnboardingLayout). Step content cross-fades/slides; the
+    // progress segments animate color, so nothing snaps.
+    OnboardingScaffold(
+        progressStep = when (step) {
+            OnboardingStep.DefaultSms -> 0
+            OnboardingStep.Trial -> 2
+            else -> 1
+        },
+    ) {
+        AnimatedContent(
+            targetState = step,
+            transitionSpec = {
+                (fadeIn(tween(350)) + slideInHorizontally(tween(350)) { it / 8 }) togetherWith
+                    (fadeOut(tween(250)) + slideOutHorizontally(tween(250)) { -it / 8 })
+            },
+            label = "onboardingStep",
+        ) { current ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                when (current) {
+                    OnboardingStep.DefaultSms -> {
+                        OnboardingDefaultAppIcon(
+                            modifier = Modifier.size(98.dp),
+                        )
+                        OnboardingGap(OnboardingLayout.iconToTitleGap)
+                        OnboardingTitle(stringResource(R.string.onboarding_default_title))
+                        OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                        OnboardingDescription(
+                            stringResource(R.string.onboarding_default_description),
+                        )
+                        OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                        RelayPrimaryButton(
+                            text = stringResource(R.string.onboarding_default_action),
+                            onClick = onSetDefault,
+                            modifier = Modifier.height(OnboardingLayout.buttonHeight),
+                        )
+                        OnboardingGap(OnboardingLayout.buttonToSubtextGap)
+                        OnboardingSubtext(
+                            stringResource(R.string.onboarding_default_subtext),
+                        )
                     }
-                    // Tablet path: link to the hub phone instead of
-                    // becoming the default SMS app.
-                    TextButton(onClick = onOpenLinkedDevices, modifier = Modifier.heightIn(min = 40.dp)) {
-                        Text(stringResource(R.string.linked_devices_title))
+                    OnboardingStep.ImportPrompt -> {
+                        OnboardingImportIcon(
+                            modifier = Modifier.width(146.dp).height(100.dp),
+                        )
+                        OnboardingGap(OnboardingLayout.iconToTitleGap)
+                        OnboardingTitle(stringResource(R.string.onboarding_import_title))
+                        OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                        OnboardingDescription(
+                            stringResource(R.string.onboarding_import_description),
+                        )
+                        OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                        RelayPrimaryButton(
+                            text = stringResource(R.string.onboarding_import_action),
+                            onClick = {
+                                if (contactsPermissionGranted) {
+                                    viewModel.markOnboardingImportStarted()
+                                    viewModel.requestSyncNow()
+                                } else {
+                                    contactsLauncher.launch(
+                                        Manifest.permission.READ_CONTACTS,
+                                    )
+                                }
+                            },
+                            modifier = Modifier.height(OnboardingLayout.buttonHeight),
+                        )
                     }
+                    OnboardingStep.CoreSms, OnboardingStep.Importing,
+                    OnboardingStep.ResolvingContacts,
+                    -> {
+                        OnboardingImportIcon(
+                            modifier = Modifier.width(146.dp).height(100.dp),
+                        )
+                        OnboardingGap(OnboardingLayout.iconToTitleGap)
+                        OnboardingTitle(stringResource(R.string.onboarding_importing_title))
+                        OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                        ImportProgressContent(
+                            imported = state.importedCount,
+                            total = state.importTotalCount,
+                            phase = state.importPhase,
+                        )
+                        OnboardingGap(OnboardingLayout.buttonToSubtextGap)
+                        OnboardingSubtext(
+                            stringResource(R.string.conversations_importing_patient),
+                        )
+                    }
+                    OnboardingStep.Contacts -> {
+                        OnboardingImportIcon(
+                            modifier = Modifier.width(146.dp).height(100.dp),
+                        )
+                        OnboardingGap(OnboardingLayout.iconToTitleGap)
+                        OnboardingTitle(stringResource(R.string.onboarding_import_title))
+                        OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                        OnboardingDescription(
+                            stringResource(R.string.conversations_contacts_banner_text),
+                        )
+                        OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                        RelayPrimaryButton(
+                            text = stringResource(
+                                R.string.conversations_contacts_banner_action,
+                            ),
+                            onClick = {
+                                contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            },
+                            modifier = Modifier.height(OnboardingLayout.buttonHeight),
+                        )
+                        OnboardingGap(OnboardingLayout.buttonToSubtextGap)
+                        TextButton(
+                            onClick = { contactsResolved = true },
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) {
+                            Text(stringResource(R.string.onboarding_not_now))
+                        }
+                    }
+                    OnboardingStep.ReservedStep3 -> {
+                        // Reserved for Kristin's alternate step 3 design;
+                        // today only the notifications prompt runs here.
+                        OnboardingImportIcon(
+                            modifier = Modifier.width(146.dp).height(100.dp),
+                        )
+                        OnboardingGap(OnboardingLayout.iconToTitleGap)
+                        OnboardingTitle(stringResource(R.string.onboarding_setup_title))
+                        OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                        OnboardingDescription(
+                            stringResource(R.string.notifications_off_messages),
+                        )
+                        OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                    OnboardingStep.Trial -> OnboardingTrialStep(
+                        phase = trialPhase,
+                        toLinkedDevices = trialToLinkedDevices,
+                        onAttempt = { attemptTrial(it) },
+                        onFinish = { finishOnboarding(it) },
+                    )
+                    OnboardingStep.Done -> Unit
                 }
-                OnboardingStep.Contacts -> {
-                    Text(stringResource(R.string.conversations_contacts_banner_text))
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = {
-                            contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.conversations_contacts_banner_action))
-                    }
-                    TextButton(onClick = { contactsResolved = true }, modifier = Modifier.heightIn(min = 40.dp)) {
-                        Text(stringResource(R.string.onboarding_not_now))
-                    }
-                }
-                OnboardingStep.Notifications -> {
-                    Text(stringResource(R.string.notifications_off_messages))
-                    Spacer(Modifier.height(16.dp))
-                    CircularProgressIndicator()
-                }
-                else -> {
-                    Text(stringResource(R.string.conversations_importing_body))
-                    Spacer(Modifier.height(16.dp))
-                    // Same HD loader bar as the first-run import
-                    // placeholder and HD transfers.
-                    ImportProgressContent(
-                        imported = state.importedCount,
-                        total = state.importTotalCount,
-                        phase = state.importPhase,
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingTrialStep(
+    phase: TrialPhase,
+    toLinkedDevices: Boolean,
+    onAttempt: (Boolean) -> Unit,
+    onFinish: (Boolean) -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        when (phase) {
+            TrialPhase.NoInternet -> {
+                OnboardingNoInternetIcon(
+                    modifier = Modifier.width(176.dp).height(120.dp),
+                )
+                OnboardingGap(OnboardingLayout.iconToTitleGap)
+                OnboardingTitle(
+                    stringResource(
+                        R.string.onboarding_no_internet_title,
+                    ),
+                )
+                OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                OnboardingDescription(
+                    stringResource(
+                        R.string.onboarding_no_internet_description,
+                    ),
+                )
+                OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                RelayPrimaryButton(
+                    text = stringResource(
+                        R.string.onboarding_check_connection,
+                    ),
+                    onClick = {
+                        onAttempt(toLinkedDevices)
+                    },
+                    modifier = Modifier.height(
+                        OnboardingLayout.buttonHeight,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                OnboardingSecondaryButton(
+                    text = stringResource(
+                        R.string.onboarding_continue_without_pro,
+                    ),
+                    onClick = {
+                        onFinish(toLinkedDevices)
+                    },
+                )
+                OnboardingGap(OnboardingLayout.buttonToSubtextGap)
+                OnboardingSubtext(
+                    stringResource(
+                        R.string.onboarding_no_internet_subtext,
+                    ),
+                )
+            }
+            TrialPhase.AlreadyUsed -> {
+                OnboardingTrialIcon(
+                    modifier = Modifier.width(166.dp).height(110.dp),
+                )
+                OnboardingGap(OnboardingLayout.iconToTitleGap)
+                OnboardingTitle(
+                    stringResource(
+                        R.string.onboarding_trial_used_title,
+                    ),
+                )
+                OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                OnboardingDescription(
+                    stringResource(
+                        R.string.onboarding_trial_used_description,
+                    ),
+                )
+                OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                RelayPrimaryButton(
+                    text = stringResource(
+                        R.string.onboarding_start_messaging,
+                    ),
+                    onClick = {
+                        onFinish(toLinkedDevices)
+                    },
+                    modifier = Modifier.height(
+                        OnboardingLayout.buttonHeight,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                OnboardingSecondaryButton(
+                    text = stringResource(
+                        R.string.onboarding_connect_device,
+                    ),
+                    onClick = { onFinish(true) },
+                )
+                OnboardingGap(OnboardingLayout.buttonToSubtextGap)
+                OnboardingSubtext(
+                    stringResource(
+                        R.string.onboarding_trial_subtext,
+                    ),
+                )
+            }
+            TrialPhase.Idle, TrialPhase.Checking -> {
+                OnboardingTrialIcon(
+                    modifier = Modifier.width(166.dp).height(110.dp),
+                )
+                OnboardingGap(OnboardingLayout.iconToTitleGap)
+                OnboardingTitle(
+                    stringResource(R.string.onboarding_trial_title),
+                )
+                OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                OnboardingDescription(
+                    stringResource(
+                        R.string.onboarding_trial_description,
+                    ),
+                )
+                OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                RelayPrimaryButton(
+                    text = stringResource(
+                        R.string.onboarding_start_messaging,
+                    ),
+                    onClick = { onAttempt(false) },
+                    enabled = phase != TrialPhase.Checking,
+                    modifier = Modifier.height(
+                        OnboardingLayout.buttonHeight,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                OnboardingSecondaryButton(
+                    text = stringResource(
+                        R.string.onboarding_connect_device,
+                    ),
+                    onClick = { onAttempt(true) },
+                )
+                OnboardingGap(OnboardingLayout.buttonToSubtextGap)
+                if (phase == TrialPhase.Checking) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    OnboardingSubtext(
+                        stringResource(
+                            R.string.onboarding_trial_subtext,
+                        ),
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun OnboardingTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.headlineLarge.copy(
+            fontWeight = FontWeight.Bold,
+            fontSize = 32.sp,
+            lineHeight = 38.sp,
+        ),
+        color = MaterialTheme.colorScheme.onSurface,
+        textAlign = TextAlign.Center,
+    )
+}
+
+@Composable
+private fun OnboardingDescription(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyLarge.copy(
+            fontSize = 17.sp,
+            lineHeight = 25.sp,
+        ),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(horizontal = 12.dp),
+    )
+}
+
+@Composable
+private fun OnboardingSubtext(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 14.sp,
+            lineHeight = 19.sp,
+        ),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(horizontal = 24.dp),
+    )
 }
 
 private const val IMPORT_START_GRACE_MS = 1_500L
@@ -331,3 +681,20 @@ internal fun CoreSmsPermissionBannerIfNeeded(
         }
     }
 }
+
+/** Trial claim UI phase on the onboarding trial step. */
+private enum class TrialPhase { Idle, Checking, NoInternet, AlreadyUsed }
+
+/** Applies a trial claim verdict; null phase means finish onboarding. */
+private fun applyTrialOutcome(outcome: TrialClaimOutcome): TrialPhase? =
+    when (outcome) {
+        is TrialClaimOutcome.Active -> {
+            LicenseStore.applyServerTrial(outcome.expiresAtMs)
+            null
+        }
+        TrialClaimOutcome.AlreadyUsed -> {
+            LicenseStore.markTrialAlreadyUsed()
+            TrialPhase.AlreadyUsed
+        }
+        TrialClaimOutcome.Unavailable -> TrialPhase.NoInternet
+    }
