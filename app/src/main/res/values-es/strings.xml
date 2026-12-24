@@ -2221,7 +2221,11 @@
     <string name="onboarding_no_internet_subtext">Puede iniciar la prueba o mejorar su plan cuando quiera en Ajustes → Relay Pro.</string>
     <string name="onboarding_trial_used_title">Prueba ya utilizada</string>
     <string name="onboarding_trial_used_description">Este dispositivo ya tuvo su prueba gratuita de Relay Pro de 7 días, así que no puede iniciarse de nuevo. Relay sigue funcionando gratis por completo y puede mejorar su plan cuando quiera.</string>
-    <string name="pro_trial_no_internet">Sin conexión a internet. Conéctese un momento para iniciar la prueba gratuita y toque de nuevo Probar Pro gratis.</string>
+    <string name="pro_trial_no_internet_title">Sin conexión a internet</string>
+    <string name="pro_trial_no_internet">Sin conexión a internet. Conéctese un momento para iniciar la prueba gratuita y toque Reintentar.</string>
+    <string name="pro_trial_server_unavailable">La activación de la prueba no está disponible ahora. Inténtelo de nuevo en un momento.</string>
+    <string name="onboarding_trial_server_title">No se pudo iniciar la prueba</string>
+    <string name="onboarding_trial_server_description">Relay no pudo comunicarse con su servicio de prueba ahora. Inténtelo de nuevo en un momento o continúe sin Pro e iníciela más tarde en los ajustes.</string>
     <string name="pro_trial_already_used">Este dispositivo ya tuvo su prueba gratuita.</string>
     <string name="pro_trial_checking">Comprobando conexión…</string>
 </resources>

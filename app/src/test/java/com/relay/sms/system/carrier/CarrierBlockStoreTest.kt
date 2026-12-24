@@ -276,8 +276,8 @@ class CarrierBlockStoreTest {
         runTest {
             CarrierBlockStore.resetChunkPacingForTest()
             val clock = { now + currentTime }
-            // Unmeasured carrier: one at a time, perfect
-            // cancel precision.
+            // Unmeasured carrier: one in flight until the
+            // first completion measures the callback latency.
             assertThat(ChunkMmsGate.currentWindow()).isEqualTo(1)
             // Fast callback (100 ms): spacing dominates, so
             // the window stays 1 at no throughput cost.

@@ -45,12 +45,14 @@ class TrialActivationTest {
             parseTrialClaimResponse(200, """{"status":"already_used"}"""),
         ).isEqualTo(TrialClaimOutcome.AlreadyUsed)
         assertThat(parseTrialClaimResponse(null, null))
-            .isEqualTo(TrialClaimOutcome.Unavailable)
+            .isEqualTo(TrialClaimOutcome.Offline)
+        assertThat(parseTrialClaimResponse(404, "{\"error\":\"not_found\"}"))
+            .isEqualTo(TrialClaimOutcome.ServerUnavailable)
         assertThat(parseTrialClaimResponse(503, """{"status":"active"}"""))
-            .isEqualTo(TrialClaimOutcome.Unavailable)
+            .isEqualTo(TrialClaimOutcome.ServerUnavailable)
         assertThat(parseTrialClaimResponse(200, """{"status":"active"}"""))
-            .isEqualTo(TrialClaimOutcome.Unavailable)
+            .isEqualTo(TrialClaimOutcome.ServerUnavailable)
         assertThat(parseTrialClaimResponse(200, "not json"))
-            .isEqualTo(TrialClaimOutcome.Unavailable)
+            .isEqualTo(TrialClaimOutcome.ServerUnavailable)
     }
 }

@@ -2,7 +2,8 @@
 <resources>
     <!-- Branding -->
     <color name="brand_blue">#FF1E4FD8</color>
-    <color name="ic_launcher_background">#FF1E4FD8</color>
+    <!-- Launcher icon: white background, brand-blue mark (Kristin 2026-12-24) -->
+    <color name="ic_launcher_background">#FFFFFFFF</color>
 
     <!-- M3 light defaults (used by the splash window before Compose loads) -->
     <color name="md_theme_light_primary">#FF1E4FD8</color>

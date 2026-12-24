@@ -2196,7 +2196,11 @@
     <string name="onboarding_no_internet_subtext">Vous pouvez démarrer l\'essai ou passer à Pro à tout moment dans Réglages → Relay Pro.</string>
     <string name="onboarding_trial_used_title">Essai déjà utilisé</string>
     <string name="onboarding_trial_used_description">Cet appareil a déjà bénéficié de son essai gratuit Relay Pro de 7 jours, il ne peut donc pas être redémarré. Relay reste entièrement gratuit et vous pouvez passer à Pro à tout moment.</string>
-    <string name="pro_trial_no_internet">Pas de connexion internet. Connectez-vous brièvement pour démarrer l\'essai gratuit, puis touchez à nouveau Essayer Pro gratuitement.</string>
+    <string name="pro_trial_no_internet_title">Pas de connexion internet</string>
+    <string name="pro_trial_no_internet">Pas de connexion internet. Connectez-vous brièvement pour démarrer l\'essai gratuit, puis touchez Réessayer.</string>
+    <string name="pro_trial_server_unavailable">L\'activation de l\'essai est indisponible pour le moment. Veuillez réessayer dans un instant.</string>
+    <string name="onboarding_trial_server_title">Impossible de démarrer l\'essai</string>
+    <string name="onboarding_trial_server_description">Relay n\'a pas pu joindre son service d\'essai pour le moment. Veuillez réessayer dans un instant, ou continuez sans Pro et démarrez-le plus tard dans les réglages.</string>
     <string name="pro_trial_already_used">Cet appareil a déjà bénéficié de son essai gratuit.</string>
     <string name="pro_trial_checking">Vérification de la connexion…</string>
 </resources>

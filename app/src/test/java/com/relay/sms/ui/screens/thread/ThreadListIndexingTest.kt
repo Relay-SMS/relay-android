@@ -119,4 +119,27 @@ class ThreadListIndexingTest {
             ),
         ).isTrue()
     }
+
+    /**
+     * Kristin 2026-12-24 — anchored on a search/pin/quote landing,
+     * the window swap is not an arrival: never auto-scroll, or the
+     * jump landing is overridden by a scroll to the bottom.
+     */
+    @Test
+    fun `anchored window never auto-scrolls`() {
+        assertThat(
+            ThreadListIndexing.shouldAutoScrollToBottom(
+                wasAtBottom = true,
+                newestIsOutgoing = false,
+                windowAnchored = true,
+            ),
+        ).isFalse()
+        assertThat(
+            ThreadListIndexing.shouldAutoScrollToBottom(
+                wasAtBottom = true,
+                newestIsOutgoing = true,
+                windowAnchored = true,
+            ),
+        ).isFalse()
+    }
 }
