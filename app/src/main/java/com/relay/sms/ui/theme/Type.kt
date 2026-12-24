@@ -91,8 +91,8 @@ internal object RelayText {
     val PrimaryButtonText = TextStyle(
         fontFamily = RelayFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        lineHeight = 18.sp,
+        fontSize = 17.sp,
+        lineHeight = 20.sp,
     )
     val ButtonText = TextStyle(
         fontFamily = RelayFont,

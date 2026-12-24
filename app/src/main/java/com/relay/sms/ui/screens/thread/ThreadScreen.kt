@@ -1595,7 +1595,13 @@ fun ThreadScreen(
             val transfer = latestTransfers.value[newest.id]
             if (transfer != null && !transfer.isAnchor) return@LaunchedEffect
         }
-        if (ThreadListIndexing.shouldAutoScrollToBottom(wasAtBottom, newest.isOutgoing)) {
+        if (
+            ThreadListIndexing.shouldAutoScrollToBottom(
+                wasAtBottom,
+                newest.isOutgoing,
+                windowAnchored = isWindowAnchored,
+            )
+        ) {
             listState.scrollToItem(0)
         }
     }
@@ -1612,7 +1618,7 @@ fun ThreadScreen(
     // effect, never the live derived state. A scrolled-up reader is
     // never yanked down.
     LaunchedEffect(typingItemCount) {
-        if (typingItemCount > 0 && wasAtBottom) {
+        if (typingItemCount > 0 && wasAtBottom && !isWindowAnchored) {
             listState.scrollToItem(0)
         }
     }
@@ -1659,7 +1665,7 @@ fun ThreadScreen(
     LaunchedEffect(scheduledItemCount) {
         val grew = scheduledItemCount > previousScheduledCount
         previousScheduledCount = scheduledItemCount
-        if (grew && wasAtBottom) {
+        if (grew && wasAtBottom && !isWindowAnchored) {
             listState.scrollToItem(0)
         }
     }
@@ -2540,7 +2546,6 @@ fun ThreadScreen(
             ) {
                 com.relay.sms.stickers.CompressingVideoTile(
                     file = compressing.file,
-                    progress = compressing.progress,
                     videoImageLoader =
                         com.relay.sms.stickers.rememberVideoImageLoader(),
                     onCancel = compressing.transferId?.let { id ->

@@ -2191,7 +2191,11 @@
     <string name="onboarding_no_internet_subtext">Sie können die Testphase jederzeit unter Einstellungen → Relay Pro starten oder upgraden.</string>
     <string name="onboarding_trial_used_title">Testphase bereits genutzt</string>
     <string name="onboarding_trial_used_description">Dieses Gerät hatte seine kostenlose 7-tägige Relay-Pro-Testphase bereits, sie kann nicht erneut gestartet werden. Relay funktioniert weiterhin vollständig kostenlos, und Sie können jederzeit upgraden.</string>
-    <string name="pro_trial_no_internet">Keine Internetverbindung. Verbinden Sie sich kurz, um die kostenlose Testphase zu starten, und tippen Sie dann erneut auf Pro kostenlos testen.</string>
+    <string name="pro_trial_no_internet_title">Keine Internetverbindung</string>
+    <string name="pro_trial_no_internet">Keine Internetverbindung. Verbinden Sie sich kurz, um die kostenlose Testphase zu starten, und tippen Sie dann auf Erneut versuchen.</string>
+    <string name="pro_trial_server_unavailable">Die Testaktivierung ist gerade nicht verfügbar. Bitte versuchen Sie es gleich noch einmal.</string>
+    <string name="onboarding_trial_server_title">Testphase konnte nicht gestartet werden</string>
+    <string name="onboarding_trial_server_description">Relay konnte seinen Testdienst gerade nicht erreichen. Bitte versuchen Sie es gleich noch einmal oder fahren Sie ohne Pro fort und starten Sie die Testphase später in den Einstellungen.</string>
     <string name="pro_trial_already_used">Dieses Gerät hatte seine kostenlose Testphase bereits.</string>
     <string name="pro_trial_checking">Verbindung wird geprüft…</string>
 </resources>

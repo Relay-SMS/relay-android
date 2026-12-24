@@ -4871,16 +4871,25 @@ class ThreadViewModel @Inject constructor(
             chunkCapBytes != null
         if (chunkableMedia && chunkCapBytes != null) {
             // Send caps stay ~7 MB photo/GIF and ~14 MB video.
-            // A large still photo nevertheless compresses toward
-            // ~500 KB at 1920 px (Kristin's reference: 3 MB at
-            // 5560×3712 → ~450 KB at 1920×1282), so a normal
-            // camera photo is a 2–3 chunk send, not a dozen.
-            // Already-small photos keep their original bytes.
-            // A video transcodes at send only over its cap; a
-            // GIF can't recompress without losing animation.
+            // A still photo compresses toward the single-MMS
+            // carrier budget (280 KiB ceiling since 2026-12-23),
+            // not the old ~500 KB HD target: that target was
+            // sized for the retired 600 KiB ceiling, so after
+            // the ceiling revert every normal HD photo landed
+            // ~0.4 MB and chunked into two MMS (Kristin video
+            // 2026-12-23, 0.2/0.4 MB, partner stuck halfway).
+            // Fitting one MMS is faster and more reliable than
+            // a second chunk; the ladder still tries 1920 px
+            // first, so quality drops only as far as the
+            // budget requires. A video transcodes at send only
+            // over its cap; a GIF can't recompress without
+            // losing animation.
             val overCap = file.length() > chunkCapBytes
             val isGif = mime.equals("image/gif", ignoreCase = true)
-            val photoTarget = com.relay.sms.data.stickers.HD_PHOTO_TARGET_BYTES
+            val photoTarget = minOf(
+                com.relay.sms.data.stickers.HD_PHOTO_TARGET_BYTES,
+                carrierPayloadCapBytes(),
+            )
             if (mime.startsWith("image/") && !isGif && file.length() > photoTarget) {
                 val reduced = compressHdPhoto(file, photoTarget)
                 if (reduced != null) {
