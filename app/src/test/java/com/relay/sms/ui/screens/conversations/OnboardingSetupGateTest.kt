@@ -12,9 +12,9 @@ import com.relay.sms.domain.settings.DeviceMode
 import org.junit.jupiter.api.Test
 
 /**
- * Onboarding permissions — the first-start sequence order:
- * default SMS -> core bundle once -> import behind setup ->
- * explained contacts -> resolution -> notifications once -> list.
+ * Onboarding sequence order: step 1 default SMS -> step 2 import
+ * prompt/progress (core bundle, contacts, resolution folded in) ->
+ * reserved step 3 slot (notifications once) -> step 4 trial -> list.
  * Denials resolve their step and are never re-asked; existing
  * users (setup completed) and the splash phase are never gated;
  * client mode only asks notifications once.
@@ -26,6 +26,7 @@ class OnboardingSetupGateTest {
         setupCompleted: Boolean = false,
         splashShown: Boolean = true,
         isDefaultSmsApp: Boolean = false,
+        importStarted: Boolean = false,
         coreSmsGranted: Boolean = false,
         coreSmsAsked: Boolean = false,
         importSettled: Boolean = false,
@@ -38,6 +39,7 @@ class OnboardingSetupGateTest {
         setupCompleted = setupCompleted,
         splashShown = splashShown,
         isDefaultSmsApp = isDefaultSmsApp,
+        importStarted = importStarted,
         coreSmsGranted = coreSmsGranted,
         coreSmsAsked = coreSmsAsked,
         importSettled = importSettled,
@@ -50,16 +52,20 @@ class OnboardingSetupGateTest {
     @Test
     fun `hub sequence walks every step in order`() {
         assertThat(step()).isEqualTo(OnboardingStep.DefaultSms)
-        assertThat(step(isDefaultSmsApp = true)).isEqualTo(OnboardingStep.CoreSms)
+        assertThat(step(isDefaultSmsApp = true)).isEqualTo(OnboardingStep.ImportPrompt)
         assertThat(
-            step(isDefaultSmsApp = true, coreSmsGranted = true),
+            step(isDefaultSmsApp = true, importStarted = true),
+        ).isEqualTo(OnboardingStep.CoreSms)
+        assertThat(
+            step(isDefaultSmsApp = true, importStarted = true, coreSmsGranted = true),
         ).isEqualTo(OnboardingStep.Importing)
         assertThat(
-            step(isDefaultSmsApp = true, coreSmsGranted = true, importSettled = true),
+            step(isDefaultSmsApp = true, importStarted = true, coreSmsGranted = true, importSettled = true),
         ).isEqualTo(OnboardingStep.Contacts)
         assertThat(
             step(
                 isDefaultSmsApp = true,
+                importStarted = true,
                 coreSmsGranted = true,
                 importSettled = true,
                 contactsGranted = true,
@@ -68,38 +74,41 @@ class OnboardingSetupGateTest {
         assertThat(
             step(
                 isDefaultSmsApp = true,
+                importStarted = true,
                 coreSmsGranted = true,
                 importSettled = true,
                 contactsResolved = true,
             ),
-        ).isEqualTo(OnboardingStep.Notifications)
+        ).isEqualTo(OnboardingStep.ReservedStep3)
         assertThat(
             step(
                 isDefaultSmsApp = true,
+                importStarted = true,
                 coreSmsGranted = true,
                 importSettled = true,
                 contactsResolved = true,
                 notificationsAsked = true,
             ),
-        ).isEqualTo(OnboardingStep.Done)
+        ).isEqualTo(OnboardingStep.Trial)
     }
 
     @Test
     fun `denials resolve and never re-ask`() {
         // Core denied once: proceed to import, never CoreSms again.
         assertThat(
-            step(isDefaultSmsApp = true, coreSmsAsked = true),
+            step(isDefaultSmsApp = true, importStarted = true, coreSmsAsked = true),
         ).isEqualTo(OnboardingStep.Importing)
-        // Contacts denied/skipped: notifications, then done.
+        // Contacts denied/skipped: trial, then done on Start messaging.
         assertThat(
             step(
                 isDefaultSmsApp = true,
+                importStarted = true,
                 coreSmsAsked = true,
                 importSettled = true,
                 contactsResolved = true,
                 notificationsOk = true,
             ),
-        ).isEqualTo(OnboardingStep.Done)
+        ).isEqualTo(OnboardingStep.Trial)
     }
 
     @Test
@@ -111,7 +120,7 @@ class OnboardingSetupGateTest {
     @Test
     fun `client mode asks notifications once only`() {
         assertThat(step(mode = DeviceMode.CLIENT))
-            .isEqualTo(OnboardingStep.Notifications)
+            .isEqualTo(OnboardingStep.ReservedStep3)
         assertThat(step(mode = DeviceMode.CLIENT, notificationsAsked = true))
             .isEqualTo(OnboardingStep.Done)
         assertThat(step(mode = DeviceMode.CLIENT, notificationsOk = true))

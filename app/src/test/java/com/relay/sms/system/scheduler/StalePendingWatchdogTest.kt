@@ -89,17 +89,17 @@ class StalePendingWatchdogTest {
                 null,
             )
         } returns 1
-        coEvery { writeback.delete(60L) } returns true
+        coEvery { writeback.systemRowDateMs(60L) } returns 0L
         coEvery { dao.timeoutStalePending(any()) } returns 1
         val watchdog = StalePendingWatchdog(dao, writeback)
 
         val flipped = watchdog.runOnce()
 
-        // The unreconciled MMS flips to FAILED on the MMS
-        // clock (and its outbox row is deleted, clearing the
-        // serial queue head); the bulk timeout adds its row.
+        // The unreconciled MMS flips to FAILED; its system
+        // outbox row is KEPT (deleting it never cleared
+        // Android's internal queue). Bulk timeout adds its row.
         assertThat(flipped).isEqualTo(2)
-        coVerify(exactly = 1) { writeback.delete(60L) }
+        coVerify(exactly = 0) { writeback.delete(any()) }
         coVerify(exactly = 1) {
             dao.promoteStatusMonotonic(5L, MessageStatus.SENT, MessageStatus.SENT.rawValue, null, null)
         }
@@ -156,5 +156,25 @@ class StalePendingWatchdogTest {
         advanceTimeBy(StalePendingWatchdog.TICK_INTERVAL_MS)
         runCurrent()
         coVerify(exactly = 2) { dao.timeoutStalePending(any()) }
+    }
+
+    @Test fun `a just-retried MMS is not flipped however old the message is`() = runTest {
+        // The DAO cutoff reads message creation; a retry does
+        // not move it. The system row is re-inserted per
+        // attempt, so a fresh system-row date = young dispatch.
+        val dao = mockk<MessageDao>()
+        coEvery { dao.promoteReadOutgoingToDelivered() } returns 0
+        val writeback = mockk<MmsSystemWriteback>()
+        coEvery { dao.stalePendingMmsSystemRows(any()) } returns
+            listOf(StalePendingMmsRow(id = 7L, mmsSystemId = 70L))
+        coEvery { writeback.isInSentBox(70L) } returns false
+        coEvery { writeback.systemRowDateMs(70L) } returns System.currentTimeMillis()
+        coEvery { dao.timeoutStalePending(any()) } returns 0
+        val watchdog = StalePendingWatchdog(dao, writeback)
+
+        assertThat(watchdog.runOnce()).isEqualTo(0)
+        coVerify(exactly = 0) {
+            dao.promoteStatusMonotonic(any(), any(), any(), any(), any())
+        }
     }
 }

@@ -30,16 +30,15 @@ class MmsSizePolicyTest {
             .isEqualTo(280L * 1024L)
     }
 
-    @Test fun `600 KiB carrier max reserves five percent overhead`() {
+    @Test fun `large carrier maxes never size above the historic 280 KiB budget`() {
+        // 2026-12-23: upsizing toward 600 KiB coincided with MMS
+        // stalls on two phones; carrier detection only sizes down.
         assertThat(MmsSizePolicy.payloadBudgetBytes(614_400L))
-            .isEqualTo(614_400L - 30_720L)
-    }
-
-    @Test fun `1 MB and larger carrier maxes cap at the intercarrier ceiling`() {
+            .isEqualTo(280L * 1024L)
         assertThat(MmsSizePolicy.payloadBudgetBytes(1024L * 1024L))
-            .isEqualTo(600L * 1024L)
+            .isEqualTo(280L * 1024L)
         assertThat(MmsSizePolicy.payloadBudgetBytes(3L * 1024L * 1024L))
-            .isEqualTo(600L * 1024L)
+            .isEqualTo(280L * 1024L)
     }
 
     @Test fun `a valid carrier max below the fallback is respected`() {
@@ -50,7 +49,7 @@ class MmsSizePolicyTest {
     @Test fun `sticker target reserves headers inside the budget`() {
         assertThat(MmsSizePolicy.stickerTargetBytes(280L * 1024L))
             .isEqualTo(256L * 1024L)
-        assertThat(MmsSizePolicy.stickerTargetBytes(600L * 1024L))
-            .isEqualTo(576L * 1024L)
+        assertThat(MmsSizePolicy.stickerTargetBytes(200L * 1024L))
+            .isEqualTo(176L * 1024L)
     }
 }

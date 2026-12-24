@@ -11,26 +11,28 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Dynamic plain-MMS sizing policy (Kristin 2026-12-15).
+ * Plain-MMS sizing policy.
  *
  * Android can report the SENDING subscription's carrier-configured
  * MMS maximum (`maxMessageSize`), but it cannot report the
  * recipient's carrier limit: numbers port between carriers, group
  * MMS mixes carriers, and intercarrier MMS commonly transcodes or
- * rejects above roughly 300-600 KB even when the sender's carrier
- * allows 1 MB or more. Relay therefore uses the sender limit only
- * up to a conservative intercarrier ceiling, with overhead reserved
- * for the MMS PDU headers, SMIL and a short caption.
+ * rejects above roughly 300 KB even when the sender's carrier
+ * allows 1 MB or more.
  *
- * Unknown, missing or implausible carrier config keeps the historic
- * conservative budget ([MmsConstants.CARRIER_PAYLOAD_CAP_BYTES],
- * 280 KiB), so permission denial or a SIM-less tablet never makes
- * sends larger than they are today. Android's built-in 300 KiB
- * default is also treated as unknown: it can appear when no carrier
- * value was supplied, and Relay only sizes above the fallback from
- * a factual carrier-config number, never a guessed or default one.
- * A valid carrier limit below the fallback is respected, never
- * raised to the fallback.
+ * 2026-12-23 simplification (Kristin): sizing UP from the historic
+ * 280 KiB budget toward a 600 KiB ceiling (2026-12-16) coincided
+ * with MMS sends stalling with no completion callback on two
+ * different people's phones — plain GIF and encrypted image/sticker
+ * alike. The sender-carrier number is not evidence the recipient's
+ * carrier or the intercarrier gateway accepts that size, and a
+ * stalled dispatch blocks Android's serial MMS queue behind it.
+ * The budget therefore never exceeds the historic known-good
+ * 280 KiB ([MmsConstants.CARRIER_PAYLOAD_CAP_BYTES]); carrier
+ * detection now only ever sizes DOWN, respecting a valid carrier
+ * limit below the fallback. Larger encrypted media chunks at
+ * 220 KiB as it did before single-MMS-first; plain media shrinks
+ * to the same budget it always sent at.
  */
 object MmsSizePolicy {
 
@@ -39,13 +41,13 @@ object MmsSizePolicy {
         MmsConstants.CARRIER_PAYLOAD_CAP_BYTES
 
     /**
-     * Intercarrier ceiling for the total MMS payload (text +
-     * attachments + PDU overhead), however large the sender
-     * carrier's own limit is. 600 KiB is the widely published
-     * safe maximum across carriers; using a sender's full 1-3 MB
-     * would gamble on the recipient's unknown carrier.
+     * Ceiling for the total MMS payload (text + attachments),
+     * however large the sender carrier's own limit is: the
+     * historic 280 KiB budget every send used before carrier
+     * upsizing. See the class doc for why this is not raised.
      */
-    const val MAX_PAYLOAD_BUDGET_BYTES: Long = 600L * 1024L
+    const val MAX_PAYLOAD_BUDGET_BYTES: Long =
+        MmsConstants.CARRIER_PAYLOAD_CAP_BYTES
 
     /** Smallest carrier maximum treated as a real config value. */
     const val MIN_PLAUSIBLE_CARRIER_MAX_BYTES: Long = 64L * 1024L
