@@ -73,15 +73,40 @@ class SplashShownStoreTest {
     }
 
     @Test
+    fun `isOnboardingCompleted defaults to false on a fresh install`() {
+        val store = SplashShownStore(InMemoryPrefs().prefs)
+
+        assertThat(store.isOnboardingCompleted).isFalse()
+    }
+
+    @Test
+    fun `setOnboardingCompleted round-trips both ways`() {
+        val backing = InMemoryPrefs()
+        val store = SplashShownStore(backing.prefs)
+
+        store.setOnboardingCompleted(true)
+        assertThat(store.isOnboardingCompleted).isTrue()
+        verify {
+            backing.editor.putBoolean(SplashShownStore.KEY_ONBOARDING_COMPLETED, true)
+        }
+
+        store.setOnboardingCompleted(false)
+        assertThat(store.isOnboardingCompleted).isFalse()
+    }
+
+    @Test
     fun `clear makes isShown false again`() {
         val backing = InMemoryPrefs()
         val store = SplashShownStore(backing.prefs)
         store.setShown()
+        store.setOnboardingCompleted(true)
 
         store.clear()
 
         assertThat(store.isShown).isFalse()
+        assertThat(store.isOnboardingCompleted).isFalse()
         verify { backing.editor.remove(SplashShownStore.KEY_SHOWN) }
+        verify { backing.editor.remove(SplashShownStore.KEY_ONBOARDING_COMPLETED) }
     }
 
     @Test
@@ -89,6 +114,7 @@ class SplashShownStoreTest {
         val backing = InMemoryPrefs()
         val store = SplashShownStore(backing.prefs)
         store.setShown()
+        store.setOnboardingCompleted(true)
         val context = mockk<Context> {
             every { getSharedPreferences(SplashShownStore.PREFS_NAME, Context.MODE_PRIVATE) } returns backing.prefs
         }
@@ -96,6 +122,8 @@ class SplashShownStoreTest {
         SplashShownStore.clear(context)
 
         assertThat(store.isShown).isFalse()
+        assertThat(store.isOnboardingCompleted).isFalse()
         verify { backing.editor.remove(SplashShownStore.KEY_SHOWN) }
+        verify { backing.editor.remove(SplashShownStore.KEY_ONBOARDING_COMPLETED) }
     }
 }

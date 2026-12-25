@@ -1762,7 +1762,7 @@
     <string name="client_sync_paused_title">Synchronisation en pause</string>
     <string name="client_sync_paused_asleep">Cet appareil s\'est mis en veille.</string>
     <string name="client_sync_paused_no_response">Aucune réponse de votre téléphone.</string>
-    <string name="client_sync_prompt_action">Choisir ce qu\'il faut synchroniser</string>
+    <string name="client_import_messages">Importer les messages</string>
     <string name="client_notif_media_photo">Photo</string>
     <string name="client_notif_media_video">Vidéo</string>
     <string name="client_notif_media_voice">Message vocal</string>

@@ -10,23 +10,20 @@
 
     <!-- Splash screen (androidx.core.splashscreen compat for API 26-30) -->
     <!--
-        Round 62 — the static logo is back on every open (Kristin's
-        decision, closing the round-58 open question): the OS splash
-        shows `ic_splash_logo` again instead of the transparent icon.
-        Round 58 had made it transparent so the first (and only) logo
-        would be the animated Lottie in the Compose loading screen —
-        but that animation effectively never shows (see
-        `LoadingLogo`: the loading window is shorter than the Lottie
-        composition load, so no frame ever plays). The static drawable
-        stays in the tree (ic_splash_logo.xml) — it is referenced by
-        the theme again. (Round 41 had put the logo here, replacing
-        the v1.14.7 transparent icon; the Android 12 splash masks the
-        icon to a 192dp circle, so the mark in ic_splash_logo was
-        sized to fit inside it.)
+        Kristin 2026-12-25 — no static logo before/during onboarding:
+        on first open it sat in front of the smaller onboarding Lottie
+        (two logos in a row). The OS splash icon cannot be conditional
+        (the system resolves it from this static theme before any app
+        code runs), so it is transparent for everyone and the static
+        logo moved into the Compose loading screen (`LoadingLogo`),
+        gated on onboarding being complete. Normal opens after
+        onboarding still show the static mark while loading; first
+        open and mid-onboarding opens show plain background, then the
+        onboarding Lottie/steps.
     -->
     <style name="Theme.Relay.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/md_theme_light_background</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_transparent</item>
         <item name="postSplashScreenTheme">@style/Theme.Relay</item>
         <item name="android:windowLightStatusBar" tools:targetApi="m">true</item>
     </style>

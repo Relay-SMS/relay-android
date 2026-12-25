@@ -118,6 +118,29 @@ class OnboardingSetupGateTest {
     }
 
     @Test
+    fun `back arrow on decision steps only, step 1 returns to intro`() {
+        // Available: the steps with a choice to revisit.
+        assertThat(onboardingBackAvailable(OnboardingStep.DefaultSms)).isTrue()
+        assertThat(onboardingBackAvailable(OnboardingStep.ImportPrompt)).isTrue()
+        assertThat(onboardingBackAvailable(OnboardingStep.Contacts)).isTrue()
+        assertThat(onboardingBackAvailable(OnboardingStep.Trial)).isTrue()
+        // Unavailable: transient progress/prompt steps resolve alone.
+        assertThat(onboardingBackAvailable(OnboardingStep.CoreSms)).isFalse()
+        assertThat(onboardingBackAvailable(OnboardingStep.Importing)).isFalse()
+        assertThat(onboardingBackAvailable(OnboardingStep.ResolvingContacts)).isFalse()
+        assertThat(onboardingBackAvailable(OnboardingStep.ReservedStep3)).isFalse()
+        assertThat(onboardingBackAvailable(OnboardingStep.Done)).isFalse()
+        // Targets: null on step 1 means the intro.
+        assertThat(onboardingPreviousStep(OnboardingStep.DefaultSms)).isNull()
+        assertThat(onboardingPreviousStep(OnboardingStep.ImportPrompt))
+            .isEqualTo(OnboardingStep.DefaultSms)
+        assertThat(onboardingPreviousStep(OnboardingStep.Contacts))
+            .isEqualTo(OnboardingStep.ImportPrompt)
+        assertThat(onboardingPreviousStep(OnboardingStep.Trial))
+            .isEqualTo(OnboardingStep.ImportPrompt)
+    }
+
+    @Test
     fun `client mode asks notifications once only`() {
         assertThat(step(mode = DeviceMode.CLIENT))
             .isEqualTo(OnboardingStep.ReservedStep3)

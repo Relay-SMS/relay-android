@@ -71,22 +71,25 @@ import com.relay.sms.ui.screens.license.ProExplainDialog
 import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.screens.license.rememberIsPro
+import com.relay.sms.ui.theme.BrandBlue
 import com.relay.sms.ui.theme.BrandDanger
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.LocalMessageTextFactor
 import com.relay.sms.ui.theme.MessageTextSize
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.blockedTextColor
-import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
 import com.relay.sms.ui.theme.scaledBy
 import com.relay.sms.ui.util.relativeRowLabel
 import com.relay.sms.ui.util.rememberChatFormatters
 
 /**
- * The Relay avatar: the white chat-bubble mark on the brand-blue disc —
- * the About / splash treatment, round. This is a system conversation,
- * not a contact, so it never shows initials or a photo.
+ * The Relay avatar: the white logo mark on the fixed brand-blue disc
+ * (Kristin 2026-12-25: blue here with the white icon, not the
+ * launcher's white background with blue logo — and fixed blue, so
+ * dynamic colours cannot wash the disc out from under the white
+ * mark). This is a system conversation, not a contact, so it never
+ * shows initials or a photo.
  */
 @Composable
 internal fun RelayAnnouncementAvatar(
@@ -97,11 +100,11 @@ internal fun RelayAnnouncementAvatar(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(brandBlue()),
+            .background(BrandBlue),
         contentAlignment = Alignment.Center,
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+            painter = painterResource(id = R.drawable.ic_relay_mark_white),
             contentDescription = null,
             modifier = Modifier
                 .fillMaxSize()

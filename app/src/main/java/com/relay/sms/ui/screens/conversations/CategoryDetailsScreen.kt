@@ -65,7 +65,7 @@ import com.relay.sms.R
 import com.relay.sms.domain.settings.VerificationCodeRetention
 import com.relay.sms.ui.components.NestedScreenPop
 import com.relay.sms.ui.components.RelayAvatar
-import com.relay.sms.ui.components.RelayDestructiveButton
+import com.relay.sms.ui.components.RelayDestructivePillButton
 import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySearchField
 import com.relay.sms.ui.components.RelaySettingRow
@@ -379,7 +379,7 @@ fun CategoryDetailsScreen(
                     // section gap is the whole gap above Save
                     // (the old spacer + inner spacing stacked
                     // it to 48dp). Save is a full-width screen
-                    // action, so it wears the 48dp primary, not
+                    // action, so it wears the 53dp primary, not
                     // the 40dp popup pill.
                     RelayPrimaryButton(
                         text = stringResource(R.string.action_save),
@@ -408,12 +408,12 @@ fun CategoryDetailsScreen(
                             .then(gatedDim(gated)),
                     )
                     if (item.canDelete) {
-                        RelayDestructiveButton(
+                        // Full-length delete matches Save above:
+                        // 53dp, 17sp Medium (Kristin 2026-12-25).
+                        RelayDestructivePillButton(
                             text = stringResource(R.string.custom_category_delete),
                             onClick = { if (gated) onGatedTap() else onDeleteRequested() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(gatedDim(gated)),
+                            modifier = gatedDim(gated),
                         )
                     }
                     Spacer(Modifier.height(16.dp))

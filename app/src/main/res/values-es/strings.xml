@@ -1787,7 +1787,7 @@
     <string name="client_sync_paused_title">Sincronización en pausa</string>
     <string name="client_sync_paused_asleep">Este dispositivo entró en reposo.</string>
     <string name="client_sync_paused_no_response">Sin respuesta de tu teléfono.</string>
-    <string name="client_sync_prompt_action">Elige cuánto sincronizar</string>
+    <string name="client_import_messages">Importar mensajes</string>
     <string name="client_notif_media_photo">Foto</string>
     <string name="client_notif_media_video">Vídeo</string>
     <string name="client_notif_media_voice">Mensaje de voz</string>

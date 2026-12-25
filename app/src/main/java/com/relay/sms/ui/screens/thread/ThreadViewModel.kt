@@ -4871,25 +4871,21 @@ class ThreadViewModel @Inject constructor(
             chunkCapBytes != null
         if (chunkableMedia && chunkCapBytes != null) {
             // Send caps stay ~7 MB photo/GIF and ~14 MB video.
-            // A still photo compresses toward the single-MMS
-            // carrier budget (280 KiB ceiling since 2026-12-23),
-            // not the old ~500 KB HD target: that target was
-            // sized for the retired 600 KiB ceiling, so after
-            // the ceiling revert every normal HD photo landed
-            // ~0.4 MB and chunked into two MMS (Kristin video
-            // 2026-12-23, 0.2/0.4 MB, partner stuck halfway).
-            // Fitting one MMS is faster and more reliable than
-            // a second chunk; the ladder still tries 1920 px
-            // first, so quality drops only as far as the
-            // budget requires. A video transcodes at send only
-            // over its cap; a GIF can't recompress without
-            // losing animation.
+            // A still photo compresses toward the HD target
+            // (~500 KB at 1920 px, Kristin's reference stats),
+            // NOT the 280 KiB single-MMS carrier ceiling: an
+            // E2E HD photo over the ceiling chunks into two
+            // MMS, which is acceptable — the SMS spend Kristin
+            // cares about is the one media-key segment, the
+            // same whether the photo is one MMS or two chunks
+            // (2026-12-24; HD can be disabled in Sending
+            // settings). Plain (non-E2E) photos never reach
+            // here and still shrink to the carrier budget.
+            // A video transcodes at send only over its cap; a
+            // GIF can't recompress without losing animation.
             val overCap = file.length() > chunkCapBytes
             val isGif = mime.equals("image/gif", ignoreCase = true)
-            val photoTarget = minOf(
-                com.relay.sms.data.stickers.HD_PHOTO_TARGET_BYTES,
-                carrierPayloadCapBytes(),
-            )
+            val photoTarget = com.relay.sms.data.stickers.HD_PHOTO_TARGET_BYTES
             if (mime.startsWith("image/") && !isGif && file.length() > photoTarget) {
                 val reduced = compressHdPhoto(file, photoTarget)
                 if (reduced != null) {

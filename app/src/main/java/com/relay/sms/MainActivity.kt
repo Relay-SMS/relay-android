@@ -236,6 +236,13 @@ class MainActivity : FragmentActivity() {
             getSharedPreferences(SplashShownStore.PREFS_NAME, Context.MODE_PRIVATE),
         )
         val splashAlreadyShown = splashShownStore.isShown
+        // Kristin 2026-12-25 — no static loading logo before/during
+        // onboarding (it preceded the smaller onboarding Lottie);
+        // normal opens after onboarding show it. The OS splash icon
+        // cannot be conditional, so the themes are transparent and
+        // `LoadingLogo` draws the static mark in Compose, gated on
+        // this synchronous mirror (see `SplashShownStore`).
+        val onboardingCompletedAtStart = splashShownStore.isOnboardingCompleted
 
         // Resolve the initial AppSettings asynchronously. The loading
         // screen below covers the read (animated logo on later opens,
@@ -290,6 +297,20 @@ class MainActivity : FragmentActivity() {
             } catch (_: Exception) {
                 true
             }
+        }
+
+        // Kristin 2026-12-25 — keep the onboarding-completed mirror
+        // (above) in sync with settings: completing onboarding (or
+        // resetting it) during this session must be what the NEXT
+        // cold start reads synchronously. Also heals existing users
+        // on their first launch with the mirror (one plain loading
+        // screen, then normal). A failed settings read emits
+        // nothing here, so it can never clear a true mirror.
+        lifecycleScope.launch {
+            settings.flow
+                .map { it.advanced.onboardingSetupCompleted }
+                .distinctUntilChanged()
+                .collect { splashShownStore.setOnboardingCompleted(it) }
         }
 
         // The actual lock-state resolution still happens lazily — receivers / services call
@@ -368,14 +389,22 @@ class MainActivity : FragmentActivity() {
             val isLoading = initial == null || !repairSettled
             RelayTheme(appearance = current.appearance) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    if (shouldShowLoadingLogo(isLoading, splashAlreadyShown)) {
+                    if (shouldShowLoadingLogo(
+                            isLoading,
+                            onboardingCompletedAtStart,
+                            splashAlreadyShown,
+                        )
+                    ) {
                         LoadingLogo()
                     } else if (!isLoading) {
                         AppRoot()
                     }
-                    // First open while loading: nothing renders here —
-                    // the bare surface background is the loading
-                    // screen (a logo would precede the intro).
+                    // Before/during onboarding while loading: nothing
+                    // renders here — the bare surface background is
+                    // the loading screen (Kristin 2026-12-25: no
+                    // static logo in front of the onboarding
+                    // Lottie/steps; the static mark is for normal
+                    // opens once onboarding is done).
                     // v1.4.1 — the v1.3.10 [OemKeepAliveOnboarding] auto-popup was removed
                     // here because it surprised users on Xiaomi / Redmi who tapped "Activer"
                     // without realising it would create a permanent system notification

@@ -31,6 +31,20 @@ import android.content.SharedPreferences
  * `SplashViewModel.markShown` only writes the DataStore flag; it
  * does not touch this mirror.
  *
+ * Kristin 2026-12-25 — the same mirror also carries
+ * `AdvancedSettings.onboardingSetupCompleted` ([isOnboardingCompleted]):
+ * the static loading logo must not show before/during onboarding
+ * (it sat in front of the smaller onboarding Lottie), only on
+ * normal opens once onboarding is done. The OS splash icon cannot
+ * be conditional, so it is transparent and `LoadingLogo` draws the
+ * static mark in Compose — which needs this answer synchronously,
+ * before the first frame, exactly like [isShown]. `MainActivity`
+ * re-syncs it from every settings emission, so completing (or
+ * resetting) onboarding is reflected on the next cold start. On
+ * the first launch after this mirror ships, existing users have
+ * no value yet and get one plain-background loading screen; the
+ * sync heals it for every launch after.
+ *
  * The mirror is cleared wherever the DataStore flag is reset to
  * `false` — "Reset all settings" and "Delete my data" (both
  * sessions) — via [clear]: without that, a reset would show the
@@ -52,6 +66,9 @@ class SplashShownStore(private val prefs: SharedPreferences) {
         /** The mirror of `AdvancedSettings.splashShown` inside [PREFS_NAME]. */
         const val KEY_SHOWN: String = "shown"
 
+        /** The mirror of `AdvancedSettings.onboardingSetupCompleted`. */
+        const val KEY_ONBOARDING_COMPLETED: String = "onboarding-completed"
+
         /**
          * Clears the mirror without an instance — the reset paths
          * ("Reset all settings", "Delete my data") do not hold a
@@ -59,7 +76,7 @@ class SplashShownStore(private val prefs: SharedPreferences) {
          */
         fun clear(context: Context) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().remove(KEY_SHOWN).apply()
+                .edit().remove(KEY_SHOWN).remove(KEY_ONBOARDING_COMPLETED).apply()
         }
     }
 
@@ -72,8 +89,17 @@ class SplashShownStore(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(KEY_SHOWN, true).apply()
     }
 
-    /** Forgets the flag — the next launch is a first open again. */
+    /** Whether onboarding has been completed (see class doc). */
+    val isOnboardingCompleted: Boolean
+        get() = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+
+    /** Records the onboarding-completed state from settings. */
+    fun setOnboardingCompleted(completed: Boolean) {
+        prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
+    }
+
+    /** Forgets the flags — the next launch is a first open again. */
     fun clear() {
-        prefs.edit().remove(KEY_SHOWN).apply()
+        prefs.edit().remove(KEY_SHOWN).remove(KEY_ONBOARDING_COMPLETED).apply()
     }
 }

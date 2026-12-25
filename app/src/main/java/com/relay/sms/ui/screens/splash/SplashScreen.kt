@@ -37,10 +37,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -120,6 +122,14 @@ fun SplashScreen(
     val entrance = remember { Animatable(0f) }
     var groupHeightPx by remember { mutableIntStateOf(0) }
     var settled by remember { mutableStateOf(false) }
+    // Kristin 2026-12-25 (video): by the time the Lottie became
+    // visible it was almost over. The animation clock used to start
+    // the moment the composition finished loading, while the first
+    // heavy frame (the whole graph composes under this overlay) was
+    // still being drawn, so elapsed time ate the beginning. Gate the
+    // start on the logo actually being placed on screen, then wait
+    // for presented frames below before starting the clock.
+    var logoPlaced by remember { mutableStateOf(false) }
     val surface = MaterialTheme.colorScheme.surfaceVariant
     val logoRes = splashLogoRes(
         surfaceLuminance(surface.red, surface.green, surface.blue) < 0.5f,
@@ -143,9 +153,20 @@ fun SplashScreen(
         }
     }
 
-    LaunchedEffect(composition) {
+    LaunchedEffect(composition, logoPlaced) {
         val comp = composition ?: return@LaunchedEffect
-        lottieAnimatable.animate(comp, iterations = 1)
+        if (!logoPlaced || settled) return@LaunchedEffect
+        // Hold frame zero, then let two frames actually present
+        // before starting the clock: the first frame after placement
+        // can still be the heavy first composition, and Lottie
+        // progress is elapsed-time based, so starting earlier skips
+        // the draw-on the user never saw. Slowed a bit at Kristin's
+        // request (1.6s asset at 0.8x speed = 2.0s on screen).
+        lottieAnimatable.snapTo(comp, 0f)
+        withFrameNanos { }
+        withFrameNanos { }
+        if (settled) return@LaunchedEffect
+        lottieAnimatable.animate(comp, iterations = 1, speed = INTRO_LOTTIE_SPEED)
         settle(skipAnimation = false)
     }
 
@@ -223,6 +244,7 @@ fun SplashScreen(
                     composition = composition,
                     progress = { lottieAnimatable.progress },
                     modifier = Modifier
+                        .onGloballyPositioned { logoPlaced = true }
                         .requiredSize(LOTTIE_BOX_DP.dp)
                         .graphicsLayer(
                             scaleX = INTRO_LOGO_SCALE,
@@ -286,6 +308,12 @@ internal const val SPLASH_APP_NAME_TAG = "splash_app_name"
 internal const val SPLASH_TAGLINE_TAG = "splash_tagline"
 private const val INTRO_ENTRANCE_MS = 700
 private const val INTRO_CONTENT_RISE_DP = 24f
+
+// Kristin 2026-12-25: slow the intro draw-on a bit. The asset is
+// 96 frames at 60fps = 1.6s; at 0.8x it plays over 2.0s. Internal
+// so the duration is pinned by SplashScreenMathTest.
+internal const val INTRO_LOTTIE_SPEED = 0.8f
+internal const val INTRO_LOTTIE_ASSET_MS = 1600
 
 // Round 57 — taille du logo Lottie. La marque visible occupe 107/500 du
 // canvas 500×500 (mesuré dans animation.json, image finale) ; l'ancienne

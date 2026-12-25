@@ -18,8 +18,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -133,6 +131,37 @@ internal fun onboardingStep(
     else -> OnboardingStep.Trial
 }
 
+/**
+ * Back-arrow target for a displayed setup step (Kristin
+ * 2026-12-25: back on the steps, never the intro). Decision steps
+ * only: transient progress/prompt steps (core SMS bundle,
+ * importing, resolving contacts, notifications) have no back —
+ * they resolve on their own and going back mid-import would only
+ * confuse. A null target on an available step means the intro
+ * (step 1 back rechecks Get started / client setup, before any
+ * setup progress exists to lose). Trial goes back to the import
+ * step; its primary action then just returns forward without
+ * re-asking permissions or re-importing.
+ */
+internal fun onboardingBackAvailable(step: OnboardingStep): Boolean =
+    when (step) {
+        OnboardingStep.DefaultSms, OnboardingStep.ImportPrompt,
+        OnboardingStep.Contacts, OnboardingStep.Trial,
+        -> true
+        OnboardingStep.CoreSms, OnboardingStep.Importing,
+        OnboardingStep.ResolvingContacts, OnboardingStep.ReservedStep3,
+        OnboardingStep.Done,
+        -> false
+    }
+
+internal fun onboardingPreviousStep(step: OnboardingStep): OnboardingStep? =
+    when (step) {
+        OnboardingStep.ImportPrompt -> OnboardingStep.DefaultSms
+        OnboardingStep.Contacts, OnboardingStep.Trial ->
+            OnboardingStep.ImportPrompt
+        else -> null
+    }
+
 /** Core SMS permissions requested once after becoming default (OEM role-grant fallback). */
 internal val CORE_SMS_PERMISSIONS = arrayOf(
     Manifest.permission.READ_SMS,
@@ -163,6 +192,11 @@ internal fun OnboardingSetupGate(
 ) {
     val context = LocalContext.current
     val advanced = state.settings.advanced
+    // Back arrow: an earlier decision step shown over the derived
+    // step. The derived sequence keeps running underneath; the
+    // earlier step's primary action clears this and returns
+    // forward instead of repeating its work.
+    var backStep by remember { mutableStateOf<OnboardingStep?>(null) }
     var importSettled by remember { mutableStateOf(false) }
     var contactsResolved by remember { mutableStateOf(false) }
     var contactsSettling by remember { mutableStateOf(false) }
@@ -218,6 +252,8 @@ internal fun OnboardingSetupGate(
         notificationsGrantedOrNotNeeded = notificationsOk,
         notificationsAsked = advanced.notificationsPermissionAsked,
     )
+
+    val displayedStep = backStep ?: step
 
     LaunchedEffect(step) {
         when (step) {
@@ -316,149 +352,218 @@ internal fun OnboardingSetupGate(
     }
 
     // Same centered group + uniform gaps as the intro screen
-    // (OnboardingLayout). Step content cross-fades/slides; the
-    // progress segments animate color, so nothing snaps.
+    // (OnboardingLayout). Step content cross-fades only (Kristin
+    // 2026-12-25: no icon slide); the progress segments animate
+    // color, so nothing snaps.
+    val canGoBack = onboardingBackAvailable(displayedStep) &&
+        trialPhase != TrialPhase.Checking
+    fun goBack() {
+        val previous = onboardingPreviousStep(displayedStep)
+        if (previous != null) {
+            backStep = previous
+        } else {
+            // Step 1 back returns to the intro (Get started /
+            // client setup); no setup progress exists yet.
+            backStep = null
+            viewModel.returnToOnboardingIntro()
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = canGoBack) { goBack() }
+
     OnboardingScaffold(
-        progressStep = when (step) {
+        progressStep = when (displayedStep) {
             OnboardingStep.DefaultSms -> 0
             OnboardingStep.Trial -> 2
             else -> 1
         },
+        onBack = if (canGoBack) ({ goBack() }) else null,
     ) {
         AnimatedContent(
-            targetState = step,
+            targetState = displayedStep,
             transitionSpec = {
-                (fadeIn(tween(350)) + slideInHorizontally(tween(350)) { it / 8 }) togetherWith
-                    (fadeOut(tween(250)) + slideOutHorizontally(tween(250)) { -it / 8 })
+                fadeIn(tween(350)) togetherWith fadeOut(tween(250))
             },
             label = "onboardingStep",
         ) { current ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                when (current) {
-                    OnboardingStep.DefaultSms -> {
-                        // Mockup circle measures 96dp; the 120-unit viewport
-                        // pads it, so 119dp renders the circle at ~96dp.
-                        OnboardingDefaultAppIcon(
-                            modifier = Modifier.size(119.dp),
-                        )
-                        OnboardingGap(OnboardingLayout.iconToTitleGap)
-                        OnboardingTitle(stringResource(R.string.onboarding_default_title))
-                        OnboardingGap(OnboardingLayout.titleToDescriptionGap)
-                        OnboardingDescription(
-                            stringResource(R.string.onboarding_default_description),
-                        )
-                        OnboardingGap(OnboardingLayout.descriptionToButtonGap)
-                        RelayPrimaryButton(
-                            text = stringResource(R.string.onboarding_default_action),
-                            onClick = onSetDefault,
-                            modifier = Modifier.height(OnboardingLayout.buttonHeight),
-                        )
-                        OnboardingGap(OnboardingLayout.buttonToSubtextGap)
-                        OnboardingSubtext(
-                            stringResource(R.string.onboarding_default_subtext),
+            OnboardingStepContent(
+                current = current,
+                state = state,
+                isBackView = backStep != null,
+                trialPhase = trialPhase,
+                trialToLinkedDevices = trialToLinkedDevices,
+                onReturnForward = { backStep = null },
+                onSetDefault = onSetDefault,
+                onImportPrimary = {
+                    if (contactsPermissionGranted) {
+                        viewModel.markOnboardingImportStarted()
+                        viewModel.requestSyncNow()
+                    } else {
+                        contactsLauncher.launch(
+                            Manifest.permission.READ_CONTACTS,
                         )
                     }
-                    OnboardingStep.ImportPrompt -> {
-                        OnboardingImportIcon(
-                            modifier = Modifier.width(146.dp).height(100.dp),
-                        )
-                        OnboardingGap(OnboardingLayout.iconToTitleGap)
-                        OnboardingTitle(stringResource(R.string.onboarding_import_title))
-                        OnboardingGap(OnboardingLayout.titleToDescriptionGap)
-                        OnboardingDescription(
-                            stringResource(R.string.onboarding_import_description),
-                        )
-                        OnboardingGap(OnboardingLayout.descriptionToButtonGap)
-                        RelayPrimaryButton(
-                            text = stringResource(R.string.onboarding_import_action),
-                            onClick = {
-                                if (contactsPermissionGranted) {
-                                    viewModel.markOnboardingImportStarted()
-                                    viewModel.requestSyncNow()
-                                } else {
-                                    contactsLauncher.launch(
-                                        Manifest.permission.READ_CONTACTS,
-                                    )
-                                }
-                            },
-                            modifier = Modifier.height(OnboardingLayout.buttonHeight),
-                        )
-                    }
-                    OnboardingStep.CoreSms, OnboardingStep.Importing,
-                    OnboardingStep.ResolvingContacts,
-                    -> {
-                        OnboardingImportIcon(
-                            modifier = Modifier.width(146.dp).height(100.dp),
-                        )
-                        OnboardingGap(OnboardingLayout.iconToTitleGap)
-                        OnboardingTitle(stringResource(R.string.onboarding_importing_title))
-                        OnboardingGap(OnboardingLayout.titleToDescriptionGap)
-                        ImportProgressContent(
-                            imported = state.importedCount,
-                            total = state.importTotalCount,
-                            phase = state.importPhase,
-                            onboarding = true,
-                        )
-                        OnboardingGap(OnboardingLayout.buttonToSubtextGap)
-                        OnboardingSubtext(
-                            stringResource(R.string.conversations_importing_patient),
-                        )
-                    }
-                    OnboardingStep.Contacts -> {
-                        OnboardingImportIcon(
-                            modifier = Modifier.width(146.dp).height(100.dp),
-                        )
-                        OnboardingGap(OnboardingLayout.iconToTitleGap)
-                        OnboardingTitle(stringResource(R.string.onboarding_import_title))
-                        OnboardingGap(OnboardingLayout.titleToDescriptionGap)
-                        OnboardingDescription(
-                            stringResource(R.string.conversations_contacts_banner_text),
-                        )
-                        OnboardingGap(OnboardingLayout.descriptionToButtonGap)
-                        RelayPrimaryButton(
-                            text = stringResource(
-                                R.string.conversations_contacts_banner_action,
-                            ),
-                            onClick = {
-                                contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
-                            },
-                            modifier = Modifier.height(OnboardingLayout.buttonHeight),
-                        )
-                        OnboardingGap(OnboardingLayout.buttonToSubtextGap)
-                        TextButton(
-                            onClick = { contactsResolved = true },
-                            modifier = Modifier.heightIn(min = 40.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.onboarding_not_now),
-                                color = onboardingColors().link,
-                            )
+                },
+                onContactsPermission = {
+                    contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                },
+                onNotNow = { contactsResolved = true },
+                onAttempt = { attemptTrial(it) },
+                onFinish = { finishOnboarding(it) },
+            )
+        }
+    }
+}
+
+/** Step screens shown inside the setup gate scaffold. */
+@Composable
+private fun OnboardingStepContent(
+    current: OnboardingStep,
+    state: ConversationsViewModel.UiState,
+    isBackView: Boolean,
+    trialPhase: TrialPhase,
+    trialToLinkedDevices: Boolean,
+    onReturnForward: () -> Unit,
+    onSetDefault: () -> Unit,
+    onImportPrimary: () -> Unit,
+    onContactsPermission: () -> Unit,
+    onNotNow: () -> Unit,
+    onAttempt: (Boolean) -> Unit,
+    onFinish: (Boolean) -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        when (current) {
+            OnboardingStep.DefaultSms -> {
+                // Mockup circle measures 96dp; the 120-unit viewport
+                // pads it, so 119dp renders the circle at ~96dp.
+                OnboardingDefaultAppIcon(
+                    modifier = Modifier.size(119.dp),
+                )
+                OnboardingGap(OnboardingLayout.iconToTitleGap)
+                OnboardingTitle(stringResource(R.string.onboarding_default_title))
+                OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                OnboardingDescription(
+                    stringResource(R.string.onboarding_default_description),
+                )
+                OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                RelayPrimaryButton(
+                    text = stringResource(R.string.onboarding_default_action),
+                    // Viewing this step via back: already
+                    // default, so the button just returns
+                    // forward (the role intent would be a
+                    // no-op "nothing happens").
+                    onClick = {
+                        if (isBackView) {
+                            onReturnForward()
+                        } else {
+                            onSetDefault()
                         }
-                    }
-                    OnboardingStep.ReservedStep3 -> {
-                        // Reserved for Kristin's alternate step 3 design;
-                        // today only the notifications prompt runs here.
-                        OnboardingImportIcon(
-                            modifier = Modifier.width(146.dp).height(100.dp),
-                        )
-                        OnboardingGap(OnboardingLayout.iconToTitleGap)
-                        OnboardingTitle(stringResource(R.string.onboarding_setup_title))
-                        OnboardingGap(OnboardingLayout.titleToDescriptionGap)
-                        OnboardingDescription(
-                            stringResource(R.string.notifications_off_messages),
-                        )
-                        OnboardingGap(OnboardingLayout.descriptionToButtonGap)
-                        CircularProgressIndicator(color = onboardingColors().progressActive)
-                    }
-                    OnboardingStep.Trial -> OnboardingTrialStep(
-                        phase = trialPhase,
-                        toLinkedDevices = trialToLinkedDevices,
-                        onAttempt = { attemptTrial(it) },
-                        onFinish = { finishOnboarding(it) },
+                    },
+                    modifier = Modifier.height(OnboardingLayout.buttonHeight),
+                )
+                OnboardingGap(OnboardingLayout.buttonToSubtextGap)
+                OnboardingSubtext(
+                    stringResource(R.string.onboarding_default_subtext),
+                )
+            }
+            OnboardingStep.ImportPrompt -> {
+                OnboardingImportIcon(
+                    modifier = Modifier.width(146.dp).height(100.dp),
+                )
+                OnboardingGap(OnboardingLayout.iconToTitleGap)
+                OnboardingTitle(stringResource(R.string.onboarding_import_title))
+                OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                OnboardingDescription(
+                    stringResource(R.string.onboarding_import_description),
+                )
+                OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                RelayPrimaryButton(
+                    text = stringResource(R.string.onboarding_import_action),
+                    onClick = {
+                        if (isBackView) {
+                            // Back-view: return forward
+                            // without re-asking contacts or
+                            // re-importing.
+                            onReturnForward()
+                        } else {
+                            onImportPrimary()
+                        }
+                    },
+                    modifier = Modifier.height(OnboardingLayout.buttonHeight),
+                )
+            }
+            OnboardingStep.CoreSms, OnboardingStep.Importing,
+            OnboardingStep.ResolvingContacts,
+            -> {
+                OnboardingImportIcon(
+                    modifier = Modifier.width(146.dp).height(100.dp),
+                )
+                OnboardingGap(OnboardingLayout.iconToTitleGap)
+                OnboardingTitle(stringResource(R.string.onboarding_importing_title))
+                OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                ImportProgressContent(
+                    imported = state.importedCount,
+                    total = state.importTotalCount,
+                    phase = state.importPhase,
+                    onboarding = true,
+                )
+                OnboardingGap(OnboardingLayout.buttonToSubtextGap)
+                OnboardingSubtext(
+                    stringResource(R.string.conversations_importing_patient),
+                )
+            }
+            OnboardingStep.Contacts -> {
+                OnboardingImportIcon(
+                    modifier = Modifier.width(146.dp).height(100.dp),
+                )
+                OnboardingGap(OnboardingLayout.iconToTitleGap)
+                OnboardingTitle(stringResource(R.string.onboarding_import_title))
+                OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                OnboardingDescription(
+                    stringResource(R.string.conversations_contacts_banner_text),
+                )
+                OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                RelayPrimaryButton(
+                    text = stringResource(
+                        R.string.conversations_contacts_banner_action,
+                    ),
+                    onClick = {
+                        onContactsPermission()
+                    },
+                    modifier = Modifier.height(OnboardingLayout.buttonHeight),
+                )
+                OnboardingGap(OnboardingLayout.buttonToSubtextGap)
+                TextButton(
+                    onClick = onNotNow,
+                    modifier = Modifier.heightIn(min = 40.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.onboarding_not_now),
+                        color = onboardingColors().link,
                     )
-                    OnboardingStep.Done -> Unit
                 }
             }
+            OnboardingStep.ReservedStep3 -> {
+                // Reserved for Kristin's alternate step 3 design;
+                // today only the notifications prompt runs here.
+                OnboardingImportIcon(
+                    modifier = Modifier.width(146.dp).height(100.dp),
+                )
+                OnboardingGap(OnboardingLayout.iconToTitleGap)
+                OnboardingTitle(stringResource(R.string.onboarding_setup_title))
+                OnboardingGap(OnboardingLayout.titleToDescriptionGap)
+                OnboardingDescription(
+                    stringResource(R.string.notifications_off_messages),
+                )
+                OnboardingGap(OnboardingLayout.descriptionToButtonGap)
+                CircularProgressIndicator(color = onboardingColors().progressActive)
+            }
+            OnboardingStep.Trial -> OnboardingTrialStep(
+                phase = trialPhase,
+                toLinkedDevices = trialToLinkedDevices,
+                onAttempt = onAttempt,
+                onFinish = onFinish,
+            )
+            OnboardingStep.Done -> Unit
         }
     }
 }

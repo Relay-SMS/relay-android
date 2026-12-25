@@ -125,9 +125,14 @@ fun RelayPillButton(
 /**
  * Destructive pill button: full-width, error-red fill with
  * on-error text, fully rounded — the delete-scope choices in
- * the E2E delete dialog (Kristin 2026-12-06). Same press
- * treatment as [RelayPrimaryButton]; Cancel stays the standard
- * [RelayTextButton] every other mobile dialog uses.
+ * the E2E delete dialog (Kristin 2026-12-06) and full-length
+ * delete actions such as Delete category. Same geometry and
+ * label style as [RelayPrimaryButton] (53dp, 17sp Medium;
+ * Kristin 2026-12-25: full-length delete buttons match Save),
+ * and the same press treatment; Cancel stays the standard
+ * [RelayTextButton] every other mobile dialog uses. Compact
+ * popup destructive actions stay [RelayDestructiveButton] at
+ * 40dp.
  */
 @Composable
 fun RelayDestructivePillButton(
@@ -147,7 +152,7 @@ fun RelayDestructivePillButton(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp)
+            .heightIn(min = 53.dp)
             .scale(pressScale),
         enabled = enabled,
         interactionSource = interactionSource,
@@ -158,9 +163,9 @@ fun RelayDestructivePillButton(
             disabledContainerColor = cs.error.copy(alpha = 0.38f),
             disabledContentColor = cs.onError.copy(alpha = 0.6f),
         ),
-        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
     ) {
-        Text(text = text, style = RelayText.ButtonText)
+        Text(text = text, style = RelayText.PrimaryButtonText)
     }
 }
 

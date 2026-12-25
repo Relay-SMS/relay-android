@@ -1640,7 +1640,7 @@
     <string name="client_sync_paused_title">Sync paused</string>
     <string name="client_sync_paused_asleep">This device went to sleep.</string>
     <string name="client_sync_paused_no_response">No response from your phone.</string>
-    <string name="client_sync_prompt_action">Choose how much to sync</string>
+    <string name="client_import_messages">Import messages</string>
     <string name="client_notif_media_photo">Photo</string>
     <string name="client_notif_media_video">Video</string>
     <string name="client_notif_media_voice">Voice message</string>

@@ -27,8 +27,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,7 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.relay.sms.R
 import com.relay.sms.ui.theme.RelayText
 
 /**
@@ -147,6 +153,7 @@ internal fun onboardingColors(): OnboardingColors {
 internal fun OnboardingScaffold(
     modifier: Modifier = Modifier,
     progressStep: Int? = null,
+    onBack: (() -> Unit)? = null,
     blockBackgroundTaps: Boolean = true,
     bottomContent: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -195,6 +202,26 @@ internal fun OnboardingScaffold(
                     .statusBarsPadding()
                     .padding(top = 19.dp, start = 26.dp, end = 26.dp),
             )
+        }
+        if (onBack != null) {
+            // Kristin 2026-12-25: small back arrow on the setup
+            // steps (never the intro, which passes no onBack),
+            // below the progress segments so it cannot overlap
+            // them. 48dp touch target, title-colored glyph.
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 8.dp, top = 32.dp)
+                    .size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = stringResource(R.string.action_back),
+                    tint = onboardingColors().title,
+                )
+            }
         }
         if (bottomContent != null) {
             Box(

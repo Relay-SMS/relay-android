@@ -286,6 +286,17 @@ class ConversationsViewModel @Inject constructor(
     }
 
     /**
+     * Client mode — the user tapped Import messages on the main
+     * list and picked how much to bring over. Nothing imports
+     * before this choice (Kristin 2026-12-25: a client may not
+     * want the history), so this is the only start of a first
+     * sync from the conversation screen.
+     */
+    fun chooseClientSyncMode(mode: String) {
+        viewModelScope.launch { syncEngine.get().chooseMode(mode) }
+    }
+
+    /**
      * v1.27.9 — **texte saisi dans le champ de recherche, en état Compose (snapshot).**
      *
      * `OutlinedTextField(value = …, onValueChange = …)` exige que la valeur remontée par
@@ -1580,6 +1591,10 @@ class ConversationsViewModel @Inject constructor(
 
     fun completeOnboardingSetup() =
         updateAdvanced { it.copy(onboardingSetupCompleted = true) }
+
+    /** Onboarding step 1 back arrow: show the intro again. */
+    fun returnToOnboardingIntro() =
+        updateAdvanced { it.copy(splashShown = false) }
 
     private fun updateAdvanced(
         transform: (com.relay.sms.domain.settings.AdvancedSettings) ->

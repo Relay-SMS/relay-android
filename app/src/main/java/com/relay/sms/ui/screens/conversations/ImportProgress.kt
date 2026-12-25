@@ -154,8 +154,10 @@ fun ImportProgressContent(
             )
             // Round 56 — 23px visual count->bar = 4.54 count bottom
             // inset ("N of M" has no descenders) + 18.5dp; the bar's
-            // top edge is its layout edge (see KDoc).
-            Spacer(modifier = Modifier.height(if (onboarding) 24.dp else 18.5.dp))
+            // top edge is its layout edge (see KDoc). Onboarding gets
+            // 8dp more breathing room above the bar (Kristin
+            // 2026-12-25: the count text sat a bit too close).
+            Spacer(modifier = Modifier.height(if (onboarding) 32.dp else 18.5.dp))
             if (onboarding) {
                 OnboardingImportProgressBar(
                     fraction = (imported.toFloat() / total).coerceIn(0f, 1f),
@@ -185,8 +187,13 @@ fun ImportProgressContent(
                 // Round 56 — 23px visual count->spinner = 0.93 count
                 // bottom inset ("N messages imported…" HAS descenders,
                 // unlike "N of M") + 22dp; the spinner's top edge is
-                // its layout edge (see KDoc).
-                Spacer(modifier = Modifier.height(22.dp))
+                // its layout edge (see KDoc). Onboarding matches the
+                // determinate branch's extra 8dp above the bar.
+                Spacer(modifier = Modifier.height(if (onboarding) 30.dp else 22.dp))
+            } else if (onboarding) {
+                // No count line yet: the phase text is the text above
+                // the bar, so it gets the same extra 8dp.
+                Spacer(modifier = Modifier.height(8.dp))
             }
             if (onboarding) {
                 OnboardingImportProgressBar(
@@ -215,7 +222,8 @@ fun ImportProgressContent(
  * 11dp blue fill inset 2dp (measured 2026-12-24 from the antialiased
  * edges: track y~516.8-531.8, fill y~518.8-529.8). Dark mode keeps
  * the existing transfer bar colors (black 55% track, white fill)
- * at the same width and the same 15dp height.
+ * at the same width, the same 15dp height, and the same 2dp fill
+ * inset, so the track gap matches light mode (Kristin 2026-12-25).
  * A null [fraction] slides a segment, like the indeterminate
  * transfer bar, so an unknown total never looks stuck at zero.
  */
@@ -246,7 +254,7 @@ private fun OnboardingImportProgressBar(
                 }
             },
     ) {
-        val inset = if (isDark) 0.dp else 2.dp
+        val inset = 2.dp
         if (fraction != null) {
             Box(
                 modifier = Modifier

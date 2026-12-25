@@ -687,9 +687,15 @@ private fun ClientLinkedDevicesScreen(
     // Client mode C2 — the sync-mode prompt, on first connect after
     // linking (and after a Re-sync). It waits for the QR to close:
     // the prompt belongs to the connected state, not the pairing
-    // flow. Non-dismissible by design — see SyncModePromptDialog.
-    if (syncUi.phase == ClientSyncPhase.Prompting && !qrOpen) {
-        SyncModePromptDialog(onChooseMode = viewModel::chooseSyncMode)
+    // flow. Not now defers it for this visit (Kristin 2026-12-25):
+    // nothing imports until the user chooses, here or from the
+    // Import messages button on the main conversation screen.
+    var syncPromptDismissed by remember { mutableStateOf(false) }
+    if (syncUi.phase == ClientSyncPhase.Prompting && !qrOpen && !syncPromptDismissed) {
+        SyncModePromptDialog(
+            onChooseMode = viewModel::chooseSyncMode,
+            onDismiss = { syncPromptDismissed = true },
+        )
     }
 
     // Re-sync asks twice (the row, then this dialog): it clears the

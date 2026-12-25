@@ -41,23 +41,28 @@ import com.relay.sms.ui.theme.brandBlue
  * first `sync_request`. The desktop's `SyncModePrompt`, mirrored
  * exactly: two radio rows (Full sync / Just sync), nothing
  * pre-selected, Continue disabled until a pick, and the footer
- * pointing at Re-sync. Non-dismissible — there is no sync until
- * the user chooses, and no default to fall back to.
+ * pointing at Re-sync. There is no sync until the user chooses,
+ * and no default to fall back to. Dismissible when [onDismiss]
+ * is given (Kristin 2026-12-25): a client may not want to import
+ * at all, so Not now leaves the choice for the Import messages
+ * button on the main conversation screen — nothing imports in
+ * the meantime.
  */
 @Composable
 fun SyncModePromptDialog(
     onChooseMode: (String) -> Unit,
+    onDismiss: (() -> Unit)? = null,
 ) {
     // Nothing pre-selected: the choice is the user's, and a
     // pre-selected default would silently sync a whole history (or
     // silently skip it) on an accidental tap.
     var selected by remember { mutableStateOf<String?>(null) }
     RelayDialog(
-        onDismissRequest = {},
+        onDismissRequest = { onDismiss?.invoke() },
         title = stringResource(R.string.client_sync_mode_title),
         properties = DialogProperties(
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false,
+            dismissOnBackPress = onDismiss != null,
+            dismissOnClickOutside = onDismiss != null,
         ),
         content = {
             SyncModeOptionRow(
@@ -86,6 +91,14 @@ fun SyncModePromptDialog(
                 confirm = true,
                 onClick = { selected?.let(onChooseMode) },
             )
+        },
+        dismissButton = onDismiss?.let { dismiss ->
+            {
+                RelayTextButton(
+                    text = stringResource(R.string.onboarding_not_now),
+                    onClick = dismiss,
+                )
+            }
         },
     )
 }

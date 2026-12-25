@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Relay logo v3 (relay-new-c409acae.svg, 2026-12-23), white mark
+         for blue surfaces such as the Relay Official avatar. Same
+         geometry, scale, and offset as ic_launcher_foreground; only
+         the fill differs, because the launcher mark is brand blue on
+         white and would be invisible on a blue disc. -->
+    <group
+        android:translateX="32.2574"
+        android:translateY="30.1188"
+        android:scaleX="0.635525"
+        android:scaleY="0.635525">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M35.8945 0C55.7184 0 71.7891 16.0706 71.7891 35.8945C71.789 55.3594 56.2951 71.2038 36.9678 71.7715C36.7799 71.7819 36.5908 71.7891 36.4004 71.7891H10.1113C4.52712 71.7891 0 67.2619 0 61.6777V35.3887C0 35.1887 0.0061222 34.9901 0.0175781 34.793C0.599725 15.4786 16.4391 0 35.8945 0ZM36 12C22.9886 12 12.3963 22.3542 12.0117 35.2725C12.0044 35.4013 12 35.5314 12 35.6621V53.2393C12 56.973 15.027 60 18.7607 60H36.3379C36.468 60 36.5973 59.9946 36.7256 59.9873C49.6446 59.6036 59.9999 49.0119 60 36C60 22.7453 49.2547 12.0001 36 12Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="nonZero"
+            android:pathData="M36 17C46.4933 17.0001 55 25.5067 55 36C54.9999 46.2953 46.8112 54.6765 36.5918 54.9893C36.4845 54.9957 36.3765 55 36.2676 55H22.3525C19.3967 55 17 52.6033 17 49.6475V35.7324C17 35.6305 17.0032 35.5292 17.0088 35.4287C17.3108 25.1996 25.6977 17 36 17Z" />
+    </group>
+</vector>

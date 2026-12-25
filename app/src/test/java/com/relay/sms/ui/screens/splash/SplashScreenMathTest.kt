@@ -70,6 +70,16 @@ class SplashScreenMathTest {
     }
 
     @Test
+    fun `intro lottie plays slower than the asset, two seconds on screen`() {
+        // Kristin 2026-12-25: 1.6s asset slowed a bit, and the clock
+        // only starts once the logo is placed and frames present.
+        assertThat(INTRO_LOTTIE_SPEED).isLessThan(1f)
+        assertThat(INTRO_LOTTIE_ASSET_MS / INTRO_LOTTIE_SPEED)
+            .isWithin(1f)
+            .of(2000f)
+    }
+
+    @Test
     fun `surface sombre donne la variante blanche, surface claire la bleue`() {
         assertThat(splashLogoRes(true)).isEqualTo(R.raw.relay_splash_logo)
         assertThat(splashLogoRes(false)).isEqualTo(R.raw.relay_splash_logo_light)

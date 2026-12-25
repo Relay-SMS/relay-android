@@ -11,104 +11,87 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
-import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.rememberLottieAnimatable
-import com.airbnb.lottie.compose.rememberLottieComposition
+import com.relay.sms.R
+import com.relay.sms.ui.theme.BrandBlue
 
 /**
- * Round 58 — the loading logo: the animated Relay mark shown during
- * the cold-start loading window (settings read + one-shot database
- * repair) on every open AFTER the first, in place of the static OS
- * splash logo (which is transparent since round 58 — the system
- * splash cannot play Lottie itself, it is drawn before the app can
- * run any code).
+ * The static Relay mark shown during the cold-start loading window
+ * (settings read + one-shot database repair) on normal opens —
+ * after onboarding is complete.
  *
- * It is the same animation as the first-open intro ([SplashScreen]),
- * same 240 dp box and same mark scale, same light/dark variant
- * ([splashLogoRes]) — but with no text and no tap: it plays once
- * and holds its final frame, so if the repair runs long the mark
- * simply sits there until the list appears. It vanishes on its own
- * when loading completes; there is nothing to dismiss.
+ * Kristin 2026-12-25 — on first open the static loading logo sat in
+ * front of the smaller onboarding Lottie (two logos in a row, the
+ * second one smaller). She asked for no static logo there for
+ * onboarding, and the normal loading logo once onboarding is done.
+ * The OS splash icon cannot be conditional — the system resolves
+ * `windowSplashScreenAnimatedIcon` from the static manifest theme
+ * before any app code runs — so the themes now use the transparent
+ * icon for everyone and this composable draws the same static mark
+ * (`ic_splash_logo`, same 288 dp box the system splash used, so
+ * the mark keeps its size) in Compose, where the onboarding state
+ * is known synchronously via `SplashShownStore`.
  *
- * It never appears on a first open (see [shouldShowLoadingLogo]):
- * the loading screen there stays a plain surface background, and
- * the intro plays right after — a logo in both places would put it
- * on screen twice in a row.
+ * It is static, not the Lottie: round 62 found the animated version
+ * effectively never played (the loading window is shorter than the
+ * async Lottie composition load), which is why the static mark is
+ * the normal loading logo. A vector painter renders on the first
+ * frame, so it shows for whatever the loading window lasts.
  *
- * Round 62 — FINDING (Kristin: "the animated logo just isn't ever
- * showing when loading"): verified from code, it effectively never
- * plays on later opens either, and that is structural, not a
- * wiring bug:
- *   1. the loading window (`isLoading` in `MainActivity`) is the
- *      settings read plus the database-repair settle — on a
- *      normal later open both are fast (a cached DataStore read
- *      and a millisecond raw-key DB open), so the window is a
- *      handful of frames at most;
- *   2. the Lottie composition itself loads ASYNCHRONOUSLY
- *      (`rememberLottieComposition`): while it is null this
- *      composable renders an empty surface, and the animation
- *      only starts once the composition arrives.
- * The window therefore usually closes before the first Lottie
- * frame is ever drawn. The static OS logo is back as of round 62
- * (themes) so every open still shows the mark; rebuilding this
- * animation (e.g. a minimum display time) is out of scope for
- * round 62 — reported, not silently expanded.
+ * Tint follows the effective surface (brand blue on light, white
+ * on dark — the same pair as the light/night splash drawables),
+ * not the system uiMode, so an in-app appearance override cannot
+ * put a white mark on a light surface or vice versa.
+ *
+ * It never appears before/during onboarding (see
+ * [shouldShowLoadingLogo]): the loading screen there stays a plain
+ * surface background, and the onboarding intro/steps follow.
  */
 @Composable
 fun LoadingLogo() {
     val surface = MaterialTheme.colorScheme.surface
-    val logoRes = splashLogoRes(
-        surfaceLuminance(surface.red, surface.green, surface.blue) < 0.5f,
-    )
-    val composition = rememberLottieComposition(
-        LottieCompositionSpec.RawRes(logoRes),
-    ).value
-    val lottieAnimatable = rememberLottieAnimatable()
-
-    // Play once, then hold the final frame. While the composition is
-    // still loading (`null`), the slot renders empty — no static
-    // placeholder, same as the intro.
-    LaunchedEffect(composition) {
-        val comp = composition ?: return@LaunchedEffect
-        lottieAnimatable.animate(comp, iterations = 1)
-    }
-
+    val isDarkSurface = surfaceLuminance(surface.red, surface.green, surface.blue) < 0.5f
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+            .background(surface),
         contentAlignment = Alignment.Center,
     ) {
-        LottieAnimation(
-            composition = composition,
-            progress = { lottieAnimatable.progress },
+        Icon(
+            painter = painterResource(R.drawable.ic_splash_logo),
+            contentDescription = null,
+            tint = if (isDarkSurface) Color.White else BrandBlue,
             modifier = Modifier
-                .size(LOTTIE_BOX_DP.dp)
-                .graphicsLayer(
-                    scaleX = LOTTIE_MARK_SCALE,
-                    scaleY = LOTTIE_MARK_SCALE,
-                )
+                .size(STATIC_LOGO_BOX_DP.dp)
                 .semantics { testTag = LOADING_LOGO_TAG },
         )
     }
 }
 
 /**
- * Whether the loading screen shows the animated logo: only while the
- * app is still loading AND the first-open intro has already been
- * shown. Pure and tested on JVM ([LoadingLogoTest]).
+ * Whether the loading screen shows the static logo: only while the
+ * app is still loading AND onboarding is complete AND the
+ * first-open intro has already been shown. The intro check is
+ * belt-and-braces (completing onboarding implies it) so a partial
+ * reset can never put the static mark in front of the Lottie
+ * intro. Pure and tested on JVM ([LoadingLogoTest]).
  */
-internal fun shouldShowLoadingLogo(isLoading: Boolean, splashAlreadyShown: Boolean): Boolean =
-    isLoading && splashAlreadyShown
+internal fun shouldShowLoadingLogo(
+    isLoading: Boolean,
+    onboardingCompleted: Boolean,
+    splashAlreadyShown: Boolean,
+): Boolean = isLoading && onboardingCompleted && splashAlreadyShown
+
+/** Same box the OS splash used for `ic_splash_logo` (288 dp). */
+internal const val STATIC_LOGO_BOX_DP = 288
 
 internal const val LOADING_LOGO_TAG = "loading_logo"

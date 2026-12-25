@@ -118,6 +118,7 @@ import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
+import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
 import kotlinx.coroutines.Dispatchers
@@ -545,9 +546,12 @@ fun RelayProScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .height(48.dp),
+                        .height(53.dp),
                 ) {
-                    Text(stringResource(R.string.pro_key_remove))
+                    Text(
+                        text = stringResource(R.string.pro_key_remove),
+                        style = RelayText.PrimaryButtonText,
+                    )
                 }
             }
 

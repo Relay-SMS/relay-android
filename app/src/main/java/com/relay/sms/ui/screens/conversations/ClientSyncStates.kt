@@ -7,7 +7,6 @@
 
 package com.relay.sms.ui.screens.conversations
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.LinearProgressIndicator
@@ -25,6 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -38,14 +40,16 @@ import com.relay.sms.sync.client.ClientSyncPhase
 import com.relay.sms.sync.client.ClientSyncUiState
 import com.relay.sms.sync.client.SyncPauseReason
 import com.relay.sms.sync.client.shouldShowSyncProgress
+import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.screens.linkeddevices.SyncModePromptDialog
 import com.relay.sms.ui.theme.brandBlue
 
 /**
  * Client mode C2 — the sync states above the conversation list
  * (main list only, never Archived): the hub-not-default notice, the
  * sync progress row, the sync error row with Retry, the paused row
- * with Resume, the choose-how-much affordance while prompting, and
+ * with Resume, the Import messages button while prompting, and
  * a quiet offline line while the hub is unreachable. Hub mode
  * renders nothing — the engine's state is IDLE there.
  */
@@ -56,7 +60,7 @@ fun ClientSyncStatesIfNeeded(
     archived: Boolean,
     onRetry: () -> Unit,
     onResume: () -> Unit,
-    onOpenLinkedDevices: () -> Unit,
+    onChooseSyncMode: (String) -> Unit,
 ) {
     if (!isClientMode || archived) return
     val connected = syncUi.connection is ClientConnectionState.Connected
@@ -74,8 +78,8 @@ fun ClientSyncStatesIfNeeded(
                 onRetry = onRetry,
             )
 
-            ClientSyncPhase.Prompting -> ClientSyncPromptRow(
-                onClick = onOpenLinkedDevices,
+            ClientSyncPhase.Prompting -> ClientImportMessagesButton(
+                onChooseSyncMode = onChooseSyncMode,
             )
 
             ClientSyncPhase.Syncing -> {
@@ -323,28 +327,27 @@ private fun ClientSyncPausedRow(
     }
 }
 
-/** While prompting: the affordance that opens Linked devices, where the prompt lives. */
+/**
+ * While prompting: nothing has imported yet and nothing will
+ * until the user asks (Kristin 2026-12-25 — in client mode they
+ * may not want the messages brought over). The button opens the
+ * how-much choice; Not now there leaves this button in place.
+ */
 @Composable
-private fun ClientSyncPromptRow(onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(R.string.client_sync_prompt_action),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.weight(1f),
-        )
-        androidx.compose.material3.Icon(
-            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp),
+private fun ClientImportMessagesButton(onChooseSyncMode: (String) -> Unit) {
+    var promptOpen by remember { mutableStateOf(false) }
+    RelayPrimaryButton(
+        text = stringResource(R.string.client_import_messages),
+        onClick = { promptOpen = true },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+    if (promptOpen) {
+        SyncModePromptDialog(
+            onChooseMode = { mode ->
+                promptOpen = false
+                onChooseSyncMode(mode)
+            },
+            onDismiss = { promptOpen = false },
         )
     }
 }
