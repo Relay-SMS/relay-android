@@ -444,6 +444,7 @@ class E2eHandshakeHandlerSessionTest {
                 compactMediaKeyCapable = true,
                 compactBinaryCapable = true,
                 slimTransferCapable = true,
+                disappearingCapable = true,
                 announceBackRequested = false,
                 channel = HandshakeChannel.DATA_SMS,
             )
@@ -479,6 +480,7 @@ class E2eHandshakeHandlerSessionTest {
                 compactMediaKeyCapable = true,
                 compactBinaryCapable = true,
                 slimTransferCapable = true,
+                disappearingCapable = true,
                 announceBackRequested = false,
                 channel = HandshakeChannel.TEXT_SMS,
             )

@@ -71,7 +71,7 @@ class E2eMediaKeyMessageTest {
     }
 
     @Test
-    fun `binary v4 is 51 bytes and fits one fragment at normal Olm overhead`() {
+    fun `binary v4 is 51 bytes and pads to two fragments`() {
         val uuid = "123e4567-e89b-12d3-a456-426614174000"
         val rawKey = ByteArray(32) { it.toByte() }
         val key = E2eMediaKeyMessage.MediaKey(
@@ -80,7 +80,7 @@ class E2eMediaKeyMessageTest {
             mime = "image/webp",
             sizeBytes = 307_200L,
             sha256Hex = "a".repeat(64),
-            fileName = "sticker.webp",
+            fileName = "sticker-123.webp",
             messageId = uuid,
         )
         val binary = E2eMediaKeyMessage.encodeBinary(key)!!
@@ -90,18 +90,52 @@ class E2eMediaKeyMessageTest {
         assertThat(decoded.key.toList()).isEqualTo(rawKey.toList())
         assertThat(decoded.mime).isEqualTo("image/webp")
         assertThat(decoded.messageId).isEqualTo(uuid)
-        // Normal Olm overhead ~47 bytes + 3-byte payload header:
-        // 51 + 50 = 101 payload bytes = 136 base64 chars, inside
-        // one fragment's 142-char chunk. The v3 JSON of the same
-        // key is ~124 chars of plaintext and needs two.
-        val olmSized = ByteArray(binary.size + 47)
+        // Olm AES-CBC PKCS7 padding rounds 51 plaintext bytes
+        // to 64 ciphertext; + ~47 overhead + 3 header = 114
+        // payload bytes = 152 base64 chars, past one fragment's
+        // 142 — two segments (Kristin's sticker, 2026-12-26).
+        val padded = (binary.size / 16 + 1) * 16
+        val olmSized = ByteArray(padded + 47)
         val fragments = E2eWireFormat.encode(
             "abcdef",
             EncryptedMessage(OlmMessageType.NORMAL, olmSized),
             E2eWireFormat.PayloadType.MEDIA_KEY,
         )
-        assertThat(fragments).hasSize(1)
+        assertThat(fragments).hasSize(2)
         assertThat(E2eMediaKeyMessage.encodeCompact(key).length).isGreaterThan(110)
+    }
+
+    @Test
+    fun `binary v9 short key is 35 bytes and fits one fragment`() {
+        val uuid = "123e4567-e89b-12d3-a456-426614174000"
+        val rawKey = ByteArray(16) { it.toByte() }
+        val key = E2eMediaKeyMessage.MediaKey(
+            id = E2eMediaKeyMessage.derivedFileIdFromKey(rawKey),
+            key = rawKey,
+            mime = "image/webp",
+            sizeBytes = 307_200L,
+            sha256Hex = "a".repeat(64),
+            fileName = "sticker-123.webp",
+            messageId = uuid,
+        )
+        val binary = E2eMediaKeyMessage.encodeBinary(key)!!
+        assertThat(binary[0].toInt()).isEqualTo(
+            E2eMediaKeyMessage.BINARY_SHORT_FORMAT_VERSION,
+        )
+        assertThat(binary.size).isEqualTo(35)
+        val decoded = E2eMediaKeyMessage.decodeBinary(binary)!!
+        assertThat(decoded.key.toList()).isEqualTo(rawKey.toList())
+        assertThat(decoded.messageId).isEqualTo(uuid)
+        assertThat(decoded.fileName).startsWith("sticker-")
+        // 35 pads to 48; + 47 overhead + 3 header = 98 payload
+        // bytes = 132 base64 chars, one fragment.
+        val padded = (binary.size / 16 + 1) * 16
+        val fragments = E2eWireFormat.encode(
+            "abcdef",
+            EncryptedMessage(OlmMessageType.NORMAL, ByteArray(padded + 47)),
+            E2eWireFormat.PayloadType.MEDIA_KEY,
+        )
+        assertThat(fragments).hasSize(1)
     }
 
     @Test

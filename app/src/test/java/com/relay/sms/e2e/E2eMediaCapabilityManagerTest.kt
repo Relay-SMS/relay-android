@@ -68,6 +68,8 @@ class E2eMediaCapabilityManagerTest {
             compactBinaryCapable: Boolean = false,
             slimTransferAnnounced: Boolean = false,
             slimTransferCapable: Boolean = false,
+            disappearingAnnounced: Boolean = false,
+            disappearingCapable: Boolean = false,
             handshakeChannel: String? = null,
         ) {
             peerDao.peers[BOB] = E2ePeerEntity(
@@ -88,6 +90,8 @@ class E2eMediaCapabilityManagerTest {
                 compactBinaryCapable = compactBinaryCapable,
                 slimTransferAnnounced = slimTransferAnnounced,
                 slimTransferCapable = slimTransferCapable,
+                disappearingAnnounced = disappearingAnnounced,
+                disappearingCapable = disappearingCapable,
                 handshakeChannel = handshakeChannel,
                 updatedAt = NOW,
             )
@@ -174,6 +178,8 @@ class E2eMediaCapabilityManagerTest {
             compactBinaryCapable = true,
             slimTransferAnnounced = true,
             slimTransferCapable = true,
+            disappearingAnnounced = true,
+            disappearingCapable = true,
         )
 
         val sent = harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)
@@ -196,7 +202,7 @@ class E2eMediaCapabilityManagerTest {
             groupLeaveAnnounced = true, groupRejoinAnnounced = true,
             transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
             compactBinaryAnnounced = true, compactBinaryCapable = false,
-            slimTransferAnnounced = true,
+            slimTransferAnnounced = true, disappearingAnnounced = true,
             handshakeChannel = "DATA_SMS",
         )
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isTrue()
@@ -226,7 +232,7 @@ class E2eMediaCapabilityManagerTest {
             groupLeaveAnnounced = true, groupRejoinAnnounced = true,
             transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
             compactBinaryAnnounced = true, compactBinaryCapable = false,
-            slimTransferAnnounced = true,
+            slimTransferAnnounced = true, disappearingAnnounced = true,
             handshakeChannel = "DATA_SMS",
         )
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isFalse()
@@ -246,6 +252,7 @@ class E2eMediaCapabilityManagerTest {
             transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
             compactBinaryAnnounced = true, compactBinaryCapable = true,
             slimTransferAnnounced = true, slimTransferCapable = true,
+            disappearingAnnounced = true, disappearingCapable = true,
             handshakeChannel = "DATA_SMS",
         )
         harness.manager.onDeclarationReceived(
@@ -268,6 +275,7 @@ class E2eMediaCapabilityManagerTest {
             transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
             compactBinaryAnnounced = true, compactBinaryCapable = true,
             slimTransferAnnounced = true, slimTransferCapable = true,
+            disappearingAnnounced = true, disappearingCapable = true,
             handshakeChannel = "DATA_SMS",
         )
         harness.manager.onDeclarationReceived(
@@ -474,7 +482,7 @@ class E2eMediaCapabilityManagerTest {
             transferKeyAnnounced = true,
             compactMediaKeyAnnounced = true,
             compactBinaryAnnounced = true,
-            slimTransferAnnounced = true,
+            slimTransferAnnounced = true, disappearingAnnounced = true,
             handshakeChannel = "DATA_SMS",
         )
 

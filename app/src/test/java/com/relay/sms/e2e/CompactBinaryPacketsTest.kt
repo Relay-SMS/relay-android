@@ -20,21 +20,29 @@ import org.junit.jupiter.api.Test
  * of the exercise — costs fewer SMS segments than the JSON
  * form it replaces.
  *
- * Segment model: one RLY1 fragment carries 106 payload
- * bytes; a steady-state (normal) Olm message adds ~47 bytes
- * plus the 3-byte payload header.
+ * Segment model: one RLY1 fragment carries 142 base64
+ * chars (105 payload bytes); a steady-state (normal) Olm
+ * message adds ~47 bytes plus the 3-byte payload header,
+ * and Olm AES-CBC PKCS7 padding rounds the plaintext up
+ * to the next 16-byte block (Kristin 2026-12-26: the
+ * 53-byte v7 slim envelope padded to 64 and still cost
+ * 2 segments, 160+28 chars). Plaintext must be <= 47
+ * bytes to fit one fragment.
  */
 class CompactBinaryPacketsTest {
 
     private companion object {
-        const val FRAGMENT_PAYLOAD_BYTES = 106
+        const val FRAGMENT_CHUNK_CHARS = 142
         const val OLM_OVERHEAD_BYTES = 50
         const val AT = 1_700_000_000_000L
         val MEMBERS = listOf("2158423232", "6108423232", "8568423232")
 
-        fun segments(plaintextBytes: Int): Int =
-            (plaintextBytes + OLM_OVERHEAD_BYTES + FRAGMENT_PAYLOAD_BYTES - 1) /
-                FRAGMENT_PAYLOAD_BYTES
+        fun segments(plaintextBytes: Int): Int {
+            val padded = (plaintextBytes / 16 + 1) * 16
+            val payloadBytes = padded + OLM_OVERHEAD_BYTES
+            val base64Chars = (payloadBytes + 2) / 3 * 4
+            return (base64Chars + FRAGMENT_CHUNK_CHARS - 1) / FRAGMENT_CHUNK_CHARS
+        }
 
         fun segments(text: String): Int = segments(text.toByteArray(Charsets.UTF_8).size)
     }
@@ -282,7 +290,7 @@ class CompactBinaryPacketsTest {
         val tid = "0123456789abcdef0123456789abcdef"
         val transfer = E2eMediaKeyMessage.TransferKey(
             transferId = "media:$tid",
-            master = ByteArray(32) { (it * 5).toByte() },
+            master = ByteArray(16) { (it * 5).toByte() },
             total = 2,
             mime = "image/jpeg",
             leaderName = "relay-media-$tid-1-of-2.jpg.part",
@@ -294,11 +302,32 @@ class CompactBinaryPacketsTest {
         )
         val slim = E2eMediaKeyMessage.encodeTransferSlim(transfer)
         assertThat(slim).isNotNull()
-        assertThat(slim!!.size).isEqualTo(53)
+        assertThat(slim!!.size).isEqualTo(37)
         assertThat(segments(slim.size)).isEqualTo(1)
-        // The v6 form of the same envelope is two segments.
+        // The v7 form (53 bytes, 32-byte master) padded to
+        // a 64-byte ciphertext and cost 2 segments on
+        // Kristin's phone (160+28 chars); it still decodes.
+        val v7 = byteArrayOf(7) + ByteArray(32) { it.toByte() } +
+            slim.copyOfRange(17, slim.size)
+        assertThat(v7.size).isEqualTo(53)
+        assertThat(segments(v7.size)).isEqualTo(2)
+        val decodedV7 = E2eMediaKeyMessage.decodeTransferBinary(v7)
+        assertThat(decodedV7).isNotNull()
+        assertThat(decodedV7!!.master.size).isEqualTo(32)
+        // A 32-byte master cannot ride v8 slim, and a
+        // 16-byte master cannot ride v6 binary.
+        val fullMaster = E2eMediaKeyMessage.TransferKey(
+            transferId = transfer.transferId,
+            master = ByteArray(32),
+            total = 2,
+            mime = "image/jpeg",
+            leaderName = transfer.leaderName,
+            chunkBytes = 220 * 1024,
+        )
+        assertThat(E2eMediaKeyMessage.encodeTransferSlim(fullMaster)).isNull()
+        assertThat(E2eMediaKeyMessage.encodeTransferBinary(transfer)).isNull()
         assertThat(
-            segments(E2eMediaKeyMessage.encodeTransferBinary(transfer)!!.size),
+            segments(E2eMediaKeyMessage.encodeTransferBinary(fullMaster)!!.size),
         ).isEqualTo(2)
 
         val decoded = E2eMediaKeyMessage.decodeTransferBinary(slim)
@@ -327,6 +356,6 @@ class CompactBinaryPacketsTest {
         )
         assertThat(E2eMediaKeyMessage.encodeTransferSlim(renamed)).isNull()
         // Malformed slim refuses.
-        assertThat(E2eMediaKeyMessage.decodeTransferSlim(slim.copyOf(52))).isNull()
+        assertThat(E2eMediaKeyMessage.decodeTransferSlim(slim.copyOf(36))).isNull()
     }
 }
