@@ -100,6 +100,23 @@ data class Conversation(
     val groupLeftAt: Long? = null,
     /** Plain group Leave: epoch ms exact group was blocked/deleted locally, else null. */
     val groupBlockedAt: Long? = null,
+    /**
+     * Disappearing messages (schema v55) — the conversation's
+     * current timer in milliseconds, or `null` when off. One of
+     * [DisappearingTimer.OPTIONS_MS] when Relay set it; a peer on
+     * another version may have set an unlisted positive value,
+     * which is stored as-is and labelled with the closest
+     * offered duration. Only messages dated at or after
+     * [disappearingChangedAt] snapshot it — see [DisappearingTimer].
+     */
+    val disappearingTimerMs: Long? = null,
+    /**
+     * Disappearing messages (schema v55) — epoch ms the timer
+     * last changed (set, changed, or turned off), or `null` when
+     * it never has. The boundary that keeps a timer change from
+     * reaching back over messages exchanged before it.
+     */
+    val disappearingChangedAt: Long? = null,
 ) {
     val isGroup: Boolean get() = addresses.size > 1
 

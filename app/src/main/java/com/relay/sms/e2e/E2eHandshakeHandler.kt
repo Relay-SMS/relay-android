@@ -402,7 +402,8 @@ class E2eHandshakeHandler @Inject constructor(
                         "transfer key=${packet.transferKeyCapable}; " +
                         "compact media key=${packet.compactMediaKeyCapable}; " +
                         "compact binary=${packet.compactBinaryCapable}; " +
-                        "slim transfer=${packet.slimTransferCapable}.",
+                        "slim transfer=${packet.slimTransferCapable}; " +
+                        "disappearing=${packet.disappearingCapable}.",
                 )
                 mediaCapability.onDeclarationReceived(
                     address,
@@ -421,6 +422,7 @@ class E2eHandshakeHandler @Inject constructor(
                     compactMediaKeyCapable = packet.compactMediaKeyCapable,
                     compactBinaryCapable = packet.compactBinaryCapable,
                     slimTransferCapable = packet.slimTransferCapable,
+                    disappearingCapable = packet.disappearingCapable,
                     announceBackRequested = packet.announceBackRequested,
                     channel = channel,
                 )

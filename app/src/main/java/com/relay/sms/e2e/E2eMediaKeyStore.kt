@@ -186,6 +186,7 @@ class E2eMediaKeyStore @Inject constructor(
         chunk: TransferChunk?,
         capable: Boolean,
         scope: String = "",
+        slim: Boolean = false,
     ): TransferContext? {
         if (chunk == null || !capable || chunk.total < 2) return null
         // Recipient scope matters: the same chunked file forwarded
@@ -214,7 +215,20 @@ class E2eMediaKeyStore @Inject constructor(
                 if (send) existing.claimed = true
                 TransferContext(chunk, existing.master, send, storageId)
             } else {
-                val master = E2eMediaKeyMessage.generateKey()
+                // A slim-eligible transfer mints a 16-byte
+                // master so the v8 envelope fits one SMS
+                // segment after Olm CBC padding; every other
+                // transfer keeps the 32-byte master the
+                // v6/JSON envelopes carry. An existing
+                // pending/stored master is reused as-is, so
+                // later chunks and re-sends never switch.
+                val master = if (slim) {
+                    ByteArray(SLIM_MASTER_BYTES).also {
+                        java.security.SecureRandom().nextBytes(it)
+                    }
+                } else {
+                    E2eMediaKeyMessage.generateKey()
+                }
                 pendingTransfers[storageId] =
                     PendingTransfer(master, claimed = true, sent = false)
                 TransferContext(chunk, master, sendEnvelope = true, storageId)
@@ -326,14 +340,16 @@ class E2eMediaKeyStore @Inject constructor(
 
 /**
  * Entity → domain key. Defensive: a row whose base64 does not
- * decode to exactly 32 bytes reads as no key — stored rows are
+ * decode to 16 or 32 bytes reads as no key — stored rows are
  * written from validated [MediaKey]s, so this only fires on a
  * corrupt database, never on a live key.
  */
 private fun E2eMediaKeyEntity.toMediaKey(): MediaKey? {
     val keyBytes = runCatching { Base64.getDecoder().decode(keyB64) }.getOrNull()
-        ?.takeIf { it.size == E2eMediaKeyMessage.KEY_BYTES }
-        ?: return null
+        ?.takeIf {
+            it.size == E2eMediaKeyMessage.KEY_BYTES ||
+                it.size == E2eMediaKeyMessage.SHORT_KEY_BYTES
+        } ?: return null
     return runCatching {
         MediaKey(
             id = fileId,
@@ -350,7 +366,10 @@ private fun E2eMediaKeyEntity.toMediaKey(): MediaKey? {
             chunkTotal = chunkTotal,
             transferMaster = transferMasterB64?.let {
                 runCatching { Base64.getDecoder().decode(it) }.getOrNull()
-                    ?.takeIf { bytes -> bytes.size == E2eMediaKeyMessage.KEY_BYTES }
+                    ?.takeIf { bytes ->
+                        bytes.size == E2eMediaKeyMessage.KEY_BYTES ||
+                            bytes.size == E2eMediaKeyMessage.SHORT_KEY_BYTES
+                    }
             },
         )
     }.getOrNull()

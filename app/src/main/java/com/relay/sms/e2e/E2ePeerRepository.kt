@@ -379,6 +379,8 @@ class E2ePeerRepository @Inject constructor(
         val compactBinaryAnnounced: Boolean = false,
         val slimTransferCapable: Boolean = false,
         val slimTransferAnnounced: Boolean = false,
+        val disappearingCapable: Boolean = false,
+        val disappearingAnnounced: Boolean = false,
     )
 
     suspend fun laterCapabilityFlags(address: String): LaterCapabilityFlags {
@@ -406,6 +408,8 @@ class E2ePeerRepository @Inject constructor(
             compactBinaryAnnounced = row?.compactBinaryAnnounced == true,
             slimTransferCapable = row?.slimTransferCapable == true,
             slimTransferAnnounced = row?.slimTransferAnnounced == true,
+            disappearingCapable = row?.disappearingCapable == true,
+            disappearingAnnounced = row?.disappearingAnnounced == true,
         )
     }
 
@@ -445,6 +449,8 @@ class E2ePeerRepository @Inject constructor(
         compactBinaryAnnounced: Boolean? = null,
         slimTransferCapable: Boolean? = null,
         slimTransferAnnounced: Boolean? = null,
+        disappearingCapable: Boolean? = null,
+        disappearingAnnounced: Boolean? = null,
         now: Long = System.currentTimeMillis(),
     ) {
         val key = address.canonicalPhone()
@@ -471,6 +477,8 @@ class E2ePeerRepository @Inject constructor(
         compactBinaryAnnounced?.let { peerDao.setCompactBinaryAnnounced(key, it, now) }
         slimTransferCapable?.let { peerDao.setSlimTransferCapable(key, it, now) }
         slimTransferAnnounced?.let { peerDao.setSlimTransferAnnounced(key, it, now) }
+        disappearingCapable?.let { peerDao.setDisappearingCapable(key, it, now) }
+        disappearingAnnounced?.let { peerDao.setDisappearingAnnounced(key, it, now) }
     }
 
     /**

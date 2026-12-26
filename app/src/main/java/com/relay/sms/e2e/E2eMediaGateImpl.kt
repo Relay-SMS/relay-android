@@ -207,10 +207,19 @@ class E2eMediaGateImpl @Inject constructor(
                 // message carries it.
                 val fileCaption = if (index == 0) caption else null
                 val peerFlags = runCatching { peers.laterCapabilityFlags(address) }.getOrNull()
+                val chunk = parseTransferChunk(input.file.name)
                 val transfer = mediaKeys.transferContext(
-                    parseTransferChunk(input.file.name),
+                    chunk,
                     peerFlags?.transferKeyCapable == true,
                     scope = address,
+                    slim = peerFlags?.slimTransferCapable == true && chunk != null &&
+                        slimTransferEligible(
+                            chunk.transferId,
+                            chunk.total,
+                            input.mimeType,
+                            E2eMediaKeyMessage.chunkName(input.file.name, 1, chunk.total),
+                            caption,
+                        ),
                 )
                 when (
                     val one = preparer.prepareOne(

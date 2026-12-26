@@ -94,6 +94,10 @@ fun ConversationEntity.toDomain(): Conversation = Conversation(
     stickyCategory = stickyCategory,
     groupLeftAt = groupLeftAt,
     groupBlockedAt = groupBlockedAt,
+    // Disappearing messages (schema v55) — the Details row and
+    // the in-thread notice render from the domain model.
+    disappearingTimerMs = disappearingTimerMs,
+    disappearingChangedAt = disappearingChangedAt,
 )
 
 fun MessageEntity.toDomain(attachments: List<Attachment> = emptyList()): Message = Message(
@@ -145,6 +149,11 @@ fun MessageEntity.toDomain(attachments: List<Attachment> = emptyList()): Message
     e2eMessageId = e2eMessageId,
     editedAt = editedAt,
     editRevision = editRevision,
+    // Disappearing messages (schema v55) — the snapshot and the
+    // expiry ride the mapping so the thread can show the timer
+    // state of the message it renders.
+    disappearingTimerMs = disappearingTimerMs,
+    expiresAt = expiresAt,
 )
 
 /**

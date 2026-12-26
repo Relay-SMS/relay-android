@@ -125,6 +125,23 @@ data class Message(
     val editedAt: Long? = null,
     /** Edit/delete — the per-message revision: 0 for the original, +1 per applied edit. */
     val editRevision: Int = 0,
+    /**
+     * Disappearing messages (schema v55) — the timer this message
+     * snapshot when it was stored, in milliseconds, or `null`
+     * when no timer covered it (timer off, or the message predates
+     * the last timer change). A later timer change never rewrites
+     * it. See [DisappearingTimer].
+     */
+    val disappearingTimerMs: Long? = null,
+    /**
+     * Disappearing messages (schema v55) — epoch ms this message
+     * is deleted at, or `null` when it never expires. Outgoing:
+     * [date] + [disappearingTimerMs]. Incoming: `null` until first
+     * read, then read moment + [disappearingTimerMs] (an incoming
+     * message stored already-read expires at [date] + timer).
+     * Starred and Vault messages expire too — no exemption.
+     */
+    val expiresAt: Long? = null,
 ) {
     enum class Type { SMS, MMS }
     enum class Direction { INCOMING, OUTGOING }

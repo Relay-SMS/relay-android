@@ -168,4 +168,20 @@ data class ConversationEntity(
     /** Plain group Leave exact-group blocked placeholder marker (schema v45). */
     @kotlinx.serialization.Transient
     @ColumnInfo(name = "group_blocked_at") val groupBlockedAt: Long? = null,
+    /**
+     * Disappearing messages (schema v55) — the conversation's
+     * current timer in milliseconds, `null` = off, and the epoch
+     * ms it last changed. The stamp trigger on `messages` reads
+     * both: only a message dated at or after
+     * [disappearingChangedAt] snapshots [disappearingTimerMs].
+     *
+     * `@Transient` for the backup, like [groupLeftAt]: a restored
+     * conversation starts with the timer off rather than silently
+     * deleting restored history on a schedule set on another
+     * install, and the strict backup parser refuses unknown keys.
+     */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "disappearing_timer_ms") val disappearingTimerMs: Long? = null,
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "disappearing_changed_at") val disappearingChangedAt: Long? = null,
 )

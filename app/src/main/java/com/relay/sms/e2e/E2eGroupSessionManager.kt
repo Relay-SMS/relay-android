@@ -424,6 +424,12 @@ class E2eGroupSessionManager @Inject constructor(
             E2ePayloadType.GROUP_MESSAGE_EDIT -> E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT
             E2ePayloadType.GROUP_MESSAGE_DELETE ->
                 E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE
+            // Disappearing setting — the group timer change
+            // encrypts under the sender key like a group text.
+            // The caller gates it on every member's flags2
+            // bit 7; the 1:1 form below is refused.
+            E2ePayloadType.GROUP_DISAPPEARING_SETTING ->
+                E2eWireFormat.PayloadType.GROUP_DISAPPEARING_SETTING
             E2ePayloadType.MEDIA_KEY,
             E2ePayloadType.SENDER_KEY,
             E2ePayloadType.GROUP_KEY_REQUEST,
@@ -439,6 +445,7 @@ class E2eGroupSessionManager @Inject constructor(
             E2ePayloadType.MESSAGE_EDIT,
             E2ePayloadType.MESSAGE_DELETE,
             E2ePayloadType.GROUP_LEAVE,
+            E2ePayloadType.DISAPPEARING_SETTING,
             -> return Outcome.Failure(
                 AppError.Validation("this payload type cannot be a group message"),
             )
@@ -676,11 +683,20 @@ class E2eGroupSessionManager @Inject constructor(
             // not to a file: only the first file's key message
             // carries it.
             val fileCaption = if (index == 0) caption else null
+            val chunk = parseTransferChunk(input.file.name)
             val transfer = mediaKeys.transferContext(
-                parseTransferChunk(input.file.name),
+                chunk,
                 allTransferCapable,
                 scope = memberAddresses.map { it.canonicalPhone() }
                     .distinct().sorted().joinToString(","),
+                slim = allSlimTransferCapable && chunk != null &&
+                    slimTransferEligible(
+                        chunk.transferId,
+                        chunk.total,
+                        input.mimeType,
+                        E2eMediaKeyMessage.chunkName(input.file.name, 1, chunk.total),
+                        caption,
+                    ),
             )
             when (
                 val one = preparer.prepareOne(

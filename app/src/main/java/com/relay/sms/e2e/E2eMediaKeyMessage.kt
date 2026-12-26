@@ -212,7 +212,9 @@ object E2eMediaKeyMessage {
 
         init {
             require(id.matches(fileIdRegex)) { "file id must be $FILE_ID_HEX_CHARS hex chars" }
-            require(key.size == KEY_BYTES) { "media key must be $KEY_BYTES bytes" }
+            require(key.size == KEY_BYTES || key.size == SHORT_KEY_BYTES) {
+                "media key must be $SHORT_KEY_BYTES or $KEY_BYTES bytes"
+            }
             require(mime.isNotBlank()) { "mime must not be blank" }
             require(sizeBytes >= 0) { "size must not be negative" }
             require(sha256Hex.matches(sha256Regex)) {
@@ -268,6 +270,16 @@ object E2eMediaKeyMessage {
         random.nextBytes(key)
         return key
     }
+
+    /** A fresh random short per-file key: 16 bytes (v9 form). */
+    fun generateShortKey(random: SecureRandom = SecureRandom()): ByteArray {
+        val key = ByteArray(SHORT_KEY_BYTES)
+        random.nextBytes(key)
+        return key
+    }
+
+    /** Whether [mime] has a one-letter code, so a short key can ride v9. */
+    fun canUseShortKey(mime: String): Boolean = mimeCode(mime).length == 1
 
     /**
      * The ciphertext MMS part filename for one file id:
@@ -554,14 +566,26 @@ object E2eMediaKeyMessage {
      * Capability-gated (flags2 bit 3, the compact-binary era);
      * peers without the bit keep v3/v1.
      *
-     * Why this fits one segment where v3 needed two (and the
-     * verbose v1 three): one RLY1 fragment carries 142 base64
-     * chars = at most 105 payload bytes. A normal Olm message
-     * adds ~47 bytes (ratchet key, counter, MAC) plus the
-     * 3-byte payload header, leaving ~55 bytes of plaintext.
+     * Segment math, corrected 2026-12-26: one RLY1 fragment
+     * carries 142 base64 chars = at most 105 payload bytes.
+     * A normal Olm message adds ~47 bytes (ratchet key,
+     * counter, MAC) plus the 3-byte payload header, AND Olm
+     * AES-CBC PKCS7 padding rounds plaintext up to the next
+     * 16-byte block — so only plaintext <= 47 bytes fits one
+     * fragment. This 51-byte form pads to 64 and costs TWO
+     * segments in steady state (the earlier "~55 bytes of
+     * plaintext" model forgot the padding; Kristin's slim
+     * transfer test proved it at 160+28 chars, and her sticker
+     * key the same day cost 2 segments + 1 MMS). The v9 form
+     * below fixes it the same way slim v8 did: a 16-byte
+     * (AES-128) file key, `[9][flags][key:16][mimeCode:1]
+     * [mid:16?]` = 35 bytes with a message id, pads to 48,
+     * one segment. Gated by the same flags2 bit 6 as slim v8
+     * (one-segment media keys); caption/thumbnail envelopes
+     * ride v9 raw exactly like v5.
      * The v3 JSON is ~124 chars (the 32-byte key alone is 43
      * base64 chars, the UUID 22, plus syntax), so it can never
-     * fit one fragment; 51 binary bytes can. A pre-key message
+     * fit one fragment either. A pre-key message
      * (first send after a re-establishment, before the peer
      * replies) carries identity + base keys too and still
      * costs two segments — steady state is one.
@@ -583,6 +607,12 @@ object E2eMediaKeyMessage {
 
     /** Caption/thumbnail binary single-file key (see above). */
     const val BINARY_CAPTION_FORMAT_VERSION: Int = 5
+
+    /** Short-key (16-byte) binary single-file key (see above). */
+    const val BINARY_SHORT_FORMAT_VERSION: Int = 9
+
+    /** AES-128 file key size for the v9 one-segment form. */
+    const val SHORT_KEY_BYTES: Int = 16
 
     /** flags bit 0: a 16-byte message UUID follows the MIME code. */
     private const val BINARY_FLAG_MESSAGE_ID: Int = 0x01
@@ -617,7 +647,8 @@ object E2eMediaKeyMessage {
 
     /** Whether [key] can ride the binary form (known MIME, derived id, sane envelopes). */
     fun canEncodeBinary(key: MediaKey): Boolean =
-        key.id == derivedFileIdFromKey(key.key) &&
+        (key.key.size == KEY_BYTES || key.key.size == SHORT_KEY_BYTES) &&
+            key.id == derivedFileIdFromKey(key.key) &&
             mimeCode(key.mime).length == 1 &&
             rawEnvelope(key.captionB64, MAX_CAPTION_ENVELOPE_BYTES) != null &&
             rawEnvelope(key.thumbB64, MAX_THUMB_ENVELOPE_BYTES) != null
@@ -650,10 +681,10 @@ object E2eMediaKeyMessage {
         if (isStickerSend(key.fileName, key.mime)) {
             flags = flags or BINARY_FLAG_STICKER
         }
-        val version = if (caption.isEmpty() && thumb.isEmpty()) {
-            BINARY_FORMAT_VERSION
-        } else {
-            BINARY_CAPTION_FORMAT_VERSION
+        val version = when {
+            key.key.size == SHORT_KEY_BYTES -> BINARY_SHORT_FORMAT_VERSION
+            caption.isEmpty() && thumb.isEmpty() -> BINARY_FORMAT_VERSION
+            else -> BINARY_CAPTION_FORMAT_VERSION
         }
         val writer = CompactBinaryCodec.Writer()
             .byte(version)
@@ -675,10 +706,11 @@ object E2eMediaKeyMessage {
     /** Decode the binary form (v4 or v5); null on anything malformed. Never throws. */
     @Suppress("ReturnCount")
     fun decodeBinary(bytes: ByteArray): MediaKey? {
-        if (bytes.size < 35) return null
+        if (bytes.size < 19) return null
         val version = bytes[0].toInt() and 0xFF
         if (version != BINARY_FORMAT_VERSION &&
-            version != BINARY_CAPTION_FORMAT_VERSION
+            version != BINARY_CAPTION_FORMAT_VERSION &&
+            version != BINARY_SHORT_FORMAT_VERSION
         ) {
             return null
         }
@@ -693,7 +725,9 @@ object E2eMediaKeyMessage {
         ) {
             return null
         }
-        val keyBytes = reader.bytes(KEY_BYTES) ?: return null
+        val keyBytes = reader.bytes(
+            if (version == BINARY_SHORT_FORMAT_VERSION) SHORT_KEY_BYTES else KEY_BYTES,
+        ) ?: return null
         val mime = mimeFromCode((reader.byte() ?: return null).toChar().toString())
         if (mime.length == 1) return null
         val mid = if (flags and BINARY_FLAG_MESSAGE_ID != 0) {
@@ -865,6 +899,9 @@ object E2eMediaKeyMessage {
     /** Encode the binary transfer envelope; null when it cannot ride binary. */
     @Suppress("ReturnCount")
     fun encodeTransferBinary(key: TransferKey): ByteArray? {
+        // v6 carries a fixed 32-byte master; a slim (v8)
+        // transfer's 16-byte master can only ride slim.
+        if (key.master.size != KEY_BYTES) return null
         if (!key.transferId.matches(TRANSFER_ID_REGEX)) return null
         val kind = key.transferId.substringBefore(':')
         val tid = key.transferId.substringAfter(':')
@@ -905,7 +942,8 @@ object E2eMediaKeyMessage {
     @Suppress("ReturnCount", "ComplexCondition")
     fun decodeTransferBinary(bytes: ByteArray): TransferKey? {
         if (bytes.isNotEmpty() &&
-            (bytes[0].toInt() and 0xFF) == SLIM_TRANSFER_FORMAT_VERSION
+            (bytes[0].toInt() and 0xFF) in
+            SLIM_TRANSFER_V7_FORMAT_VERSION..SLIM_TRANSFER_FORMAT_VERSION
         ) {
             return decodeTransferSlim(bytes)
         }

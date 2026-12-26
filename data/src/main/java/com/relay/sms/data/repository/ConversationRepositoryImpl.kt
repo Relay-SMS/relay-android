@@ -860,6 +860,12 @@ class ConversationRepositoryImpl @Inject constructor(
          */
         private const val ATTACHMENT_FETCH_BATCH_SIZE: Int = 500
 
+        /** Expired disappearing rows erased per page (see [deleteExpiredDisappearingMessages]). */
+        private const val DISAPPEARING_PURGE_PAGE_SIZE: Int = 200
+
+        /** Ids per `IN (...)` statement, under SQLite's bound-variable cap. */
+        private const val SQLITE_PARAM_BATCH: Int = 400
+
         /** Rows fetched per window-expansion step (see [expandWindowRows]). */
         private const val WINDOW_EXPANSION_BATCH: Int = 128
 
@@ -1175,6 +1181,97 @@ class ConversationRepositoryImpl @Inject constructor(
         withContext(io) {
             conversationDao.setBackground(id, imagePath, colorArgb, brightness?.coerceIn(0f, 1f))
         }
+
+    /**
+     * Disappearing messages — see
+     * [ConversationRepository.setDisappearingTimer]. The timer
+     * write and the reach-back stamp are one transaction: a
+     * crash between them would leave the conversation timer set
+     * with the in-between messages unstamped forever (the insert
+     * trigger only sees new rows). Turning off stamps nothing —
+     * rows that snapshot an earlier timer keep expiring.
+     */
+    override suspend fun setDisappearingTimer(
+        conversationId: Long,
+        timerMs: Long?,
+        changedAtMs: Long,
+    ) = withContext(io) {
+        // Belt to the DatabaseFactory callback's braces: a
+        // database that somehow opened without the stamp
+        // triggers gets them before any timer exists to stamp
+        // from. IF NOT EXISTS, so this is a no-op in practice.
+        runCatching {
+            val db = database.openHelper.writableDatabase
+            for (trigger in com.relay.sms.data.local.db.Migrations
+                .DISAPPEARING_STAMP_TRIGGERS) {
+                db.execSQL(trigger)
+            }
+        }.onFailure { Timber.w(it, "setDisappearingTimer: stamp trigger assert failed") }
+        val timer = timerMs?.takeIf { it > 0L }
+        database.withTransaction {
+            conversationDao.setDisappearingTimer(conversationId, timer, changedAtMs)
+            if (timer != null) {
+                messageDao.stampDisappearingForConversation(
+                    conversationId,
+                    timer,
+                    changedAtMs,
+                )
+            }
+        }
+        Unit
+    }
+
+    /**
+     * Disappearing messages — see
+     * [ConversationRepository.deleteExpiredDisappearingMessages].
+     * Pages through expired rows and erases each page through
+     * [deleteMessages] (chunk expansion, system copy, files,
+     * pin, preview). A page that erases nothing (the eraser
+     * aborted the set) ends the sweep instead of spinning: the
+     * next sweep retries. Quote snapshots of replies to erased
+     * rows are scrubbed and unread counts recomputed per
+     * affected conversation (an expired row flipped back to
+     * unread by mark-unread would otherwise leave a badge).
+     */
+    override suspend fun deleteExpiredDisappearingMessages(nowMs: Long): List<Long> =
+        withContext(io) {
+            val erasedAll = mutableListOf<Long>()
+            var more = true
+            while (more) {
+                val refs = messageDao.findExpiredDisappearingRefs(
+                    nowMs,
+                    DISAPPEARING_PURGE_PAGE_SIZE,
+                    0,
+                )
+                if (refs.isEmpty()) {
+                    more = false
+                } else {
+                    val erased = deleteMessages(refs.map { it.id })
+                    if (erased.isEmpty()) {
+                        more = false
+                    } else {
+                        erasedAll += erased
+                        val erasedSet = erased.toSet()
+                        for (batch in erased.chunked(SQLITE_PARAM_BATCH)) {
+                            messageDao.scrubReplyQuotesFor(batch)
+                        }
+                        for (conversationId in refs
+                            .filter { it.id in erasedSet }
+                            .map { it.conversationId }
+                            .distinct()) {
+                            conversationDao.recomputeUnreadCount(conversationId)
+                        }
+                        more = refs.size == DISAPPEARING_PURGE_PAGE_SIZE
+                    }
+                }
+            }
+            erasedAll
+        }
+
+    override suspend fun nextDisappearingExpiryMs(): Long? = withContext(io) {
+        messageDao.nextDisappearingExpiryMs()
+    }
+
     override suspend fun markRead(id: Long) = withContext(io) {
         // Client mode C3 — never touch `content://sms` here: this
         // device is not the messaging device. The unread ids are
@@ -1184,8 +1281,13 @@ class ConversationRepositoryImpl @Inject constructor(
         // are still cancelled: they are this device's own.
         if (clientActions.isClientMode()) {
             val unreadIds = messageDao.findUnreadIds(id)
+            // Disappearing messages: the mark stamps expiries on
+            // unread incoming rows; a refused frame restores them
+            // to unread AND clears exactly those stamps, or they
+            // would expire while unread.
+            val awaitingStampIds = messageDao.findIncomingAwaitingExpiryStamp(id)
             database.withTransaction {
-                messageDao.markConversationRead(id)
+                messageDao.markConversationRead(id, System.currentTimeMillis())
                 conversationDao.clearUnread(id)
             }
             // Round 62 (item 16) — cancel the local notifications
@@ -1202,6 +1304,9 @@ class ConversationRepositoryImpl @Inject constructor(
             clientActions.sendAction(ClientAction.MarkRead(id)) {
                 database.withTransaction {
                     for (messageId in unreadIds) messageDao.setRead(messageId, false)
+                    if (awaitingStampIds.isNotEmpty()) {
+                        messageDao.clearDisappearingExpiry(awaitingStampIds)
+                    }
                     conversationDao.recomputeUnreadCount(id)
                 }
             }
@@ -1213,7 +1318,7 @@ class ConversationRepositoryImpl @Inject constructor(
         // `recomputeAllUnreadCounts`, d'où la sévérité basse — mais le rattrapage n'est pas une
         // raison de laisser deux écritures liées se désynchroniser.
         database.withTransaction {
-            messageDao.markConversationRead(id)
+            messageDao.markConversationRead(id, System.currentTimeMillis())
             conversationDao.clearUnread(id)
         }
         // v1.8.0 (post-audit fix badges après désinstallation) — propage
@@ -1311,7 +1416,7 @@ class ConversationRepositoryImpl @Inject constructor(
         if (clientActions.isClientMode()) {
             runCatching {
                 database.withTransaction {
-                    messageDao.markAllIncomingAsRead()
+                    messageDao.markAllIncomingAsRead(System.currentTimeMillis())
                     conversationDao.recomputeAllUnreadCounts()
                 }
             }.onFailure { Timber.w(it, "markAllRead: local mark failed") }
@@ -1324,7 +1429,7 @@ class ConversationRepositoryImpl @Inject constructor(
         // faire échouer ne doit pas annuler le marquage local, qui est ce que l'utilisateur voit.
         runCatching {
             database.withTransaction {
-                messageDao.markAllIncomingAsRead()
+                messageDao.markAllIncomingAsRead(System.currentTimeMillis())
                 conversationDao.recomputeAllUnreadCounts()
             }
         }.onFailure { Timber.w(it, "markAllRead: local mark failed") }

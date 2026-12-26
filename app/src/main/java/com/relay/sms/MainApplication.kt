@@ -51,6 +51,7 @@ import com.relay.sms.sync.client.ClientSyncService
 import com.relay.sms.system.notifications.NotificationChannelInitializer
 import com.relay.sms.system.scheduler.AutoProbeSweepWorker
 import com.relay.sms.system.scheduler.ChunkRecoveryWorker
+import com.relay.sms.system.scheduler.DisappearingMessagePurgeManager
 import com.relay.sms.system.scheduler.SafetyCallAlarmScheduler
 import com.relay.sms.system.scheduler.SafetyCallWorker
 import com.relay.sms.system.scheduler.TelephonySyncWorker
@@ -194,6 +195,15 @@ class MainApplication : Application(), Configuration.Provider {
      * the main thread, and never blocks the cold start.
      */
     @Inject lateinit var ownNumberAutoFillLazy: dagger.Lazy<OwnNumberAutoFill>
+
+    /**
+     * Disappearing messages — the purge scheduler. `dagger.Lazy`
+     * + resolved on IO: it reaches the repository (and so the
+     * database provision), which must never run on the main
+     * thread at cold start.
+     */
+    @Inject
+    lateinit var disappearingPurgeManagerLazy: dagger.Lazy<DisappearingMessagePurgeManager>
 
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
@@ -422,6 +432,17 @@ class MainApplication : Application(), Configuration.Provider {
         // directly, a linked device writes back to the hub (the
         // manager gates).
         ChunkRecoveryWorker.scheduleInitial(this)
+
+        // Disappearing messages: sweep anything that expired
+        // while the process was dead, and (inside the worker)
+        // re-arm for the next expiry. Resolved on IO — see the
+        // field KDoc. Runs in both modes: a linked device's
+        // mirrored rows expire on their own stamps too, and the
+        // hub's tombstone remains the reconciler.
+        appScope.launch(ioDispatcher) {
+            runCatching { disappearingPurgeManagerLazy.get().enqueueSweep() }
+                .onFailure { Timber.w(it, "Disappearing purge: startup sweep failed") }
+        }
 
         // Saved-contacts auto-probe sweep: one check shortly after
         // cold start, then a staggered chain only while discovery

@@ -1542,6 +1542,199 @@ object Migrations {
         }
     }
 
+    /**
+     * Slim v8 (flags2 bit 6) supersedes v7 (bit 5): the v7
+     * envelope still cost 2 SMS segments (Olm CBC padding),
+     * so stored v7 capable/announced flags must not be read
+     * as v8 — reset both so the next thread open re-declares
+     * and the peer's bit-6 declaration is recorded fresh.
+     */
+    val MIGRATION_53_54: Migration = object : Migration(53, 54) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "UPDATE `e2e_peers` SET `slim_transfer_capable` = 0, " +
+                    "`slim_transfer_announced` = 0",
+            )
+        }
+    }
+
+    /**
+     * The disappearing-messages stamp triggers (schema v55) —
+     * the ONE place a message row acquires its timer snapshot,
+     * so every inserter (live receive, outgoing mirror, bulk
+     * import, client-mode sync, backup restore, the E2E paths)
+     * is covered without each seam remembering to stamp.
+     *
+     * Insert: a visible (`hidden = 0`), readable
+     * (`decrypt_failed = 0`) row dated at or after its
+     * conversation's `disappearing_changed_at` snapshots the
+     * conversation's `disappearing_timer_ms`. Outgoing rows
+     * (`direction = 1`) and already-read incoming rows expire at
+     * `date + timer`; an unread incoming row keeps
+     * `expires_at = NULL` until it is first marked read
+     * (`MessageDao.markConversationRead` stamps
+     * `read moment + snapshot`). A row inserted WITH a snapshot
+     * (an explicit stamp from a sync path) keeps it — the trigger
+     * only fills a missing `expires_at` from that snapshot under
+     * the same rule, and never overwrites either column.
+     * Rows dated before the last timer change — history, bulk
+     * imports of old mail — are never stamped.
+     *
+     * Update: a placeholder that becomes readable
+     * (`decrypt_failed` 1 → 0, or `hidden` 1 → 0) is stamped at
+     * that moment under the same rule, except a read incoming
+     * row expires from NOW, not from its (old) date: it was
+     * marked read while unreadable, and expiring it from its
+     * date could delete it before the user ever sees the
+     * decrypted text.
+     *
+     * Installed by [MIGRATION_54_55] on upgrade, by the
+     * `DatabaseFactory` callback on fresh installs (Room creates
+     * tables from the entities, which know nothing of triggers),
+     * and re-asserted by
+     * `ConversationRepositoryImpl.setDisappearingTimer` — all
+     * `IF NOT EXISTS`, so re-running is a no-op. Room's schema
+     * validation compares tables, not triggers, so their
+     * presence never reads as a migration mismatch.
+     */
+    val DISAPPEARING_STAMP_TRIGGERS: List<String> = listOf(
+        """
+        CREATE TRIGGER IF NOT EXISTS relay_disappearing_stamp_insert
+        AFTER INSERT ON messages
+        WHEN (NEW.disappearing_timer_ms IS NULL OR NEW.expires_at IS NULL)
+         AND NEW.hidden = 0
+         AND NEW.decrypt_failed = 0
+        BEGIN
+            UPDATE messages
+               SET disappearing_timer_ms = COALESCE(NEW.disappearing_timer_ms, (
+                       SELECT c.disappearing_timer_ms FROM conversations c
+                        WHERE c.id = NEW.conversation_id
+                          AND c.disappearing_timer_ms IS NOT NULL
+                          AND c.disappearing_changed_at IS NOT NULL
+                          AND NEW.date >= c.disappearing_changed_at
+                   )),
+                   expires_at = CASE
+                       WHEN NEW.expires_at IS NOT NULL THEN NEW.expires_at
+                       WHEN NEW.direction = 1 OR NEW.read = 1 THEN NEW.date + COALESCE(
+                           NEW.disappearing_timer_ms,
+                           (
+                               SELECT c.disappearing_timer_ms FROM conversations c
+                                WHERE c.id = NEW.conversation_id
+                                  AND c.disappearing_timer_ms IS NOT NULL
+                                  AND c.disappearing_changed_at IS NOT NULL
+                                  AND NEW.date >= c.disappearing_changed_at
+                           )
+                       )
+                       ELSE NULL
+                   END
+             WHERE id = NEW.id
+               AND (
+                   NEW.disappearing_timer_ms IS NOT NULL
+                   OR EXISTS (
+                       SELECT 1 FROM conversations c
+                        WHERE c.id = NEW.conversation_id
+                          AND c.disappearing_timer_ms IS NOT NULL
+                          AND c.disappearing_changed_at IS NOT NULL
+                          AND NEW.date >= c.disappearing_changed_at
+                   )
+               );
+        END
+        """.trimIndent(),
+        """
+        CREATE TRIGGER IF NOT EXISTS relay_disappearing_stamp_update
+        AFTER UPDATE OF decrypt_failed, hidden ON messages
+        WHEN NEW.disappearing_timer_ms IS NULL
+         AND NEW.hidden = 0
+         AND NEW.decrypt_failed = 0
+         AND (OLD.decrypt_failed = 1 OR OLD.hidden = 1)
+        BEGIN
+            UPDATE messages
+               SET disappearing_timer_ms = (
+                       SELECT c.disappearing_timer_ms FROM conversations c
+                        WHERE c.id = NEW.conversation_id
+                          AND c.disappearing_timer_ms IS NOT NULL
+                          AND c.disappearing_changed_at IS NOT NULL
+                          AND NEW.date >= c.disappearing_changed_at
+                   ),
+                   expires_at = CASE
+                       WHEN NEW.direction = 1 THEN NEW.date + (
+                           SELECT c.disappearing_timer_ms FROM conversations c
+                            WHERE c.id = NEW.conversation_id
+                              AND c.disappearing_timer_ms IS NOT NULL
+                              AND c.disappearing_changed_at IS NOT NULL
+                              AND NEW.date >= c.disappearing_changed_at
+                       )
+                       WHEN NEW.read = 1 THEN
+                           CAST(strftime('%s', 'now') AS INTEGER) * 1000 + (
+                           SELECT c.disappearing_timer_ms FROM conversations c
+                            WHERE c.id = NEW.conversation_id
+                              AND c.disappearing_timer_ms IS NOT NULL
+                              AND c.disappearing_changed_at IS NOT NULL
+                              AND NEW.date >= c.disappearing_changed_at
+                       )
+                       ELSE NULL
+                   END
+             WHERE id = NEW.id
+               AND EXISTS (
+                       SELECT 1 FROM conversations c
+                        WHERE c.id = NEW.conversation_id
+                          AND c.disappearing_timer_ms IS NOT NULL
+                          AND c.disappearing_changed_at IS NOT NULL
+                          AND NEW.date >= c.disappearing_changed_at
+                   );
+        END
+        """.trimIndent(),
+    )
+
+    /**
+     * v54 → v55 (disappearing messages) — strictly additive:
+     *
+     *  - `conversations.disappearing_timer_ms` +
+     *    `disappearing_changed_at` (both nullable INTEGER): the
+     *    conversation's current timer and when it last changed.
+     *    NULL = off / never changed.
+     *  - `messages.disappearing_timer_ms` (the per-message
+     *    snapshot) + `expires_at` (both nullable INTEGER) and
+     *    the `index_messages_expires_at` index the purge sweep
+     *    and next-expiry lookup filter on.
+     *  - `e2e_peers.disappearing_capable` +
+     *    `disappearing_announced` (`INTEGER NOT NULL DEFAULT 0`,
+     *    the next capability-flag pair).
+     *  - The stamp triggers ([DISAPPEARING_STAMP_TRIGGERS]).
+     *
+     * No existing row is stamped: every timer starts off, so
+     * nothing already stored can expire.
+     */
+    val MIGRATION_54_55: Migration = object : Migration(54, 55) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `conversations` ADD COLUMN `disappearing_timer_ms` INTEGER",
+            )
+            db.execSQL(
+                "ALTER TABLE `conversations` ADD COLUMN `disappearing_changed_at` INTEGER",
+            )
+            db.execSQL(
+                "ALTER TABLE `messages` ADD COLUMN `disappearing_timer_ms` INTEGER",
+            )
+            db.execSQL(
+                "ALTER TABLE `messages` ADD COLUMN `expires_at` INTEGER",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_messages_expires_at` " +
+                    "ON `messages` (`expires_at`)",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `disappearing_capable` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `disappearing_announced` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+            for (trigger in DISAPPEARING_STAMP_TRIGGERS) db.execSQL(trigger)
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1595,5 +1788,7 @@ object Migrations {
         MIGRATION_50_51,
         MIGRATION_51_52,
         MIGRATION_52_53,
+        MIGRATION_53_54,
+        MIGRATION_54_55,
     )
 }

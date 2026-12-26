@@ -98,4 +98,16 @@ enum class E2eNoticeKind {
 
     /** Call history: outgoing — "Outgoing call to NAME" (no duration: no answer moment). */
     CALL_OUTGOING,
+
+    /**
+     * Disappearing-messages timer changed (flags2 bit 7
+     * sync, or our own accepted send): "You set disappearing
+     * messages to 1 day." / "Disappearing messages turned
+     * off." The subject carries "timerSeconds|self" or
+     * "timerSeconds|peer" (0 = off) — never an address — and
+     * the row date is the change's changedAtMs, which is
+     * also the last-writer-wins ledger the receive path
+     * compares against.
+     */
+    DISAPPEARING_CHANGED,
 }

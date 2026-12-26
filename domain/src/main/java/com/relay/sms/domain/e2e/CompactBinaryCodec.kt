@@ -18,10 +18,13 @@ import java.util.UUID
  * which put every short identified text, delete, sender-key
  * distribution, leave notice and chunk request at two or three
  * SMS segments. The binary forms carry the same fields in
- * 16–61 bytes, so the short forms fit ONE segment in steady
- * state (one fragment carries 106 payload bytes; a normal Olm
- * message adds ~47 bytes plus the 3-byte payload header,
- * leaving ~56 bytes of plaintext).
+ * 16–61 bytes. One fragment carries 142 base64 chars (105
+ * payload bytes); a normal Olm message adds ~47 bytes plus
+ * the 3-byte payload header, and Olm AES-CBC PKCS7 padding
+ * rounds plaintext up to the next 16-byte block — so only
+ * plaintext <= 47 bytes fits ONE segment in steady state
+ * (learned 2026-12-26: a 53-byte form padded to 64 and
+ * still cost two).
  *
  * Every compact form is capability-gated: a peer that did not
  * declare flags2 bit 3 only ever receives the legacy JSON
@@ -69,9 +72,12 @@ object CompactBinaryCodec {
     /** First-byte tag: reply envelope. */
     const val TAG_REPLY: Int = 0xC8
 
+    /** First-byte tag: disappearing-messages setting change. */
+    const val TAG_DISAPPEARING: Int = 0xC9
+
     /** Whether [bytes] starts with a compact tag (never true for JSON). */
     fun isCompact(bytes: ByteArray): Boolean =
-        bytes.isNotEmpty() && (bytes[0].toInt() and 0xFF) in TAG_MUTATION..TAG_REPLY
+        bytes.isNotEmpty() && (bytes[0].toInt() and 0xFF) in TAG_MUTATION..TAG_DISAPPEARING
 
     /** Growable binary writer: bytes, varints, packed fields. */
     class Writer {

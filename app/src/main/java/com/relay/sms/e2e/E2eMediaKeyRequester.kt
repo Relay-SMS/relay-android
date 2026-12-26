@@ -163,16 +163,40 @@ class E2eMediaKeyRequester @Inject constructor(
                 compactBinary = flags?.compactBinaryCapable == true,
                 slimTransfer = flags?.slimTransferCapable == true,
             )
-                ?: if (flags?.compactBinaryCapable == true) {
-                    E2eMediaKeyMessage.encodeBinary(key)
-                        ?: E2eMediaKeyMessage.encodeCompact(key).toByteArray(Charsets.UTF_8)
-                } else if (flags?.compactMediaKeyCapable == true) {
-                    E2eMediaKeyMessage.encodeCompact(key).toByteArray(Charsets.UTF_8)
-                } else {
-                    E2eMediaKeyMessage.encode(key).toByteArray(Charsets.UTF_8)
-                }
-            sendManager.sendMediaKey(requester, payload, now, subId)
+                ?: singleKeyPayload(key, flags)
+            // A short (16-byte) key only rides the v9 binary
+            // form; if the requester never declared bit 6 there
+            // is no decodable form to re-send — send nothing
+            // rather than a key message they cannot read.
+            if (payload != null) {
+                sendManager.sendMediaKey(requester, payload, now, subId)
+            }
         }.onFailure { Timber.w(it, "E2E: media key re-send failed") }
+    }
+
+    /**
+     * The single-file key form for [flags]: v9/v4 binary for
+     * binary peers, compact JSON for bit-2 peers, verbose JSON
+     * otherwise. A short key has no JSON form (both JSON
+     * decoders require 32 bytes), so it re-sends only to a
+     * bit-6 peer; null otherwise.
+     */
+    private fun singleKeyPayload(
+        key: E2eMediaKeyMessage.MediaKey,
+        flags: E2ePeerRepository.LaterCapabilityFlags?,
+    ): ByteArray? = when {
+        key.key.size == E2eMediaKeyMessage.SHORT_KEY_BYTES ->
+            if (flags?.slimTransferCapable == true) {
+                E2eMediaKeyMessage.encodeBinary(key)
+            } else {
+                null
+            }
+        flags?.compactBinaryCapable == true ->
+            E2eMediaKeyMessage.encodeBinary(key)
+                ?: E2eMediaKeyMessage.encodeCompact(key).toByteArray(Charsets.UTF_8)
+        flags?.compactMediaKeyCapable == true ->
+            E2eMediaKeyMessage.encodeCompact(key).toByteArray(Charsets.UTF_8)
+        else -> E2eMediaKeyMessage.encode(key).toByteArray(Charsets.UTF_8)
     }
 
     /**
@@ -211,18 +235,24 @@ class E2eMediaKeyRequester @Inject constructor(
                 thumbB64 = null,
                 messageId = leader.messageId,
             )
+            // A 16-byte slim master only rides slim; the
+            // v6/JSON forms require 32 bytes, so a slim
+            // envelope that cannot re-encode returns null
+            // and the caller falls back to the single key.
+            val json = if (master.size == E2eMediaKeyMessage.KEY_BYTES) {
+                E2eMediaKeyMessage.encodeTransfer(envelope)
+                    .toByteArray(Charsets.UTF_8)
+            } else {
+                null
+            }
             if (slimTransfer) {
                 E2eMediaKeyMessage.encodeTransferSlim(envelope)
                     ?: E2eMediaKeyMessage.encodeTransferBinary(envelope)
-                    ?: E2eMediaKeyMessage.encodeTransfer(envelope)
-                        .toByteArray(Charsets.UTF_8)
+                    ?: json
             } else if (compactBinary) {
-                E2eMediaKeyMessage.encodeTransferBinary(envelope)
-                    ?: E2eMediaKeyMessage.encodeTransfer(envelope)
-                        .toByteArray(Charsets.UTF_8)
+                E2eMediaKeyMessage.encodeTransferBinary(envelope) ?: json
             } else {
-                E2eMediaKeyMessage.encodeTransfer(envelope)
-                    .toByteArray(Charsets.UTF_8)
+                json
             }
         } else {
             null

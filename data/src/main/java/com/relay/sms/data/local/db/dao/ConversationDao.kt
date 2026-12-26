@@ -356,6 +356,20 @@ interface ConversationDao {
     suspend fun setCustomName(id: Long, name: String?)
 
     /**
+     * Disappearing messages (schema v55) — writes the
+     * conversation's timer and the moment it changed together:
+     * the stamp trigger reads the pair, so a half-written change
+     * (new timer, old boundary) would stamp history.
+     * [timerMs] `null` = off; [changedAtMs] is still recorded,
+     * so turning back on later never reaches over the off period.
+     */
+    @Query(
+        "UPDATE conversations SET disappearing_timer_ms = :timerMs, " +
+            "disappearing_changed_at = :changedAtMs WHERE id = :id",
+    )
+    suspend fun setDisappearingTimer(id: Long, timerMs: Long?, changedAtMs: Long)
+
+    /**
      * Round 35 (schema v20) — writes the sticky category (`null` clears
      * it, on an outgoing message). The enum is stored by name via
      * `MessageEnumConverters`. Written only by `StickyCategoryStore`:

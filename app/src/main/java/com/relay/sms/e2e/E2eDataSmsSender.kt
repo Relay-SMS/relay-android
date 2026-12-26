@@ -259,6 +259,14 @@ enum class DataSmsKind(val failureTag: String) {
      * SMS only.
      */
     MESSAGE_MUTATION("e2e-message-mutation-send"),
+
+    /**
+     * Disappearing-messages setting sync — one fragment of a
+     * DISAPPEARING_SETTING / GROUP_DISAPPEARING_SETTING
+     * payload (flags2 bit 7), regular SMS only, one segment
+     * per recipient.
+     */
+    DISAPPEARING_SETTING("e2e-disappearing-setting-send"),
 }
 
 /** The real sender over `SmsManager.sendDataMessage` / `sendTextMessage`. */
@@ -497,7 +505,7 @@ class E2eDataSmsSenderImpl @Inject constructor(
             com.relay.sms.data.carrier.InternalSignalBucket.READ_RECEIPTS
         DataSmsKind.PROFILE, DataSmsKind.PROFILE_AVATAR ->
             com.relay.sms.data.carrier.InternalSignalBucket.PROFILE_AVATAR
-        DataSmsKind.MESSAGE_MUTATION ->
+        DataSmsKind.MESSAGE_MUTATION, DataSmsKind.DISAPPEARING_SETTING ->
             com.relay.sms.data.carrier.InternalSignalBucket.MUTATIONS
         DataSmsKind.MEDIA_KEY, DataSmsKind.GROUP_MEDIA_KEY -> null
         DataSmsKind.PROBE, DataSmsKind.AUTO_FALLBACK ->

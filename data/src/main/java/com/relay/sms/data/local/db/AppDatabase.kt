@@ -401,6 +401,18 @@ abstract class AppDatabase : RoomDatabase() {
         //   of them is a conversations/messages row, so no SMS path
         //   (probe, presence, send, smart filter, backup, sync) can
         //   ever see an announcement.
-        const val SCHEMA_VERSION = 53
+        // v51-v54: see MIGRATION_50_51 .. MIGRATION_53_54 in Migrations.kt.
+        // v55 (disappearing messages): two nullable columns on
+        //   `conversations` (`disappearing_timer_ms`,
+        //   `disappearing_changed_at`), two on `messages`
+        //   (`disappearing_timer_ms` snapshot, `expires_at`, plus
+        //   the `expires_at` index), two capability columns on
+        //   `e2e_peers` (`disappearing_capable` /
+        //   `disappearing_announced`, INTEGER NOT NULL DEFAULT 0),
+        //   and the stamp triggers on `messages` (see
+        //   Migrations.DISAPPEARING_STAMP_TRIGGERS). Strictly
+        //   additive: existing rows project NULL / 0 = timer off,
+        //   nothing expires.
+        const val SCHEMA_VERSION = 55
     }
 }

@@ -355,8 +355,61 @@ interface MessageDao {
      * set from the hub value by the mirror, and this flips the rows
      * so the thread view agrees.
      */
-    @Query("UPDATE messages SET read = 1 WHERE conversation_id = :conversationId AND read = 0")
-    suspend fun markConversationRead(conversationId: Long)
+    /**
+     * Disappearing messages (schema v55) — the read flip is
+     * also the expiry stamp for incoming rows: an unread
+     * incoming message that snapshot a timer keeps
+     * `expires_at = NULL` until this moment, then expires at
+     * [nowMs] + its snapshot. Outgoing rows (already stamped
+     * from their date), hidden sentinels, decrypt-failed
+     * placeholders, and rows that already carry an expiry are
+     * untouched by the stamp half.
+     */
+    @Query(
+        """
+        UPDATE messages
+           SET expires_at = CASE
+                   WHEN direction = 0
+                    AND disappearing_timer_ms IS NOT NULL
+                    AND expires_at IS NULL
+                    AND hidden = 0
+                    AND decrypt_failed = 0
+                   THEN :nowMs + disappearing_timer_ms
+                   ELSE expires_at
+               END,
+               read = 1
+         WHERE conversation_id = :conversationId AND read = 0
+        """,
+    )
+    suspend fun markConversationRead(conversationId: Long, nowMs: Long)
+
+    /** Compat overload for callers outside the data layer: stamps with the wall clock. */
+    suspend fun markConversationRead(conversationId: Long) =
+        markConversationRead(conversationId, System.currentTimeMillis())
+
+    /**
+     * Disappearing messages — ids of this conversation's unread
+     * incoming rows still awaiting their read-stamp (snapshot
+     * set, no expiry yet). Captured before a client-mode
+     * mark-read so a refused frame can clear exactly the
+     * expiries that mark stamped, restoring the unread rows to
+     * never-expire-until-read.
+     */
+    @Query(
+        """
+        SELECT id FROM messages
+         WHERE conversation_id = :conversationId
+           AND direction = 0 AND read = 0
+           AND disappearing_timer_ms IS NOT NULL
+           AND expires_at IS NULL
+           AND hidden = 0 AND decrypt_failed = 0
+        """,
+    )
+    suspend fun findIncomingAwaitingExpiryStamp(conversationId: Long): List<Long>
+
+    /** Clears the expiry on [ids] — the mark-read refusal revert, see above. */
+    @Query("UPDATE messages SET expires_at = NULL WHERE id IN (:ids)")
+    suspend fun clearDisappearingExpiry(ids: List<Long>)
 
     /**
      * Client mode — deletes every message mirrored from a hub. A
@@ -406,12 +459,25 @@ interface MessageDao {
      */
     @Query(
         """
-        UPDATE messages SET read = 1
+        UPDATE messages
+           SET expires_at = CASE
+                   WHEN disappearing_timer_ms IS NOT NULL
+                    AND expires_at IS NULL
+                    AND hidden = 0
+                    AND decrypt_failed = 0
+                   THEN :nowMs + disappearing_timer_ms
+                   ELSE expires_at
+               END,
+               read = 1
         WHERE direction = 0 AND read = 0
           AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
         """,
     )
-    suspend fun markAllIncomingAsRead(): Int
+    suspend fun markAllIncomingAsRead(nowMs: Long): Int
+
+    /** Compat overload for callers outside the data layer: stamps with the wall clock. */
+    suspend fun markAllIncomingAsRead(): Int =
+        markAllIncomingAsRead(System.currentTimeMillis())
 
     /**
      * Round 68 — marks every still-unread undecryptable row read,
@@ -434,6 +500,11 @@ interface MessageDao {
      * [markAllIncomingAsRead]: their unread state is theirs to
      * keep until the Vault opens. Returns the rows touched, so
      * the caller recomputes counts only when something changed.
+     *
+     * Disappearing messages: deliberately NO expiry stamp here
+     * — a decrypt-failed row was never readable, so this badge
+     * cleanup is not a read. If it later decrypts, the update
+     * stamp trigger starts its timer then.
      */
     @Query(
         """
@@ -1436,6 +1507,84 @@ interface MessageDao {
             "WHERE reply_to_message_id = :fromId",
     )
     suspend fun repointReplyTargets(fromId: Long, toId: Long)
+
+    /**
+     * Disappearing messages (schema v55) — stamps the rows of
+     * [conversationId] that a timer change reaches back over:
+     * visible, readable, not yet snapshot, dated at or after
+     * [changedAtMs]. This is the peer-change case (the change
+     * happened at [changedAtMs], the packet arrived later, and
+     * messages exchanged in between belong under the new timer)
+     * and the client-mode apply case. A local pick passes
+     * `changedAtMs = now`, so no existing row matches and
+     * history is never stamped. Rows that already snapshot an
+     * earlier timer keep it — a change never rewrites them.
+     * Expiry follows the insert rule: outgoing / already-read
+     * from `date + timer`, unread incoming waits for its read.
+     */
+    @Query(
+        """
+        UPDATE messages
+           SET disappearing_timer_ms = :timerMs,
+               expires_at = CASE
+                   WHEN expires_at IS NOT NULL THEN expires_at
+                   WHEN direction = 1 OR read = 1 THEN date + :timerMs
+                   ELSE NULL
+               END
+         WHERE conversation_id = :conversationId
+           AND disappearing_timer_ms IS NULL
+           AND hidden = 0
+           AND decrypt_failed = 0
+           AND date >= :changedAtMs
+        """,
+    )
+    suspend fun stampDisappearingForConversation(
+        conversationId: Long,
+        timerMs: Long,
+        changedAtMs: Long,
+    ): Int
+
+    /**
+     * Disappearing messages — one page of expired rows
+     * (`expires_at` reached), oldest expiry first, as bare
+     * refs: the purge needs each row's conversation (unread
+     * recompute, linked-device tombstone) and nothing else.
+     * No starred / Vault exemption: an expired row is expired.
+     */
+    @Query(
+        """
+        SELECT id, conversation_id FROM messages
+         WHERE expires_at IS NOT NULL AND expires_at <= :nowMs
+         ORDER BY expires_at ASC, id ASC
+         LIMIT :limit OFFSET :offset
+        """,
+    )
+    suspend fun findExpiredDisappearingRefs(
+        nowMs: Long,
+        limit: Int,
+        offset: Int,
+    ): List<MessageRef>
+
+    /**
+     * Disappearing messages — the soonest expiry still stored,
+     * or `null` when nothing is scheduled to disappear. A past
+     * value means a sweep is already due.
+     */
+    @Query("SELECT MIN(expires_at) FROM messages WHERE expires_at IS NOT NULL")
+    suspend fun nextDisappearingExpiryMs(): Long?
+
+    /**
+     * Disappearing messages — scrubs the quote snapshot of
+     * every reply to an erased message: the reply survives, but
+     * its snapshot would otherwise keep the disappeared text
+     * readable forever. `reply_to_message_id` stays (dangling),
+     * so the thread renders its deleted-message placeholder.
+     */
+    @Query(
+        "UPDATE messages SET reply_quote_sender = NULL, reply_quote_text = NULL " +
+            "WHERE reply_to_message_id IN (:erasedIds)",
+    )
+    suspend fun scrubReplyQuotesFor(erasedIds: List<Long>)
 
     @Query("DELETE FROM messages WHERE id = :id")
     suspend fun delete(id: Long)

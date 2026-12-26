@@ -104,6 +104,7 @@ class E2eMediaFilePreparer @Inject constructor(
     /** The ciphertext temp-file directory (inside the private cache sandbox). */
     fun cipherDir(): File = File(context.cacheDir, CIPHER_DIR).apply { mkdirs() }
 
+    @Suppress("CyclomaticComplexMethod")
     fun prepareOne(
         input: MediaFileInput,
         dir: File,
@@ -136,15 +137,24 @@ class E2eMediaFilePreparer @Inject constructor(
                         messageId = messageId,
                     )
                 }
+                // One-segment peers (flags2 bit 6) get a 16-byte
+                // file key so the v9 key message fits one SMS
+                // segment; the MIME must have a one-letter code
+                // or the binary form cannot carry it and the
+                // JSON fallbacks reject a short key.
                 val key = transferKey?.let {
                     E2eMediaKeyMessage.deriveChunkKey(it, transfer.chunk.index)
-                } ?: E2eMediaKeyMessage.generateKey()
+                } ?: if (slimTransfer && E2eMediaKeyMessage.canUseShortKey(input.mimeType)) {
+                    E2eMediaKeyMessage.generateShortKey()
+                } else {
+                    E2eMediaKeyMessage.generateKey()
+                }
                 // Binary v4/v5 derives the file id from the key,
                 // so the id itself never rides the wire (one
                 // segment without a caption/thumbnail).
                 val id = transferKey?.let {
                     E2eMediaKeyMessage.derivedFileId(it, transfer.chunk.index)
-                } ?: if (compactBinary) {
+                } ?: if (compactBinary || slimTransfer) {
                     E2eMediaKeyMessage.derivedFileIdFromKey(key)
                 } else {
                     E2eMediaKeyMessage.generateFileId()
@@ -222,6 +232,10 @@ class E2eMediaFilePreparer @Inject constructor(
                                 transferMaster = transfer?.master,
                             )
                             val keyPayload = when {
+                                // Short key: v9 binary or nothing —
+                                // the JSON forms require 32 bytes.
+                                transfer == null && slimTransfer ->
+                                    E2eMediaKeyMessage.encodeBinary(mediaKey)
                                 transfer == null && compactBinary ->
                                     E2eMediaKeyMessage.encodeBinary(mediaKey)
                                         ?: E2eMediaKeyMessage.encodeCompact(mediaKey)
@@ -237,25 +251,43 @@ class E2eMediaFilePreparer @Inject constructor(
                                     transferKey!!.copyWith(captionB64, thumbB64),
                                 ) ?: E2eMediaKeyMessage.encodeTransferBinary(
                                     transferKey.copyWith(captionB64, thumbB64),
-                                ) ?: E2eMediaKeyMessage.encodeTransfer(
-                                    transferKey.copyWith(captionB64, thumbB64),
-                                ).toByteArray(Charsets.UTF_8)
+                                ) ?: transferJsonOrNull(transferKey, captionB64, thumbB64)
                                 compactBinary -> E2eMediaKeyMessage.encodeTransferBinary(
                                     transferKey!!.copyWith(captionB64, thumbB64),
-                                ) ?: E2eMediaKeyMessage.encodeTransfer(
-                                    transferKey.copyWith(captionB64, thumbB64),
-                                ).toByteArray(Charsets.UTF_8)
-                                else -> E2eMediaKeyMessage.encodeTransfer(
-                                    transferKey!!.copyWith(captionB64, thumbB64),
-                                ).toByteArray(Charsets.UTF_8)
+                                ) ?: transferJsonOrNull(transferKey, captionB64, thumbB64)
+                                else -> transferJsonOrNull(transferKey!!, captionB64, thumbB64)
                             }
-                            PrepareOneResult.Ok(PreparedMediaFile(outFile, keyPayload, mediaKey))
+                            // A 16-byte slim master that cannot ride
+                            // slim (e.g. a retry message id that is
+                            // not the derived one) has no valid
+                            // fallback envelope: fail visibly
+                            // instead of sending an undecodable key.
+                            if (keyPayload == null) {
+                                PrepareOneResult.Failed("media key envelope not encodable")
+                            } else {
+                                PrepareOneResult.Ok(
+                                    PreparedMediaFile(outFile, keyPayload, mediaKey),
+                                )
+                            }
                         }
                     }
                     is Outcome.Failure -> PrepareOneResult.Failed("encryption failed")
                 }
             }
         }
+    }
+
+    /** JSON transfer envelope bytes; null for a 16-byte slim master (JSON requires 32). */
+    private fun transferJsonOrNull(
+        transferKey: E2eMediaKeyMessage.TransferKey,
+        captionB64: String?,
+        thumbB64: String?,
+    ): ByteArray? = if (transferKey.master.size == E2eMediaKeyMessage.KEY_BYTES) {
+        E2eMediaKeyMessage.encodeTransfer(
+            transferKey.copyWith(captionB64, thumbB64),
+        ).toByteArray(Charsets.UTF_8)
+    } else {
+        null
     }
 
     private fun transferTotalSize(chunk: TransferChunk): Long? {

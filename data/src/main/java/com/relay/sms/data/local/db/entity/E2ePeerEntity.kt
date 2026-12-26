@@ -335,6 +335,17 @@ data class E2ePeerEntity(
     /** True once WE sent our declaration carrying flags2 bit 5. */
     @ColumnInfo(name = "slim_transfer_announced", defaultValue = "0")
     val slimTransferAnnounced: Boolean = false,
+    /**
+     * Disappearing-messages setting sync: peer declared
+     * flags2 bit 7. False by default: an older build never
+     * receives a setting packet (unknown payload type), so
+     * its timer never syncs with ours.
+     */
+    @ColumnInfo(name = "disappearing_capable", defaultValue = "0")
+    val disappearingCapable: Boolean = false,
+    /** True once WE sent our declaration carrying flags2 bit 7. */
+    @ColumnInfo(name = "disappearing_announced", defaultValue = "0")
+    val disappearingAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

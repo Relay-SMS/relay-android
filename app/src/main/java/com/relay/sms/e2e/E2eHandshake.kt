@@ -247,8 +247,14 @@ object E2eHandshake {
     /** Flags2 bit 4: sender asks receiver to announce back even if fully announced. */
     private const val ANNOUNCE_BACK_REQUEST_FLAG: Int = 0x10
 
-    /** Flags2 bit 5: slim (v7) one-segment transfer envelope. */
-    private const val SLIM_TRANSFER_FLAG: Int = 0x20
+    /** Flags2 bit 5: slim v7 transfer envelope (decode only; 53B, still 2 segments). */
+    private const val SLIM_TRANSFER_V7_FLAG: Int = 0x20
+
+    /** Flags2 bit 6: slim v8 one-segment transfer envelope (37B, 16-byte master). */
+    private const val SLIM_TRANSFER_FLAG: Int = 0x40
+
+    /** Flags2 bit 7: disappearing-messages setting sync (payload 0x14/0x15, tag 0xC9). */
+    private const val DISAPPEARING_FLAG: Int = 0x80
 
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
@@ -421,8 +427,10 @@ object E2eHandshake {
             val compactBinaryCapable: Boolean = false,
             /** Sender requests an announce-back (flags2 bit 4). */
             val announceBackRequested: Boolean = false,
-            /** Slim v7 transfer envelope (flags2 bit 5). */
+            /** Slim v8 transfer envelope (flags2 bit 6). Bit 5 (v7) alone does not set this. */
             val slimTransferCapable: Boolean = false,
+            /** Disappearing-messages setting sync (flags2 bit 7). */
+            val disappearingCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -523,7 +531,7 @@ object E2eHandshake {
                 (
                     GROUP_REJOIN_FLAG or TRANSFER_KEY_FLAG or
                         COMPACT_MEDIA_KEY_FLAG or COMPACT_BINARY_FLAG or
-                        SLIM_TRANSFER_FLAG or
+                        SLIM_TRANSFER_V7_FLAG or SLIM_TRANSFER_FLAG or DISAPPEARING_FLAG or
                         (if (announceBackRequested) ANNOUNCE_BACK_REQUEST_FLAG else 0)
                     )
                     .toByte()
@@ -737,6 +745,8 @@ object E2eHandshake {
                 (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and ANNOUNCE_BACK_REQUEST_FLAG) != 0,
                 slimTransferCapable =
                 (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and SLIM_TRANSFER_FLAG) != 0,
+                disappearingCapable =
+                (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and DISAPPEARING_FLAG) != 0,
             )
         }
 

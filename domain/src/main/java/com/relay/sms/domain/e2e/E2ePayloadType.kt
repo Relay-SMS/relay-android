@@ -54,6 +54,14 @@ package com.relay.sms.domain.e2e
  *   old build gets the legacy [TEXT] payload and never an
  *   unknown type. A reply to a capable peer stays [TEXT_REPLY]
  *   and carries the UUID in the reply envelope instead.
+ * - [DISAPPEARING_SETTING] / [GROUP_DISAPPEARING_SETTING] —
+ *   a disappearing-messages timer change
+ *   ([DisappearingSettingCodec]), capability flags2 bit 7:
+ *   1:1 over the pairwise session, group under the sender
+ *   key fanned out per member. Only ever sent when the peer
+ *   (1:1) or EVERY member (group) declared bit 7 — an old
+ *   build's timer never syncs and it never receives the
+ *   unknown type. Never a message row of its own.
  * - [MESSAGE_EDIT] / [MESSAGE_DELETE] /
  *   [GROUP_MESSAGE_EDIT] / [GROUP_MESSAGE_DELETE] — one
  *   edit/delete mutation naming an identified message by UUID
@@ -77,4 +85,6 @@ enum class E2ePayloadType {
     GROUP_MESSAGE_EDIT,
     GROUP_MESSAGE_DELETE,
     GROUP_LEAVE,
+    DISAPPEARING_SETTING,
+    GROUP_DISAPPEARING_SETTING,
 }

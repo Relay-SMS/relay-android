@@ -166,7 +166,17 @@ class E2eMediaCapabilityManager @Inject constructor(
     ): Boolean {
         return runCatching {
             if (peers.state(address) != E2ePeerState.ENCRYPTED) return@runCatching false
-            val peerCapable = peers.laterCapabilityFlags(address).slimTransferCapable
+            // The re-declare proxy is the NEWEST bit
+            // (disappearing, flags2 bit 7), moved here from
+            // slim transfer: a peer fully announced before
+            // this bit existed must still get one declaration
+            // carrying it (asking for an announce-back), or
+            // neither side ever learns the other can sync the
+            // disappearing timer. Bounded like before: at
+            // most one accepted re-declare per peer per hour
+            // in this process, so an old build that never
+            // declares bit 7 costs at most that.
+            val peerCapable = peers.laterCapabilityFlags(address).disappearingCapable
             if (!isFullyAnnounced(address)) {
                 // Ask for announce-back whenever the peer has
                 // not declared compact binary: a plain
@@ -252,6 +262,7 @@ class E2eMediaCapabilityManager @Inject constructor(
         compactMediaKeyCapable: Boolean = false,
         compactBinaryCapable: Boolean = false,
         slimTransferCapable: Boolean = false,
+        disappearingCapable: Boolean = false,
         announceBackRequested: Boolean = false,
         channel: HandshakeChannel? = null,
     ) {
@@ -288,6 +299,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 compactMediaKeyCapable = compactMediaKeyCapable || existing.compactMediaKeyCapable,
                 compactBinaryCapable = compactBinaryCapable || existing.compactBinaryCapable,
                 slimTransferCapable = slimTransferCapable || existing.slimTransferCapable,
+                disappearingCapable = disappearingCapable || existing.disappearingCapable,
                 now = now,
             )
             Timber.i(
@@ -298,7 +310,8 @@ class E2eMediaCapabilityManager @Inject constructor(
                     "groupRejoin=$groupRejoinCapable, transferKey=$transferKeyCapable, " +
                     "compactMediaKey=$compactMediaKeyCapable, " +
                     "compactBinary=$compactBinaryCapable, " +
-                    "slimTransfer=$slimTransferCapable)",
+                    "slimTransfer=$slimTransferCapable, " +
+                    "disappearing=$disappearingCapable)",
             )
             // No receipt event here: [E2eHandshakeHandler] already
             // recorded this packet under `e2e-capability-received`
@@ -328,7 +341,7 @@ class E2eMediaCapabilityManager @Inject constructor(
             later.avatarMmsAnnounced && later.groupLeaveAnnounced &&
             later.groupRejoinAnnounced && later.transferKeyAnnounced &&
             later.compactMediaKeyAnnounced && later.compactBinaryAnnounced &&
-            later.slimTransferAnnounced
+            later.slimTransferAnnounced && later.disappearingAnnounced
     }
 
     /**
@@ -393,6 +406,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 compactMediaKeyAnnounced = true,
                 compactBinaryAnnounced = true,
                 slimTransferAnnounced = true,
+                disappearingAnnounced = true,
                 now = now,
             )
             Timber.i("E2E: capability declaration sent")

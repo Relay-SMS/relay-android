@@ -206,7 +206,7 @@ class ConversationRepositoryClientBranchTest {
 
         h.repo.markRead(7L)
 
-        coVerify { h.messageDao.markConversationRead(7L) }
+        coVerify { h.messageDao.markConversationRead(7L, any()) }
         coVerify { h.conversationDao.clearUnread(7L) }
         assertThat(h.gateway.actions).containsExactly(ClientAction.MarkRead(7L))
         verify(exactly = 0) { h.telephonyReader.markConversationReadInSystem(any()) }
@@ -321,7 +321,7 @@ class ConversationRepositoryClientBranchTest {
         h.repo.markRead(7L)
 
         coVerify { h.messageDao.setRead(11L, false) }
-        coVerify { h.messageDao.markConversationRead(7L) }
+        coVerify { h.messageDao.markConversationRead(7L, any()) }
         coVerify { h.conversationDao.clearUnread(7L) }
     }
 
@@ -332,7 +332,7 @@ class ConversationRepositoryClientBranchTest {
         h.repo.markAllRead()
 
         assertThat(h.gateway.actions).containsExactly(ClientAction.MarkAllRead)
-        coVerify { h.messageDao.markAllIncomingAsRead() }
+        coVerify { h.messageDao.markAllIncomingAsRead(any()) }
         verify(exactly = 0) { h.telephonyReader.markAllIncomingReadInSystem() }
     }
 
@@ -554,7 +554,7 @@ class ConversationRepositoryClientBranchTest {
 
         assertThat(h.gateway.actions).isEmpty()
         coVerify { h.conversationDao.setArchived(7L, true) }
-        coVerify { h.messageDao.markConversationRead(7L) }
+        coVerify { h.messageDao.markConversationRead(7L, any()) }
         coVerify { h.conversationDao.clearUnread(7L) }
     }
 
@@ -565,7 +565,7 @@ class ConversationRepositoryClientBranchTest {
         h.repo.setArchived(7L, false)
 
         coVerify { h.conversationDao.setArchived(7L, false) }
-        coVerify(exactly = 0) { h.messageDao.markConversationRead(any()) }
+        coVerify(exactly = 0) { h.messageDao.markConversationRead(any(), any()) }
         coVerify(exactly = 0) { h.conversationDao.clearUnread(any()) }
     }
 
@@ -580,7 +580,7 @@ class ConversationRepositoryClientBranchTest {
             ClientAction.SetArchived(7L, true),
             ClientAction.MarkRead(7L),
         ).inOrder()
-        coVerify { h.messageDao.markConversationRead(7L) }
+        coVerify { h.messageDao.markConversationRead(7L, any()) }
         coVerify { h.conversationDao.clearUnread(7L) }
     }
 

@@ -59,14 +59,23 @@ class AeadCipher @Inject constructor() {
             errorMapper = { AppError.Crypto("decrypt failed", it) },
         )
 
-    /** AES-GCM with a raw 32-byte key — used for ad-hoc password-derived encryption. */
+    /**
+     * AES-GCM with a raw 16- or 32-byte key. Media keys use the
+     * 16-byte form when the peer declared the one-segment media
+     * capability (AES-128-GCM; the key message itself is the
+     * scarce SMS segment being saved).
+     */
     fun encryptRaw(rawKey: ByteArray, plaintext: ByteArray, aad: ByteArray? = null): Outcome<ByteArray> {
-        require(rawKey.size == KEY_BYTES) { "rawKey must be ${KEY_BYTES * 8} bits" }
+        require(rawKey.size == KEY_BYTES || rawKey.size == SHORT_KEY_BYTES) {
+            "rawKey must be 128 or 256 bits"
+        }
         return encrypt(SecretKeySpec(rawKey, "AES"), plaintext, aad)
     }
 
     fun decryptRaw(rawKey: ByteArray, blob: ByteArray, aad: ByteArray? = null): Outcome<ByteArray> {
-        require(rawKey.size == KEY_BYTES) { "rawKey must be ${KEY_BYTES * 8} bits" }
+        require(rawKey.size == KEY_BYTES || rawKey.size == SHORT_KEY_BYTES) {
+            "rawKey must be 128 or 256 bits"
+        }
         return decrypt(SecretKeySpec(rawKey, "AES"), blob, aad)
     }
 
@@ -75,6 +84,7 @@ class AeadCipher @Inject constructor() {
         const val IV_SIZE = 12
         const val TAG_BITS = 128
         const val KEY_BYTES = 32
+        const val SHORT_KEY_BYTES = 16
         const val VERSION: Byte = 0x01
     }
 }

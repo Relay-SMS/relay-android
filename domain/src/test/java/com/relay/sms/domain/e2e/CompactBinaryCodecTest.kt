@@ -221,4 +221,46 @@ class CompactBinaryCodecTest {
         val badFlags = binary.copyOf().also { it[1] = 0x40 }
         assertThat(E2eReplyEnvelope.decodeBytes(badFlags)).isNull()
     }
+
+    @Test
+    fun `disappearing setting round-trips every timer and fits one segment`() {
+        for (timerSeconds in DisappearingSettingCodec.VALID_TIMER_SECONDS) {
+            val binary = DisappearingSettingCodec.encode(timerSeconds, AT)
+            // [0xC9][timer varint][changedAt varint]: at most
+            // 11 bytes, one segment 1:1 and in a group.
+            assertThat(binary.size).isAtMost(11)
+            assertThat(segments(binary.size)).isEqualTo(1)
+            assertThat(segments(binary.size, GROUP_OVERHEAD_BYTES)).isEqualTo(1)
+            assertThat(CompactBinaryCodec.isCompact(binary)).isTrue()
+            val decoded = DisappearingSettingCodec.decode(binary)
+            assertThat(decoded).isNotNull()
+            assertThat(decoded!!.timerSeconds).isEqualTo(timerSeconds)
+            assertThat(decoded.changedAtMs).isEqualTo(AT)
+            assertThat(decoded.timerMs)
+                .isEqualTo(if (timerSeconds == 0L) null else timerSeconds * 1_000L)
+        }
+        assertThat(DisappearingSettingCodec.isValidTimerMs(null)).isTrue()
+        assertThat(DisappearingSettingCodec.isValidTimerMs(86_400_000L)).isTrue()
+        assertThat(DisappearingSettingCodec.isValidTimerMs(45_000L)).isFalse()
+        assertThat(DisappearingSettingCodec.isValidTimerMs(86_400_500L)).isFalse()
+    }
+
+    @Test
+    fun `malformed disappearing settings are refused`() {
+        val binary = DisappearingSettingCodec.encode(86_400L, AT)
+        // Wrong tag, truncation, trailing garbage.
+        val badTag = binary.copyOf().also { it[0] = 0xC8.toByte() }
+        assertThat(DisappearingSettingCodec.decode(badTag)).isNull()
+        assertThat(DisappearingSettingCodec.decode(binary.copyOf(binary.size - 1))).isNull()
+        assertThat(DisappearingSettingCodec.decode(binary + 0x00)).isNull()
+        assertThat(DisappearingSettingCodec.decode(ByteArray(0))).isNull()
+        // Out-of-set timer and non-positive changedAt, hand-built
+        // (encode refuses both, so build them with the writer).
+        val badTimer = CompactBinaryCodec.Writer()
+            .byte(CompactBinaryCodec.TAG_DISAPPEARING).varint(45L).varint(AT).build()
+        assertThat(DisappearingSettingCodec.decode(badTimer)).isNull()
+        val zeroAt = CompactBinaryCodec.Writer()
+            .byte(CompactBinaryCodec.TAG_DISAPPEARING).varint(60L).varint(0L).build()
+        assertThat(DisappearingSettingCodec.decode(zeroAt)).isNull()
+    }
 }

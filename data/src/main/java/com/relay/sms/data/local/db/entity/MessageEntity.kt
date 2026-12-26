@@ -68,6 +68,10 @@ import kotlinx.serialization.Serializable
         // reusing one) is a different message, and the mutation
         // applier matches on conversation + sender as well.
         Index(value = ["e2e_message_id"]),
+        // Schema v55 (disappearing messages) — the purge sweep and
+        // the next-expiry lookup both filter/order on `expires_at`
+        // across every conversation; without this they full-scan.
+        Index(value = ["expires_at"]),
     ],
 )
 data class MessageEntity(
@@ -358,4 +362,33 @@ data class MessageEntity(
      */
     @kotlinx.serialization.Transient
     @ColumnInfo(name = "edit_revision", defaultValue = "0") val editRevision: Int = 0,
+    /**
+     * Schema v55 (disappearing messages) — **the timer snapshot**:
+     * the conversation's timer (milliseconds) at the moment this
+     * row was stored, stamped by the `messages` insert trigger
+     * (see `Migrations.DISAPPEARING_STAMP_TRIGGERS`) when the
+     * message is dated at or after the conversation's
+     * `disappearing_changed_at`. NULL = no timer covers this
+     * message. Never rewritten by a later timer change.
+     *
+     * `@Transient` for the backup, like [editedAt]: a restored
+     * message does not disappear — the timer that covered it
+     * belonged to the install that received it.
+     */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "disappearing_timer_ms") val disappearingTimerMs: Long? = null,
+    /**
+     * Schema v55 (disappearing messages) — **when this row is
+     * deleted**, epoch ms, or NULL = never. Outgoing rows and
+     * already-read incoming rows are stamped `date +
+     * disappearing_timer_ms` at insert; an unread incoming row
+     * keeps NULL until it is first marked read, which stamps
+     * `read moment + disappearing_timer_ms`. The purge sweep
+     * deletes every row whose `expires_at` has passed — starred
+     * and Vault rows included, no exemption.
+     *
+     * `@Transient` for the backup, like [disappearingTimerMs].
+     */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "expires_at") val expiresAt: Long? = null,
 )

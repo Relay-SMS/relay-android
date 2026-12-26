@@ -2,6 +2,8 @@ package com.relay.sms.data.local.db
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.relay.sms.data.BuildConfig
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import javax.inject.Inject
@@ -117,6 +119,28 @@ class DatabaseFactory @Inject constructor(
             // que la politique demandait depuis le début. Le même piège a été trouvé et corrigé dans
             // Agenda Tech le 2026-08-08 ; il vient du changement de signature, pas d'une inattention.
             .addMigrations(*Migrations.ALL)
+            // Disappearing messages (schema v55) — the stamp
+            // triggers live outside Room's entity schema, so a
+            // FRESH install (Room creates the tables, no migration
+            // runs) would never get them from MIGRATION_54_55.
+            // onCreate installs them on a new database; onOpen
+            // re-asserts them on every open (CREATE TRIGGER IF NOT
+            // EXISTS, a no-op when present), which also covers a
+            // database created by any path that skipped onCreate.
+            // Both run after migrations, so the v55 columns exist.
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    for (trigger in Migrations.DISAPPEARING_STAMP_TRIGGERS) {
+                        db.execSQL(trigger)
+                    }
+                }
+
+                override fun onOpen(db: SupportSQLiteDatabase) {
+                    for (trigger in Migrations.DISAPPEARING_STAMP_TRIGGERS) {
+                        db.execSQL(trigger)
+                    }
+                }
+            })
             .build()
         // ⚠️ NE JAMAIS APPELER `raw.wipe()` ICI — c'était le défaut SEC-CRIT corrigé en v1.24.0.
         //

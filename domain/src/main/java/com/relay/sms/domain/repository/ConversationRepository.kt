@@ -189,6 +189,43 @@ interface ConversationRepository {
      */
     suspend fun clearStaleDisplayName(conversationId: Long, address: String)
 
+    /**
+     * Disappearing messages — sets (or clears, [timerMs] `null`)
+     * the conversation's timer, recording [changedAtMs] as the
+     * change boundary: only messages dated at or after it
+     * snapshot the new timer, and messages that snapshot an
+     * earlier timer keep expiring under it (turning off does not
+     * rescue them). A peer's change passes the peer's change
+     * moment, so messages exchanged since it are stamped too; a
+     * local pick passes now. Non-positive [timerMs] reads as
+     * off. Default no-op so fakes and linked-device stubs
+     * compile unchanged.
+     */
+    suspend fun setDisappearingTimer(
+        conversationId: Long,
+        timerMs: Long?,
+        changedAtMs: Long,
+    ) = Unit
+
+    /**
+     * Disappearing messages — deletes every message whose
+     * expiry has passed at [nowMs], through the same erase path
+     * as a manual delete (system copy, attachment files, chunk
+     * expansion, pin clearing, preview refresh), scrubs reply
+     * quote snapshots that quoted an erased message, and
+     * returns every erased row id (chunk siblings included) so
+     * the caller can forward linked-device tombstones. Starred
+     * and Vault messages are NOT exempt. Default: nothing.
+     */
+    suspend fun deleteExpiredDisappearingMessages(nowMs: Long): List<Long> = emptyList()
+
+    /**
+     * Disappearing messages — the soonest stored expiry, or
+     * `null` when nothing is scheduled to disappear. The purge
+     * scheduler arms its next sweep from this. Default: `null`.
+     */
+    suspend fun nextDisappearingExpiryMs(): Long? = null
+
     suspend fun markRead(id: Long)
 
     /**

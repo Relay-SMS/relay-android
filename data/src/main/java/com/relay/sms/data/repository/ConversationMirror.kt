@@ -3059,7 +3059,13 @@ class ConversationMirror @Inject constructor(
             if (data.groupBlockedAt != null) {
                 messageDao.deleteAllForConversation(localId)
             }
-            if (data.unreadCount == 0) messageDao.markConversationRead(localId)
+            // Disappearing messages: the hub read it at an
+            // unknown moment; stamping from now is the honest
+            // local approximation (and a no-op while the timer
+            // itself has not synced to this device).
+            if (data.unreadCount == 0) {
+                messageDao.markConversationRead(localId, System.currentTimeMillis())
+            }
             SyncedConversationResult(
                 localId = localId,
                 created = existing == null,
