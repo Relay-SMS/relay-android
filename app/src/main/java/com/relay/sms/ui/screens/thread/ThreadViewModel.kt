@@ -46,6 +46,7 @@ import com.relay.sms.domain.usecase.RetrySendUseCase
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.domain.usecase.SendReactionUseCase
 import com.relay.sms.domain.usecase.SendVoiceMmsUseCase
+import com.relay.sms.e2e.DisappearingSettingManager
 import com.relay.sms.e2e.E2eMemberLabel
 import com.relay.sms.e2e.E2eNoticeUi
 import com.relay.sms.e2e.E2eThreadEntryPoint
@@ -1267,6 +1268,21 @@ class ThreadViewModel @Inject constructor(
          * avatar is already saved either way.
          */
         data object RequestContactsWritePhoto : Event
+
+        /**
+         * Disappearing messages — the encrypted timer change was
+         * refused because the peer (or a group member) cannot
+         * receive it yet: the screen shows the update-needed
+         * dialog. Nothing was changed locally.
+         */
+        data object DisappearingUpdateNeeded : Event
+
+        /**
+         * Disappearing messages — the encrypted timer change
+         * could not be sent: the screen shows the failure dialog.
+         * Nothing was changed locally.
+         */
+        data object DisappearingFailed : Event
     }
 
     private val _state = MutableStateFlow(UiState())
@@ -4114,6 +4130,51 @@ class ThreadViewModel @Inject constructor(
     }
 
     /**
+     * Disappearing messages — applies a picked timer (`null` =
+     * Off). [encrypted] is the thread screen's read of the
+     * conversation (1:1 ENCRYPTED, or an encrypted group): an
+     * encrypted change goes through the E2E setting manager, so
+     * both sides move together, and a refusal changes nothing
+     * locally — [Event.DisappearingUpdateNeeded] when the peer
+     * cannot receive it yet, [Event.DisappearingFailed] when the
+     * send failed (or the manager reports the conversation is no
+     * longer encrypted, so the user re-picks through the
+     * not-encrypted warning instead of silently going local). A
+     * not-encrypted change is local-only, written straight to the
+     * repository; the screen has already shown the warning for a
+     * timer being turned on. Client mode never reaches here (the
+     * Details row is hidden) and is refused outright.
+     */
+    fun setDisappearingDuration(timerMs: Long?, encrypted: Boolean) {
+        viewModelScope.launch {
+            if (_state.value.isClientMode) return@launch
+            val conv = _state.value.conversation ?: return@launch
+            if (!encrypted) {
+                repo.setDisappearingTimer(
+                    conv.id,
+                    timerMs,
+                    System.currentTimeMillis(),
+                )
+                refreshDisappearingSchedule()
+                return@launch
+            }
+            val result = runCatching {
+                e2eEntryPoint().disappearingSettingManager()
+                    .setTimerEncrypted(conv.id, timerMs)
+            }.getOrNull()
+            when (result) {
+                DisappearingSettingManager.Result.Applied -> Unit
+                DisappearingSettingManager.Result.PeerNotCapable ->
+                    _events.tryEmit(Event.DisappearingUpdateNeeded)
+                DisappearingSettingManager.Result.NotEncrypted,
+                DisappearingSettingManager.Result.SendFailed,
+                null,
+                -> _events.tryEmit(Event.DisappearingFailed)
+            }
+        }
+    }
+
+    /**
      * Round 55 — the first-map-tap sheet's choice: save the provider
      * and mark it explicitly chosen, so the sheet never shows again.
      */
@@ -6851,6 +6912,7 @@ class ThreadViewModel @Inject constructor(
         deferredMarkReadJob = viewModelScope.launch {
             delay(MARK_READ_DELAY_MS)
             markRead.invoke(conversationId)
+            refreshDisappearingSchedule()
             readMarked = true
             // Round 68 — the local read just landed, so the
             // peer's "Delivered" can become "Read" (see
@@ -6883,6 +6945,24 @@ class ThreadViewModel @Inject constructor(
         readMarked = true
         viewModelScope.launch {
             markRead.invoke(conversationId)
+            refreshDisappearingSchedule()
+        }
+    }
+
+    /**
+     * Disappearing messages — re-arms the purge job after a
+     * write that may have created a sooner expiry (a timer set
+     * locally, an incoming message just read under a short
+     * timer). Built from the context like the other
+     * constructor-cap stores; a failure only means the sweep
+     * runs at its previously armed time.
+     */
+    private suspend fun refreshDisappearingSchedule() {
+        runCatching {
+            com.relay.sms.system.scheduler.DisappearingMessagePurgeManager(
+                context,
+                repo,
+            ).refreshSchedule()
         }
     }
 
