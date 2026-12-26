@@ -9,12 +9,11 @@ package com.relay.sms.ui
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import com.relay.sms.ui.theme.RelayMotion
 
 /**
  * Kristin 2026-12-22 — third-level Settings screens zoom in from the
@@ -39,36 +38,33 @@ import androidx.compose.animation.scaleOut
  * ([thirdLevelEnterFromSettings] / [thirdLevelPopExitToSettings]).
  */
 
-/** Duration of the center zoom, in milliseconds. */
-internal const val THIRD_LEVEL_TRANSITION_MS = 250
-
 /** The third-level screen entering: grows from the center while fading in. */
 internal val zoomFromCenterEnter: EnterTransition =
     scaleIn(
         initialScale = 0.92f,
-        animationSpec = tween(THIRD_LEVEL_TRANSITION_MS, easing = FastOutSlowInEasing),
-    ) + fadeIn(animationSpec = tween(THIRD_LEVEL_TRANSITION_MS))
+        animationSpec = RelayMotion.slowSpatial(),
+    ) + fadeIn(animationSpec = RelayMotion.slowEffects())
 
 /** The third-level screen leaving on Back: shrinks back toward the center. */
 internal val zoomToCenterPopExit: ExitTransition =
     scaleOut(
         targetScale = 0.92f,
-        animationSpec = tween(THIRD_LEVEL_TRANSITION_MS, easing = FastOutSlowInEasing),
-    ) + fadeOut(animationSpec = tween(THIRD_LEVEL_TRANSITION_MS))
+        animationSpec = RelayMotion.slowSpatial(),
+    ) + fadeOut(animationSpec = RelayMotion.slowEffects())
 
 /** The screen underneath while a third-level screen zooms in over it. */
 internal val zoomUnderExit: ExitTransition =
     scaleOut(
         targetScale = 0.96f,
-        animationSpec = tween(THIRD_LEVEL_TRANSITION_MS, easing = FastOutSlowInEasing),
-    ) + fadeOut(animationSpec = tween(THIRD_LEVEL_TRANSITION_MS))
+        animationSpec = RelayMotion.slowSpatial(),
+    ) + fadeOut(animationSpec = RelayMotion.slowEffects())
 
 /** The screen underneath coming back when the third-level screen pops. */
 internal val zoomUnderPopEnter: EnterTransition =
     scaleIn(
         initialScale = 0.96f,
-        animationSpec = tween(THIRD_LEVEL_TRANSITION_MS, easing = FastOutSlowInEasing),
-    ) + fadeIn(animationSpec = tween(THIRD_LEVEL_TRANSITION_MS))
+        animationSpec = RelayMotion.slowSpatial(),
+    ) + fadeIn(animationSpec = RelayMotion.slowEffects())
 
 /**
  * Route simple names of the third-level destinations. Matched on the

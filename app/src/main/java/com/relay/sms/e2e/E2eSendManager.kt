@@ -536,6 +536,57 @@ class E2eSendManager @Inject constructor(
     )
 
     /**
+     * Disappearing-messages setting sync (flags2 bit 7) —
+     * sends one 1:1 timer change
+     * ([com.relay.sms.domain.e2e.DisappearingSettingCodec]
+     * compact plaintext) as encrypted fragments with payload
+     * type DISAPPEARING_SETTING. Same shape as
+     * [sendGroupLeaveBytes]: no message row, random
+     * fragment-set id, diagnostic-only sent intent. The
+     * caller ([DisappearingSettingManager]) applies the
+     * timer locally only when this returns success — a radio
+     * refusal leaves the local setting untouched. The caller
+     * gates on the peer's declared bit 7.
+     */
+    suspend fun sendDisappearingSetting(
+        address: String,
+        payload: ByteArray,
+        date: Long,
+        subId: Int?,
+    ): Outcome<Unit> = sendControlMessage(
+        address = address,
+        body = payload,
+        date = date,
+        subId = subId,
+        payloadType = E2ePayloadType.DISAPPEARING_SETTING,
+        kind = DataSmsKind.DISAPPEARING_SETTING,
+        logLabel = "disappearing setting",
+    )
+
+    /**
+     * The group form: dispatches one PRE-BUILT
+     * GROUP_DISAPPEARING_SETTING fragment set (built by the
+     * group session manager under our sender key) to one
+     * member. The SAME set goes to every member; the caller
+     * applies the timer locally only when every member's
+     * dispatch was accepted. Same dispatch shape as
+     * [sendGroupMessageMutation].
+     */
+    suspend fun sendGroupDisappearingSetting(
+        address: String,
+        fragments: List<String>,
+        date: Long,
+        subId: Int?,
+    ): Outcome<Unit> = sendFragmentSet(
+        address = address,
+        fragments = fragments,
+        date = date,
+        subId = subId,
+        kind = DataSmsKind.DISAPPEARING_SETTING,
+        logLabel = "group disappearing setting",
+    )
+
+    /**
      * Round 54 — sends one PRE-BUILT group media key fragment set
      * ([E2eWireFormat.PayloadType.GROUP_MEDIA_KEY], built by the
      * group session manager under the sender's sender key) to one
@@ -824,6 +875,11 @@ class E2eSendManager @Inject constructor(
         E2ePayloadType.GROUP_MESSAGE_EDIT -> E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT
         E2ePayloadType.GROUP_MESSAGE_DELETE -> E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE
         E2ePayloadType.GROUP_LEAVE -> E2eWireFormat.PayloadType.GROUP_LEAVE
+        E2ePayloadType.DISAPPEARING_SETTING -> E2eWireFormat.PayloadType.DISAPPEARING_SETTING
+        // Group form maps too; the wire pairing rule refuses
+        // it on a 1:1 (Olm) message, like the group mutations.
+        E2ePayloadType.GROUP_DISAPPEARING_SETTING ->
+            E2eWireFormat.PayloadType.GROUP_DISAPPEARING_SETTING
     }
 
     /**

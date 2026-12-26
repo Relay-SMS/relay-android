@@ -2751,6 +2751,9 @@ class ClientSyncEngine @Inject constructor(
                 E2eNoticeKind.CALL_MISSED,
                 E2eNoticeKind.CALL_INCOMING,
                 E2eNoticeKind.CALL_OUTGOING,
+                // "timerSeconds|self|peer" — not an address;
+                // canonicalizing it would corrupt the timer.
+                E2eNoticeKind.DISAPPEARING_CHANGED,
                 -> notice.subject
                 else -> notice.subject?.canonicalPhone()
             },
@@ -2780,6 +2783,7 @@ class ClientSyncEngine @Inject constructor(
         "call_missed" -> E2eNoticeKind.CALL_MISSED
         "call_incoming" -> E2eNoticeKind.CALL_INCOMING
         "call_outgoing" -> E2eNoticeKind.CALL_OUTGOING
+        "disappearing_changed" -> E2eNoticeKind.DISAPPEARING_CHANGED
         else -> null
     }
 

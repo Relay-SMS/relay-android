@@ -8,7 +8,6 @@
 package com.relay.sms.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -37,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.relay.sms.R
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.brandBlue
 
 /**
@@ -48,7 +48,8 @@ import com.relay.sms.ui.theme.brandBlue
  * an emoji sends the reaction immediately — no confirmation. Same overlay
  * pattern as [BubbleMenu] (a [DropdownMenu] anchored to the bubble), so it
  * floats near the bubble and dismisses on an outside tap. It animates in
- * and out with a quick fade + slight scale (150ms).
+ * and out with a quick fade + slight scale — the pop-in stays, on the
+ * Material standard fast spatial/effects springs (Kristin 2026-12-26).
  */
 val DEFAULT_QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🙏")
 
@@ -141,21 +142,22 @@ fun QuickReactionBar(
     onOpenPicker: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Round 12 — quick fade + slight scale on appear and dismiss (150ms,
+    // Round 12 — quick fade + slight scale on appear and dismiss (standard
+    // fast springs since 2026-12-26,
     // same AnimatedVisibility idiom as the picker sheet). The DropdownMenu
     // stays `expanded` while composed — AnimatedVisibility keeps it alive
     // through the exit animation, then removes it.
     AnimatedVisibility(
         visible = expanded,
-        enter = fadeIn(animationSpec = tween(QUICK_BAR_ANIM_MS)) +
+        enter = fadeIn(animationSpec = RelayMotion.fastEffects()) +
             scaleIn(
                 initialScale = QUICK_BAR_START_SCALE,
-                animationSpec = tween(QUICK_BAR_ANIM_MS),
+                animationSpec = RelayMotion.fastSpatial(),
             ),
-        exit = fadeOut(animationSpec = tween(QUICK_BAR_ANIM_MS)) +
+        exit = fadeOut(animationSpec = RelayMotion.fastEffects()) +
             scaleOut(
                 targetScale = QUICK_BAR_START_SCALE,
-                animationSpec = tween(QUICK_BAR_ANIM_MS),
+                animationSpec = RelayMotion.fastSpatial(),
             ),
         label = "quickReactionBar",
     ) {
@@ -183,9 +185,6 @@ fun QuickReactionBar(
         }
     }
 }
-
-/** Enter/exit animation length: quick and subtle, so the bar feels snappy. */
-private const val QUICK_BAR_ANIM_MS = 150
 
 /** Scale the bar starts (and ends) at — a slight grow/shrink, not a pop. */
 private const val QUICK_BAR_START_SCALE = 0.92f

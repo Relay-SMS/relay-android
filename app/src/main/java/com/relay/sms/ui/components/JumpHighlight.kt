@@ -8,7 +8,6 @@
 package com.relay.sms.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -17,6 +16,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
+import com.relay.sms.ui.theme.RelayMotion
 
 /**
  * Tap-to-jump highlight — the desktop mirror (round 74, Kristin
@@ -65,7 +65,7 @@ internal fun messageOrLeaderMatchesTarget(
 fun jumpHighlightRing(shape: Shape): Modifier {
     val alpha by animateFloatAsState(
         targetValue = LocalJumpHighlightAlpha.current,
-        animationSpec = tween(durationMillis = 300),
+        animationSpec = RelayMotion.defaultEffects(),
         label = "jumpHighlightRing",
     )
     if (alpha <= 0f) return Modifier

@@ -13,8 +13,8 @@ package com.relay.sms.stickers
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -95,6 +97,7 @@ import com.relay.sms.ui.screens.thread.E2eMediaResolverEntryPoint
 import com.relay.sms.ui.screens.thread.isLastOfGroupSenderRun
 import com.relay.sms.ui.screens.thread.isLastOfSenderRun
 import com.relay.sms.ui.screens.thread.isLastOutgoingOfRun
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.bubbleIncomingColor
 import com.relay.sms.ui.theme.onBrandBlue
@@ -975,7 +978,7 @@ private fun SingleStickerChunkBubble(
     // starts at 1: scroll-back never fades.
     val stickerAlpha by animateFloatAsState(
         targetValue = if (transfer.complete) 1f else 0.5f,
-        animationSpec = tween(HD_COMPLETION_FADE_MS),
+        animationSpec = RelayMotion.defaultEffects(),
         label = "stickerCompletionAlpha",
     )
     val bytes by produceState<ByteArray?>(
@@ -1281,6 +1284,16 @@ fun ChunkedGroupCard(
     imageCount: Int,
     frontPreview: File?,
     frontThumb: File? = null,
+    /** Newest member's preview: the peek card behind the front. */
+    backPreview: File? = null,
+    backThumb: File? = null,
+    /**
+     * Arrival trigger (see ImageGroupStackBubble): increments
+     * when a photo joins this stack on screen, and the peek
+     * card slides up into the deck instead of the stack
+     * flashing into place (Kristin 2026-12-26).
+     */
+    arrivalKey: Int = 0,
     isIncomingGroup: Boolean,
     /** Aggregate transferred/total bytes for the status pill. */
     transferBytes: HdTransferBytes = HdTransferBytes(0L, 0L),
@@ -1301,6 +1314,18 @@ fun ChunkedGroupCard(
 ) {
     val cs = MaterialTheme.colorScheme
     var menuExpanded by remember { mutableStateOf(false) }
+    // Arrival: the joining photo's peek card rises into the
+    // deck (standard motion), mirroring the completed stack.
+    val arrivalProgress = remember { Animatable(1f) }
+    LaunchedEffect(arrivalKey) {
+        if (arrivalKey > 0) {
+            arrivalProgress.snapTo(0f)
+            arrivalProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = RelayMotion.defaultSpatial(),
+            )
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1325,13 +1350,66 @@ fun ChunkedGroupCard(
                     modifier = Modifier
                         .width(240.dp)
                         .height(325.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(cs.surfaceContainerHigh)
                         .combinedClickable(
                             onClick = { onExpand() },
                             onLongClick = { menuExpanded = true },
                         ),
                 ) {
+                    // Peek card behind the front (the newest
+                    // photo joining the deck): offset toward
+                    // the screen middle like the completed
+                    // stack, tilted, sliding up on arrival.
+                    // Drawn outside the front tile's clip so
+                    // its sliver shows; layout size is the
+                    // front tile alone, so nothing shifts.
+                    val arrival = arrivalProgress.value.coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .offset(
+                                x = if (incoming) 19.dp else (-19).dp,
+                                y = 56.dp * (1f - arrival),
+                            )
+                            .graphicsLayer {
+                                rotationZ = if (incoming) 3.5f else -3.5f
+                                scaleX = 0.95f
+                                scaleY = 0.95f
+                                alpha = arrival
+                            }
+                            .size(width = 240.dp, height = 325.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(cs.surfaceContainerHigh),
+                    ) {
+                        val backImage = chunkedDisplayFile(
+                            backPreview,
+                            if (incoming) null else backThumb,
+                            backPreview?.extension ?: "jpg",
+                        )
+                        if (backImage != null) {
+                            val backContext = LocalContext.current
+                            coil.compose.AsyncImage(
+                                model = ImageRequest.Builder(backContext)
+                                    .data(backImage)
+                                    .memoryCacheKey(
+                                        "${backImage.absolutePath}:" +
+                                            "${backImage.length()}",
+                                    )
+                                    .diskCacheKey(
+                                        "${backImage.absolutePath}:" +
+                                            "${backImage.length()}",
+                                    )
+                                    .build(),
+                                contentDescription = null,
+                                contentScale =
+                                androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            HdDimScrim()
+                        } else {
+                            TransferShimmerBackground(
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
                     // Front photo shows normally once its file is
                     // there — sender preview, or a received front
                     // transfer that already completed while a later
@@ -1371,14 +1449,21 @@ fun ChunkedGroupCard(
                                 .build(),
                             contentDescription = null,
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(24.dp)),
                         )
                         if (!(incoming && !frontIsThumb)) {
-                            HdDimScrim()
+                            HdDimScrim(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(24.dp)),
+                            )
                         }
                     } else {
                         TransferShimmerBackground(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(24.dp)),
                         )
                     }
                     if (onCancelGroup != null) {
@@ -1389,16 +1474,16 @@ fun ChunkedGroupCard(
                                 .padding(8.dp),
                         )
                     }
+                    // Count badge top-left (Kristin
+                    // 2026-12-26): the cancel X owns the
+                    // top-right and must not push it down.
                     Text(
                         text = imageCount.toString(),
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(
-                                end = 12.dp,
-                                top = if (onCancelGroup != null) 60.dp else 12.dp,
-                            )
+                            .align(Alignment.TopStart)
+                            .padding(start = 12.dp, top = 12.dp)
                             .clip(RoundedCornerShape(50))
                             .background(Color.Black.copy(alpha = 0.5f))
                             .padding(horizontal = 10.dp, vertical = 4.dp),

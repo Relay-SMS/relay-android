@@ -10,10 +10,8 @@ package com.relay.sms.ui.components
 import android.content.Context
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -85,6 +83,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.relay.sms.R
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackItem
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
@@ -845,7 +844,7 @@ private fun PickerTabs(
     val cs = MaterialTheme.colorScheme
     val indicatorOffset by animateDpAsState(
         targetValue = (selectedTab.ordinal * TAB_SIZE_DP).dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = RelayMotion.fastSpatial(),
         label = "pickerTabIndicator",
     )
     Box(

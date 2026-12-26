@@ -10,8 +10,6 @@ package com.relay.sms.ui
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -96,6 +94,7 @@ import com.relay.sms.ui.screens.splash.SplashScreen
 import com.relay.sms.ui.screens.thread.ThreadScreen
 import com.relay.sms.ui.screens.vault.VaultScreen
 import com.relay.sms.ui.screens.vault.effectiveVaultReopenId
+import com.relay.sms.ui.theme.RelayMotion
 
 @Suppress("LongMethod")
 @androidx.compose.runtime.Composable
@@ -396,9 +395,10 @@ fun AppRoot() {
     // assumee, pas une correction de la cause.
     //
     // Un fondu tres bref plutot que `EnterTransition.None` : la continuite visuelle entre les
-    // deux ecrans se perd completement sans animation, et 80 ms suffisent a la preserver.
-    val fonduEntrant = fadeIn(animationSpec = tween(NAV_TRANSITION_MS))
-    val fonduSortant = fadeOut(animationSpec = tween(NAV_TRANSITION_MS))
+    // deux ecrans se perd completement sans animation. Kristin 2026-12-26 — Material
+    // standard motion: the fast effects spring keeps this window short.
+    val fonduEntrant = fadeIn(animationSpec = RelayMotion.fastEffects())
+    val fonduSortant = fadeOut(animationSpec = RelayMotion.fastEffects())
     NavHost(
         navController = nav,
         startDestination = Conversations(),
@@ -416,10 +416,10 @@ fun AppRoot() {
             enterTransition = { listEnterTransition(targetState, glissementEntrant, fonduEntrant) },
             // Feedback round 5 — pop back from a thread slides the list back
             // in from the left, mirroring the thread's slide out to the right
-            // (same 300 ms easing). The `initialState` here is the entry being
+            // (same slow spatial spring). The `initialState` here is the entry being
             // popped, so the slide applies only to returns from a Thread;
             // returns from the vault, Compose and the rest keep the
-            // NavHost-level 80 ms fade. Both the toolbar back arrow and the
+            // NavHost-level fast fade. Both the toolbar back arrow and the
             // system back gesture/button pop through the NavController, so both
             // take this same pop pair (no BackHandler in the thread screen
             // intercepts back first).
@@ -485,8 +485,8 @@ fun AppRoot() {
         blockedDestination(nav, fonduEntrant, fonduSortant)
         customCategoriesDestination(nav)
         // Feedback round 8 — Settings slides in from the right like the
-        // thread (300 ms horizontal slide, see `glissementEntrant` above),
-        // instead of the NavHost-level 80 ms fade that read as a snap.
+        // thread (standard-motion horizontal slide, see `glissementEntrant` above),
+        // instead of the NavHost-level fast fade that read as a snap.
         // Kristin 2026-12-22 — but a third-level screen opened from a
         // section sub-screen (Safety call, Emergency, Backup…) zooms in
         // from the center over Settings, which recedes under it and
@@ -572,7 +572,7 @@ fun AppRoot() {
             )
         }
         // Feedback round 5 — Help screen: same slide-in transition as the
-        // thread (300 ms horizontal slide, see `glissementEntrant` above),
+        // thread (standard-motion horizontal slide, see `glissementEntrant` above),
         // so opening Help from Settings feels like opening a thread.
         composable<Help>(
             enterTransition = { glissementEntrant },
@@ -741,7 +741,7 @@ fun AppRoot() {
  * Notes — the note-thread destination plus the compose destination,
  * extracted from [AppRoot] so the screen stays under the Detekt
  * long-method limit. The note thread slides in from the right like the
- * conversation thread (300 ms, same pair); the list's slide back in
+ * conversation thread (same standard-motion pair); the list's slide back in
  * from the left applies too: `isSlideReturnRoute` matches on
  * `route.contains("Thread")`, which "NoteThread" satisfies. Compose
  * rides along because the notes round gave it the `onNoteCreated`
@@ -775,8 +775,8 @@ private fun NavGraphBuilder.composeAndNoteThreadDestinations(
         )
     }
     // Feedback round 9 — Compose slides in from the right like the
-    // thread and Settings (300 ms horizontal slide), instead of the
-    // NavHost-level 80 ms fade that read as a snap.
+    // thread and Settings (standard-motion horizontal slide), instead of the
+    // NavHost-level fast fade that read as a snap.
     composable<Compose>(
         enterTransition = { enterTransition },
         popExitTransition = { popExitTransition },
@@ -896,33 +896,6 @@ private fun SafetyCallAckOverlay(
 }
 
 /**
- * v1.27.12 — duree des transitions du [NavHost], en millisecondes.
- *
- * L'ecran qui entre n'accepte pas les gestes tant que la transition court (limite de
- * navigation-compose, cf. le commentaire au-dessus du `NavHost`). Cette duree est donc AUSSI la
- * fenetre pendant laquelle l'application parait figee au retour d'une conversation : la garder
- * courte n'est pas un choix esthetique, c'est ce qui rend le blocage imperceptible.
- *
- * 80 ms preserve la continuite visuelle entre deux ecrans tout en restant sous le seuil ou un
- * geste ignore se remarque. Ne pas l'allonger sans reverifier le glissement immediat apres un
- * retour, sur un appareil reel.
- */
-private const val NAV_TRANSITION_MS = 80
-
-/**
- * Round 4 — duration of the Thread destination's slide (open / back), in milliseconds.
- * 300 ms with FastOutSlowIn is the Material 3 standard for screen transitions (it is
- * also the duration of the bottom-sheet animation spec in material3 1.4.0). Deliberately
- * NOT the 80 ms of [NAV_TRANSITION_MS]: a slide that fast would read as a glitch, not a
- * transition.
- *
- * Trade-off, cf. the v1.27.12 note above: the screen that comes back ignores gestures
- * while a transition runs, so the first swipe on the list right after going back may be
- * ignored for up to ~300 ms. Re-check the immediate swipe after back on a real device.
- */
-private const val THREAD_TRANSITION_MS = 300
-
-/**
  * Session marker — records the current screen so a death without
  * a crash still says where the app was. The route PATTERN is
  * recorded (see [SessionMarker.screenName]), never the filled-in
@@ -1034,31 +1007,31 @@ private fun slideBackInTransition(
 // Round 4 — the thread slides in from the right when a conversation opens
 // and slides back out to the right on back, like other messaging apps.
 // Scoped to the Thread destination only (see `composable<Thread>` in
-// [AppRoot]): every other destination keeps the 80 ms fade. The round-3
+// [AppRoot]): every other destination keeps the fast fade. The round-3
 // smooth-open gating (the list stays hidden until scrolled to the bottom)
 // lives inside ThreadScreen and is untouched — the slide animates the whole
-// destination around it. 300 ms FastOutSlowIn is the Material 3 standard
-// for screen transitions. Top-level (not inside [AppRoot]) so the
+// destination around it. Kristin 2026-12-26 — the slide rides the
+// Material standard slow spatial spring (full-screen movement). Top-level (not inside [AppRoot]) so the
 // [NavGraphBuilder] destination helpers below can use them, and so
 // [AppRoot] stays under Detekt's LongMethod threshold.
 private val glissementEntrant = slideInHorizontally(
-    animationSpec = tween(THREAD_TRANSITION_MS, easing = FastOutSlowInEasing),
+    animationSpec = RelayMotion.slowSpatial(),
 ) { it }
 private val glissementSortant = slideOutHorizontally(
-    animationSpec = tween(THREAD_TRANSITION_MS, easing = FastOutSlowInEasing),
+    animationSpec = RelayMotion.slowSpatial(),
 ) { it }
 
 // Feedback round 5 — the missing half of the round-4 slide. Round 4 set
 // the thread's enter (slide in from the right) and popExit (slide back
 // out to the right), but the screen coming BACK — the conversation list —
-// kept the NavHost-level popEnter, an 80 ms fade. The pair was asymmetric:
+// kept the NavHost-level popEnter, a fast fade. The pair was asymmetric:
 // the thread slid away while the list just faded in underneath, so going
 // back read as a snap instead of the mirrored slide. This is the list's
-// slide back in from the left, same 300 ms easing; it is applied only
+// slide back in from the left, same slow spatial spring; it is applied only
 // when popping from a Thread (see `composable<Conversations>` in [AppRoot]), so
-// every other return to the list keeps its 80 ms fade.
+// every other return to the list keeps its fast fade.
 private val glissementRetourEntrant = slideInHorizontally(
-    animationSpec = tween(THREAD_TRANSITION_MS, easing = FastOutSlowInEasing),
+    animationSpec = RelayMotion.slowSpatial(),
 ) { -it }
 
 /**
@@ -1283,7 +1256,7 @@ private fun NavGraphBuilder.vaultDestination(nav: NavController) {
     // conversation list (no back button, no title bar — search
     // pill at the top, bottom menu with all three tabs). It no
     // longer slides in from the right: tab switches fade like
-    // the list (the NavHost-level 80 ms fade). The pop-enter
+    // the list (the NavHost-level fast fade). The pop-enter
     // slide mirror stays: returning to the Vault from a thread
     // opened inside it still slides back in from the left,
     // mirroring the thread's slide out — the same mirror the
@@ -1293,7 +1266,7 @@ private fun NavGraphBuilder.vaultDestination(nav: NavController) {
             slideBackInTransition(
                 initialState,
                 glissementRetourEntrant,
-                fadeIn(animationSpec = tween(NAV_TRANSITION_MS)),
+                fadeIn(animationSpec = RelayMotion.fastEffects()),
             )
         },
     ) { backStackEntry ->
@@ -1345,7 +1318,7 @@ private fun NavGraphBuilder.scheduledDestination(nav: NavController, isPanicDeco
     // conversation list (no back button, no title bar — search
     // pill at the top, bottom menu with all three tabs). It no
     // longer slides in from the right: tab switches fade like
-    // the list (the NavHost-level 80 ms fade).
+    // the list (the NavHost-level fast fade).
     composable<ScheduledMessages> {
         com.relay.sms.ui.screens.scheduled.ScheduledMessagesScreen(
             onOpenMessages = { nav.navigateToTopLevel(Conversations()) },

@@ -138,6 +138,7 @@ import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.screens.notes.SwipeableNoteRow
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
@@ -552,8 +553,8 @@ fun ConversationsScreen(
                 Box {
                     AnimatedVisibility(
                         visible = !searchOpen,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
+                        enter = fadeIn(RelayMotion.fastEffects()),
+                        exit = fadeOut(RelayMotion.fastEffects()),
                     ) {
                         TopAppBar(
                             title = {
@@ -613,8 +614,10 @@ fun ConversationsScreen(
                     }
                     AnimatedVisibility(
                         visible = searchOpen,
-                        enter = slideInHorizontally { it } + fadeIn(),
-                        exit = slideOutHorizontally { it } + fadeOut(),
+                        enter = slideInHorizontally(RelayMotion.defaultSpatial()) { it } +
+                            fadeIn(RelayMotion.defaultEffects()),
+                        exit = slideOutHorizontally(RelayMotion.defaultSpatial()) { it } +
+                            fadeOut(RelayMotion.defaultEffects()),
                     ) {
                         SearchTopBar(
                             query = viewModel.searchInput,

@@ -8,6 +8,8 @@
 package com.relay.sms.stickers
 
 import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,12 +19,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
+import com.relay.sms.diagnostics.ThreadOpenDiagnostics
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackAccessPolicy
 import com.relay.sms.domain.stickers.StickerPackItem
@@ -108,6 +113,11 @@ fun StickerPackPickerHost(
     var removePack by remember { mutableStateOf<StickerPack?>(null) }
     var sharePackTarget by remember { mutableStateOf<StickerPack?>(null) }
     var sendResult by remember { mutableStateOf<PackSendResult?>(null) }
+    // One tap-to-send resolution at a time: resolving can
+    // shrink/compress the sticker (APNG -> animated WebP, GIF
+    // downscale) while the panel is still open, and a second
+    // tap in that window used to launch a second send.
+    var resolvingSticker by remember { mutableStateOf(false) }
 
     fun sendCustomSticker(pack: StickerPack, item: StickerPackItem) {
         // Inactive packs are inaccessible: open manage to swap.
@@ -115,96 +125,136 @@ fun StickerPackPickerHost(
             installOpen = true
             return
         }
+        if (resolvingSticker) return
+        resolvingSticker = true
         scope.launch {
-            // A built-in tap can land before the lazy artwork
-            // extraction finished (recents row); make sure the
-            // file is on disk before resolving the send URI.
-            if (pack.id == BUILTIN_RELAY_MIX_PACK_ID) {
-                BuiltinRelayMixArtworkLoader.ensure(context)
-            }
-            when (val result = customStickerSendUri(context, pack.id, item, isE2eEncrypted, enforceMmsCap)) {
-                is CustomStickerSendResult.Ready -> {
-                    detailPack = null
-                    // The pack view can be opened from the manage
-                    // screen (e.g. the too-many-packs overlay's
-                    // Remove packs): close that too, or it stays
-                    // covering the thread after the tap-to-send
-                    // and the send looks like it did nothing.
-                    installOpen = false
-                    viewModel.resetInstallState()
-                    onCustomStickerReady(result.uri)
-                    onClose()
+            val startedNs = System.nanoTime()
+            try {
+                // A built-in tap can land before the lazy artwork
+                // extraction finished (recents row); make sure the
+                // file is on disk before resolving the send URI.
+                if (pack.id == BUILTIN_RELAY_MIX_PACK_ID) {
+                    BuiltinRelayMixArtworkLoader.ensure(context)
                 }
-                CustomStickerSendResult.TooLarge -> {
-                    val chunkable = isE2eEncrypted && onChunkedSticker != null &&
-                        com.relay.sms.data.stickers.StickerPackFiles
-                            .stickerFile(context, pack.id, item.file).length() <=
-                        com.relay.sms.data.stickers.SINGLE_STICKER_SEND_MAX_CHUNKS *
-                        com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
-                    if (chunkable) {
+                val result = customStickerSendUri(
+                    context,
+                    pack.id,
+                    item,
+                    isE2eEncrypted,
+                    enforceMmsCap,
+                )
+                // Phase timing for the send timeline (Kristin
+                // 2026-12-26): this is the compression/shrink
+                // phase, before any bubble exists. No pack or
+                // file names — duration and outcome only.
+                ThreadOpenDiagnostics(context).append(
+                    "media-send sticker-prep ms=" +
+                        (System.nanoTime() - startedNs) / 1_000_000L +
+                        " result=" + when (result) {
+                            is CustomStickerSendResult.Ready -> "ready"
+                            CustomStickerSendResult.TooLarge -> "too-large"
+                            CustomStickerSendResult.Failed -> "failed"
+                        } +
+                        " encrypted=$isE2eEncrypted cap=$enforceMmsCap",
+                )
+                when (result) {
+                    is CustomStickerSendResult.Ready -> {
                         detailPack = null
+                        // The pack view can be opened from the manage
+                        // screen (e.g. the too-many-packs overlay's
+                        // Remove packs): close that too, or it stays
+                        // covering the thread after the tap-to-send
+                        // and the send looks like it did nothing.
                         installOpen = false
                         viewModel.resetInstallState()
-                        onChunkedSticker.invoke(pack, item)
+                        onCustomStickerReady(result.uri)
                         onClose()
-                    } else {
-                        onCustomStickerTooLarge(isE2eEncrypted && onChunkedSticker != null)
                     }
+                    CustomStickerSendResult.TooLarge -> {
+                        val chunkable = isE2eEncrypted && onChunkedSticker != null &&
+                            com.relay.sms.data.stickers.StickerPackFiles
+                                .stickerFile(context, pack.id, item.file).length() <=
+                            com.relay.sms.data.stickers.SINGLE_STICKER_SEND_MAX_CHUNKS *
+                            com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
+                        if (chunkable) {
+                            detailPack = null
+                            installOpen = false
+                            viewModel.resetInstallState()
+                            onChunkedSticker.invoke(pack, item)
+                            onClose()
+                        } else {
+                            onCustomStickerTooLarge(isE2eEncrypted && onChunkedSticker != null)
+                        }
+                    }
+                    CustomStickerSendResult.Failed -> onCustomStickerFailed()
                 }
-                CustomStickerSendResult.Failed -> onCustomStickerFailed()
+            } finally {
+                resolvingSticker = false
             }
         }
     }
 
-    EmojiPickerPanel(
-        selectedTab = selectedTab,
-        onTabSelected = onTabSelected,
-        onClose = onClose,
-        onEmojiSelected = onEmojiSelected,
-        onGifSelected = onGifSelected,
-        modifier = modifier,
-        packs = packs,
-        onCustomStickerSelected = ::sendCustomSticker,
-        onViewPack = { if (it.active) detailPack = it else installOpen = true },
-        // Share goes to the same Relay-contact picker as Send:
-        // the OS chooser never listed Relay itself.
-        onSharePack = { sharePackTarget = it },
-        onRemovePack = { removePack = it },
-        onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
-        onInactivePack = { installOpen = true },
-        // Free over three installed packs: overlay, no swaps
-        // (Kristin 2026-12-13). The built-in Relay Mix counts
-        // while visible, so removing it frees a slot (Kristin
-        // 2026-12-14). Remove packs opens management; Upgrade
-        // opens Relay Pro.
-        stickerPackLimit = if (
-            StickerPackAccessPolicy.exceedsFreePackLimit(
-                stickerPackCountForLimit(
-                    packs.size,
-                    builtinRelayMixVisible(
-                        builtinRelayMixInstalled,
-                        packs.map { it.title },
+    Box(modifier = modifier) {
+        EmojiPickerPanel(
+            selectedTab = selectedTab,
+            onTabSelected = onTabSelected,
+            onClose = onClose,
+            onEmojiSelected = onEmojiSelected,
+            onGifSelected = onGifSelected,
+            packs = packs,
+            onCustomStickerSelected = ::sendCustomSticker,
+            onViewPack = { if (it.active) detailPack = it else installOpen = true },
+            // Share goes to the same Relay-contact picker as Send:
+            // the OS chooser never listed Relay itself.
+            onSharePack = { sharePackTarget = it },
+            onRemovePack = { removePack = it },
+            onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
+            onInactivePack = { installOpen = true },
+            // Free over three installed packs: overlay, no swaps
+            // (Kristin 2026-12-13). The built-in Relay Mix counts
+            // while visible, so removing it frees a slot (Kristin
+            // 2026-12-14). Remove packs opens management; Upgrade
+            // opens Relay Pro.
+            stickerPackLimit = if (
+                StickerPackAccessPolicy.exceedsFreePackLimit(
+                    stickerPackCountForLimit(
+                        packs.size,
+                        builtinRelayMixVisible(
+                            builtinRelayMixInstalled,
+                            packs.map { it.title },
+                        ),
                     ),
-                ),
-                rememberIsPro(),
+                    rememberIsPro(),
+                )
+            ) {
+                StickerPackLimitActions(
+                    onRemovePacks = { installOpen = true },
+                    onUpgradeToPro = {
+                        onClose()
+                        ProLicenseNavigator.open()
+                    },
+                )
+            } else {
+                null
+            },
+            onAddPackClick = { installOpen = true },
+            reservedTopPx = reservedTopPx,
+            reservedHeaderPx = reservedHeaderPx,
+            reservedBottomPx = reservedBottomPx,
+            keepOversizeGif = keepOversizeGif,
+        )
+        if (resolvingSticker) {
+            // Compression/shrink happens here, before any
+            // bubble exists: name it Processing (the same
+            // pill the media tiles use), never Sending.
+            ProcessingPill(
+                label = stringResource(R.string.thread_status_processing),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 56.dp),
             )
-        ) {
-            StickerPackLimitActions(
-                onRemovePacks = { installOpen = true },
-                onUpgradeToPro = {
-                    onClose()
-                    ProLicenseNavigator.open()
-                },
-            )
-        } else {
-            null
-        },
-        onAddPackClick = { installOpen = true },
-        reservedTopPx = reservedTopPx,
-        reservedHeaderPx = reservedHeaderPx,
-        reservedBottomPx = reservedBottomPx,
-        keepOversizeGif = keepOversizeGif,
-    )
+        }
+    }
 
     // The one-time conflict prompt: the first unresolved
     // conflict the user has not been shown yet, in sticker

@@ -51,4 +51,7 @@ interface E2eThreadEntryPoint {
 
     /** Round 62 — the typing-indicator store (receive side). */
     fun typingManager(): TypingIndicatorManager
+
+    /** Disappearing-messages setting sync (flags2 bit 7). */
+    fun disappearingSettingManager(): DisappearingSettingManager
 }

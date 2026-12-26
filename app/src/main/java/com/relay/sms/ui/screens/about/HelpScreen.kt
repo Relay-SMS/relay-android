@@ -73,6 +73,7 @@ import com.relay.sms.ui.components.RelaySectionLabel
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelayTextField
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.brandBlue
 
 /**
@@ -336,8 +337,10 @@ private fun HelpRecipeRow(recipe: HelpRecipe, expanded: Boolean, onToggle: () ->
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(),
-            exit = shrinkVertically(),
+            enter = expandVertically(RelayMotion.defaultSpatial()) +
+                androidx.compose.animation.fadeIn(RelayMotion.defaultEffects()),
+            exit = shrinkVertically(RelayMotion.defaultSpatial()) +
+                androidx.compose.animation.fadeOut(RelayMotion.defaultEffects()),
         ) {
             Column(modifier = Modifier.padding(bottom = 8.dp)) {
                 recipe.steps.forEachIndexed { i, step ->

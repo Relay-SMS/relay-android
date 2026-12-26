@@ -307,6 +307,26 @@ object E2eWireFormat {
 
         /** Group Leave notice, pairwise Olm 1:1 to each remaining member. Capability bit 7 only. */
         GROUP_LEAVE(0x13),
+
+        /**
+         * Disappearing-messages setting change, 1:1 over the
+         * pairwise session (flags2 bit 7 only): the compact
+         * `[0xC9][timerSeconds][changedAtMs]` plaintext
+         * ([com.relay.sms.domain.e2e.DisappearingSettingCodec]).
+         * Never a message row; the receiver applies the timer
+         * and records an in-thread notice. An old build never
+         * receives it (capability gate), so it never becomes
+         * an undecryptable placeholder there.
+         */
+        DISAPPEARING_SETTING(0x14),
+
+        /**
+         * The group form of [DISAPPEARING_SETTING]: sender-key
+         * encrypted like GROUP_TEXT (GROUP only), one fragment
+         * set fanned out per member, only when EVERY member
+         * declared flags2 bit 7.
+         */
+        GROUP_DISAPPEARING_SETTING(0x15),
     }
 
     /** One parsed ciphertext fragment. */
@@ -457,7 +477,8 @@ object E2eWireFormat {
             payloadType == PayloadType.GROUP_TEXT_REPLY ||
             payloadType == PayloadType.GROUP_IDENTIFIED_TEXT ||
             payloadType == PayloadType.GROUP_MESSAGE_EDIT ||
-            payloadType == PayloadType.GROUP_MESSAGE_DELETE
+            payloadType == PayloadType.GROUP_MESSAGE_DELETE ||
+            payloadType == PayloadType.GROUP_DISAPPEARING_SETTING
         return if (type == OlmMessageType.GROUP) groupPayload else !groupPayload
     }
 

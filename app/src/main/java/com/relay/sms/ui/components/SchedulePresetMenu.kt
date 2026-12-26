@@ -9,7 +9,6 @@ package com.relay.sms.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -38,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import com.relay.sms.R
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.util.rememberChatFormatters
 
 /**
@@ -45,9 +45,10 @@ import com.relay.sms.ui.util.rememberChatFormatters
  * four preset times across the next 24 hours ([schedulePresets]), then a divider,
  * "Pick date and time" (the existing DatePicker → TimePicker scheduling flow),
  * and "Schedule with repeat…" (the preset dialog, where the Pro repeat picker
- * — none / daily / weekly / monthly / custom — sits under the same times). Same overlay pattern as the quick-reaction bar (a
+ * — none / daily / weekly / monthly / custom — sits under the same times).
+ * Same overlay pattern as the quick-reaction bar (a
  * [DropdownMenu] floating near the button, dismissing on an outside tap) and the
- * same 150ms fade + slight scale on appear and dismiss. Tapping a preset schedules
+ * same standard-motion fade + slight scale on appear and dismiss. Tapping a preset schedules
  * through the caller's [onPresetSelected] (the existing `scheduleSend` path) — it
  * never sends immediately.
  *
@@ -109,15 +110,15 @@ fun SchedulePresetMenu(
     }
     AnimatedVisibility(
         visible = expanded,
-        enter = fadeIn(animationSpec = tween(SCHEDULE_MENU_ANIM_MS)) +
+        enter = fadeIn(animationSpec = RelayMotion.fastEffects()) +
             scaleIn(
                 initialScale = SCHEDULE_MENU_START_SCALE,
-                animationSpec = tween(SCHEDULE_MENU_ANIM_MS),
+                animationSpec = RelayMotion.fastSpatial(),
             ),
-        exit = fadeOut(animationSpec = tween(SCHEDULE_MENU_ANIM_MS)) +
+        exit = fadeOut(animationSpec = RelayMotion.fastEffects()) +
             scaleOut(
                 targetScale = SCHEDULE_MENU_START_SCALE,
-                animationSpec = tween(SCHEDULE_MENU_ANIM_MS),
+                animationSpec = RelayMotion.fastSpatial(),
             ),
         label = "schedulePresetMenu",
     ) {
@@ -176,9 +177,6 @@ fun SchedulePresetMenu(
         }
     }
 }
-
-/** Enter/exit animation length: quick and subtle, so the menu feels snappy. */
-private const val SCHEDULE_MENU_ANIM_MS = 150
 
 /** Scale the menu starts (and ends) at — a slight grow/shrink, not a pop. */
 private const val SCHEDULE_MENU_START_SCALE = 0.92f

@@ -10,7 +10,6 @@ package com.relay.sms.ui.components
 
 import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -64,6 +63,7 @@ import com.relay.sms.R
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.otp.OtpCodeDetector
 import com.relay.sms.ui.security.copyToClipboardSensitive
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
 import com.relay.sms.ui.theme.resolveBubbleColors
@@ -303,7 +303,7 @@ fun MessageBubble(
     val density = LocalDensity.current
     val pressOffsetY by animateFloatAsState(
         targetValue = if (pressed) with(density) { 2.dp.toPx() } else 0f,
-        animationSpec = tween(durationMillis = 100),
+        animationSpec = RelayMotion.fastSpatial(),
         label = "bubblePressOffsetY",
     )
 

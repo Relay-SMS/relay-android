@@ -344,6 +344,16 @@ class TelephonySyncWorker @AssistedInject constructor(
                     }
                 }
             }.onFailure { Timber.w(it, "Verification-code backstop failed") }
+            // Disappearing messages backstop: the purge worker
+            // arms itself per expiry, but a job lost to Doze, a
+            // force-stop, or an expiry stamped after the last arm
+            // (a short timer read just now) would otherwise wait
+            // for the next app start. This 12-hour pass enqueues
+            // a sweep, which deletes what is due and re-arms.
+            runCatching {
+                DisappearingMessagePurgeManager(applicationContext, conversationRepo)
+                    .enqueueSweep()
+            }.onFailure { Timber.w(it, "Disappearing purge backstop failed") }
             Result.success()
         } catch (t: Throwable) {
             Timber.w(t, "TelephonySyncWorker failed")

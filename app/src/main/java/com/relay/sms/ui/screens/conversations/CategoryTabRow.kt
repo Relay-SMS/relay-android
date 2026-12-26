@@ -47,6 +47,7 @@ import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.screens.license.rememberIsPro
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
 import com.relay.sms.ui.theme.onBrandContainer
@@ -207,6 +208,7 @@ internal fun CategoryPill(
             selected -> brandBlue()
             else -> cs.surfaceContainerHigh
         },
+        animationSpec = RelayMotion.fastEffects(),
         label = "categoryPillContainer",
     )
     // Selected content must pair with its container: onBrandBlue
@@ -225,6 +227,7 @@ internal fun CategoryPill(
             selected -> selectedContent
             else -> cs.onSurface
         },
+        animationSpec = RelayMotion.fastEffects(),
         label = "categoryPillContent",
     )
     Box(

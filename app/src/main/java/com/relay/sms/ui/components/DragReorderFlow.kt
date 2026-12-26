@@ -8,7 +8,6 @@
 package com.relay.sms.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +29,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.relay.sms.ui.theme.RelayMotion
 
 /**
  * Multi-row continuous drag reorder, shared by the category
@@ -92,7 +92,7 @@ fun <T> DragReorderFlow(
                 }
                 val animatedOffset by animateFloatAsState(
                     targetValue = if (dragging) 0f else targetOffset,
-                    animationSpec = tween(durationMillis = 180),
+                    animationSpec = RelayMotion.fastSpatial(),
                     label = "dragReorderSlide",
                 )
                 val offsetY = if (dragging) dragOffsetY else animatedOffset

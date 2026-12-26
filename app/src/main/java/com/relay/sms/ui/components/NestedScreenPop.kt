@@ -8,7 +8,6 @@
 package com.relay.sms.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -19,9 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import com.relay.sms.ui.theme.RelayMotion
 
-private const val NESTED_POP_MS = 250
-private const val NESTED_POP_OUT_MS = 180
 private const val NESTED_POP_START_SCALE = 0.94f
 
 /**
@@ -48,15 +46,15 @@ fun NestedScreenPop(
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
-        enter = fadeIn(animationSpec = tween(NESTED_POP_MS)) +
+        enter = fadeIn(animationSpec = RelayMotion.defaultEffects()) +
             scaleIn(
                 initialScale = NESTED_POP_START_SCALE,
-                animationSpec = tween(NESTED_POP_MS),
+                animationSpec = RelayMotion.defaultSpatial(),
             ),
-        exit = fadeOut(animationSpec = tween(NESTED_POP_OUT_MS)) +
+        exit = fadeOut(animationSpec = RelayMotion.defaultEffects()) +
             scaleOut(
                 targetScale = NESTED_POP_START_SCALE,
-                animationSpec = tween(NESTED_POP_OUT_MS),
+                animationSpec = RelayMotion.defaultSpatial(),
             ),
         label = "nestedScreenPop",
     ) {

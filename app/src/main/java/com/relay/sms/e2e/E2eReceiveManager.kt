@@ -218,6 +218,13 @@ class E2eReceiveManager @Inject constructor(
     // the restore; the thread still shows the caption live.
     private val captionRestorer: E2eMediaCaptionRestorer? = null,
     private val groupLeaveManager: E2eGroupLeaveManager? = null,
+    // Disappearing-messages setting sync (flags2 bit 7):
+    // the DISAPPEARING_SETTING / GROUP_DISAPPEARING_SETTING
+    // branches hand off here. Nullable with a null default,
+    // same reason as [groupLeaveManager]; Hilt provides the
+    // real manager. A null manager drops setting packets
+    // silently (never a placeholder, never a bubble).
+    private val disappearingSettingManager: DisappearingSettingManager? = null,
     // Chunk recovery — the missing-chunk responder rides in
     // [activityDeps] (it was this constructor's 20th parameter;
     // see PeerActivityDeps.chunkRequestHandler).
@@ -555,6 +562,14 @@ class E2eReceiveManager @Inject constructor(
                         if (!fromRepair) {
                             handleChunkRequest(address, result.plaintext, subId, now)
                         }
+                    // Disappearing setting (flags2 bit 7): one
+                    // authenticated timer change, applied
+                    // last-writer-wins by the manager —
+                    // silently, like a mutation. Safe from
+                    // repair (local-only, idempotent, no
+                    // traffic emitted), so no fromRepair gate.
+                    E2eWireFormat.PayloadType.DISAPPEARING_SETTING ->
+                        handleReceivedDisappearingSetting(address, result.plaintext, now)
                     // Round 49 — GROUP payloads never reach the
                     // 1:1 decryptor: GROUP messages branch off
                     // above (handleGroupMessage). Listed so the
@@ -566,6 +581,7 @@ class E2eReceiveManager @Inject constructor(
                     E2eWireFormat.PayloadType.GROUP_IDENTIFIED_TEXT,
                     E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT,
                     E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE,
+                    E2eWireFormat.PayloadType.GROUP_DISAPPEARING_SETTING,
                     -> Unit
                 }
                 if (result.newSession) {
@@ -897,6 +913,36 @@ class E2eReceiveManager @Inject constructor(
     }
 
     /**
+     * Disappearing setting, 1:1: resolve the sender's thread
+     * (read-only — a setting packet alone must not conjure a
+     * thread; an encrypted peer's thread exists in practice)
+     * and hand off to the manager's LWW apply. No thread, no
+     * manager, or a malformed packet drops silently.
+     */
+    private suspend fun handleReceivedDisappearingSetting(
+        address: String,
+        plaintext: ByteArray,
+        now: Long,
+    ) {
+        val manager = disappearingSettingManager ?: return
+        val conversationId = activityDeps.conversationRepo
+            ?.findOneToOneConversationId(address) ?: return
+        manager.onSettingReceived(address, conversationId, plaintext, now)
+    }
+
+    /** Disappearing setting, group form: resolve the group thread, then LWW-apply. */
+    private suspend fun handleReceivedGroupDisappearingSetting(
+        address: String,
+        decrypted: GroupDecrypted,
+        now: Long,
+    ) {
+        val manager = disappearingSettingManager ?: return
+        val conversationId = groupSessions
+            .conversationIdForGroup(decrypted.groupId, decrypted.members) ?: return
+        manager.onSettingReceived(address, conversationId, decrypted.plaintextBytes, now)
+    }
+
+    /**
      * Round 49 — a group message (GROUP_TEXT / GROUP_REACTION):
      * decrypt with the sender's sender key, then insert or fold.
      * An undecryptable message becomes a placeholder + a key
@@ -1035,6 +1081,12 @@ class E2eReceiveManager @Inject constructor(
                 handleReceivedGroupMutation(address, decrypted, isDelete = false, now)
             E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE ->
                 handleReceivedGroupMutation(address, decrypted, isDelete = true, now)
+            // Disappearing setting, group form: the sender-key
+            // decrypt above is the authentication; the manager
+            // applies it last-writer-wins. Safe from repair,
+            // like the 1:1 form.
+            E2eWireFormat.PayloadType.GROUP_DISAPPEARING_SETTING ->
+                handleReceivedGroupDisappearingSetting(address, decrypted, now)
             E2eWireFormat.PayloadType.GROUP_REACTION ->
                 handleDecryptedReaction(
                     address,
@@ -1072,6 +1124,7 @@ class E2eReceiveManager @Inject constructor(
             E2eWireFormat.PayloadType.MESSAGE_EDIT,
             E2eWireFormat.PayloadType.MESSAGE_DELETE,
             E2eWireFormat.PayloadType.GROUP_LEAVE,
+            E2eWireFormat.PayloadType.DISAPPEARING_SETTING,
             -> Unit
         }
     }

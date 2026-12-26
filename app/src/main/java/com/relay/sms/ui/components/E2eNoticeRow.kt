@@ -51,6 +51,7 @@ import com.relay.sms.ui.theme.RelayText
  * thread's [contactName] (the recorders always set a subject for
  * the member kinds, so this is a belt-and-braces path).
  */
+@Suppress("CyclomaticComplexMethod")
 @Composable
 fun E2eNoticeRow(
     notice: E2eNoticeUi,
@@ -101,6 +102,38 @@ fun E2eNoticeRow(
         }
         E2eNoticeKind.CALL_OUTGOING ->
             stringResource(R.string.call_notice_outgoing, contactName)
+        // Disappearing timer: the subject is
+        // "timerSeconds|self" or "timerSeconds|peer" (0 =
+        // off), never an address — memberName above does not
+        // apply. The duration label reuses the Details
+        // picker's strings so the pill and the picker can
+        // never name the same timer differently.
+        E2eNoticeKind.DISAPPEARING_CHANGED -> {
+            val timerSeconds = notice.subject
+                ?.substringBefore('|')?.toLongOrNull() ?: 0L
+            val self = notice.subject?.substringAfter('|', "") == "self"
+            val duration = when (timerSeconds) {
+                30L -> stringResource(R.string.details_disappearing_30_seconds)
+                60L -> stringResource(R.string.details_disappearing_1_minute)
+                300L -> stringResource(R.string.details_disappearing_5_minutes)
+                1_800L -> stringResource(R.string.details_disappearing_30_minutes)
+                3_600L -> stringResource(R.string.details_disappearing_1_hour)
+                21_600L -> stringResource(R.string.details_disappearing_6_hours)
+                43_200L -> stringResource(R.string.details_disappearing_12_hours)
+                86_400L -> stringResource(R.string.details_disappearing_1_day)
+                604_800L -> stringResource(R.string.details_disappearing_1_week)
+                2_419_200L -> stringResource(R.string.details_disappearing_4_weeks)
+                else -> null
+            }
+            when {
+                duration == null && self ->
+                    stringResource(R.string.disappearing_notice_you_turned_off)
+                duration == null ->
+                    stringResource(R.string.disappearing_notice_turned_off)
+                self -> stringResource(R.string.disappearing_notice_you_set, duration)
+                else -> stringResource(R.string.disappearing_notice_set, duration)
+            }
+        }
     }
     var showCarrierCooldown by remember { mutableStateOf(false) }
     E2eSystemRow(

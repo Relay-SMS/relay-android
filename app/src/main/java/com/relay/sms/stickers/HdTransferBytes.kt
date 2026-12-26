@@ -64,6 +64,7 @@ import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
 import com.relay.sms.ui.theme.FixedTypeSize
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.delay
 import java.io.File
@@ -181,7 +182,7 @@ internal fun HdCompletionScrim(fadeFromDimmed: Boolean) {
     LaunchedEffect(Unit) {
         scrimAlpha.animateTo(
             targetValue = 0f,
-            animationSpec = tween(HD_COMPLETION_FADE_MS),
+            animationSpec = RelayMotion.defaultEffects(),
         )
     }
     if (scrimAlpha.value > 0f) {

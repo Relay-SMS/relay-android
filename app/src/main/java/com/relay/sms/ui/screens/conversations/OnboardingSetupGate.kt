@@ -15,7 +15,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -63,6 +62,7 @@ import com.relay.sms.ui.screens.onboarding.OnboardingScaffold
 import com.relay.sms.ui.screens.onboarding.OnboardingSecondaryButton
 import com.relay.sms.ui.screens.onboarding.OnboardingTrialIcon
 import com.relay.sms.ui.screens.onboarding.onboardingColors
+import com.relay.sms.ui.theme.RelayMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -381,7 +381,8 @@ internal fun OnboardingSetupGate(
         AnimatedContent(
             targetState = displayedStep,
             transitionSpec = {
-                fadeIn(tween(350)) togetherWith fadeOut(tween(250))
+                fadeIn(RelayMotion.slowEffects()) togetherWith
+                    fadeOut(RelayMotion.slowEffects())
             },
             label = "onboardingStep",
         ) { current ->

@@ -13,8 +13,6 @@ package com.relay.sms.ui.components
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -92,6 +90,7 @@ import com.relay.sms.stickers.rememberVideoImageLoader
 import com.relay.sms.stickers.videoFrameCacheKey
 import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.screens.thread.mediaSendingProgressVisible
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.bubbleIncomingColor
 import com.relay.sms.ui.theme.onBrandBlue
@@ -1053,7 +1052,7 @@ fun ImageGroupStackBubble(
     )
     // Arrival: a photo joining the stack slides up into it —
     // the deepest peek card rises from below with a subtle
-    // bounce and fades in. Driven only by [arrivalKey] changes
+    // settle and fades in (standard motion, Kristin 2026-12-26). Driven only by [arrivalKey] changes
     // after first composition.
     val arrivalProgress = remember { Animatable(1f) }
     LaunchedEffect(arrivalKey) {
@@ -1061,10 +1060,7 @@ fun ImageGroupStackBubble(
             arrivalProgress.snapTo(0f)
             arrivalProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.8f,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+                animationSpec = RelayMotion.defaultSpatial(),
             )
         }
     }

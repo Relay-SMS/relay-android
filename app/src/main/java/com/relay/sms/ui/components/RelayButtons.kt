@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.brandBluePressed
@@ -58,6 +59,7 @@ fun RelayPrimaryButton(
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.99f else 1f,
+        animationSpec = RelayMotion.fastSpatial(),
         label = "relayPrimaryPressScale",
     )
     Button(
@@ -100,6 +102,7 @@ fun RelayPillButton(
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.99f else 1f,
+        animationSpec = RelayMotion.fastSpatial(),
         label = "relayPillPressScale",
     )
     Button(
@@ -145,6 +148,7 @@ fun RelayDestructivePillButton(
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.99f else 1f,
+        animationSpec = RelayMotion.fastSpatial(),
         label = "relayDestructivePillPressScale",
     )
     val cs = MaterialTheme.colorScheme
@@ -225,6 +229,7 @@ fun RelayDestructiveButton(
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.99f else 1f,
+        animationSpec = RelayMotion.fastSpatial(),
         label = "relayDestructivePressScale",
     )
     val cs = MaterialTheme.colorScheme

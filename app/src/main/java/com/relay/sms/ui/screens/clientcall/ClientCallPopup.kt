@@ -57,6 +57,7 @@ import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.theme.BrandDanger
 import com.relay.sms.ui.theme.BrandSuccessLight
+import com.relay.sms.ui.theme.RelayMotion
 
 /**
  * Client mode — tablet calls: the incoming-call dropdown, rendered
@@ -111,8 +112,10 @@ fun ClientCallPopupOverlay(
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = popup != null && !showLock,
-            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+            enter = slideInVertically(RelayMotion.defaultSpatial()) { -it } +
+                fadeIn(RelayMotion.defaultEffects()),
+            exit = slideOutVertically(RelayMotion.defaultSpatial()) { -it } +
+                fadeOut(RelayMotion.defaultEffects()),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding(),
