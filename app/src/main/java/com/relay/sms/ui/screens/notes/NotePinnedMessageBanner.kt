@@ -52,6 +52,7 @@ import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.model.NoteMessage
 import com.relay.sms.ui.screens.thread.pinnedPreviewText
 import com.relay.sms.ui.theme.FixedTypeSize
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
@@ -213,8 +214,10 @@ fun NotePinnedBannerSlot(
 
     AnimatedVisibility(
         visible = pinnedMessage != null && pinnedAt != null,
-        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+        enter = slideInVertically(RelayMotion.defaultSpatial()) { it } +
+            fadeIn(RelayMotion.defaultEffects()),
+        exit = slideOutVertically(RelayMotion.defaultSpatial()) { -it } +
+            fadeOut(RelayMotion.defaultEffects()),
     ) {
         val pinned = lastPinned ?: return@AnimatedVisibility
         NotePinnedMessageBanner(

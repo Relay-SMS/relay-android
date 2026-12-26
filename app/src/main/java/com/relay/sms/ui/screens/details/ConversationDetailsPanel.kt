@@ -21,7 +21,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -61,6 +60,7 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -123,6 +123,7 @@ import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RoundedSquareActionButton
 import com.relay.sms.ui.components.RoundedSquareActionRow
+import com.relay.sms.ui.components.disappearingDurationLabelRes
 import com.relay.sms.ui.components.rememberAttachmentOpener
 import com.relay.sms.ui.screens.license.ProExplainDialog
 import com.relay.sms.ui.screens.license.ProPill
@@ -131,6 +132,7 @@ import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.screens.media.MediaGalleryViewModel
 import com.relay.sms.ui.screens.media.MediaTile
 import com.relay.sms.ui.screens.notes.NoteMediaTile
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -229,6 +231,19 @@ data class ConversationDetailsActions(
     val onAddToGroup: () -> Unit = {},
     val onInviteGroup: () -> Unit = {},
     val onLeaveGroup: () -> Unit = {},
+    /**
+     * Disappearing messages — the conversation's current timer in
+     * milliseconds (`null` = Off), shown as the row's subtitle.
+     * Rides the bundle like the fields above (panel parameter
+     * ceiling).
+     */
+    val disappearingDurationMs: Long? = null,
+    /**
+     * Disappearing messages — opens the duration picker. Null
+     * hides the row: a linked device (client mode) holds no timer
+     * to change, and an ended group is read-only.
+     */
+    val onDisappearingMessages: (() -> Unit)? = null,
 )
 
 /** One action in the Details rounded-square row, in display order. */
@@ -412,7 +427,7 @@ fun NoteDetailsPanel(
 
 /**
  * The shared panel shell (also Relay Official's details panel):
- * the [Dialog], the scrim, and the 300ms
+ * the [Dialog], the scrim, and the standard-motion
  * slide-in from the right / slide-out. The dialog unmounts only
  * after the slide-out finishes ([onDismiss] fires after the delay),
  * so the exit animation always plays. The content gets [onClose]
@@ -472,8 +487,8 @@ internal fun DetailsPanelShell(
         ) {
             AnimatedVisibility(
                 visible = shown && !closing,
-                enter = fadeIn(tween(PANEL_ANIMATION_MS)),
-                exit = fadeOut(tween(PANEL_ANIMATION_MS)),
+                enter = fadeIn(RelayMotion.defaultEffects()),
+                exit = fadeOut(RelayMotion.defaultEffects()),
             ) {
                 // Round 42 — the scrim stops at the bar areas (the
                 // panel's surface covers them now); taps there belong
@@ -489,8 +504,8 @@ internal fun DetailsPanelShell(
             }
             AnimatedVisibility(
                 visible = shown && !closing,
-                enter = slideInHorizontally(tween(PANEL_ANIMATION_MS)) { it },
-                exit = slideOutHorizontally(tween(PANEL_ANIMATION_MS)) { it },
+                enter = slideInHorizontally(RelayMotion.defaultSpatial()) { it },
+                exit = slideOutHorizontally(RelayMotion.defaultSpatial()) { it },
             ) {
                 content { requestClose() }
             }
@@ -1935,6 +1950,24 @@ private fun DetailsMenuGroup(
     val isPro = rememberIsPro()
     var proExplainFeature by remember { mutableStateOf<ProFeature?>(null) }
     RelaySettingsGroup {
+        // Disappearing messages first, above Schedule: the timer
+        // state reads at a glance in the subtitle (Off, or the
+        // duration), and the chevron opens the duration picker.
+        // Hidden when the thread screen passes no action (client
+        // mode, ended group).
+        val disappearingAction = actions.onDisappearingMessages
+        if (disappearingAction != null) {
+            item(onClick = disappearingAction) {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Timer,
+                    title = stringResource(R.string.details_disappearing_messages),
+                    subtitle = stringResource(
+                        disappearingDurationLabelRes(actions.disappearingDurationMs),
+                    ),
+                    chevron = true,
+                )
+            }
+        }
         item(onClick = if (canSchedule) actions.onSchedule else null) {
             RelaySettingRow(
                 iconPainter = painterResource(R.drawable.ic_schedule),
@@ -2261,10 +2294,12 @@ private fun DetailsMediaTabPill(
     val cs = MaterialTheme.colorScheme
     val containerColor by animateColorAsState(
         targetValue = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
+        animationSpec = RelayMotion.fastEffects(),
         label = "detailsMediaTabContainer",
     )
     val contentColor by animateColorAsState(
         targetValue = if (selected) cs.onPrimaryContainer else cs.onSurface,
+        animationSpec = RelayMotion.fastEffects(),
         label = "detailsMediaTabContent",
     )
     Box(

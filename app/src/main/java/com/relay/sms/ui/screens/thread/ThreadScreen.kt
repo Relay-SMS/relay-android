@@ -17,14 +17,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -194,6 +192,7 @@ import com.relay.sms.ui.components.BurstPosition
 import com.relay.sms.ui.components.CarrierCooldownBanner
 import com.relay.sms.ui.components.ComposerReplyChip
 import com.relay.sms.ui.components.ContactIntents
+import com.relay.sms.ui.components.DisappearingMessagesDialog
 import com.relay.sms.ui.components.E2eDecryptFailedRow
 import com.relay.sms.ui.components.E2eNoticeRow
 import com.relay.sms.ui.components.E2eVerificationSheet
@@ -221,6 +220,7 @@ import com.relay.sms.ui.components.ScheduleMenuActions
 import com.relay.sms.ui.components.SchedulePresetMenu
 import com.relay.sms.ui.components.SearchHighlight
 import com.relay.sms.ui.components.ThreadBackground
+import com.relay.sms.ui.components.disappearingWarningNeeded
 import com.relay.sms.ui.components.groupSenderAvatar
 import com.relay.sms.ui.components.imageGroupReveal
 import com.relay.sms.ui.components.messageOrLeaderMatchesTarget
@@ -243,6 +243,7 @@ import com.relay.sms.ui.theme.BubbleGradient
 import com.relay.sms.ui.theme.ConversationBackground
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.MessageTextSize
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.brandBluePressed
@@ -566,6 +567,23 @@ fun ThreadScreen(
         state.e2eGroupState == GroupEncryptionState.Encrypted
     val groupEnded = state.conversation?.groupLeftAt != null ||
         state.conversation?.groupBlockedAt != null
+    // Disappearing messages — this conversation encrypts as a
+    // whole: a 1:1 peer ENCRYPTED, or a group in the Encrypted
+    // state. Only then does a timer change apply to both sides;
+    // anything else is local-only and warns before turning on.
+    val disappearingEncrypted = if (state.conversation?.isGroup == true) {
+        state.e2eGroupState == GroupEncryptionState.Encrypted
+    } else {
+        state.e2ePeerState == E2ePeerState.ENCRYPTED
+    }
+    // Disappearing messages dialogs: the duration picker (from
+    // the Details row), the not-encrypted warning waiting on a
+    // picked duration, and the two refusal dialogs the ViewModel
+    // asks for by event when an encrypted change cannot apply.
+    var disappearingPickerOpen by remember { mutableStateOf(false) }
+    var pendingDisappearingWarningMs by remember { mutableStateOf<Long?>(null) }
+    var disappearingUpdateNeededOpen by remember { mutableStateOf(false) }
+    var disappearingFailedOpen by remember { mutableStateOf(false) }
     // Vault expiry policy (Kristin, 2026-12-12): a free user can see
     // this Vault conversation and move it out, but cannot message
     // inside it — the composer is replaced by a notice + PRO pill.
@@ -933,6 +951,7 @@ fun ThreadScreen(
                 .filter { it.mediaExtension != null }
             if (transfers.isEmpty()) return@mapNotNull null
             val front = transfers.firstOrNull()
+            val back = transfers.lastOrNull()
             val incomplete = transfers.filter { !it.complete }
             group.key to ChunkedGroupProgress(
                 parts = transfers.sumOf { it.parts.size },
@@ -951,6 +970,18 @@ fun ThreadScreen(
                     )
                 },
                 frontThumb = front?.let {
+                    java.io.File(
+                        context.cacheDir,
+                        "chunked_media/${it.transferId}.thumb.jpg",
+                    )
+                },
+                backPreview = back?.let {
+                    java.io.File(
+                        context.cacheDir,
+                        "chunked_media/${it.transferId}.${it.mediaExtension}",
+                    )
+                },
+                backThumb = back?.let {
                     java.io.File(
                         context.cacheDir,
                         "chunked_media/${it.transferId}.thumb.jpg",
@@ -1266,10 +1297,7 @@ fun ThreadScreen(
             }
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = EXPAND_SPILL_MS,
-                    easing = FastOutSlowInEasing,
-                ),
+                animationSpec = RelayMotion.slowSpatial(),
             )
             if (expandingImageGroupKey == key) {
                 expandingImageGroupKey = null
@@ -1900,6 +1928,13 @@ fun ThreadScreen(
                     val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(e.rawNumber)}"))
                     runCatching { context.startActivity(intent) }
                 }
+                // Disappearing messages — an encrypted timer
+                // change was refused and nothing changed locally:
+                // say why in a dialog, not a passing snackbar.
+                is ThreadViewModel.Event.DisappearingUpdateNeeded ->
+                    disappearingUpdateNeededOpen = true
+                is ThreadViewModel.Event.DisappearingFailed ->
+                    disappearingFailedOpen = true
             }
         }
     }
@@ -2532,6 +2567,15 @@ fun ThreadScreen(
                 send = send,
                 videoImageLoader =
                     com.relay.sms.stickers.rememberVideoImageLoader(),
+                // Standard-motion placement: when this tile's
+                // photo joins the stack above, the collapse
+                // slides instead of flashing (Kristin
+                // 2026-12-26).
+                modifier = Modifier.animateItem(
+                    fadeInSpec = RelayMotion.defaultEffects(),
+                    placementSpec = RelayMotion.defaultSpatial(),
+                    fadeOutSpec = RelayMotion.defaultEffects(),
+                ),
             )
         }
         // Oversized-video compression: the tile with the
@@ -2723,6 +2767,21 @@ fun ThreadScreen(
                 null
             }
             ThreadMessageItem(
+                // Media items animate placement (standard
+                // motion): a photo joining the stack above
+                // collapses this row's height, and the stack
+                // slides up into place instead of the screen
+                // flashing (Kristin 2026-12-26). Text items
+                // keep instant placement.
+                modifier = if (msg.attachments.any { !it.isAudio }) {
+                    Modifier.animateItem(
+                        fadeInSpec = RelayMotion.defaultEffects(),
+                        placementSpec = RelayMotion.defaultSpatial(),
+                        fadeOutSpec = RelayMotion.defaultEffects(),
+                    )
+                } else {
+                    Modifier
+                },
                 msg = displayMsg,
                 prev = state.messages.getOrNull(chronoIndex - 1),
                 next = state.messages.getOrNull(chronoIndex + 1),
@@ -2886,15 +2945,19 @@ fun ThreadScreen(
                 // stays usable underneath: the call is on the phone.
                 AnimatedVisibility(
                     visible = outgoingCall != null,
-                    enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                    enter = slideInVertically(RelayMotion.defaultSpatial()) { -it } +
+                        fadeIn(RelayMotion.defaultEffects()),
+                    exit = slideOutVertically(RelayMotion.defaultSpatial()) { -it } +
+                        fadeOut(RelayMotion.defaultEffects()),
                 ) {
                     lastOutgoingCall?.let { ClientCallStatusRow(phase = it.phase) }
                 }
                 AnimatedVisibility(
                     visible = pinnedMessage != null && pinnedAt != null && !threadSearchOpen,
-                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                    enter = slideInVertically(RelayMotion.defaultSpatial()) { it } +
+                        fadeIn(RelayMotion.defaultEffects()),
+                    exit = slideOutVertically(RelayMotion.defaultSpatial()) { -it } +
+                        fadeOut(RelayMotion.defaultEffects()),
                 ) {
                 val pinned = lastPinned ?: return@AnimatedVisibility
                 PinnedMessageBanner(
@@ -3042,8 +3105,8 @@ fun ThreadScreen(
         ) {
             AnimatedVisibility(
                 visible = !threadSearchOpen,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn(RelayMotion.fastEffects()),
+                exit = fadeOut(RelayMotion.fastEffects()),
             ) {
         ThreadHeader(
             title = title,
@@ -3119,8 +3182,10 @@ fun ThreadScreen(
             }
             AnimatedVisibility(
                 visible = threadSearchOpen,
-                enter = slideInHorizontally { it } + fadeIn(),
-                exit = slideOutHorizontally { it } + fadeOut(),
+                enter = slideInHorizontally(RelayMotion.defaultSpatial()) { it } +
+                    fadeIn(RelayMotion.defaultEffects()),
+                exit = slideOutHorizontally(RelayMotion.defaultSpatial()) { it } +
+                    fadeOut(RelayMotion.defaultEffects()),
             ) {
                 ThreadSearchHeader(
                     query = threadSearchQuery,
@@ -3640,8 +3705,8 @@ fun ThreadScreen(
         ) {
             AnimatedVisibility(
                 visible = showScrollDownArrow,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn(RelayMotion.fastEffects()),
+                exit = fadeOut(RelayMotion.fastEffects()),
             ) {
                 FilledTonalButton(
                     shape = RoundedCornerShape(12.dp),
@@ -4235,6 +4300,17 @@ fun ThreadScreen(
                         detailsPanelOpen = false
                         askLeave = true
                     },
+                    // Disappearing messages — the row above
+                    // Schedule, subtitle = the current timer.
+                    // Hidden on a linked device (client mode holds
+                    // no timer to change) and in an ended group
+                    // (read-only).
+                    disappearingDurationMs = detailsConversation.disappearingTimerMs,
+                    onDisappearingMessages = if (state.isClientMode || groupEnded) {
+                        null
+                    } else {
+                        { disappearingPickerOpen = true }
+                    },
                 ),
                 onDismiss = { detailsPanelOpen = false },
             )
@@ -4271,6 +4347,96 @@ fun ThreadScreen(
                 if (!executeMapOpen(pendingMapRequest, state.mapsProvider)) {
                     scope.launch { snackbarHost.showSnackbar(noAppLabel) }
                 }
+            },
+        )
+    }
+    // Disappearing messages — the duration picker from the
+    // Details row. Off applies at once; a duration applies at
+    // once in an encrypted conversation (both sides move
+    // together), and warns first in a not-encrypted one (local
+    // deletion only — the warning below).
+    if (disappearingPickerOpen) {
+        DisappearingMessagesDialog(
+            currentTimerMs = state.conversation?.disappearingTimerMs,
+            onPick = { pickedMs ->
+                disappearingPickerOpen = false
+                if (disappearingWarningNeeded(pickedMs, disappearingEncrypted)) {
+                    pendingDisappearingWarningMs = pickedMs
+                } else {
+                    viewModel.setDisappearingDuration(pickedMs, disappearingEncrypted)
+                }
+            },
+            onDismiss = { disappearingPickerOpen = false },
+        )
+    }
+    // Disappearing messages — the not-encrypted warning: turning
+    // a timer on here only deletes on this device, their copies
+    // stay. Confirm applies it locally; cancel keeps the old
+    // timer untouched.
+    pendingDisappearingWarningMs?.let { pickedMs ->
+        RelayDialog(
+            onDismissRequest = { pendingDisappearingWarningMs = null },
+            title = stringResource(R.string.details_disappearing_warning_title),
+            content = {
+                Text(
+                    stringResource(
+                        if (state.conversation?.isGroup == true) {
+                            R.string.details_disappearing_warning_group_body
+                        } else {
+                            R.string.details_disappearing_warning_body
+                        },
+                    ),
+                )
+            },
+            confirmButton = {
+                RelayPillButton(
+                    text = stringResource(R.string.details_disappearing_turn_on),
+                    onClick = {
+                        pendingDisappearingWarningMs = null
+                        viewModel.setDisappearingDuration(pickedMs, encrypted = false)
+                    },
+                )
+            },
+            dismissButton = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = { pendingDisappearingWarningMs = null },
+                )
+            },
+        )
+    }
+    // Disappearing messages — the encrypted change was refused
+    // because the peer (or a member) has not updated yet. Nothing
+    // changed locally; the dialog says so.
+    if (disappearingUpdateNeededOpen) {
+        RelayDialog(
+            onDismissRequest = { disappearingUpdateNeededOpen = false },
+            title = stringResource(R.string.details_disappearing_update_needed_title),
+            content = {
+                Text(stringResource(R.string.details_disappearing_update_needed_body))
+            },
+            confirmButton = {
+                RelayPillButton(
+                    text = stringResource(R.string.action_close),
+                    onClick = { disappearingUpdateNeededOpen = false },
+                )
+            },
+        )
+    }
+    // Disappearing messages — the encrypted change could not be
+    // sent. Nothing changed locally; the dialog says so.
+    if (disappearingFailedOpen) {
+        RelayDialog(
+            onDismissRequest = { disappearingFailedOpen = false },
+            title = stringResource(R.string.details_disappearing_messages),
+            content = {
+                Text(stringResource(R.string.details_disappearing_failed_body))
+            },
+            confirmButton = {
+                RelayPillButton(
+                    text = stringResource(R.string.action_close),
+                    onClick = { disappearingFailedOpen = false },
+                )
             },
         )
     }
@@ -5500,10 +5666,18 @@ private fun ComposingRow(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     AnimatedVisibility(
                                         visible = showMic,
-                                        enter = slideInHorizontally { it } + fadeIn() +
-                                            expandHorizontally(expandFrom = Alignment.End),
-                                        exit = slideOutHorizontally { it } + fadeOut() +
-                                            shrinkHorizontally(shrinkTowards = Alignment.End),
+                                        enter = slideInHorizontally(RelayMotion.fastSpatial()) { it } +
+                                            fadeIn(RelayMotion.fastEffects()) +
+                                            expandHorizontally(
+                                                RelayMotion.fastSpatial(),
+                                                expandFrom = Alignment.End,
+                                            ),
+                                        exit = slideOutHorizontally(RelayMotion.fastSpatial()) { it } +
+                                            fadeOut(RelayMotion.fastEffects()) +
+                                            shrinkHorizontally(
+                                                RelayMotion.fastSpatial(),
+                                                shrinkTowards = Alignment.End,
+                                            ),
                                     ) {
                                         ComposerIconButton(
                                             painter = painterResource(R.drawable.ic_camera_outline),
@@ -5672,6 +5846,7 @@ private fun SendCircleButton(
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = RelayMotion.fastSpatial(),
         label = "sendPressScale",
     )
     // The button (re)enters composition when the composer gains text: animate the
@@ -5680,11 +5855,12 @@ private fun SendCircleButton(
     LaunchedEffect(Unit) { entered = true }
     val slideOffset by animateDpAsState(
         targetValue = if (entered) 0.dp else 4.dp,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 600f),
+        animationSpec = RelayMotion.fastSpatial(),
         label = "sendSlideUp",
     )
     val slideAlpha by animateFloatAsState(
         targetValue = if (entered) 1f else 0.9f,
+        animationSpec = RelayMotion.fastEffects(),
         label = "sendSlideAlpha",
     )
     // Round 48 — blue when this thread encrypts, the plain green
@@ -5782,6 +5958,7 @@ private fun RecordingStrip(
     // gesture has a continuous color cue instead of the previous abrupt flip.
     val cancelBg by androidx.compose.animation.animateColorAsState(
         targetValue = if (cancelHinted) danger.copy(alpha = 0.12f) else cs.surfaceVariant,
+        animationSpec = RelayMotion.fastEffects(),
         label = "rec-cancel-bg",
     )
 
@@ -6243,9 +6420,6 @@ private const val LOADING_OLDER_PILL_DELAY_MS: Long = 250L
  */
 private const val EXPAND_PHASE_ONE_MS: Long = 450L
 
-/** Phase 2 spill duration: slow and fluid, no snap. */
-private const val EXPAND_SPILL_MS: Int = 1150
-
 /**
  * Frames the expansion anchor stays alive after the spill
  * settles, absorbing the reveal modifiers dropping
@@ -6492,8 +6666,10 @@ private fun StickyDatePill(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+        enter = slideInVertically(RelayMotion.fastSpatial()) { -it } +
+            fadeIn(RelayMotion.fastEffects()),
+        exit = slideOutVertically(RelayMotion.fastSpatial()) { -it } +
+            fadeOut(RelayMotion.fastEffects()),
         modifier = modifier,
     ) {
         label?.let { DatePill(label = it) }
@@ -6567,6 +6743,9 @@ private data class ChunkedGroupProgress(
     val incoming: Boolean,
     val frontPreview: java.io.File?,
     val frontThumb: java.io.File? = null,
+    /** Newest member's preview/thumb: the peek card. */
+    val backPreview: java.io.File? = null,
+    val backThumb: java.io.File? = null,
     /** Every member transfer complete (stack renders, no loader). */
     val complete: Boolean,
     /**
@@ -6691,6 +6870,9 @@ private fun CollapsedImageGroupBranch(
                 imageCount = imageGroup.imageCount,
                 frontPreview = chunkedGroupProgress.frontPreview,
                 frontThumb = chunkedGroupProgress.frontThumb,
+                backPreview = chunkedGroupProgress.backPreview,
+                backThumb = chunkedGroupProgress.backThumb,
+                arrivalKey = stackArrivalKey,
                 isIncomingGroup = isIncomingGroup,
                 transferBytes = chunkedGroupProgress.transferBytes,
                 onExpand = { onExpandImageGroup(imageGroup.key) },
@@ -6784,6 +6966,7 @@ private fun CollapsedImageGroupBranch(
 @Suppress("LongParameterList", "LongMethod")
 @Composable
 private fun ThreadMessageItem(
+    modifier: Modifier = Modifier,
     msg: Message,
     prev: Message?,
     next: Message?,
@@ -6931,7 +7114,7 @@ private fun ThreadMessageItem(
             imageGroupAttachmentExpandFractions(imageGroupExpandProgress, imageGroup, msg)
         val stackArrivalKey = rememberStackArrivalKey(msg, imageGroup, imageGroupExpanded)
         Column(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
                 .imageGroupReveal(
                     fraction = expandFraction,

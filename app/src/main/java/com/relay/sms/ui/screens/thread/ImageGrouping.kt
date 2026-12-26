@@ -245,12 +245,11 @@ private const val EXPAND_STAGGER_MAX = 0.55f
 internal fun isStackArrival(
     previousCount: Int?,
     count: Int,
-    isIncoming: Boolean,
     grouped: Boolean,
     expanded: Boolean,
 ): Boolean =
     previousCount != null && count > previousCount &&
-        isIncoming && grouped && !expanded
+        grouped && !expanded
 
 /** Photos this item represents, grouped or lone (arrival tracking). */
 internal fun stackImageCountOf(group: ImageGroup?, msg: Message): Int =
@@ -367,7 +366,7 @@ internal fun imageGroupShowStatus(
 ): Boolean = isLastOutgoingOfRun(group.last, nextAfterGroup)
 
 /**
- * Arrival slide key: a newly arrived photo joining this lone
+ * Arrival slide key: a newly arrived or newly sent photo joining this lone
  * photo/stack slides the deepest peek up into the deck
  * (ImageGroupStackBubble's arrivalKey); a stack scrolling into
  * view never animates.
@@ -389,7 +388,6 @@ internal fun rememberStackArrivalKey(
             isStackArrival(
                 previous,
                 stackImageCount,
-                msg.isIncoming,
                 imageGroup != null,
                 imageGroupExpanded,
             )

@@ -14,7 +14,6 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -118,6 +117,7 @@ import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
@@ -805,7 +805,7 @@ private fun ProCard(
         var featuresExpanded by remember { mutableStateOf(false) }
         val arrowRotation by animateFloatAsState(
             targetValue = if (featuresExpanded) 180f else 0f,
-            animationSpec = tween(durationMillis = 300),
+            animationSpec = RelayMotion.fastSpatial(),
             label = "proFeaturesArrow",
         )
         Row(
@@ -838,13 +838,13 @@ private fun ProCard(
         AnimatedVisibility(
             visible = featuresExpanded,
             enter = expandVertically(
-                animationSpec = tween(durationMillis = 300),
+                animationSpec = RelayMotion.defaultSpatial(),
                 expandFrom = Alignment.Top,
-            ) + fadeIn(animationSpec = tween(durationMillis = 300)),
+            ) + fadeIn(animationSpec = RelayMotion.defaultEffects()),
             exit = shrinkVertically(
-                animationSpec = tween(durationMillis = 300),
+                animationSpec = RelayMotion.defaultSpatial(),
                 shrinkTowards = Alignment.Top,
-            ) + fadeOut(animationSpec = tween(durationMillis = 300)),
+            ) + fadeOut(animationSpec = RelayMotion.defaultEffects()),
         ) {
             Column {
                 Spacer(Modifier.height(12.dp))

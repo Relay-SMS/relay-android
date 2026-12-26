@@ -64,6 +64,7 @@ import com.relay.sms.ui.components.EmojiPickerButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.theme.BrandDanger
 import com.relay.sms.ui.theme.MessageTextSize
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.brandBluePressed
 import com.relay.sms.ui.theme.onBrandBlue
@@ -185,10 +186,18 @@ fun NoteComposerBar(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 AnimatedVisibility(
                                     visible = showMic,
-                                    enter = slideInHorizontally { it } + fadeIn() +
-                                        expandHorizontally(expandFrom = Alignment.End),
-                                    exit = slideOutHorizontally { it } + fadeOut() +
-                                        shrinkHorizontally(shrinkTowards = Alignment.End),
+                                    enter = slideInHorizontally(RelayMotion.fastSpatial()) { it } +
+                                        fadeIn(RelayMotion.fastEffects()) +
+                                        expandHorizontally(
+                                            RelayMotion.fastSpatial(),
+                                            expandFrom = Alignment.End,
+                                        ),
+                                    exit = slideOutHorizontally(RelayMotion.fastSpatial()) { it } +
+                                        fadeOut(RelayMotion.fastEffects()) +
+                                        shrinkHorizontally(
+                                            RelayMotion.fastSpatial(),
+                                            shrinkTowards = Alignment.End,
+                                        ),
                                 ) {
                                     NoteComposerIconButton(
                                         painter = painterResource(R.drawable.ic_camera_outline),

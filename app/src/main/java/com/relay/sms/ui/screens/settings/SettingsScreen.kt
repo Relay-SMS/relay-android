@@ -10,7 +10,6 @@ package com.relay.sms.ui.screens.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -138,6 +137,7 @@ import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.security.ProtectSecretInput
 import com.relay.sms.ui.theme.RelayColors
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.util.daySeparatorLabel
@@ -370,7 +370,7 @@ fun SettingsScreen(
         },
         snackbarHost = { com.relay.sms.ui.components.RelaySnackbarHost(snackbarHost) },
     ) { padding ->
-        // Round 24 — landing ↔ sub-screen slides 300 ms, the same slide
+        // Round 24 — landing ↔ sub-screen slides on the standard slow spatial spring, the same slide
         // the other Settings sub-screens use when they enter from the
         // right. Forward (landing → sub-screen) slides in from the right;
         // back slides in from the left.
@@ -379,8 +379,8 @@ fun SettingsScreen(
             transitionSpec = {
                 val forward = targetState != null
                 val direction = if (forward) 1 else -1
-                slideInHorizontally(animationSpec = tween(300)) { it * direction } togetherWith
-                    slideOutHorizontally(animationSpec = tween(300)) { -it * direction }
+                slideInHorizontally(RelayMotion.slowSpatial()) { it * direction } togetherWith
+                    slideOutHorizontally(RelayMotion.slowSpatial()) { -it * direction }
             },
         ) { section ->
             when (section) {

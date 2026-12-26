@@ -8,7 +8,6 @@
 package com.relay.sms.ui.screens.onboarding
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
+import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 
 /**
@@ -266,7 +266,7 @@ private fun OnboardingProgress(activeStep: Int, modifier: Modifier = Modifier) {
                 } else {
                     colors.progressInactive
                 },
-                animationSpec = tween(durationMillis = 350),
+                animationSpec = RelayMotion.defaultEffects(),
                 label = "onboardingProgress$index",
             )
             Box(

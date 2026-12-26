@@ -276,7 +276,9 @@ internal fun optimisticPreviewCacheKey(file: File?): String? =
 /**
  * The instant bubble itself: the media / sticker preview at the
  * outgoing side with the transfer loader and a status pill
- * ("Processing…" for a video, "Sending…" otherwise),
+ * ("Processing…" until the real row lands and MMS dispatch
+ * actually starts, when the real bubble takes over with
+ * "Sending…"),
  * sized like the bubble that replaces it (240dp sticker, exact
  * 240x325dp media tile like the HD sending/complete card). The caption, when
  * there is one, sits under the preview inside the tile so the
@@ -288,20 +290,16 @@ internal fun OptimisticSendTile(
     videoImageLoader: ImageLoader,
     modifier: Modifier = Modifier,
 ) {
-    // Media tile = still preparing/compressing until the real
-    // row lands and sending actually starts: Processing for
-    // image and video alike (Kristin 2026-12-22); stickers and
-    // files keep Sending.
-    val sending = stringResource(
-        if (
-            send.mimeType.startsWith("video/") ||
-            (send.mimeType.startsWith("image/") && !send.isSticker)
-        ) {
-            R.string.thread_status_processing
-        } else {
-            R.string.thread_status_pending
-        },
-    )
+    // This tile exists only before the real row lands: the
+    // file is still being copied / encrypted and, on an
+    // encrypted thread, its media key is still going out —
+    // the MMS itself has not been dispatched yet. That is
+    // Processing for every kind, stickers included (Kristin
+    // 2026-12-26 filmed a sticker sitting on "Sending…" for
+    // ~24 s while the second key fragment was still leaving;
+    // the MMS then sent in ~2 s). The real PENDING row that
+    // replaces this tile is the Sending state.
+    val sending = stringResource(R.string.thread_status_processing)
     val model: Any? = send.previewFile ?: send.previewUri
     Row(
         modifier = modifier
