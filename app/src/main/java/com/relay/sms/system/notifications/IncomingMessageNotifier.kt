@@ -227,7 +227,13 @@ class IncomingMessageNotifier @Inject constructor(
             PreviewMode.WHEN_UNLOCKED, PreviewMode.NEVER -> true
         }
         val redactedPreview = context.getString(R.string.notif_preview_hidden_content)
-        val visiblePreview = if (hidePreview) redactedPreview else displayBody
+        // A sticker label shows Relay's sticker icon, never the
+        // tag emoji marker its stored preview carries.
+        val visiblePreview: CharSequence = if (hidePreview) {
+            redactedPreview
+        } else {
+            stickerNotificationText(context, displayBody)
+        }
 
         // Conversation avatar treatment: the sender's photo (or
         // initials disc) rides on the Person, and the conversation's

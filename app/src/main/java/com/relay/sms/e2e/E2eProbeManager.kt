@@ -367,6 +367,15 @@ class E2eProbeManager @Inject constructor(
 ) {
     private val probeMutex = Mutex()
 
+    // Thread-open and thread-visible both fire the profile
+    // self-heal on a first open, concurrently. The throttle
+    // clock is stamped only after an accepted send, so both
+    // racers read "due" and both sent (Kristin 2026-12-26:
+    // duplicate 23-byte profile requests 15 ms apart, counted
+    // as Status requests). Serializing the whole check+send
+    // makes the second racer see the stamped clock and wait.
+    private val profileRequestMutex = Mutex()
+
     private val clock: AutomaticSignalClock =
         signalClock ?: AutomaticSignalClock(null as java.io.File?)
 
@@ -441,6 +450,12 @@ class E2eProbeManager @Inject constructor(
      * older peer understands.
      */
     private suspend fun requestMissingProfile(conversationId: Long, address: String) {
+        profileRequestMutex.withLock {
+            requestMissingProfileLocked(conversationId, address)
+        }
+    }
+
+    private suspend fun requestMissingProfileLocked(conversationId: Long, address: String) {
         // Carrier blocking (2026-12-11): no profile-repair
         // traffic into a carrier block.
         if (carrierBlockStore?.isAutomaticBlocked() == true || settings.hydratedOrNull()?.sending?.carrierSafeMode == true) return

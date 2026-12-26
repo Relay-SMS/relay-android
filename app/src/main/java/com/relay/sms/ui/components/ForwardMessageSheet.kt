@@ -10,6 +10,7 @@ package com.relay.sms.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -189,16 +190,40 @@ fun ForwardMessageSheet(
                                 // carry a Signal pack URL.
                                 ?.let { preview ->
                                     {
-                                        Text(
-                                            if (isVideoPreview(preview)) {
-                                                stringResource(
-                                                    R.string.client_notif_media_video,
+                                        // Sticker preview: Relay's
+                                        // sticker icon, never the tag
+                                        // emoji marker.
+                                        val stickerPreview =
+                                            hideSignalPackLink(preview)
+                                                .startsWith("🏷️")
+                                        Row {
+                                            if (stickerPreview) {
+                                                Icon(
+                                                    painter = painterResource(
+                                                        R.drawable.ic_sticker,
+                                                    ),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                                    modifier = Modifier
+                                                        .padding(top = 1.dp)
+                                                        .size(16.dp),
                                                 )
-                                            } else {
-                                                hideSignalPackLink(preview)
-                                            },
-                                            maxLines = 1,
-                                        )
+                                                Spacer(Modifier.size(4.dp))
+                                            }
+                                            Text(
+                                                if (isVideoPreview(preview)) {
+                                                    stringResource(
+                                                        R.string.client_notif_media_video,
+                                                    )
+                                                } else {
+                                                    hideSignalPackLink(preview)
+                                                        .removePrefix("🏷️ ")
+                                                },
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 },
                             leadingContent = avatarContent,

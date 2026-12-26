@@ -666,6 +666,11 @@ class E2eGroupSessionManager @Inject constructor(
                 peers.laterCapabilityFlags(address).compactBinaryCapable
             }.getOrDefault(false)
         }
+        val allSlimTransferCapable = memberAddresses.all { address ->
+            runCatching {
+                peers.laterCapabilityFlags(address).slimTransferCapable
+            }.getOrDefault(false)
+        }
         for ((index, input) in files.withIndex()) {
             // Round 69 — the caption belongs to the message,
             // not to a file: only the first file's key message
@@ -686,6 +691,7 @@ class E2eGroupSessionManager @Inject constructor(
                     transfer,
                     compactKey = allCompactCapable,
                     compactBinary = allCompactBinaryCapable,
+                    slimTransfer = allSlimTransferCapable,
                 )
             ) {
                 is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file

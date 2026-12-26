@@ -329,6 +329,12 @@ data class E2ePeerEntity(
     /** True once WE sent our declaration carrying flags2 bit 3. */
     @ColumnInfo(name = "binary_media_key_announced", defaultValue = "0")
     val compactBinaryAnnounced: Boolean = false,
+    /** Slim v7 transfer envelope: peer declared flags2 bit 5. */
+    @ColumnInfo(name = "slim_transfer_capable", defaultValue = "0")
+    val slimTransferCapable: Boolean = false,
+    /** True once WE sent our declaration carrying flags2 bit 5. */
+    @ColumnInfo(name = "slim_transfer_announced", defaultValue = "0")
+    val slimTransferAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

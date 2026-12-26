@@ -161,6 +161,7 @@ class E2eMediaKeyRequester @Inject constructor(
             val payload = transferEnvelopePayload(
                 key,
                 compactBinary = flags?.compactBinaryCapable == true,
+                slimTransfer = flags?.slimTransferCapable == true,
             )
                 ?: if (flags?.compactBinaryCapable == true) {
                     E2eMediaKeyMessage.encodeBinary(key)
@@ -182,6 +183,7 @@ class E2eMediaKeyRequester @Inject constructor(
     private suspend fun transferEnvelopePayload(
         key: E2eMediaKeyMessage.MediaKey,
         compactBinary: Boolean,
+        slimTransfer: Boolean = false,
     ): ByteArray? {
         val transferId = key.transferId
         val leader = transferId?.let { mediaKeys.transferLeader(it) }
@@ -209,7 +211,12 @@ class E2eMediaKeyRequester @Inject constructor(
                 thumbB64 = null,
                 messageId = leader.messageId,
             )
-            if (compactBinary) {
+            if (slimTransfer) {
+                E2eMediaKeyMessage.encodeTransferSlim(envelope)
+                    ?: E2eMediaKeyMessage.encodeTransferBinary(envelope)
+                    ?: E2eMediaKeyMessage.encodeTransfer(envelope)
+                        .toByteArray(Charsets.UTF_8)
+            } else if (compactBinary) {
                 E2eMediaKeyMessage.encodeTransferBinary(envelope)
                     ?: E2eMediaKeyMessage.encodeTransfer(envelope)
                         .toByteArray(Charsets.UTF_8)

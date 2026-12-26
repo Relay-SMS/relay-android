@@ -1787,13 +1787,13 @@
     <string name="client_sync_paused_title">Sincronización en pausa</string>
     <string name="client_sync_paused_asleep">Este dispositivo entró en reposo.</string>
     <string name="client_sync_paused_no_response">Sin respuesta de tu teléfono.</string>
-    <string name="client_import_messages">Importar mensajes</string>
     <string name="client_notif_media_photo">Foto</string>
     <string name="client_notif_media_video">Vídeo</string>
     <string name="client_notif_media_voice">Mensaje de voz</string>
     <string name="client_notif_media_audio">Audio</string>
     <string name="client_notif_media_file">Archivo</string>
     <string name="client_notif_media_gif">GIF</string>
+    <string name="client_notif_media_sticker">🏷️ Sticker</string>
     <string name="client_contacts_error_title">No se pudieron sincronizar los contactos</string>
     <string name="client_contacts_error_no_access">Tu teléfono no puede acceder a tus contactos. Permite el acceso a los contactos en tu teléfono y vuelve a intentarlo.</string>
     <string name="client_contacts_error_default">Tu teléfono no pudo sincronizar los contactos en este momento.</string>

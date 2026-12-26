@@ -389,9 +389,10 @@ private fun HeaderBlock(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Feedback round 5 — Relay interim logo: the white chat bubble
-        // (adaptive-icon foreground vector, tail bottom-right) on a
-        // brand-blue rounded tile, the same treatment as the splash. The
-        // old upstream PNG was removed.
+        // on a brand-blue rounded tile, the same treatment as the splash.
+        // The old upstream PNG was removed. 2026-12-26 — use the white
+        // mark variant, not ic_launcher_foreground: the launcher mark is
+        // now brand blue on white, so it rendered blue-on-blue here.
         // Round 56 — the mark was way too big in the tile: the round-11
         // scale(1.8f) overshoots with the finalized round-41 mark. Measured
         // from the foreground vector, the mark spans 30→78 of the 108
@@ -407,7 +408,7 @@ private fun HeaderBlock(
             contentAlignment = Alignment.Center,
         ) {
             Image(
-                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                painter = painterResource(id = R.drawable.ic_relay_mark_white),
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()

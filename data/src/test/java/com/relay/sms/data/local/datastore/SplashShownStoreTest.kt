@@ -44,6 +44,7 @@ class SplashShownStoreTest {
                 editor
             }
             every { apply() } just Runs
+            every { commit() } returns true
         }
         val prefs: SharedPreferences = mockk {
             every { getBoolean(any(), any()) } answers {
@@ -69,7 +70,10 @@ class SplashShownStoreTest {
 
         assertThat(store.isShown).isTrue()
         verify { backing.editor.putBoolean(SplashShownStore.KEY_SHOWN, true) }
-        verify { backing.editor.apply() }
+        // commit(), not apply(): an apply() lost to process death
+        // right after onboarding left the mirror false and the
+        // loading logo never showed (Kristin 2026-12-26).
+        verify { backing.editor.commit() }
     }
 
     @Test

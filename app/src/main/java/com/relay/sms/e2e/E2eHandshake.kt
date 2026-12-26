@@ -247,6 +247,9 @@ object E2eHandshake {
     /** Flags2 bit 4: sender asks receiver to announce back even if fully announced. */
     private const val ANNOUNCE_BACK_REQUEST_FLAG: Int = 0x10
 
+    /** Flags2 bit 5: slim (v7) one-segment transfer envelope. */
+    private const val SLIM_TRANSFER_FLAG: Int = 0x20
+
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
      * Retry (round 47). A non-const val — `0x80` does not fit a Byte
@@ -418,6 +421,8 @@ object E2eHandshake {
             val compactBinaryCapable: Boolean = false,
             /** Sender requests an announce-back (flags2 bit 4). */
             val announceBackRequested: Boolean = false,
+            /** Slim v7 transfer envelope (flags2 bit 5). */
+            val slimTransferCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -518,6 +523,7 @@ object E2eHandshake {
                 (
                     GROUP_REJOIN_FLAG or TRANSFER_KEY_FLAG or
                         COMPACT_MEDIA_KEY_FLAG or COMPACT_BINARY_FLAG or
+                        SLIM_TRANSFER_FLAG or
                         (if (announceBackRequested) ANNOUNCE_BACK_REQUEST_FLAG else 0)
                     )
                     .toByte()
@@ -729,6 +735,8 @@ object E2eHandshake {
                 (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and COMPACT_BINARY_FLAG) != 0,
                 announceBackRequested =
                 (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and ANNOUNCE_BACK_REQUEST_FLAG) != 0,
+                slimTransferCapable =
+                (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and SLIM_TRANSFER_FLAG) != 0,
             )
         }
 

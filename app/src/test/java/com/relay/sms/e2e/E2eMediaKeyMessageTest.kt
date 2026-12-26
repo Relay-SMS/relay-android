@@ -105,6 +105,25 @@ class E2eMediaKeyMessageTest {
     }
 
     @Test
+    fun `binary sticker key keeps sticker identity for labels`() {
+        val rawKey = ByteArray(32) { it.toByte() }
+        val key = E2eMediaKeyMessage.MediaKey(
+            id = E2eMediaKeyMessage.derivedFileIdFromKey(rawKey),
+            key = rawKey,
+            mime = "image/png",
+            sizeBytes = 1L,
+            sha256Hex = "a".repeat(64),
+            fileName = "sticker-123-512.png",
+        )
+        val decoded = E2eMediaKeyMessage.decodeBinary(
+            E2eMediaKeyMessage.encodeBinary(key)!!,
+        )!!
+        assertThat(decoded.fileName).startsWith("sticker-")
+        assertThat(encryptedMediaPreviewLabel(decoded.fileName, decoded.mime))
+            .isEqualTo("🏷️ Sticker")
+    }
+
+    @Test
     fun `binary v5 carries caption keys and malformed bytes refuse`() {
         val rawKey = ByteArray(32) { it.toByte() }
         val captioned = E2eMediaKeyMessage.MediaKey(

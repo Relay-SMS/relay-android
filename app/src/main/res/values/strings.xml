@@ -1640,13 +1640,13 @@
     <string name="client_sync_paused_title">Sync paused</string>
     <string name="client_sync_paused_asleep">This device went to sleep.</string>
     <string name="client_sync_paused_no_response">No response from your phone.</string>
-    <string name="client_import_messages">Import messages</string>
     <string name="client_notif_media_photo">Photo</string>
     <string name="client_notif_media_video">Video</string>
     <string name="client_notif_media_voice">Voice message</string>
     <string name="client_notif_media_audio">Audio</string>
     <string name="client_notif_media_file">File</string>
     <string name="client_notif_media_gif">GIF</string>
+    <string name="client_notif_media_sticker">🏷️ Sticker</string>
     <string name="client_contacts_error_title">Couldn\'t sync contacts</string>
     <string name="client_contacts_error_no_access">Your phone can\'t access its contacts. Allow contacts access on your phone, then retry.</string>
     <string name="client_contacts_error_default">Your phone couldn\'t sync contacts right now.</string>

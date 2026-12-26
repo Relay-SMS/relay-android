@@ -44,9 +44,9 @@ import com.relay.sms.ui.theme.brandBlue
  * pointing at Re-sync. There is no sync until the user chooses,
  * and no default to fall back to. Dismissible when [onDismiss]
  * is given (Kristin 2026-12-25): a client may not want to import
- * at all, so Not now leaves the choice for the Import messages
- * button on the main conversation screen — nothing imports in
- * the meantime.
+ * at all, so Not now defers the choice to a later visit here
+ * — nothing imports in the meantime, and the main conversation
+ * screen has no import button (Kristin 2026-12-26).
  */
 @Composable
 fun SyncModePromptDialog(

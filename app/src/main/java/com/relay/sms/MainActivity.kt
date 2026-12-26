@@ -20,7 +20,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
@@ -41,12 +46,14 @@ import com.relay.sms.system.notifications.SafetyCallIntentToken
 import com.relay.sms.system.notifications.SafetyCallWarningNotifier
 import com.relay.sms.system.share.IncomingShareHolder
 import com.relay.sms.ui.AppRoot
+import com.relay.sms.ui.screens.splash.LOADING_LOGO_MIN_DISPLAY_MS
 import com.relay.sms.ui.screens.splash.LoadingLogo
 import com.relay.sms.ui.screens.splash.shouldShowLoadingLogo
 import com.relay.sms.ui.security.keepSelectedTextInApp
 import com.relay.sms.ui.theme.RelayTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -229,20 +236,31 @@ class MainActivity : FragmentActivity() {
         // intro has already been shown, read SYNCHRONOUSLY (see
         // `SplashShownStore` — the DataStore flag cannot answer
         // before the first frame, and the loading window IS that
-        // read). Constant for this activity's lifetime: the flag is
-        // only written once the intro is dismissed, which happens
-        // after loading completes.
+        // read).
         val splashShownStore = SplashShownStore(
             getSharedPreferences(SplashShownStore.PREFS_NAME, Context.MODE_PRIVATE),
         )
-        val splashAlreadyShown = splashShownStore.isShown
         // Kristin 2026-12-25 — no static loading logo before/during
         // onboarding (it preceded the smaller onboarding Lottie);
         // normal opens after onboarding show it. The OS splash icon
         // cannot be conditional, so the themes are transparent and
         // `LoadingLogo` draws the static mark in Compose, gated on
         // this synchronous mirror (see `SplashShownStore`).
-        val onboardingCompletedAtStart = splashShownStore.isOnboardingCompleted
+        // Kristin 2026-12-26 — after onboarding the logo did not
+        // show at all. Two mechanisms could do that: the mirror
+        // reading false at start (first launch after the mirror
+        // shipped, or an apply() lost to process death) with the
+        // gate frozen on that value for the activity's lifetime,
+        // and the loading window ending before the logo's first
+        // frame presented. So these are live state, seeded from
+        // the mirror and healed from settings emissions during
+        // loading (below), and the logo holds a minimum display
+        // time once eligible (see `shouldShowLoadingLogo`).
+        // Healing mid-session cannot flash the logo after
+        // onboarding completes in-session: the hold has long
+        // elapsed and loading is over by then.
+        val splashAlreadyShown = MutableStateFlow(splashShownStore.isShown)
+        val onboardingCompleted = MutableStateFlow(splashShownStore.isOnboardingCompleted)
 
         // Resolve the initial AppSettings asynchronously. The loading
         // screen below covers the read (animated logo on later opens,
@@ -302,15 +320,22 @@ class MainActivity : FragmentActivity() {
         // Kristin 2026-12-25 — keep the onboarding-completed mirror
         // (above) in sync with settings: completing onboarding (or
         // resetting it) during this session must be what the NEXT
-        // cold start reads synchronously. Also heals existing users
-        // on their first launch with the mirror (one plain loading
-        // screen, then normal). A failed settings read emits
-        // nothing here, so it can never clear a true mirror.
+        // cold start reads synchronously. Kristin 2026-12-26 — the
+        // same sync also heals THIS launch's live gate state, so an
+        // existing user whose mirror is still false gets the logo
+        // on this open (held by the minimum display time) instead
+        // of one more plain loading screen. A failed settings read
+        // emits nothing here, so it can never clear a true mirror.
         lifecycleScope.launch {
             settings.flow
-                .map { it.advanced.onboardingSetupCompleted }
+                .map { it.advanced.splashShown to it.advanced.onboardingSetupCompleted }
                 .distinctUntilChanged()
-                .collect { splashShownStore.setOnboardingCompleted(it) }
+                .collect { (shown, completed) ->
+                    splashAlreadyShown.value = shown
+                    onboardingCompleted.value = completed
+                    if (shown) splashShownStore.setShown()
+                    splashShownStore.setOnboardingCompleted(completed)
+                }
         }
 
         // The actual lock-state resolution still happens lazily — receivers / services call
@@ -387,12 +412,33 @@ class MainActivity : FragmentActivity() {
             val current by settings.flow.collectAsStateWithLifecycle(initialValue = seed)
             val repairSettled by databaseRepairState.settled.collectAsStateWithLifecycle()
             val isLoading = initial == null || !repairSettled
+            val splashShown by splashAlreadyShown.collectAsStateWithLifecycle()
+            val onboardingDone by onboardingCompleted.collectAsStateWithLifecycle()
+            // Kristin 2026-12-26 — minimum display hold: the loading
+            // window can end before the logo's first frame presents
+            // (only the plain OS splash is ever seen), so on an
+            // eligible open the logo stays up for
+            // LOADING_LOGO_MIN_DISPLAY_MS from the first presented
+            // frame. The timer runs from activity start whether or
+            // not this open is eligible: eligibility healed from
+            // settings during loading still gets the remainder of
+            // the hold, and eligibility flipping true when
+            // onboarding completes in-session cannot flash the logo
+            // because the hold elapsed long before and loading is
+            // over (see shouldShowLoadingLogo).
+            var minDisplayElapsed by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                delay(LOADING_LOGO_MIN_DISPLAY_MS)
+                minDisplayElapsed = true
+            }
             RelayTheme(appearance = current.appearance) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     if (shouldShowLoadingLogo(
                             isLoading,
-                            onboardingCompletedAtStart,
-                            splashAlreadyShown,
+                            onboardingDone,
+                            splashShown,
+                            minDisplayElapsed,
                         )
                     ) {
                         LoadingLogo()

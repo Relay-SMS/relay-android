@@ -21,15 +21,16 @@ import android.content.SharedPreferences
  * `MainActivity` needs the answer without waiting: this tiny
  * SharedPreferences mirror gives it.
  *
- * Written by `MainActivity`'s cold-start coroutine once the DataStore
- * flag is observed `true` — that coroutine already waits for exactly
- * that flag, so on every cold start it re-syncs the mirror. If the
- * two ever diverge (a process death between the two writes), the
- * next launch heals it; the only cost of a divergence is one launch
- * without the loading logo (mirror `false`, DataStore `true`) or, in
- * the other direction, one brief loading logo before the intro.
- * `SplashViewModel.markShown` only writes the DataStore flag; it
- * does not touch this mirror.
+ * Written by `MainActivity`'s settings sync once the DataStore flags
+ * are observed — on every cold start it re-syncs the mirror, and the
+ * live gate state heals from the same emission, so a diverged mirror
+ * no longer costs a plain loading screen. Writes use `commit()`, not
+ * `apply()`: Kristin reported 2026-12-26 that after onboarding the
+ * loading logo never showed, and an `apply()` lost to process death
+ * (swiping the app away right after completing onboarding) is one
+ * way the mirror stays `false`. The file is two booleans, so the
+ * synchronous write is negligible. `SplashViewModel.markShown` only
+ * writes the DataStore flag; it does not touch this mirror.
  *
  * Kristin 2026-12-25 — the same mirror also carries
  * `AdvancedSettings.onboardingSetupCompleted` ([isOnboardingCompleted]):
@@ -42,8 +43,8 @@ import android.content.SharedPreferences
  * re-syncs it from every settings emission, so completing (or
  * resetting) onboarding is reflected on the next cold start. On
  * the first launch after this mirror ships, existing users have
- * no value yet and get one plain-background loading screen; the
- * sync heals it for every launch after.
+ * no value yet; the sync heals the live gate during that same
+ * loading window, so they still get the logo on that open.
  *
  * The mirror is cleared wherever the DataStore flag is reset to
  * `false` — "Reset all settings" and "Delete my data" (both
@@ -86,7 +87,7 @@ class SplashShownStore(private val prefs: SharedPreferences) {
 
     /** Records that the first-open intro has been shown. */
     fun setShown() {
-        prefs.edit().putBoolean(KEY_SHOWN, true).apply()
+        prefs.edit().putBoolean(KEY_SHOWN, true).commit()
     }
 
     /** Whether onboarding has been completed (see class doc). */
@@ -95,7 +96,7 @@ class SplashShownStore(private val prefs: SharedPreferences) {
 
     /** Records the onboarding-completed state from settings. */
     fun setOnboardingCompleted(completed: Boolean) {
-        prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
+        prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).commit()
     }
 
     /** Forgets the flags — the next launch is a first open again. */

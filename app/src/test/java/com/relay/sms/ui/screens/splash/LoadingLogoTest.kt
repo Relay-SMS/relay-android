@@ -12,10 +12,13 @@ import org.junit.jupiter.api.Test
 
 /**
  * Kristin 2026-12-25 — the static loading logo shows only on
- * normal opens: while loading AND onboarding complete AND the
- * first-open intro already shown. Before/during onboarding the
- * loading screen stays a plain background, so no static mark sits
- * in front of the smaller onboarding Lottie/steps.
+ * normal opens: onboarding complete AND the first-open intro
+ * already shown, while loading or within the minimum display
+ * hold. Before/during onboarding the loading screen stays a plain
+ * background, so no static mark sits in front of the smaller
+ * onboarding Lottie/steps. Kristin 2026-12-26 — after onboarding
+ * no logo showed at all: the loading window can end before the
+ * logo's first frame presents, hence the hold.
  *
  * Pure Kotlin, no coroutines — block bodies, so every assertion
  * ends the test with a void statement (JUnit silently skips a
@@ -30,6 +33,7 @@ class LoadingLogoTest {
                 isLoading = true,
                 onboardingCompleted = true,
                 splashAlreadyShown = true,
+                minDisplayElapsed = true,
             ),
         ).isTrue()
     }
@@ -41,6 +45,7 @@ class LoadingLogoTest {
                 isLoading = true,
                 onboardingCompleted = false,
                 splashAlreadyShown = true,
+                minDisplayElapsed = true,
             ),
         ).isFalse()
     }
@@ -52,6 +57,7 @@ class LoadingLogoTest {
                 isLoading = true,
                 onboardingCompleted = false,
                 splashAlreadyShown = false,
+                minDisplayElapsed = true,
             ),
         ).isFalse()
     }
@@ -63,6 +69,31 @@ class LoadingLogoTest {
                 isLoading = true,
                 onboardingCompleted = true,
                 splashAlreadyShown = false,
+                minDisplayElapsed = true,
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `logo held after loading finished until minimum display elapses`() {
+        assertThat(
+            shouldShowLoadingLogo(
+                isLoading = false,
+                onboardingCompleted = true,
+                splashAlreadyShown = true,
+                minDisplayElapsed = false,
+            ),
+        ).isTrue()
+    }
+
+    @Test
+    fun `hold never shows logo before onboarding is complete`() {
+        assertThat(
+            shouldShowLoadingLogo(
+                isLoading = false,
+                onboardingCompleted = false,
+                splashAlreadyShown = true,
+                minDisplayElapsed = false,
             ),
         ).isFalse()
     }
@@ -74,6 +105,7 @@ class LoadingLogoTest {
                 isLoading = false,
                 onboardingCompleted = true,
                 splashAlreadyShown = true,
+                minDisplayElapsed = true,
             ),
         ).isFalse()
     }

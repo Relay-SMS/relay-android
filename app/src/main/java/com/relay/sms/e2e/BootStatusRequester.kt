@@ -323,8 +323,12 @@ class BootStatusRequester @Inject constructor(
             return false
         }
         if (knownUpdatedAtMs == 0L) {
+            // Presence flag follows the user's presence
+            // toggle: extras off must not ask the peer for a
+            // presence answer as a side effect of a profile
+            // repair (Kristin 2026-12-26, extras off).
             val packet = BootStatusRequestPacket.encode(
-                presenceRequested = true,
+                presenceRequested = current.encryption.presenceIndicators,
                 readRequested = false,
                 profileRequested = true,
             )

@@ -1528,6 +1528,20 @@ object Migrations {
         }
     }
 
+    /** Slim v7 transfer envelope capability (flags2 bit 5) on e2e_peers. */
+    val MIGRATION_52_53: Migration = object : Migration(52, 53) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `slim_transfer_capable` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `slim_transfer_announced` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1580,5 +1594,6 @@ object Migrations {
         MIGRATION_49_50,
         MIGRATION_50_51,
         MIGRATION_51_52,
+        MIGRATION_52_53,
     )
 }

@@ -271,4 +271,62 @@ class CompactBinaryPacketsTest {
         ).isNull()
         assertThat(E2eMediaKeyMessage.expandTransfer(decoded)).hasSize(20)
     }
+
+    @Test
+    fun `slim transfer envelope fits one segment for an HD photo`() {
+        // Kristin 2026-12-26: HD photo, 2 MMS, media key still
+        // 2 SMS segments with compact binary declared — the v6
+        // envelope spells out the 32-hex transfer id, the
+        // 60-char leader name embedding it, and the 16-byte
+        // message UUID. V7 derives all three.
+        val tid = "0123456789abcdef0123456789abcdef"
+        val transfer = E2eMediaKeyMessage.TransferKey(
+            transferId = "media:$tid",
+            master = ByteArray(32) { (it * 5).toByte() },
+            total = 2,
+            mime = "image/jpeg",
+            leaderName = "relay-media-$tid-1-of-2.jpg.part",
+            chunkBytes = 220 * 1024,
+            totalSizeBytes = 460_000,
+            messageId = java.util.UUID.nameUUIDFromBytes(
+                "relay-media-delete:$tid".toByteArray(Charsets.UTF_8),
+            ).toString(),
+        )
+        val slim = E2eMediaKeyMessage.encodeTransferSlim(transfer)
+        assertThat(slim).isNotNull()
+        assertThat(slim!!.size).isEqualTo(53)
+        assertThat(segments(slim.size)).isEqualTo(1)
+        // The v6 form of the same envelope is two segments.
+        assertThat(
+            segments(E2eMediaKeyMessage.encodeTransferBinary(transfer)!!.size),
+        ).isEqualTo(2)
+
+        val decoded = E2eMediaKeyMessage.decodeTransferBinary(slim)
+        assertThat(decoded).isNotNull()
+        assertThat(decoded!!.transferId).isEqualTo(transfer.transferId)
+        assertThat(decoded.master).isEqualTo(transfer.master)
+        assertThat(decoded.total).isEqualTo(2)
+        assertThat(decoded.mime).isEqualTo("image/jpeg")
+        assertThat(decoded.leaderName).isEqualTo(transfer.leaderName)
+        assertThat(decoded.chunkBytes).isEqualTo(220 * 1024)
+        assertThat(decoded.messageId).isEqualTo(transfer.messageId)
+        assertThat(E2eMediaKeyMessage.expandTransfer(decoded)).hasSize(2)
+
+        // A caption cannot ride slim: null, sender falls back
+        // to v6 (which carries the raw caption envelope).
+        val captioned = transfer.copyWith(caption = "aGVsbG8=", thumb = null)
+        assertThat(E2eMediaKeyMessage.encodeTransferSlim(captioned)).isNull()
+        // A non-canonical leader name cannot be derived: null.
+        val renamed = E2eMediaKeyMessage.TransferKey(
+            transferId = transfer.transferId,
+            master = transfer.master,
+            total = 2,
+            mime = "image/jpeg",
+            leaderName = "holiday-$tid-1-of-2.jpg.part",
+            chunkBytes = 220 * 1024,
+        )
+        assertThat(E2eMediaKeyMessage.encodeTransferSlim(renamed)).isNull()
+        // Malformed slim refuses.
+        assertThat(E2eMediaKeyMessage.decodeTransferSlim(slim.copyOf(52))).isNull()
+    }
 }

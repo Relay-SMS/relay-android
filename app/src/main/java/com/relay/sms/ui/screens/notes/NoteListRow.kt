@@ -213,9 +213,26 @@ fun NoteRow(
                             )
                             val videoPreview = draftText.isNullOrBlank() &&
                                 isVideoPreview(preview)
+                            // Sticker preview: Relay's sticker icon,
+                            // never the tag emoji marker, matching
+                            // the conversation row.
+                            val stickerPreview = draftText.isNullOrBlank() &&
+                                preview.startsWith("🏷️")
                             if (videoPreview) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_videocam),
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .align(Alignment.Top)
+                                        .padding(top = 1.dp)
+                                        .size(16.dp),
+                                )
+                                Spacer(Modifier.size(4.dp))
+                            }
+                            if (stickerPreview) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sticker),
                                     contentDescription = null,
                                     tint = cs.onSurfaceVariant,
                                     modifier = Modifier
@@ -230,6 +247,8 @@ fun NoteRow(
                                     stringResource(R.string.conversations_draft_prefix, draftText)
                                 } else if (videoPreview) {
                                     stringResource(R.string.client_notif_media_video)
+                                } else if (stickerPreview) {
+                                    preview.removePrefix("🏷️ ")
                                 } else if (preview.isBlank() && note.lastMessageAt != null) {
                                     stringResource(R.string.conversations_preview_attachment)
                                 } else {

@@ -211,6 +211,13 @@ class E2eMediaCaptionRestorerTest {
             .isEqualTo("🖼️ Photo")
         assertThat(encryptedMediaPreviewLabel("doc.pdf", "application/pdf"))
             .isEqualTo("📎 doc.pdf")
+        // Generated relay-media names never show verbatim.
+        assertThat(
+            encryptedMediaPreviewLabel(
+                "relay-media-37686d71473ca48c.png",
+                "image/png",
+            ),
+        ).isEqualTo("🖼️ Photo")
     }
 
     @Test

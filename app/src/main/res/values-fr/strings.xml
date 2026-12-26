@@ -1762,13 +1762,13 @@
     <string name="client_sync_paused_title">Synchronisation en pause</string>
     <string name="client_sync_paused_asleep">Cet appareil s\'est mis en veille.</string>
     <string name="client_sync_paused_no_response">Aucune réponse de votre téléphone.</string>
-    <string name="client_import_messages">Importer les messages</string>
     <string name="client_notif_media_photo">Photo</string>
     <string name="client_notif_media_video">Vidéo</string>
     <string name="client_notif_media_voice">Message vocal</string>
     <string name="client_notif_media_audio">Audio</string>
     <string name="client_notif_media_file">Fichier</string>
     <string name="client_notif_media_gif">GIF</string>
+    <string name="client_notif_media_sticker">🏷️ Sticker</string>
     <string name="client_contacts_error_title">Impossible de synchroniser les contacts</string>
     <string name="client_contacts_error_no_access">Votre téléphone ne peut pas accéder à vos contacts. Autorisez l\'accès aux contacts sur votre téléphone, puis réessayez.</string>
     <string name="client_contacts_error_default">Votre téléphone n\'a pas pu synchroniser les contacts pour le moment.</string>

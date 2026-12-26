@@ -15,6 +15,7 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.repository.SyncedMessageResult
 import com.relay.sms.data.stickers.gifPreviewLabel
 import com.relay.sms.data.stickers.parseChunkTransfer
+import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.sync.SyncedAttachment
 import com.relay.sms.sync.SyncedMessage
@@ -167,9 +168,9 @@ class ClientNotificationRelay @Inject constructor(
  * message; anything else unrecognized reads as a file. Null when the
  * message has no attachments at all.
  *
- * No sticker label: an ordinary sticker still arrives as an image
- * attachment here, and chunked stickers are labelled by the chunk
- * gate on completion.
+ * A sticker reads 🏷️ Sticker (Kristin 2026-12-26): the synced
+ * attachment keeps its `sticker-` name, and a chunked sticker's
+ * chunk label says so too — never Photo, never a file name.
  */
 internal enum class MediaLabel(@StringRes val resId: Int) {
     PHOTO(R.string.client_notif_media_photo),
@@ -178,6 +179,7 @@ internal enum class MediaLabel(@StringRes val resId: Int) {
     AUDIO(R.string.client_notif_media_audio),
     FILE(R.string.client_notif_media_file),
     GIF(R.string.client_notif_media_gif),
+    STICKER(R.string.client_notif_media_sticker),
 }
 
 /** Client mode C4 — the media label for a text-less message (see [MediaLabel]). */
@@ -186,6 +188,8 @@ internal fun mediaLabelFor(attachments: List<SyncedAttachment>): MediaLabel? {
     val mime = attachment.mimeType.lowercase(Locale.ROOT)
     val chunkLabel = parseChunkTransfer(attachment.fileName)?.label
     return when {
+        stickerPreviewLabel(attachment.fileName, mime) != null ->
+            MediaLabel.STICKER
         chunkLabel == "🎞️ Video" -> MediaLabel.VIDEO
         chunkLabel == "🖼️ Photo" -> MediaLabel.PHOTO
         gifPreviewLabel(attachment.fileName, mime) != null -> MediaLabel.GIF

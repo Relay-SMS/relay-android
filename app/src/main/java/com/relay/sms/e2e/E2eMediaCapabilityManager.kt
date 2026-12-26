@@ -166,7 +166,7 @@ class E2eMediaCapabilityManager @Inject constructor(
     ): Boolean {
         return runCatching {
             if (peers.state(address) != E2ePeerState.ENCRYPTED) return@runCatching false
-            val peerCapable = peers.laterCapabilityFlags(address).compactBinaryCapable
+            val peerCapable = peers.laterCapabilityFlags(address).slimTransferCapable
             if (!isFullyAnnounced(address)) {
                 // Ask for announce-back whenever the peer has
                 // not declared compact binary: a plain
@@ -251,6 +251,7 @@ class E2eMediaCapabilityManager @Inject constructor(
         transferKeyCapable: Boolean = false,
         compactMediaKeyCapable: Boolean = false,
         compactBinaryCapable: Boolean = false,
+        slimTransferCapable: Boolean = false,
         announceBackRequested: Boolean = false,
         channel: HandshakeChannel? = null,
     ) {
@@ -286,6 +287,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 transferKeyCapable = transferKeyCapable || existing.transferKeyCapable,
                 compactMediaKeyCapable = compactMediaKeyCapable || existing.compactMediaKeyCapable,
                 compactBinaryCapable = compactBinaryCapable || existing.compactBinaryCapable,
+                slimTransferCapable = slimTransferCapable || existing.slimTransferCapable,
                 now = now,
             )
             Timber.i(
@@ -295,7 +297,8 @@ class E2eMediaCapabilityManager @Inject constructor(
                     "avatarMms=$avatarMmsCapable, groupLeave=$groupLeaveCapable, " +
                     "groupRejoin=$groupRejoinCapable, transferKey=$transferKeyCapable, " +
                     "compactMediaKey=$compactMediaKeyCapable, " +
-                    "compactBinary=$compactBinaryCapable)",
+                    "compactBinary=$compactBinaryCapable, " +
+                    "slimTransfer=$slimTransferCapable)",
             )
             // No receipt event here: [E2eHandshakeHandler] already
             // recorded this packet under `e2e-capability-received`
@@ -324,7 +327,8 @@ class E2eMediaCapabilityManager @Inject constructor(
             later.editDeleteAnnounced && later.mediaDeleteAnnounced &&
             later.avatarMmsAnnounced && later.groupLeaveAnnounced &&
             later.groupRejoinAnnounced && later.transferKeyAnnounced &&
-            later.compactMediaKeyAnnounced && later.compactBinaryAnnounced
+            later.compactMediaKeyAnnounced && later.compactBinaryAnnounced &&
+            later.slimTransferAnnounced
     }
 
     /**
@@ -388,6 +392,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 transferKeyAnnounced = true,
                 compactMediaKeyAnnounced = true,
                 compactBinaryAnnounced = true,
+                slimTransferAnnounced = true,
                 now = now,
             )
             Timber.i("E2E: capability declaration sent")

@@ -106,7 +106,9 @@ private fun composePreviewSubtitle(preview: String?): String? =
         if (isVideoPreview(it)) {
             stringResource(R.string.client_notif_media_video)
         } else {
-            it
+            // Text-only subtitle: strip the sticker tag marker
+            // (the icon surfaces are the conversation/note rows).
+            it.removePrefix("🏷️ ")
         }
     }
 

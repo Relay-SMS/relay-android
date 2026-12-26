@@ -284,19 +284,28 @@ class E2eMediaCaptionRestorer @Inject constructor(
  * sides read alike. Stickers and chunk transfers keep their
  * own labels.
  */
-internal fun encryptedMediaPreviewLabel(fileName: String?, mime: String): String =
-    stickerPreviewLabel(fileName, mime)
+internal fun encryptedMediaPreviewLabel(fileName: String?, mime: String): String {
+    // A generated relay-media name (synthesized by the binary
+    // key decode, or an older sender's part name) is never a
+    // label: Kristin saw "🖼️ relay-media-<hash>.png" in a
+    // sticker notification (2026-12-26). The kind word stands
+    // in; sticker identity now rides the key's sticker flag.
+    val displayName = fileName?.takeUnless {
+        it.startsWith("relay-media-", ignoreCase = true)
+    }
+    return stickerPreviewLabel(fileName, mime)
         ?: gifPreviewLabel(fileName, mime)
         ?: parseChunkTransfer(fileName)?.label
         ?: when {
             mime.startsWith("image/", ignoreCase = true) ->
-                "🖼️ " + (fileName ?: "Photo")
+                "🖼️ " + (displayName ?: "Photo")
             mime.startsWith("video/", ignoreCase = true) ->
-                "🎞️ " + (fileName ?: "Video")
+                "🎞️ " + (displayName ?: "Video")
             mime.startsWith("audio/", ignoreCase = true) ->
-                "🎤 " + (fileName ?: "Audio")
+                "🎤 " + (displayName ?: "Audio")
             mime.equals("text/x-vcard", ignoreCase = true) ||
                 mime.equals("text/vcard", ignoreCase = true) ->
-                "👤 " + (fileName ?: "Contact")
-            else -> "📎 " + (fileName ?: "Attachment")
+                "👤 " + (displayName ?: "Contact")
+            else -> "📎 " + (displayName ?: "Attachment")
         }
+}

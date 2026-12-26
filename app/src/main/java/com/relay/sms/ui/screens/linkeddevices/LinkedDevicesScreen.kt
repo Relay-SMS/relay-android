@@ -688,8 +688,9 @@ private fun ClientLinkedDevicesScreen(
     // linking (and after a Re-sync). It waits for the QR to close:
     // the prompt belongs to the connected state, not the pairing
     // flow. Not now defers it for this visit (Kristin 2026-12-25):
-    // nothing imports until the user chooses, here or from the
-    // Import messages button on the main conversation screen.
+    // nothing imports until the user chooses here; the main
+    // conversation screen offers no import button (Kristin
+    // 2026-12-26), so the prompt returns on the next visit.
     var syncPromptDismissed by remember { mutableStateOf(false) }
     if (syncUi.phase == ClientSyncPhase.Prompting && !qrOpen && !syncPromptDismissed) {
         SyncModePromptDialog(

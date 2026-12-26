@@ -315,6 +315,18 @@ interface E2ePeerDao {
     )
     suspend fun setCompactBinaryAnnounced(address: String, announced: Boolean, updatedAt: Long)
 
+    @Query(
+        "UPDATE e2e_peers SET slim_transfer_capable = :capable, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setSlimTransferCapable(address: String, capable: Boolean, updatedAt: Long)
+
+    @Query(
+        "UPDATE e2e_peers SET slim_transfer_announced = :announced, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setSlimTransferAnnounced(address: String, announced: Boolean, updatedAt: Long)
+
     /**
      * Round 48 — records the channel our outbound handshake
      * packets provably used for this peer (`DATA_SMS` /

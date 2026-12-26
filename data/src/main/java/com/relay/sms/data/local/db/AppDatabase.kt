@@ -401,6 +401,6 @@ abstract class AppDatabase : RoomDatabase() {
         //   of them is a conversations/messages row, so no SMS path
         //   (probe, presence, send, smart filter, backup, sync) can
         //   ever see an announcement.
-        const val SCHEMA_VERSION = 52
+        const val SCHEMA_VERSION = 53
     }
 }

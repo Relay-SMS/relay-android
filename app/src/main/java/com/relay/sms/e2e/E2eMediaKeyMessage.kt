@@ -9,6 +9,7 @@ package com.relay.sms.e2e
 
 import com.relay.sms.core.crypto.AeadCipher
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.stickers.isStickerSend
 import com.relay.sms.domain.e2e.CompactBinaryCodec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -592,6 +593,16 @@ object E2eMediaKeyMessage {
     /** flags bit 2 (v5 / transfer): a raw thumbnail envelope follows. */
     private const val BINARY_FLAG_THUMB: Int = 0x04
 
+    /**
+     * flags bit 3 (single-file only): the file is a sticker.
+     * The binary form carries no filename, so without this bit
+     * the receiver synthesized `relay-media-<id>.png` and the
+     * notification/list preview showed that long generated
+     * name as a photo instead of 🏷️ Sticker (Kristin
+     * 2026-12-26). No extra bytes — the key stays one segment.
+     */
+    private const val BINARY_FLAG_STICKER: Int = 0x08
+
     /** Largest raw caption envelope accepted (caption cap + AEAD overhead). */
     private const val MAX_CAPTION_ENVELOPE_BYTES: Int = MAX_CAPTION_BYTES + 64
 
@@ -636,6 +647,9 @@ object E2eMediaKeyMessage {
         if (mid != null) flags = flags or BINARY_FLAG_MESSAGE_ID
         if (caption.isNotEmpty()) flags = flags or BINARY_FLAG_CAPTION
         if (thumb.isNotEmpty()) flags = flags or BINARY_FLAG_THUMB
+        if (isStickerSend(key.fileName, key.mime)) {
+            flags = flags or BINARY_FLAG_STICKER
+        }
         val version = if (caption.isEmpty() && thumb.isEmpty()) {
             BINARY_FORMAT_VERSION
         } else {
@@ -671,7 +685,8 @@ object E2eMediaKeyMessage {
         val reader = CompactBinaryCodec.Reader(bytes)
         reader.tag()
         val flags = reader.byte() ?: return null
-        val knownFlags = BINARY_FLAG_MESSAGE_ID or BINARY_FLAG_CAPTION or BINARY_FLAG_THUMB
+        val knownFlags = BINARY_FLAG_MESSAGE_ID or BINARY_FLAG_CAPTION or
+            BINARY_FLAG_THUMB or BINARY_FLAG_STICKER
         if (flags and knownFlags.inv() != 0) return null
         if (version == BINARY_FORMAT_VERSION &&
             flags and (BINARY_FLAG_CAPTION or BINARY_FLAG_THUMB) != 0
@@ -696,7 +711,16 @@ object E2eMediaKeyMessage {
             mime = mime,
             sizeBytes = 0L,
             sha256Hex = TRANSFER_SHA256,
-            fileName = "relay-media-$id." + mime.substringAfter('/'),
+            // A sticker key synthesizes a `sticker-` name so
+            // every label site (notification, list preview,
+            // client sync) reads 🏷️ Sticker; anything else
+            // keeps the generated relay-media name, which
+            // label sites must never show verbatim.
+            fileName = if (flags and BINARY_FLAG_STICKER != 0) {
+                "sticker-$id." + mime.substringAfter('/')
+            } else {
+                "relay-media-$id." + mime.substringAfter('/')
+            },
             captionB64 = caption.takeIf { it.isNotEmpty() }
                 ?.let { Base64.getEncoder().encodeToString(it) },
             thumbB64 = thumb.takeIf { it.isNotEmpty() }
@@ -722,7 +746,7 @@ object E2eMediaKeyMessage {
         return reader.bytes(length.toInt())
     }
 
-    private fun hexToBytes(hex: String): ByteArray =
+    internal fun hexToBytes(hex: String): ByteArray =
         ByteArray(hex.length / 2) { i ->
             hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
         }
@@ -836,7 +860,7 @@ object E2eMediaKeyMessage {
 
     private const val BINARY_FLAG_TOTAL_SIZE: Int = 0x08
     private const val BINARY_FLAG_MIME_TEXT: Int = 0x10
-    private val TRANSFER_KINDS: List<String> = listOf("media", "sticker", "pack")
+    internal val TRANSFER_KINDS: List<String> = listOf("media", "sticker", "pack")
 
     /** Encode the binary transfer envelope; null when it cannot ride binary. */
     @Suppress("ReturnCount")
@@ -880,6 +904,11 @@ object E2eMediaKeyMessage {
     /** Decode the binary transfer envelope; null on anything malformed. */
     @Suppress("ReturnCount", "ComplexCondition")
     fun decodeTransferBinary(bytes: ByteArray): TransferKey? {
+        if (bytes.isNotEmpty() &&
+            (bytes[0].toInt() and 0xFF) == SLIM_TRANSFER_FORMAT_VERSION
+        ) {
+            return decodeTransferSlim(bytes)
+        }
         if (bytes.isEmpty() ||
             (bytes[0].toInt() and 0xFF) != BINARY_TRANSFER_FORMAT_VERSION
         ) {
@@ -1010,7 +1039,7 @@ object E2eMediaKeyMessage {
         runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
             ?: runCatching { Base64.getUrlDecoder().decode(encoded) }.getOrNull()
 
-    private fun mimeCode(mime: String): String = when (mime) {
+    internal fun mimeCode(mime: String): String = when (mime) {
         "image/jpeg" -> "j"
         "image/png" -> "p"
         "image/webp" -> "w"
@@ -1021,7 +1050,7 @@ object E2eMediaKeyMessage {
         else -> mime
     }
 
-    private fun mimeFromCode(code: String): String = when (code) {
+    internal fun mimeFromCode(code: String): String = when (code) {
         "j" -> "image/jpeg"
         "p" -> "image/png"
         "w" -> "image/webp"

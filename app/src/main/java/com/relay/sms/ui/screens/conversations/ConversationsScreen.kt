@@ -758,7 +758,6 @@ fun ConversationsScreen(
                 archived = archived,
                 onRetry = viewModel::retryClientSync,
                 onResume = viewModel::resumeClientSync,
-                onChooseSyncMode = viewModel::chooseClientSyncMode,
             )
             // Return import (default SMS role regained): small HD
             // loader bar over the list while the system store

@@ -112,6 +112,7 @@ class E2eMediaFilePreparer @Inject constructor(
         transfer: TransferContext? = null,
         compactKey: Boolean = false,
         compactBinary: Boolean = false,
+        slimTransfer: Boolean = false,
     ): PrepareOneResult {
         val plaintext = runCatching { input.file.readBytes() }.getOrNull()
         return when {
@@ -232,6 +233,13 @@ class E2eMediaFilePreparer @Inject constructor(
                                     E2eMediaKeyMessage.encode(mediaKey)
                                         .toByteArray(Charsets.UTF_8)
                                 !transfer.sendEnvelope -> ByteArray(0)
+                                slimTransfer -> E2eMediaKeyMessage.encodeTransferSlim(
+                                    transferKey!!.copyWith(captionB64, thumbB64),
+                                ) ?: E2eMediaKeyMessage.encodeTransferBinary(
+                                    transferKey.copyWith(captionB64, thumbB64),
+                                ) ?: E2eMediaKeyMessage.encodeTransfer(
+                                    transferKey.copyWith(captionB64, thumbB64),
+                                ).toByteArray(Charsets.UTF_8)
                                 compactBinary -> E2eMediaKeyMessage.encodeTransferBinary(
                                     transferKey!!.copyWith(captionB64, thumbB64),
                                 ) ?: E2eMediaKeyMessage.encodeTransfer(

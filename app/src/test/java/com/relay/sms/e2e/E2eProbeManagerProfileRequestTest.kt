@@ -19,6 +19,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -129,6 +130,29 @@ class E2eProbeManagerProfileRequestTest {
         manager.onThreadVisible(11L)
         advanceUntilIdle()
         assertThat(calls).isEqualTo(2)
+    }
+
+    @Test
+    fun `concurrent open and visible triggers send one request`() = runTest {
+        var calls = 0
+        val requester = mockk<BootStatusRequester>()
+        coEvery {
+            requester.requestProfile(any(), any(), any(), any(), any())
+        } coAnswers {
+            calls++
+            // Hold the first send open so the second trigger
+            // races it, as thread-open + thread-visible do on
+            // a first open (duplicate requests 15 ms apart).
+            delay(1_000L)
+            true
+        }
+        val manager = manager(this, requester)
+
+        manager.onThreadVisible(11L)
+        manager.onThreadVisible(11L)
+        advanceUntilIdle()
+
+        assertThat(calls).isEqualTo(1)
     }
 
     private companion object {

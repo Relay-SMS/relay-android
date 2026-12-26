@@ -221,6 +221,7 @@ class E2eMediaGateImpl @Inject constructor(
                         transfer,
                         compactKey = peerFlags?.compactMediaKeyCapable == true,
                         compactBinary = peerFlags?.compactBinaryCapable == true,
+                        slimTransfer = peerFlags?.slimTransferCapable == true,
                     )
                 ) {
                     is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file
