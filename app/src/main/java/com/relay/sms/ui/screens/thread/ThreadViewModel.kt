@@ -254,10 +254,16 @@ class ThreadViewModel @Inject constructor(
      * is when the last real keystroke landed, so the client-mode
      * heartbeat can STOP the signal after 5 s of idle instead of
      * heartbeating forever while a non-empty draft sits untouched
-     * (hub mode never reads it). All four are touched only from
-     * [onTypingDraftChanged] / [stopTyping] / [armTypingHeartbeat].
+     * (hub mode never reads it). [typingStartPendingJob] is the
+     * delayed SMS START counting down its sustained-typing
+     * window ([TypingIndicatorPolicy.SMS_START_DELAY_MS]): while
+     * it runs no packet is out yet, and emptying / sending /
+     * leaving cancels it so a quick reply costs no typing SMS.
+     * All five are touched only from [onTypingDraftChanged] /
+     * [stopTyping] / [armTypingHeartbeat].
      */
     private var typingActive = false
+    private var typingStartPendingJob: Job? = null
     private var typingHeartbeatJob: Job? = null
     private var typingLastSentAtMs: Long = 0L
     private var typingLastKeystrokeAtMs: Long = 0L
@@ -1086,6 +1092,14 @@ class ThreadViewModel @Inject constructor(
          */
         val peerViewingLiveRead: Boolean = false,
         /**
+         * Direct extras: `true` while this 1:1 peer has a live
+         * WebRTC data channel carrying typing/presence/read.
+         * The header appends a small "Direct" marker; messages
+         * and media still travel by SMS/MMS. Always `false` in
+         * groups and client mode (the hub owns the channel).
+         */
+        val directExtrasConnected: Boolean = false,
+        /**
          * E2E — this conversation's in-thread notices (activation /
          * key change), oldest first. The screen interleaves them with
          * the messages by date ([com.relay.sms.e2e.E2eThreadNotices]).
@@ -1461,6 +1475,23 @@ class ThreadViewModel @Inject constructor(
         // thread is open re-resolves the header photo and the
         // cached group sender names (see [observeContactChanges]).
         observeContactChanges()
+        // Direct extras: mirror this peer's channel state for
+        // the header marker. Resolved via entry point; a
+        // missing manager (JVM tests) leaves it false.
+        viewModelScope.launch {
+            val manager = directExtrasManagerOrNull() ?: return@launch
+            manager.states.collect { states ->
+                val address = _state.value.conversation
+                    ?.takeIf { !it.isGroup && it.addresses.size == 1 }
+                    ?.addresses?.firstOrNull()?.raw
+                val connected = address != null &&
+                    states[address.canonicalPhone()] ==
+                    com.relay.sms.direct.DirectExtrasPolicy.ConnectionState.CONNECTED
+                if (_state.value.directExtrasConnected != connected) {
+                    _state.update { it.copy(directExtrasConnected = connected) }
+                }
+            }
+        }
         // v1.12.0 — propage `isPanicDecoy` dans le state pour gater
         // l'overflow item "Déplacer vers le coffre" côté UI.
         viewModelScope.launch {
@@ -2554,55 +2585,142 @@ class ThreadViewModel @Inject constructor(
     /**
      * Round 62 — typing indicators (send side): the draft-change
      * decision ([TypingIndicatorPolicy.typingAction]) plus the
-     * heartbeat. START goes out once, on the first keystroke
-     * after silence; the heartbeat job re-sends it every 5 s
-     * while the user keeps typing; STOP goes out once, when the
-     * draft empties. The send gate ([canSendTyping]) closes the
-     * whole thing when the toggle is off, or the thread has no
-     * live session — a failed send leaves [typingActive] false,
-     * so the next keystroke retries. Round 65 — groups send
-     * too (the group frame, one data SMS per member); the 1:1
-     * send is synchronous, the group send is async
-     * ([sendTypingNow]). Round 71 — every real keystroke also
-     * refreshes the idle clock ([typingLastKeystrokeAtMs]): in
-     * the heartbeat stops the signal 5 s after the
-     * last one instead of heartbeating a stale draft.
+     * heartbeat. START goes out once per episode: immediately on
+     * a direct channel, or on SMS only once typing has been
+     * sustained for the start delay
+     * ([TypingIndicatorPolicy.SMS_START_DELAY_MS]) so a quick
+     * reply sent inside that window costs no typing SMS; the
+     * heartbeat job then re-sends it on the transport's cadence
+     * ([TypingIndicatorPolicy.timingFor]) while the user keeps
+     * typing; STOP goes out once, when the draft empties. The
+     * send gate ([canSendTyping]) is read when START actually
+     * goes out ([startTypingNow]), not at the first keystroke,
+     * so a session establishing inside the delay still signals
+     * and a cancelled pending start logs no refusal. Round 65 —
+     * groups send too (the group frame, one data SMS per
+     * member); the 1:1 send is synchronous, the group send is
+     * async ([sendTypingNow]). Round 71 — every real keystroke
+     * also refreshes the idle clock ([typingLastKeystrokeAtMs]):
+     * the heartbeat stops the signal 5 s after the last one
+     * instead of heartbeating a stale draft.
      */
     private fun onTypingDraftChanged(draftEmpty: Boolean) {
         typingLastKeystrokeAtMs = System.currentTimeMillis()
         when (TypingIndicatorPolicy.typingAction(typingActive, draftEmpty)) {
-            TypingIndicatorPolicy.TypingAction.START -> {
-                if (!canSendTyping()) {
-                    logSignalReason(
-                        signal = "typing",
-                        reason = typingGateReason(),
-                    )
-                    scheduleTypingRetry()
-                    return
-                }
-                // Carrier-safe already off is the user's explicit
-                // override: resume signals even if the timed
-                // automatic pause is still running (HD/probes stay
-                // paused). A fresh notice re-enables Carrier-safe
-                // and clears this override.
-                runCatching { carrierBlockStore.allowSignalsAfterExplicitOverride() }
-                if (sendTypingNow(typing = true)) {
-                    typingRetryJob?.cancel()
-                    typingRetryJob = null
-                    typingActive = true
-                    typingLastSentAtMs = System.currentTimeMillis()
-                    logSignalReason("typing", SignalGatePolicy.Reason.SENT)
-                    armTypingHeartbeat()
-                } else {
-                    logSignalReason(
-                        "typing",
-                        SignalGatePolicy.outcomeReason(typingGateReason(), sent = false),
-                    )
-                    scheduleTypingRetry()
-                }
-            }
+            TypingIndicatorPolicy.TypingAction.START -> scheduleOrStartTyping()
             TypingIndicatorPolicy.TypingAction.STOP -> stopTyping()
-            TypingIndicatorPolicy.TypingAction.NONE -> Unit
+            // NONE with an emptied draft is a pending START whose
+            // episode ended before any packet went out: cancel it
+            // and send nothing (no STOP — nothing to stop).
+            TypingIndicatorPolicy.TypingAction.NONE -> if (draftEmpty) cancelPendingTypingStart()
+        }
+    }
+
+    /**
+     * The transport this thread's typing packets ride to the
+     * peer, for [TypingIndicatorPolicy.timingFor]. SMS today in
+     * every mode: hub mode sends the data SMS itself, and a
+     * client-mode (tablet) thread's `send_typing` frame is
+     * forwarded by the hub as that same SMS, so neither is a
+     * direct peer channel. When a live direct channel (WebRTC)
+     * carries this thread's extras, return
+     * [TypingIndicatorPolicy.TypingTransport.DIRECT] here while
+     * it is up — typing then starts immediately on the direct
+     * cadence, and falling back to SMS re-applies the delay and
+     * the slower heartbeat with no other change.
+     */
+    private fun typingTransport(): TypingIndicatorPolicy.TypingTransport {
+        val address = _state.value.conversation
+            ?.takeIf { !it.isGroup && it.addresses.size == 1 }
+            ?.addresses?.firstOrNull()?.raw
+        val direct = address != null &&
+            directExtrasManagerOrNull()?.isConnected(address) == true
+        return if (direct) {
+            TypingIndicatorPolicy.TypingTransport.DIRECT
+        } else {
+            TypingIndicatorPolicy.TypingTransport.SMS
+        }
+    }
+
+    /** Direct-extras manager via entry point, or null in JVM tests. */
+    private fun directExtrasManagerOrNull(): com.relay.sms.direct.DirectExtrasManager? =
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                com.relay.sms.direct.DirectExtrasEntryPoint::class.java,
+            ).directExtrasManager()
+        }.getOrNull()
+
+    /**
+     * Begins a typing episode: START now when the transport has
+     * no start delay, otherwise arm the pending-start clock.
+     * Keystrokes landing while it counts down re-read as START
+     * ([typingActive] is still false) but must not reset it —
+     * the delay measures sustained typing since the FIRST
+     * keystroke, it is not a debounce. When the clock runs out
+     * the episode must still be live (thread visible, draft
+     * non-empty, no START out yet); emptying, sending or leaving
+     * cancels the job first ([cancelPendingTypingStart]), so a
+     * quick reply never reaches [startTypingNow] at all.
+     */
+    private fun scheduleOrStartTyping() {
+        if (typingStartPendingJob != null) return
+        val timing = TypingIndicatorPolicy.timingFor(typingTransport())
+        if (timing.startDelayMs <= 0L) {
+            startTypingNow()
+            return
+        }
+        typingStartPendingJob = viewModelScope.launch {
+            delay(timing.startDelayMs)
+            typingStartPendingJob = null
+            if (threadVisible && !typingActive && _state.value.draft.isNotBlank()) {
+                startTypingNow()
+            }
+        }
+    }
+
+    /** Cancels a pending delayed START; no packet was sent, none is owed. */
+    private fun cancelPendingTypingStart() {
+        typingStartPendingJob?.cancel()
+        typingStartPendingJob = null
+    }
+
+    /**
+     * Sends the episode's START packet now: the send gate
+     * ([canSendTyping]) closes the whole thing when the toggle
+     * is off, or the thread has no live session — a refused or
+     * failed send leaves [typingActive] false, arms the bounded
+     * retry ([scheduleTypingRetry]), and the next keystroke
+     * re-enters through the start delay as a fresh episode.
+     */
+    private fun startTypingNow() {
+        if (!canSendTyping()) {
+            logSignalReason(
+                signal = "typing",
+                reason = typingGateReason(),
+            )
+            scheduleTypingRetry()
+            return
+        }
+        // Carrier-safe already off is the user's explicit
+        // override: resume signals even if the timed
+        // automatic pause is still running (HD/probes stay
+        // paused). A fresh notice re-enables Carrier-safe
+        // and clears this override.
+        runCatching { carrierBlockStore.allowSignalsAfterExplicitOverride() }
+        if (sendTypingNow(typing = true)) {
+            typingRetryJob?.cancel()
+            typingRetryJob = null
+            typingActive = true
+            typingLastSentAtMs = System.currentTimeMillis()
+            logSignalReason("typing", SignalGatePolicy.Reason.SENT)
+            armTypingHeartbeat()
+        } else {
+            logSignalReason(
+                "typing",
+                SignalGatePolicy.outcomeReason(typingGateReason(), sent = false),
+            )
+            scheduleTypingRetry()
         }
     }
 
@@ -2708,7 +2826,10 @@ class ThreadViewModel @Inject constructor(
         typingRetryJob = viewModelScope.launch {
             delay(delayMs)
             if (threadVisible && !typingActive && _state.value.draft.isNotBlank()) {
-                onTypingDraftChanged(draftEmpty = false)
+                // Straight to START, not back through the start
+                // delay: this draft already sustained past it
+                // once and then sat out the whole retry wait.
+                startTypingNow()
             }
         }
     }
@@ -2739,14 +2860,14 @@ class ThreadViewModel @Inject constructor(
      * via [TypingIndicatorSender.sendGroupTyping] — that call
      * suspends (the group id needs a member-list lookup), so it
      * runs in [viewModelScope] and this returns `true`
-     * optimistically (the heartbeat re-sends every 5 s, so a
-     * failed group send is retried, not lost). A STOP launched
-     * from [onCleared] may be cancelled before it runs — the
-     * receiver's 10 s expiry is the safety net there. Round 71 —
-     * a tablet thread sends the `send_typing` frame to the hub
-     * instead ([sendClientTypingNow]); the debounce around it
-     * (START once, heartbeat, STOP on send / clear / leave) is
-     * shared with this path.
+     * optimistically (the heartbeat re-sends on the transport's
+     * cadence, so a failed group send is retried, not lost). A
+     * STOP launched from [onCleared] may be cancelled before it
+     * runs — the receiver's expiry is the safety net there.
+     * Round 71 — a tablet thread sends the `send_typing` frame
+     * to the hub instead ([sendClientTypingNow]); the timing
+     * around it (delayed START on SMS, heartbeat, STOP on clear
+     * / leave, no STOP on send) is shared with this path.
      */
     private fun sendTypingNow(typing: Boolean): Boolean {
         val conv = _state.value.conversation ?: return false
@@ -2764,10 +2885,10 @@ class ThreadViewModel @Inject constructor(
      * [TypingIndicatorSender.sendGroupTyping] — that call suspends
      * (the group id needs a member-list lookup), so it runs in
      * [viewModelScope] and this returns `true` optimistically (the
-     * heartbeat re-sends every 5 s, so a failed group send is
-     * retried, not lost). A STOP launched from [onCleared] may be
-     * cancelled before it runs — the receiver's 10 s expiry is the
-     * safety net there.
+     * heartbeat re-sends on the transport's cadence, so a failed
+     * group send is retried, not lost). A STOP launched from
+     * [onCleared] may be cancelled before it runs — the
+     * receiver's expiry is the safety net there.
      */
     private fun sendHubTypingNow(conv: Conversation, typing: Boolean): Boolean {
         val sender = runCatching { e2eEntryPoint() }.getOrNull()?.typingSender() ?: return false
@@ -2795,9 +2916,10 @@ class ThreadViewModel @Inject constructor(
      * when false), via [ClientTypingSender]. The channel send
      * suspends, so it runs in [viewModelScope] and this returns
      * `true` optimistically, like the group path: the heartbeat
-     * re-sends every 4 s, so a failed frame is retried, not lost.
+     * re-sends on the SMS cadence (the hub forwards the frame as
+     * a data SMS), so a failed frame is retried, not lost.
      * NonCancellable so a STOP launched from [onCleared] still
-     * lands after the scope starts closing — the receiver's 10 s
+     * lands after the scope starts closing — the receiver's
      * expiry is the fallback if the link is already down, not the
      * plan. A sender Hilt cannot serve (JVM unit tests) reads as
      * a failed send, so no START ever goes out there.
@@ -2826,7 +2948,7 @@ class ThreadViewModel @Inject constructor(
      * thread is left. Round 65 — a group STOP is async
      * ([sendTypingNow] launches it), so one launched from
      * [onCleared] may be cancelled before it runs; the
-     * receiver's 10 s expiry is the safety net there. Round 71 —
+     * receiver's 20 s SMS expiry is the safety net there. Round 71 —
      * a tablet STOP is async the same way, but NonCancellable
      * ([sendClientTypingNow]), so it lands from [onCleared] too.
      */
@@ -2840,6 +2962,9 @@ class ThreadViewModel @Inject constructor(
      * scheduled (no message arriving yet) via [stopTyping].
      */
     private fun clearTypingAfterSend() {
+        // A quick reply sent inside the SMS start delay cancels
+        // the pending START here: no typing packet, no STOP.
+        cancelPendingTypingStart()
         typingRetryJob?.cancel()
         typingRetryJob = null
         typingActive = false
@@ -2848,8 +2973,10 @@ class ThreadViewModel @Inject constructor(
     }
 
     private fun stopTyping() {
-        // A pending refused-START retry dies with the episode,
-        // even when no START ever went out.
+        // A pending delayed START and a pending refused-START
+        // retry both die with the episode, even when no START
+        // ever went out (leaving inside the delay is free).
+        cancelPendingTypingStart()
         typingRetryJob?.cancel()
         typingRetryJob = null
         if (!typingActive) return
@@ -2864,9 +2991,11 @@ class ThreadViewModel @Inject constructor(
      * policy ([TypingIndicatorPolicy.heartbeatDue]) and re-sends
      * START when due. It also watches the gates — an emptied
      * draft or a lost session stops the signal instead of
-     * heartbeating into the void. Round 71 — client mode
-     * heartbeats every 4 s (the desktop's interval). Every mode
-     * stops the signal 5 s after the last keystroke
+     * heartbeating into the void. The cadence is the
+     * transport's ([typingHeartbeatDue]): 10 s on SMS — client
+     * mode included, since the hub forwards its frames as SMS —
+     * 5 s on a direct channel. Every mode stops the signal 5 s
+     * after the last keystroke
      * ([isTypingIdleTimedOut], 2026-12-15 SMS-cap audit): hub
      * mode used to heartbeat a stale non-empty draft every 5 s
      * forever — 720 data SMS an hour — including after leaving
@@ -2883,7 +3012,7 @@ class ThreadViewModel @Inject constructor(
             while (typingActive && keepGoing) {
                 delay(1_000L)
                 // The draft emptied, the session/toggle went away,
-                // or (client mode) the user stopped typing 5 s ago:
+                // or the user stopped typing 5 s ago:
                 // stop the signal instead of heartbeating into the
                 // void. (Named boolean, not an inline 4-way
                 // condition — Detekt's ComplexCondition threshold
@@ -2905,17 +3034,18 @@ class ThreadViewModel @Inject constructor(
     }
 
     /**
-     * Round 71 — whether a heartbeat is due: the tablet re-sends
-     * START every 4 s while typing (the desktop's interval,
-     * safely inside the peer's 10 s expiry). Hub mode keeps the
-     * phone's 5 s policy.
+     * Whether a heartbeat is due on the current transport's
+     * cadence ([TypingIndicatorPolicy.timingFor]): every 10 s
+     * on SMS, safely inside the peer's 20 s expiry even with
+     * one heartbeat lost; every 5 s on a direct channel, inside
+     * its 10 s expiry.
      */
     private fun typingHeartbeatDue(nowMs: Long): Boolean =
-        if (_state.value.isClientMode) {
-            nowMs - typingLastSentAtMs >= CLIENT_TYPING_HEARTBEAT_MS
-        } else {
-            TypingIndicatorPolicy.heartbeatDue(typingLastSentAtMs, nowMs)
-        }
+        TypingIndicatorPolicy.heartbeatDue(
+            typingLastSentAtMs,
+            nowMs,
+            TypingIndicatorPolicy.timingFor(typingTransport()).heartbeatMs,
+        )
 
     /**
      * Whether the user has gone idle: no real keystroke for 5 s
@@ -4142,13 +4272,32 @@ class ThreadViewModel @Inject constructor(
      * not-encrypted warning instead of silently going local). A
      * not-encrypted change is local-only, written straight to the
      * repository; the screen has already shown the warning for a
-     * timer being turned on. Client mode never reaches here (the
-     * Details row is hidden) and is refused outright.
+     * timer being turned on. Client mode (a linked tablet) sends
+     * the pick to the hub instead (`set_disappearing_timer`) and
+     * awaits its verdict: the hub runs this same path, nothing
+     * is applied locally first, the hub's `conversation_updated`
+     * carries the new timer back, and a refusal shows the same
+     * dialogs as the phone's — the screen has likewise already
+     * shown the not-encrypted warning client-side.
      */
     fun setDisappearingDuration(timerMs: Long?, encrypted: Boolean) {
         viewModelScope.launch {
-            if (_state.value.isClientMode) return@launch
             val conv = _state.value.conversation ?: return@launch
+            if (_state.value.isClientMode) {
+                val outcome = toggleConvState.setDisappearingTimerClient(
+                    conv.id,
+                    timerMs ?: 0L,
+                )
+                if (outcome is Outcome.Failure) {
+                    val code = (outcome.error as? AppError.Validation)?.message
+                    if (code == "peer_not_capable") {
+                        _events.tryEmit(Event.DisappearingUpdateNeeded)
+                    } else {
+                        _events.tryEmit(Event.DisappearingFailed)
+                    }
+                }
+                return@launch
+            }
             if (!encrypted) {
                 repo.setDisappearingTimer(
                     conv.id,
@@ -7097,9 +7246,24 @@ class ThreadViewModel @Inject constructor(
      *     selection in [onAttachmentPicked]). Suspend: reassembly/decrypt is IO;
      *     the caller awaits before navigating, like the note forward.
      */
-    suspend fun stageForward(message: com.relay.sms.domain.model.Message) {
-        val text = message.body.trim().takeIf { it.isNotBlank() }
-        val attachment = message.attachments.firstOrNull()
+    suspend fun stageForward(message: com.relay.sms.domain.model.Message) =
+        stageForward(listOf(message))
+
+    /**
+     * Multi-select forward: every selected message stages —
+     * bodies joined with a blank line (consecutive duplicate
+     * captions, a carrier-split stack, collapse to one) and
+     * every attachment resolved, in chronological order.
+     */
+    suspend fun stageForward(messages: List<com.relay.sms.domain.model.Message>) {
+        val text = messages.map { it.body.trim() }
+            .filter { it.isNotEmpty() }
+            .fold(mutableListOf<String>()) { acc, body ->
+                if (acc.lastOrNull() != body) acc.add(body)
+                acc
+            }
+            .joinToString("\n\n")
+            .takeIf { it.isNotBlank() }
         // Never stage a chunk part or ciphertext: resolveForwardMedia
         // reassembles HD transfers and decrypts ordinary encrypted
         // media, preserving the real name/MIME (video stays video).
@@ -7109,17 +7273,22 @@ class ThreadViewModel @Inject constructor(
                 E2eMediaResolverEntryPoint::class.java,
             ).mediaResolver()
         }.getOrNull()
-        val payload = attachment?.let {
-            resolveForwardMedia(
-                context = context,
-                attachment = it,
-                threadMessages = _state.value.messages,
-                resolver = resolver,
-            )
+        val payloads = messages.flatMap { message ->
+            message.attachments.mapNotNull { attachment ->
+                resolveForwardMedia(
+                    context = context,
+                    attachment = attachment,
+                    threadMessages = _state.value.messages,
+                    resolver = resolver,
+                )
+            }
         }
         val pending = com.relay.sms.system.share.IncomingShareHolder.Pending(
-            uris = listOfNotNull(payload?.uri),
-            mimeType = payload?.mimeType ?: attachment?.mimeType,
+            uris = payloads.map { it.uri },
+            mimeType = payloads.firstOrNull()?.mimeType
+                ?: messages.firstNotNullOfOrNull {
+                    it.attachments.firstOrNull()?.mimeType
+                },
             text = text,
             // Round 56 — marque le transfert comme interne : le garde
             // d'AppRoot (SEC-03) ne doit pas l'effacer, voir
@@ -7168,18 +7337,25 @@ class ThreadViewModel @Inject constructor(
                 // keystroke — see [updateDraftInternal]).
                 updateDraftInternal(merged, notifyTyping = false)
             }
-            // 2) Premier URI → attachement via le pipeline standard.
-            val firstUri = pending.uris.firstOrNull() ?: return@launch
-            val kind = when {
-                pending.mimeType?.startsWith("image/") == true ->
-                    com.relay.sms.ui.components.AttachmentKind.PHOTO
-                pending.mimeType?.startsWith("video/") == true ->
-                    com.relay.sms.ui.components.AttachmentKind.VIDEO
-                pending.mimeType == "text/x-vcard" || pending.mimeType == "text/vcard" ->
-                    com.relay.sms.ui.components.AttachmentKind.CONTACT
-                else -> com.relay.sms.ui.components.AttachmentKind.FILE
+            // 2) Every URI → attachment via the standard
+            // pipeline (multi-select forward and
+            // ACTION_SEND_MULTIPLE alike). The kind reads each
+            // URI's own type, falling back to the pending's.
+            for (uri in pending.uris) {
+                val mimeType = runCatching {
+                    context.contentResolver.getType(uri)
+                }.getOrNull() ?: pending.mimeType
+                val kind = when {
+                    mimeType?.startsWith("image/") == true ->
+                        com.relay.sms.ui.components.AttachmentKind.PHOTO
+                    mimeType?.startsWith("video/") == true ->
+                        com.relay.sms.ui.components.AttachmentKind.VIDEO
+                    mimeType == "text/x-vcard" || mimeType == "text/vcard" ->
+                        com.relay.sms.ui.components.AttachmentKind.CONTACT
+                    else -> com.relay.sms.ui.components.AttachmentKind.FILE
+                }
+                onAttachmentPicked(uri, kind)
             }
-            onAttachmentPicked(firstUri, kind)
         }
     }
 
@@ -7195,8 +7371,9 @@ class ThreadViewModel @Inject constructor(
         voiceRecorder.cancel()
         playbackController.stop()
         // Round 62 — leaving the thread stops the typing signal
-        // (best effort: the receiver expires it after 10 s without
-        // a heartbeat even if this send is lost).
+        // (best effort: the receiver expires it after 20 s on SMS
+        // without a heartbeat even if this send is lost; leaving
+        // inside the start delay sends nothing at all).
         stopTyping()
         // Round 67 — leaving the thread stops the presence
         // signal too, held for the flap grace in the singleton
@@ -8305,14 +8482,14 @@ class ThreadViewModel @Inject constructor(
         const val REACTION_DEDUP_WINDOW_MS: Long = 60_000L
 
         /**
-         * Round 71 — tablet typing send: the heartbeat interval in
-         * client mode (the desktop's 4 s, safely inside the peer's
-         * 10 s expiry). The idle stop (STOP 5 s after the last
-         * keystroke, the desktop's rule) applies in every mode
-         * since 2026-12-15; hub mode keeps the phone's 5 s
-         * heartbeat ([TypingIndicatorPolicy]) while typing.
+         * The typing idle stop: STOP 5 s after the last
+         * keystroke (the desktop's rule), every mode since
+         * 2026-12-15. Start delay and heartbeat cadence are the
+         * transport's ([TypingIndicatorPolicy.timingFor]) — SMS
+         * 1.8 s / 10 s, direct immediate / 5 s — in hub and
+         * client mode alike, since client typing reaches the
+         * peer as an SMS the hub forwards.
          */
-        const val CLIENT_TYPING_HEARTBEAT_MS: Long = 4_000L
         const val TYPING_IDLE_STOP_MS: Long = 5_000L
 
         /**

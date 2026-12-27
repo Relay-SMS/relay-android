@@ -270,6 +270,17 @@ import kotlinx.serialization.serializer
  * tie — so tablet and desktop show the phone's row, and a
  * sticker sent from any linked device updates every row.
  * The protocol version stays 1.
+ *
+ * Disappearing-messages sync adds the write-back type
+ * (`set_disappearing_timer`, answered with `action_result`)
+ * in the same envelope, plus one optional field on the
+ * conversation DTO (`disappearing_timer_ms`, `0` / absent =
+ * off — see [SyncedConversation]): a linked device picks a
+ * timer, the hub runs the phone UI's own path (an encrypted
+ * change dispatches to the peer / every group member first;
+ * a not-encrypted change is local-only on the hub), and the
+ * applied timer rides back to every session on
+ * `conversation_updated`. The protocol version stays 1.
  */
 object SyncProtocol {
 
@@ -469,12 +480,35 @@ object SyncProtocol {
      * [sinceNoteMessageId] is the same cursor for note messages
      * (round 36 phase 2): the note LIST always streams in full, but
      * the per-note message pages page on this cursor.
+     *
+     * Vault conversation sync — [supportsVaultConversations]
+     * declares that this client can hold Vault conversations
+     * behind its own Vault PIN gate (the tablet and current
+     * desktop send `true`). Absent / `false` (an older client)
+     * keeps the pre-vault-sync behaviour exactly: Vault
+     * conversations are excluded from the snapshot, the live
+     * updates and the message stream/pages, totals and the
+     * cursor do not count them, and any frame addressing one
+     * answers `unknown_conversation` — except `set_vault`
+     * move-in, which stays available so an older desktop can
+     * still move a conversation into the Vault (it then
+     * disappears for that session via `conversation_deleted`).
+     * A declaring session receives Vault conversations flagged
+     * `in_vault: true` with their messages and may address them
+     * in actions, including `set_vault` move-out. The flag is
+     * per session and is read from every `sync_request`; until
+     * the first one arrives the session is treated as
+     * non-declaring, so the live collectors that start at auth
+     * can never push Vault content to a client that has not
+     * declared support.
      */
     @Serializable
     data class SyncRequest(
         @SerialName("mode") val mode: String,
         @SerialName("since_message_id") val sinceMessageId: String? = null,
         @SerialName("since_note_message_id") val sinceNoteMessageId: String? = null,
+        @SerialName("supports_vault_conversations")
+        val supportsVaultConversations: Boolean = false,
     ) {
         companion object {
             /** The entire message history comes over. */
@@ -885,9 +919,75 @@ object SyncProtocol {
         @SerialName("value") val value: Boolean,
     )
 
+    /**
+     * Client → server: set one conversation's
+     * disappearing-messages timer. [timerMs] is the picked
+     * duration in milliseconds — one of the offered durations
+     * (30 s … 4 weeks) — or `0` for off. The hub runs the
+     * phone UI's own path: an encrypted change dispatches to
+     * the peer / every group member first (one SMS segment
+     * each) and the hub timer moves only when every dispatch
+     * was accepted; a not-encrypted change is local-only on
+     * the hub (the picking device shows the not-encrypted
+     * warning before turning a timer on, exactly as the phone
+     * does). Answered with `action_result` like `set_muted`:
+     * `ok: false` carries a code (`peer_not_capable` when the
+     * peer / a member has not updated Relay yet, `send_failed`,
+     * `invalid_request` for a timer outside the offered
+     * durations) and a user-facing message to toast — nothing
+     * changed on the hub. The applied timer rides back to
+     * every session on `conversation_updated`
+     * (`disappearing_timer_ms`); the sender does not apply the
+     * pick locally first. [timerMs] defaults to `0` so an
+     * absent field reads as off, and encodes always, so
+     * turning the timer off never drops the field the hub
+     * reads the pick from (`encodeDefaults = false` would
+     * otherwise omit the `0`).
+     */
+    @Serializable
+    data class SetDisappearingTimer(
+        @SerialName("conversation_id") val conversationId: String,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("timer_ms") val timerMs: Long = 0L,
+    )
+
     /** Client → server: block / unblock one conversation. */
     @Serializable
     data class SetBlocked(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("value") val value: Boolean,
+    )
+
+    /**
+     * Client → server: move one conversation into or out of
+     * the Vault ([value] `true` = in, `false` = out).
+     *
+     * Move-in applies the phone UI's own guarded Vault path
+     * (Pro, app-lock and panic-decoy guards, group members'
+     * 1:1 conversations move with the group) and stays
+     * available to a session that did not declare
+     * `supports_vault_conversations` — on success the
+     * conversation leaves that session's synced set, so it
+     * receives `conversation_deleted` and purges its cached
+     * copy, while a declaring session receives
+     * `conversation_updated` with `in_vault: true`.
+     *
+     * Move-out mirrors the phone's Pro rule (moving out is
+     * always allowed, downgrade keeps the data) and the
+     * app-lock / panic-decoy guards, but not the phone's
+     * Vault-session unlock: the linked device's own Vault PIN
+     * gate is the second factor there, exactly as for Vault
+     * notes. Only a declaring session may move out — for a
+     * non-declaring session a Vault conversation does not
+     * exist, so move-out (and move-in of an already-Vault
+     * conversation) answers `unknown_conversation`. An
+     * unknown id answers `unknown_conversation` either way.
+     * Already in the requested state answers `ok: true` for a
+     * declaring session (idempotent, like `set_pin` and
+     * `set_note_vault`).
+     */
+    @Serializable
+    data class SetVault(
         @SerialName("conversation_id") val conversationId: String,
         @SerialName("value") val value: Boolean,
     )
@@ -1069,7 +1169,11 @@ object SyncProtocol {
             /** The linked app doesn't hold the default SMS role — sending is impossible. */
             const val HUB_NOT_DEFAULT_SMS = "hub_not_default_sms"
 
-            /** The conversation is gone, or is a vault conversation the desktop must never address. */
+            /**
+             * The conversation is gone, or is a Vault
+             * conversation this session may not address (it
+             * did not declare `supports_vault_conversations`).
+             */
             const val UNKNOWN_CONVERSATION = "unknown_conversation"
 
             /** Every recipient is blocked. */
@@ -1191,13 +1295,25 @@ object SyncProtocol {
              * optimistic change and can offer the Pro screen.
              */
             const val PRO_REQUIRED = "pro_required"
+
+            /**
+             * Disappearing messages — `set_disappearing_timer`
+             * on an encrypted conversation whose peer (or a
+             * group member) has not updated Relay yet and
+             * cannot receive the change. Nothing was applied
+             * anywhere; the sender keeps the last
+             * hub-confirmed timer and tells the user everyone
+             * needs to update first.
+             */
+            const val PEER_NOT_CAPABLE = "peer_not_capable"
         }
     }
 
     /**
      * Server → client: the ack for every action type (`mark_read`,
      * `mark_all_read`, `set_pin`, `set_archived`, `set_muted`,
-     * `set_blocked`, `set_reaction`, `set_pinned_message`). One result type for all of
+     * `set_disappearing_timer`, `set_blocked`, `set_reaction`,
+     * `set_pinned_message`). One result type for all of
      * them: [action] echoes the request type. [ok] `false` means the
      * phone did not apply it — the desktop reverts its optimistic
      * change. [messageId] is present for `set_reaction` /
@@ -1253,8 +1369,10 @@ object SyncProtocol {
     /**
      * Client → server: fetch one attachment's bytes. [messageId] is
      * the membership guard: the phone verifies the attachment belongs
-     * to that message and the message to a non-vault conversation — a
-     * stale or malicious client must not pull vault bytes by id.
+     * to that message and the message to a conversation this
+     * session may address — a session that did not declare
+     * `supports_vault_conversations` must not pull Vault bytes
+     * by id.
      */
     @Serializable
     data class AttachmentRequest(
@@ -1293,8 +1411,8 @@ object SyncProtocol {
         companion object {
             /**
              * No such row, or it belongs to a different message / a
-             * vault conversation — same answer for all three, so ids
-             * can't be probed.
+             * Vault conversation this session may not address —
+             * same answer for all three, so ids can't be probed.
              */
             const val UNKNOWN_ATTACHMENT = "unknown_attachment"
 
@@ -2185,10 +2303,11 @@ object SyncProtocol {
      * cancel for a schedule the PHONE created, which has no client
      * key to cancel by. Idempotent like [CancelScheduled]: an
      * unknown id (already cancelled, deleted, or never scheduled),
-     * an id whose message already fired, and an id in a vault
-     * conversation (which the desktop must never address) all ack
-     * as cancelled — the schedule is gone, or was never the
-     * desktop's to cancel. Only a genuine internal failure
+     * an id whose message already fired, and — for a session
+     * that did not declare `supports_vault_conversations` —
+     * an id in a Vault conversation all ack as cancelled: the
+     * schedule is gone, or was never that session's to cancel.
+     * A declaring session cancels a Vault schedule for real. Only a genuine internal failure
      * answers `message_failed`.
      */
     @Serializable
@@ -2794,8 +2913,9 @@ object SyncProtocol {
      * malformed, never a silent clear. An EMPTY list clears the
      * explicit assignment entirely — the conversation falls back
      * to its classifier category. The hub validates the whole
-     * set before applying anything: an unknown (or vault)
-     * conversation answers `action_result` `ok: false` code
+     * set before applying anything: an unknown conversation
+     * (or a Vault conversation, for a non-declaring session)
+     * answers `action_result` `ok: false` code
      * `unknown_conversation`, and a malformed key or an unknown
      * built-in / custom category answers `invalid_request` —
      * either way nothing is applied and the client reverts its
@@ -2921,8 +3041,9 @@ object SyncProtocol {
      * snapshot. A malformed frame (an unknown kind, a bad
      * colour, bad base64, a non-JPEG or oversized image, a
      * brightness outside 0–100) answers `ok: false` code
-     * `invalid_request`; an unknown or vault conversation
-     * answers `unknown_conversation`.
+     * `invalid_request`; an unknown conversation (or a Vault
+     * conversation, for a non-declaring session) answers
+     * `unknown_conversation`.
      */
     @Serializable
     data class SetChatBackground(
@@ -3269,7 +3390,11 @@ object SyncProtocol {
      * phone seeing the peer's receipts (Kristin's open question,
      * inherited, not resolved here). A linked device writes one
      * toggle back with [SetEncryptionSetting]; the collector's
-     * re-send of this frame is the confirmation.
+     * re-send of this frame is the confirmation. Later
+     * additive fields ([carrierSafeMode], [avatarSmsFallback],
+     * [hdPhotosVideos], [directExtras], [smsFallbackExtras])
+     * are defaulted, so a hub predating any of them still
+     * parses with that toggle's default.
      */
     @Serializable
     data class EncryptionSettings(
@@ -3287,6 +3412,21 @@ object SyncProtocol {
          * never changes this value.
          */
         @SerialName("hd_photos_videos") val hdPhotosVideos: Boolean = true,
+        /**
+         * Direct extras (2026-12-26): typing/presence/read
+         * over a direct phone-to-phone connection, default
+         * ON. Defaulted so a hub predating the field still
+         * parses: absent = direct extras on.
+         */
+        @SerialName("direct_extras") val directExtras: Boolean = true,
+        /**
+         * SMS fallback for extras (2026-12-26), default OFF:
+         * extras that cannot go direct are skipped instead
+         * of spending SMS segments. Defaulted like
+         * [directExtras]: absent = fallback off.
+         */
+        @SerialName("sms_fallback_extras")
+        val smsFallbackExtras: Boolean = false,
     )
 
     /**
@@ -3394,38 +3534,55 @@ object SyncProtocol {
          * A current hub always sends the map, empty when
          * nothing was sent this cycle.
          */
+        // Direct-extras measurement (2026-12-26), hub cycle
+        // counts like the rest. Defaults keep frames from a
+        // hub predating them parseable (all zero until it
+        // updates). Setup and fallback segments are subsets
+        // of internalSegments, never additions. EncodeDefault
+        // ALWAYS so the zeroes are explicit in the frame.
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("direct_setup_sms_segments")
+        val directSetupSmsSegments: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("direct_extras_carried")
+        val directExtrasCarried: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("direct_connected_minutes")
+        val directConnectedMinutes: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("fallback_extras_sms_segments")
+        val fallbackExtrasSmsSegments: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("fallback_extras_suppressed")
+        val fallbackExtrasSuppressed: Long = 0L,
         @SerialName("per_address")
         val perAddressSegments: Map<String, Long>? = null,
     ) {
         /** Well-formed: non-negative counts, reset day 1..31. */
-        fun isValid(): Boolean =
-            plainSegments >= 0 && userMessageSegments >= 0 &&
-                internalSegments >= 0 &&
-                internalPresenceSegments >= 0 && internalTypingSegments >= 0 &&
-                internalReadReceiptSegments >= 0 &&
-                internalProfileAvatarSegments >= 0 &&
-                internalHandshakeKeySegments >= 0 &&
-                internalProbeSegments >= 0 && internalBundleSegments >= 0 &&
-                internalCapabilitySegments >= 0 &&
-                internalGroupKeySegments >= 0 &&
-                internalKeyRequestSegments >= 0 &&
-                internalStatusRequestSegments >= 0 &&
-                internalHandshakeLegacySegments >= 0 &&
-                internalMutationSegments >= 0 && internalOtherSegments >= 0 &&
-                mediaKeySegments >= 0 && mmsDispatched >= 0 &&
-                avatarMmsDispatched >= 0 && avatarMmsDispatched <= mmsDispatched &&
-                encryptedMessagesSent >= 0 && encryptedMediaImages >= 0 &&
-                encryptedMediaVideos >= 0 && encryptedMediaGifs >= 0 &&
-                encryptedMediaStickers >= 0 && encryptedMediaOther >= 0 &&
+        fun isValid(): Boolean {
+            val counts = listOf(
+                plainSegments, userMessageSegments, internalSegments,
+                internalPresenceSegments, internalTypingSegments, internalReadReceiptSegments,
+                internalProfileAvatarSegments, internalHandshakeKeySegments, internalProbeSegments,
+                internalBundleSegments, internalCapabilitySegments, internalGroupKeySegments,
+                internalKeyRequestSegments, internalStatusRequestSegments, internalHandshakeLegacySegments,
+                internalMutationSegments, internalOtherSegments, mediaKeySegments,
+                mmsDispatched, avatarMmsDispatched, encryptedMessagesSent,
+                encryptedMediaImages, encryptedMediaVideos, encryptedMediaGifs,
+                encryptedMediaStickers, encryptedMediaOther, repairRuns,
+                repairAttempted, repairRecovered, repairFailed,
+                repairSmsSegments, directSetupSmsSegments, directExtrasCarried,
+                directConnectedMinutes, fallbackExtrasSmsSegments, fallbackExtrasSuppressed,
+            )
+            return counts.all { it >= 0 } &&
+                avatarMmsDispatched <= mmsDispatched &&
                 resetDay in 1..31 &&
-                repairRuns >= 0 && repairAttempted >= 0 &&
-                repairRecovered >= 0 && repairFailed >= 0 &&
-                repairSmsSegments >= 0 &&
                 (
                     perAddressSegments?.all { (address, count) ->
                         address.isNotBlank() && count >= 0
                     } ?: true
                     )
+        }
     }
 
     /**
@@ -3744,6 +3901,12 @@ object SyncProtocol {
 
             /** HD photos & videos toggle (on by default). */
             const val SETTING_HD_PHOTOS_VIDEOS = "hd_photos_videos"
+
+            /** Direct-extras toggle (on by default). */
+            const val SETTING_DIRECT_EXTRAS = "direct_extras"
+
+            /** SMS-fallback-for-extras toggle (off by default). */
+            const val SETTING_SMS_FALLBACK_EXTRAS = "sms_fallback_extras"
         }
     }
 
@@ -4163,6 +4326,7 @@ object SyncProtocol {
         data class SetChatBackground(val value: SyncProtocol.SetChatBackground) : SettingsCommand
         data class LeaveGroup(val value: SyncProtocol.LeaveGroup) : SettingsCommand
         data class LeavePlainGroup(val value: SyncProtocol.LeavePlainGroup) : SettingsCommand
+        data class SetVault(val value: SyncProtocol.SetVault) : SettingsCommand
         data class SetBlocked(val value: SyncProtocol.SetBlocked) : Parsed
         data class SetReaction(val value: SyncProtocol.SetReaction) : Parsed
         data class SetPinnedMessage(val value: SyncProtocol.SetPinnedMessage) : Parsed
@@ -4224,6 +4388,9 @@ object SyncProtocol {
         data class SendTyping(val value: SyncProtocol.SendTyping) : E2eCommand
         data class SendPresence(val value: SyncProtocol.SendPresence) : E2eCommand
         data class RenameConversation(val value: SyncProtocol.RenameConversation) : E2eCommand
+        data class SetDisappearingTimer(
+            val value: SyncProtocol.SetDisappearingTimer,
+        ) : E2eCommand
         data class SetEncryptionSetting(val value: SyncProtocol.SetEncryptionSetting) : E2eCommand
         data class SetDisplaySetting(val value: SyncProtocol.SetDisplaySetting) : E2eCommand
         data class SetProfile(val value: SyncProtocol.SetProfile) : E2eCommand
@@ -4382,6 +4549,7 @@ object SyncProtocol {
         "leave_group" -> decode<LeaveGroup>(obj)?.let(Parsed::LeaveGroup) ?: Parsed.Malformed
         "leave_plain_group" -> decode<LeavePlainGroup>(obj)?.let(Parsed::LeavePlainGroup)
             ?: Parsed.Malformed
+        "set_vault" -> decode<SetVault>(obj)?.let(Parsed::SetVault) ?: Parsed.Malformed
         else -> parseNoteFrames(type, obj)
     }
 
@@ -4421,6 +4589,8 @@ object SyncProtocol {
             ?: Parsed.Malformed
         "set_encryption_setting" -> decode<SetEncryptionSetting>(obj)?.let(Parsed::SetEncryptionSetting)
             ?: Parsed.Malformed
+        "set_disappearing_timer" -> decode<SetDisappearingTimer>(obj)
+            ?.let(Parsed::SetDisappearingTimer) ?: Parsed.Malformed
         "set_display_setting" -> decode<SetDisplaySetting>(obj)?.takeIf { it.isValid() }
             ?.let(Parsed::SetDisplaySetting) ?: Parsed.Malformed
         "set_profile" -> decode<SetProfile>(obj)?.takeIf { it.isValid() }

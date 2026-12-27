@@ -240,8 +240,9 @@ data class ConversationDetailsActions(
     val disappearingDurationMs: Long? = null,
     /**
      * Disappearing messages — opens the duration picker. Null
-     * hides the row: a linked device (client mode) holds no timer
-     * to change, and an ended group is read-only.
+     * hides the row: an ended group is read-only. A linked
+     * device (client mode) shows the row with the hub's synced
+     * timer and sends its pick to the hub.
      */
     val onDisappearingMessages: (() -> Unit)? = null,
 )

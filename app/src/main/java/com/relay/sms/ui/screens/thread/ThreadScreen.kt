@@ -207,6 +207,7 @@ import com.relay.sms.ui.components.LocalJumpHighlightAlpha
 import com.relay.sms.ui.components.MapOpenRequest
 import com.relay.sms.ui.components.MapProviderSheet
 import com.relay.sms.ui.components.MessageBubble
+import com.relay.sms.ui.components.MessageSelectionBar
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPillButton
@@ -228,10 +229,12 @@ import com.relay.sms.ui.components.preloadImageGroupAttachments
 import com.relay.sms.ui.components.replyQuoteSenderLabel
 import com.relay.sms.ui.components.resolveGroupTypingAvatars
 import com.relay.sms.ui.components.resolveQuoteTap
+import com.relay.sms.ui.components.selectionCopyText
 import com.relay.sms.ui.components.shouldShowMapProviderSheet
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.components.toPlaybackUri
 import com.relay.sms.ui.components.toggleReaction
+import com.relay.sms.ui.components.toggledSelection
 import com.relay.sms.ui.screens.clientcall.ClientCallStatusRow
 import com.relay.sms.ui.screens.clientcall.ClientCallViewModel
 import com.relay.sms.ui.screens.license.ProPill
@@ -545,7 +548,15 @@ fun ThreadScreen(
     // selected destination conversation (or new-recipient flow) consumes the staged
     // payload via [IncomingShareHolder] which the dest [ThreadViewModel] picks up at
     // open through `consumeIncomingShareIfAny`.
-    var forwardingMessage by remember { mutableStateOf<Message?>(null) }
+    var forwardingMessages by remember { mutableStateOf<List<Message>?>(null) }
+
+    // Multi-select (Kristin 2026-12-26): null = off; otherwise
+    // the selected visible-bubble ids (a collapsed photo stack
+    // or sticker transfer counts as its one visible bubble and
+    // expands to its members only when an action runs).
+    var selectedMessageIds by remember(conversationId) {
+        mutableStateOf<Set<Long>?>(null)
+    }
 
     var detailsPanelOpen by remember { mutableStateOf(false) }
     // Details → Invite stages text in the composer, then focuses
@@ -778,6 +789,10 @@ fun ThreadScreen(
     androidx.activity.compose.BackHandler(
         enabled = state.editingMessage != null && !emojiPickerOpen && !threadSearchOpen,
     ) { viewModel.cancelEditMessage() }
+    // Multi-select: back leaves selection mode before the thread.
+    androidx.activity.compose.BackHandler(enabled = selectedMessageIds != null) {
+        selectedMessageIds = null
+    }
     LaunchedEffect(state.editingMessage?.messageId) {
         if (state.editingMessage != null) emojiPickerOpen = false
     }
@@ -930,6 +945,26 @@ fun ThreadScreen(
                 )
             }
             .toMap()
+        // Still sending/receiving chunked photos: a lone one
+        // stays out of a finished stack until it finishes,
+        // while a multi-photo batch stacks together with its
+        // count + aggregate bar (Kristin 2026-12-26). A failed
+        // chunk keeps its photo in flight so the retry is
+        // never hidden inside a finished stack; the last
+        // chunk still PENDING means the send is not done even
+        // though every chunk row exists.
+        val inFlightIds = stickerPackTransfers.values
+            .filter { ui ->
+                ui.isAnchor &&
+                    ui.transfer.anchorMessageId in effective &&
+                    (
+                        !ui.transfer.complete ||
+                            ui.failedChunkCount > 0 ||
+                            ui.lastMessage.status == Message.Status.PENDING
+                        )
+            }
+            .map { it.transfer.anchorMessageId }
+            .toSet()
         computeImageGroups(
             state.messages,
             breakBeforeIndices = e2eNoticePlacement.before
@@ -937,6 +972,7 @@ fun ThreadScreen(
                 .toSet(),
             hiddenIds = hiddenIds,
             effectiveMessages = effective,
+            inFlightIds = inFlightIds,
         )
     }
     // Aggregate chunk progress per collapsed stack that still
@@ -1052,6 +1088,24 @@ fun ThreadScreen(
     }
     var expandedImageGroups by remember(conversationId) {
         mutableStateOf<Set<Long>>(emptySet())
+    }
+    // Multi-select: the selected bubbles expanded to the
+    // messages an action acts on (stack members, sticker
+    // leader), chronological. Empty while selection is off.
+    val selectedMessages = remember(
+        selectedMessageIds,
+        state.messages,
+        imageGroups,
+        expandedImageGroups,
+        stickerPackTransfers,
+    ) {
+        resolveSelectedMessages(
+            selectedIds = selectedMessageIds ?: emptySet(),
+            messages = state.messages,
+            imageGroups = imageGroups,
+            expandedImageGroups = expandedImageGroups,
+            stickerPackTransfers = stickerPackTransfers,
+        )
     }
     // The group currently revealing from a tap, and its
     // progress (0 → 1). The member items read the progress
@@ -1315,6 +1369,19 @@ fun ThreadScreen(
     // a copy. `itemsIndexed` below maps each position back to its
     // chronological index for separators, notices and neighbours.
     val reversedMessages = remember(state.messages) { state.messages.asReversed() }
+    // Media placement animation (stack joins) arms only after
+    // the initial window settles: on entry the window loads
+    // async and media heights settle over the first frames, so
+    // an always-on animateItem springs every visible sticker /
+    // photo up into place (Kristin 2026-12-26). Live joins
+    // after entry still animate; initial placement is instant.
+    var mediaPlacementArmed by remember(conversationId) { mutableStateOf(false) }
+    LaunchedEffect(conversationId, state.messages.isNotEmpty()) {
+        if (state.messages.isNotEmpty() && !mediaPlacementArmed) {
+            delay(MEDIA_PLACEMENT_ARM_DELAY_MS)
+            mediaPlacementArmed = true
+        }
+    }
     // Round 71 item 14 — the viewport-anchored gradient: each
     // visible OUTGOING bubble's colour is interpolated between the
     // gradient's top and bottom colours by its position among the
@@ -2019,7 +2086,18 @@ fun ThreadScreen(
     // the group one is null outside groups.
     val peerPresenceStatus = rememberPresenceStatus(state.peerPresence)
     val groupPresenceStatus = rememberGroupPresenceStatus(state.groupPresence)
-    val presenceStatus = peerPresenceStatus ?: groupPresenceStatus
+    // Direct extras marker (measurement slice; Kristin designs
+    // the final network indicator): "Active now · Direct"
+    // while the 1:1 data channel is live. Messages/media are
+    // still SMS/MMS — only typing/presence/read ride direct.
+    val directLabel = stringResource(R.string.direct_extras_indicator)
+    val presenceStatus = (peerPresenceStatus ?: groupPresenceStatus)?.let { status ->
+        if (state.directExtrasConnected) {
+            status.copy(text = "${status.text} · $directLabel")
+        } else {
+            status
+        }
+    }
     val canCall = state.conversation?.addresses?.size == 1
     // The one call path, shared by the header button and the
     // Details action row: tablet dials through the hub, hub
@@ -2322,7 +2400,7 @@ fun ThreadScreen(
                 // the ViewModel's setReaction. Round 21 — `null` removes the
                 // reaction (the bar toggles the applied emoji off).
                 onQuickReact = { msgId, emoji -> viewModel.setReaction(msgId, emoji) },
-                onForward = { msg -> forwardingMessage = msg },
+                onForward = { msg -> forwardingMessages = listOf(msg) },
                 onTranslate = { msg -> translateMessageExternal(msg) },
                 onCopy = { msg -> copyMessageBody(msg) },
                 // Feedback round 5 — épingler / désépingler (la VM compare à
@@ -2348,6 +2426,17 @@ fun ThreadScreen(
                 },
                 onCancelChunkedTransfers = { requests ->
                     viewModel.cancelChunkedTransfers(requests)
+                },
+                onStartSelection = { messageId ->
+                    emojiPickerOpen = false
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                    selectedMessageIds = setOf(messageId)
+                },
+                onToggleSelection = { messageId ->
+                    selectedMessageIds = selectedMessageIds?.let {
+                        toggledSelection(it, messageId)
+                    }
                 },
             )
         }
@@ -2768,15 +2857,19 @@ fun ThreadScreen(
             }
             ThreadMessageItem(
                 // Media items animate placement (standard
-                // motion): a photo joining the stack above
-                // collapses this row's height, and the stack
-                // slides up into place instead of the screen
-                // flashing (Kristin 2026-12-26). Text items
-                // keep instant placement.
-                modifier = if (msg.attachments.any { !it.isAudio }) {
+                // motion, slow spatial — at default speed the
+                // join read as a snap, Kristin 2026-12-26): a
+                // photo joining the stack above collapses this
+                // row's height, and the stack slides up into
+                // place instead of the screen flashing. Text
+                // items keep instant placement, and nothing
+                // animates until the initial window has settled
+                // ([mediaPlacementArmed]) — entry placement is
+                // instant, only live joins slide.
+                modifier = if (mediaPlacementArmed && msg.attachments.any { !it.isAudio }) {
                     Modifier.animateItem(
                         fadeInSpec = RelayMotion.defaultEffects(),
-                        placementSpec = RelayMotion.defaultSpatial(),
+                        placementSpec = RelayMotion.slowSpatial(),
                         fadeOutSpec = RelayMotion.defaultEffects(),
                     )
                 } else {
@@ -2904,6 +2997,9 @@ fun ThreadScreen(
                 chunkedGroupProgress = imageGroup?.let { chunkedGroupProgress[it.key] },
                 classificationPending =
                 stickerPackTransferState.classificationPending,
+                selectionMode = selectedMessageIds != null,
+                isSelected = msg.id in (selectedMessageIds ?: emptySet()),
+                onToggleSelection = { itemActions.onToggleSelection(msg.id) },
             )
         }
             }
@@ -3290,7 +3386,7 @@ fun ThreadScreen(
                     if (state.editingMessage != null) {
                         EditingMessageBanner(onCancel = viewModel::cancelEditMessage)
                     }
-                    if (state.editingMessage == null) {
+                    if (state.editingMessage == null && selectedMessageIds == null) {
                         state.replyingTo?.let { target ->
                             ComposerReplyChip(
                                 preview = previewOf(target),
@@ -3302,7 +3398,9 @@ fun ThreadScreen(
                     // fichier). Affichée si non vide. Chaque chip a un X pour retirer la
                     // PJ + supprimer son fichier cache. Tap sur Envoyer dans le composer
                     // ci-dessous = 1 MMS multipart (texte + toutes les PJ).
-                    if (state.editingMessage == null && state.pendingAttachments.isNotEmpty()) {
+                    if (state.editingMessage == null && selectedMessageIds == null &&
+                        state.pendingAttachments.isNotEmpty()
+                    ) {
                         com.relay.sms.ui.components.PendingAttachmentsBar(
                             pending = state.pendingAttachments.map { p ->
                                 com.relay.sms.ui.components.PendingAttachmentChipData(
@@ -3427,7 +3525,47 @@ fun ThreadScreen(
                     // away with the thread instead of staying
                     // pinned above the composer. Nothing renders
                     // here any more.
-                    if (groupEnded) {
+                    if (selectedMessageIds != null) {
+                        // Multi-select bottom menu: replaces the
+                        // composer while circles show.
+                        MessageSelectionBar(
+                            selectedCount = selectedMessages.size,
+                            copyEnabled = selectionCopyText(selectedMessages) != null,
+                            onClose = { selectedMessageIds = null },
+                            onCopy = {
+                                selectionCopyText(selectedMessages)?.let { text ->
+                                    context.copyToClipboardSensitive(
+                                        label = "message",
+                                        text = text,
+                                    )
+                                    haptic.performHapticFeedback(
+                                        HapticFeedbackType.LongPress,
+                                    )
+                                    val label = context.getString(R.string.toast_copied)
+                                    scope.launch { snackbarHost.showSnackbar(label) }
+                                    selectedMessageIds = null
+                                }
+                            },
+                            onForward = {
+                                if (selectedMessages.isNotEmpty()) {
+                                    forwardingMessages = selectedMessages
+                                }
+                            },
+                            onDelete = {
+                                if (selectedMessages.isNotEmpty()) {
+                                    pendingDeleteTransferIds = emptySet()
+                                    pendingDeleteGroup = resolveSelectedDeletePairs(
+                                        selectedIds = selectedMessageIds ?: emptySet(),
+                                        messages = state.messages,
+                                        imageGroups = imageGroups,
+                                        expandedImageGroups = expandedImageGroups,
+                                        stickerPackTransfers = stickerPackTransfers,
+                                    )
+                                    pendingDelete = selectedMessages.first()
+                                }
+                            },
+                        )
+                    } else if (groupEnded) {
                         Text(
                             text = stringResource(R.string.group_ended),
                             modifier = Modifier.padding(16.dp),
@@ -3561,7 +3699,7 @@ fun ThreadScreen(
             // URI the send path cannot read, while the former copies the PNG
             // into the outgoing-MMS cache and returns a FileProvider
             // `content://` URI (correct `image/png` MIME, too).
-            if (emojiPickerOpen && !vaultMessageBlocked) {
+            if (emojiPickerOpen && !vaultMessageBlocked && selectedMessageIds == null) {
                 StickerPackPickerHost(
                     selectedTab = emojiPickerTab,
                     onTabSelected = onPickerTabSelected,
@@ -3970,24 +4108,26 @@ fun ThreadScreen(
     //      cleanly even if the user backs out of the dest screen.
     //   3. The caller's onForwardToConversation does pop+navigate so we don't stack a
     //      new thread on top of the source thread (cleaner back behaviour).
-    forwardingMessage?.let { msg ->
+    forwardingMessages?.let { msgs ->
         com.relay.sms.ui.components.ForwardMessageSheet(
             currentConversationId = conversationId,
-            onDismiss = { forwardingMessage = null },
+            onDismiss = { forwardingMessages = null },
             onPickConversation = { destId ->
                 // stageForward is suspend (HD reassembly / decrypt):
                 // await it BEFORE navigating so the destination
                 // thread consumes the real media, not an empty holder.
                 scope.launch {
-                    viewModel.stageForward(msg)
-                    forwardingMessage = null
+                    viewModel.stageForward(msgs)
+                    forwardingMessages = null
+                    selectedMessageIds = null
                     onForwardToConversation(destId)
                 }
             },
             onPickNewContact = {
                 scope.launch {
-                    viewModel.stageForward(msg)
-                    forwardingMessage = null
+                    viewModel.stageForward(msgs)
+                    forwardingMessages = null
+                    selectedMessageIds = null
                     onForwardToNewContact()
                 }
             },
@@ -4061,6 +4201,7 @@ fun ThreadScreen(
                 pendingDelete = null
                 pendingDeleteTransferIds = emptySet()
                 pendingDeleteGroup = emptyList()
+                selectedMessageIds = null
             },
             onDeleteForEveryone = {
                 if (pendingDeleteGroup.isNotEmpty()) {
@@ -4074,6 +4215,7 @@ fun ThreadScreen(
                 pendingDelete = null
                 pendingDeleteTransferIds = emptySet()
                 pendingDeleteGroup = emptyList()
+                selectedMessageIds = null
             },
             onDismiss = {
                 pendingDelete = null
@@ -4302,11 +4444,12 @@ fun ThreadScreen(
                     },
                     // Disappearing messages — the row above
                     // Schedule, subtitle = the current timer.
-                    // Hidden on a linked device (client mode holds
-                    // no timer to change) and in an ended group
-                    // (read-only).
+                    // Shown on a linked device too (the subtitle
+                    // is the hub's synced timer and the picker
+                    // sends the pick to the hub); hidden only
+                    // in an ended group (read-only).
                     disappearingDurationMs = detailsConversation.disappearingTimerMs,
-                    onDisappearingMessages = if (state.isClientMode || groupEnded) {
+                    onDisappearingMessages = if (groupEnded) {
                         null
                     } else {
                         { disappearingPickerOpen = true }
@@ -4354,7 +4497,9 @@ fun ThreadScreen(
     // Details row. Off applies at once; a duration applies at
     // once in an encrypted conversation (both sides move
     // together), and warns first in a not-encrypted one (local
-    // deletion only — the warning below).
+    // deletion only — the warning below). On a linked device
+    // the same picker and warning run here, and the confirmed
+    // pick goes to the hub instead of applying locally.
     if (disappearingPickerOpen) {
         DisappearingMessagesDialog(
             currentTimerMs = state.conversation?.disappearingTimerMs,
@@ -4371,8 +4516,9 @@ fun ThreadScreen(
     }
     // Disappearing messages — the not-encrypted warning: turning
     // a timer on here only deletes on this device, their copies
-    // stay. Confirm applies it locally; cancel keeps the old
-    // timer untouched.
+    // stay. Confirm applies it locally (on a linked device the
+    // confirmed pick goes to the hub, which applies it
+    // local-only there); cancel keeps the old timer untouched.
     pendingDisappearingWarningMs?.let { pickedMs ->
         RelayDialog(
             onDismissRequest = { pendingDisappearingWarningMs = null },
@@ -6414,6 +6560,14 @@ private const val AUTO_LOAD_TOP_THRESHOLD: Int = 5
 private const val LOADING_OLDER_PILL_DELAY_MS: Long = 250L
 
 /**
+ * Settle time after the first window lands before media
+ * placement animation arms (stack joins). Entry placement is
+ * instant; without this the async window load springs visible
+ * stickers/photos up into place (Kristin 2026-12-26).
+ */
+private const val MEDIA_PLACEMENT_ARM_DELAY_MS: Long = 800L
+
+/**
  * Phase 1 of a stack expansion: the scroll that slides the
  * top photo under the header, before the members spill out
  * below it (Kristin 2026-12-03 — both at once flashed).
@@ -6736,7 +6890,7 @@ private fun DatePill(
 private const val CHUNKED_RECEIVING_EXPIRY_MS = 24L * 60 * 60 * 1000
 
 /** Aggregate chunk progress for a collapsed HD image stack. */
-private data class ChunkedGroupProgress(
+internal data class ChunkedGroupProgress(
     val parts: Int,
     val total: Int,
     val transferBytes: com.relay.sms.stickers.HdTransferBytes,
@@ -6809,6 +6963,10 @@ private class ThreadMessageItemActions(
     /** Cancel in-flight chunked transfers (one card or a whole stack). */
     val onCancelChunkedTransfers:
     (List<com.relay.sms.stickers.ChunkedTransferCancelRequest>) -> Unit = {},
+    /** Multi-select: menu Select on this visible bubble id. */
+    val onStartSelection: (Long) -> Unit = {},
+    /** Multi-select: tap toggles this visible bubble id. */
+    val onToggleSelection: (Long) -> Unit = {},
 )
 
 /**
@@ -7089,6 +7247,10 @@ private fun ThreadMessageItem(
      * (Kristin 2026-12-07).
      */
     classificationPending: Boolean = false,
+    /** Multi-select: circles show and taps toggle instead of opening. */
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelection: () -> Unit = {},
 ) {
     // Taille du texte des messages : tout l'élément (séparateur, bulle, citation, horodatage).
     MessageTextSize {
@@ -7238,6 +7400,9 @@ private fun ThreadMessageItem(
                     // retries exactly like a tap on a failed text bubble,
                     // watchdog confirmation included.
                     onRetryFailed = onTapFailed,
+                    // Multi-select: Select on the visible bubble
+                    // (stack / sticker anchor id, expanded later).
+                    onSelect = { actions.onStartSelection(msg.id) },
                 )
             }
             // Client mode C3 — the gated actions, one decision for the
@@ -7265,338 +7430,355 @@ private fun ThreadMessageItem(
                 )
             val mediaAttachment = derived.mediaAttachments.firstOrNull()
 
-            CompositionLocalProvider(LocalJumpHighlightAlpha provides if (isJumpHighlighted) 1f else 0f) {
-                when {
-                    // Sticker-pack transfer, non-leader chunk: the
-                    // leader's pack bubble represents the whole
-                    // transfer — this chunk renders nothing (its
-                    // day separator / notices above still render).
-                    stickerPack != null && !stickerPack.isAnchor -> Unit
-                    // Photo stacking, collapsed: the first member
-                    // renders the stack; the rest render nothing
-                    // (their items are zero-height until the tap
-                    // unfolds them below the stack). The stack's
-                    // menu acts on the first member, like its
-                    // long-press always did.
-                    imageGroup != null && !imageGroupExpanded &&
-                        msg.id != imageGroup.key -> Unit
-                    imageGroup != null && !imageGroupExpanded -> {
-                        CollapsedImageGroupBranch(
-                            msg = msg,
-                            imageGroup = imageGroup,
-                            chunkedGroupProgress = chunkedGroupProgress,
-                            nextAfterImageGroup = nextAfterImageGroup,
-                            senderLabel = derived.senderLabel,
-                            senderAvatar = senderAvatar,
-                            isIncomingGroup = derived.isIncomingGroup,
-                            bubbleColorArgb = bubbleColorArgb,
-                            actions = actions,
-                            gatedOnDelete = gatedOnDelete,
-                            gatedOnReply = onReply,
-                            gatedOnReact = onReact,
-                            gatedQuickReactions = quickReactions,
-                            gatedOnForward = onForward,
-                            gatedToggles = menuToggles,
-                            onExpandImageGroup = onExpandImageGroup,
-                            stackArrivalKey = stackArrivalKey,
-                        )
-                    }
-                    // E2E — the undecryptable-message placeholder: a
-                    // notice-style row, not a bubble — no lock, no menu,
-                    // and tapping it does nothing in v1.
-                    msg.decryptFailed -> {
-                        E2eDecryptFailedRow()
-                    }
-                    // Sticker-pack transfer leader: the one pack
-                    // bubble (title from the pack manifest, "Add
-                    // Stickers" install button when received) —
-                    // before the encrypted-media branch, whose
-                    // effective-name file row is what a received
-                    // pack used to render as, chunk by chunk.
-                    stickerPack != null -> {
-                        StickerPackBubble(
-                            message = msg,
-                            ui = stickerPack,
-                            senderLabel = derived.senderLabel,
-                            senderAvatar = senderAvatar,
-                            isIncomingGroup = derived.isIncomingGroup,
-                            customBubbleColorArgb = bubbleColorArgb,
-                            downloadStates = downloadStates,
-                            onRequestDownload = if (isClientMode) {
-                                onRequestDownload
-                            } else {
-                                null
-                            },
-                            onDelete = gatedOnDelete,
-                            onReply = onReply,
-                            onReact = onReact,
-                            quickReactions = quickReactions,
-                            onForward = onForward,
-                            toggles = menuToggles,
-                            onRetryChunkedTransfer = if (isClientMode) {
-                                null
-                            } else {
-                                actions.onRetryChunkedTransfer
-                            },
-                            // Cancel is wired on a linked device
-                            // too: it routes to the hub, which
-                            // stops the transfer there.
-                            onCancelChunkedTransfer = { request ->
-                                actions.onCancelChunkedTransfers(
-                                    listOf(request),
-                                )
-                            },
-                        )
-                    }
-                    derived.signalPack != null -> {
-                        SignalStickerPackBubble(
-                            message = msg,
-                            pack = derived.signalPack,
-                            senderLabel = derived.senderLabel,
-                            senderAvatar = senderAvatar,
-                            isIncomingGroup = derived.isIncomingGroup,
-                            customBubbleColorArgb = bubbleColorArgb,
-                            showTimestamp = showTimestamp,
-                            showStatus = showStatus,
-                            repliedToPreview = repliedToPreview,
-                            onQuoteClick = derived.quoteTap,
-                            onDelete = gatedOnDelete,
-                            onReply = onReply,
-                            onReact = onReact,
-                            quickReactions = quickReactions,
-                            onForward = onForward,
-                            toggles = menuToggles,
-                        )
-                    }
-                    derived.telegramPack != null -> {
-                        TelegramStickerPackBubble(
-                            message = msg,
-                            pack = derived.telegramPack,
-                            senderLabel = derived.senderLabel,
-                            senderAvatar = senderAvatar,
-                            isIncomingGroup = derived.isIncomingGroup,
-                            customBubbleColorArgb = bubbleColorArgb,
-                            showTimestamp = showTimestamp,
-                            showStatus = showStatus,
-                            repliedToPreview = repliedToPreview,
-                            onQuoteClick = derived.quoteTap,
-                            onDelete = gatedOnDelete,
-                            onReply = onReply,
-                            onReact = onReact,
-                            quickReactions = quickReactions,
-                            onForward = onForward,
-                            toggles = menuToggles,
-                        )
-                    }
-                    // Classification still making its first
-                    // key-names read: render nothing for this
-                    // split second rather than a grey receiving
-                    // card per chunk on thread open (Kristin
-                    // 2026-12-07). A genuinely keyless part
-                    // shows its card once the read lands.
-                    classificationPending && stickerPack == null &&
-                        msg.isIncoming && msg.encrypted &&
-                        msg.attachments.any {
-                            com.relay.sms.data.mms.RelayMediaFilename
-                                .isEncryptedPart(it.mimeType, it.fileName)
-                        } -> Unit
-                    // Round 48 — an incoming encrypted-media MMS: the
-                    // wrapper renders the pending row while any part's
-                    // key is missing, else the decrypted bubble. BEFORE
-                    // the audio/media branches: the stored MIME is
-                    // `application/octet-stream`, so the media branch
-                    // would otherwise claim it as a generic file. INCOMING
-                    // only — our own outgoing encrypted media renders
-                    // from the plaintext original the sender kept.
-                    msg.isIncoming && msg.type == Message.Type.MMS && msg.encrypted &&
-                        msg.attachments.any {
-                            com.relay.sms.data.mms.RelayMediaFilename.isEncryptedPart(it.mimeType, it.fileName)
-                        } -> {
-                        EncryptedMediaBubble(
-                            message = msg,
-                            showTimestamp = showTimestamp,
-                            showStatus = showStatus,
-                            senderLabel = derived.senderLabel,
-                            senderAvatar = senderAvatar,
-                            isIncomingGroup = derived.isIncomingGroup,
-                            playbackProvider = playbackProvider,
-                            repliedToPreview = repliedToPreview,
-                            onQuoteClick = derived.quoteTap,
-                            searchHighlight = searchHighlight,
-                            onDelete = gatedOnDelete,
-                            onReply = onReply,
-                            onReact = onReact,
-                            quickReactions = quickReactions,
-                            onForward = onForward,
-                            toggles = menuToggles,
-                            onCopy = if (msg.body.isNotBlank()) onCopy else null,
-                            onPhoneClick = actions.onPhoneClick,
-                            onSeekPlayback = actions.onSeekPlayback,
-                            onTogglePlaybackAt = actions.onTogglePlaybackAt,
-                        )
-                    }
-                    audio != null -> {
-                        AudioMessageBubble(
-                            message = msg,
-                            audio = audio,
-                            playbackProvider = playbackProvider,
-                            onTogglePlay = onTogglePlay,
-                            onSeekTo = actions.onSeekPlayback,
-                            onDelete = gatedOnDelete,
-                            onReply = onReply,
-                            // Round 23 — "Réagir" on EVERY message: the v1.3.1
-                            // incoming-only gate is gone (it made reactions vanish
-                            // on outgoing messages — see [quickReactions] above).
-                            // The picker's "+" and the menu row both use it.
-                            onReact = onReact,
-                            // Round 23 — the menu's top row IS the quick-reaction
-                            // row (same bundle as the text bubble).
-                            quickReactions = quickReactions,
-                            onForward = onForward,
-                            // Feedback round 5 — bascule « épingler » sur les
-                            // trois types de bulle. Round 23 — pin only: the star
-                            // toggle is gone with the menu's "Star" entry.
-                            toggles = menuToggles,
-                            repliedToPreview = repliedToPreview,
-                            onQuoteClick = derived.quoteTap,
-                            showTimestamp = showTimestamp,
-                            showStatus = showStatus,
-                            senderLabel = derived.senderLabel,
-                            senderAvatar = senderAvatar,
-                            isIncomingGroup = derived.isIncomingGroup,
-                            // Round 69 — the per-chat colour on the voice
-                            // bubble too (outgoing only, like the text
-                            // bubble: resolveBubbleColors ignores it
-                            // incoming).
-                            customBubbleColorArgb = bubbleColorArgb,
-                            // Feedback round 5 — voice messages carry no searchable text
-                            // body, so there is nothing to highlight on an audio bubble.
-                            // Client mode C5 — the bubble auto-requests its bytes
-                            // when they are missing (null in hub mode).
-                            onRequestDownload = if (isClientMode) {
-                                { onRequestDownload?.invoke(audio.id) }
-                            } else {
-                                null
-                            },
-                        )
-                    }
-                    mediaAttachment != null -> {
-                        // While this stack spills, the leader
-                        // caption grows into place with the
-                        // progress as the departing captions
-                        // shrink under it (height transfer — no
-                        // caption pop when the spill settles).
-                        // A consecutive duplicate caption
-                        // (carrier-split MMS) never shows twice.
-                        val bubbleMsg = imageGroupBubbleMessage(msg, imageGroup)
-                        com.relay.sms.ui.components.MediaAttachmentBubble(
-                            message = bubbleMsg,
-                            attachment = mediaAttachment,
-                            autres = derived.mediaAttachments.drop(1),
-                            showTimestamp = showTimestamp,
-                            showStatus = showStatus,
-                            onDelete = gatedOnDelete,
-                            onReply = onReply,
-                            // Round 23 — "Réagir" on EVERY message: the v1.3.1
-                            // incoming-only gate is gone (see [quickReactions]
-                            // above). The menu row's "+" uses it.
-                            onReact = onReact,
-                            // Round 23 — the menu's top row IS the quick-reaction
-                            // row: long-press opens the menu, tap still opens the
-                            // viewer. The round-22 long-press quick bar is gone,
-                            // replaced by the menu row.
-                            quickReactions = quickReactions,
-                            // v1.3.11 (F3) — copy exposed only when the bubble carries a user-typed caption.
-                            onCopy = if (msg.body.isNotBlank()) onCopy else null,
-                            onForward = onForward,
-                            // Feedback round 5 — bascule « épingler » sur les
-                            // trois types de bulle. Round 23 — pin only: the star
-                            // toggle is gone with the menu's "Star" entry.
-                            toggles = menuToggles,
-                            onPhoneClick = actions.onPhoneClick,
-                            repliedToPreview = repliedToPreview,
-                            onQuoteClick = derived.quoteTap,
-                            senderLabel = derived.senderLabel,
-                            senderAvatar = senderAvatar,
-                            isIncomingGroup = derived.isIncomingGroup,
-                            searchHighlight = searchHighlight,
-                            // Round 71 item 14 — the media bubble takes
-                            // the same per-bubble colour as the text and
-                            // voice bubbles (solid or gradient-resolved):
-                            // the call site used to omit it, so a photo
-                            // or file bubble never took the chat colour
-                            // while the text bubbles did.
-                            customBubbleColorArgb = bubbleColorArgb,
-                            // Client mode C5 — the download states + the
-                            // tap-to-download callback (null in hub mode, so
-                            // the bubbles never ask).
-                            downloadStates = downloadStates,
-                            onRequestDownload = if (isClientMode) onRequestDownload else null,
-                            // Expanded gallery member: actual
-                            // aspect; the collapsed stack
-                            // cover-crops to the uniform tile.
-                            naturalImageAspect = imageGroupExpanded,
-                            groupExpandFractions = attachmentExpandFractions,
-                            groupExpandIsLeader = imageGroup != null &&
-                                msg.id == imageGroup.key,
-                            groupExpandCaptionFraction = imageGroupCaptionExpandFraction(
-                                imageGroupExpandProgress,
-                                imageGroup,
-                                msg,
-                            ),
-                        )
-                    }
-                    else -> {
-                        MessageBubble(
-                            message = msg,
-                            showTimestamp = showTimestamp,
-                            showStatus = showStatus,
-                            burstPosition = burstPosition,
-                            onTap = onTapFailed,
-                            onDelete = gatedOnDelete,
-                            // E2E edit/delete — Edit only on eligible own E2E text.
-                            onEdit = if (msg.isE2eEditEligible()) ({ actions.onEdit(msg) }) else null,
-                            onReply = onReply,
-                            // v1.7.1 — Translate via ACTION_PROCESS_TEXT system intent. Only wired when
-                            // the body is non-blank (nothing to translate on attachment-only messages).
-                            onTranslate = if (msg.body.isNotBlank()) onTranslate else null,
-                            // Round 23 — "Réagir" on EVERY message: the v1.3.1
-                            // incoming-only gate is gone (see [quickReactions]
-                            // above). The tap bar's "+" and the menu row's "+"
-                            // both use it.
-                            onReact = onReact,
-                            // Round 12 — quick-reaction bar on tap (round 23:
-                            // every message, not just incoming).
-                            quickReactions = quickReactions,
-                            onCopy = if (msg.body.isNotBlank()) onCopy else null,
-                            onForward = onForward,
-                            // Feedback round 5 — bascule « épingler » sur les
-                            // trois types de bulle. Round 23 — pin only: the star
-                            // toggle is gone with the menu's "Star" entry.
-                            toggles = menuToggles,
-                            onPhoneClick = actions.onPhoneClick,
-                            repliedToPreview = repliedToPreview,
-                            onQuoteClick = derived.quoteTap,
-                            senderLabel = derived.senderLabel,
-                            senderAvatar = senderAvatar,
-                            isIncomingGroup = derived.isIncomingGroup,
-                            customBubbleColorArgb = bubbleColorArgb,
-                            smishingReasons = smishingReasons,
-                            linkPreviewsEnabled = linkPreviewsEnabled,
-                            searchHighlight = searchHighlight,
-                        )
-                    }
-                }
-            }
-            DepartingCaptionsSlot(
+            // Multi-select: circle at the start edge, bubble
+            // shifted over; hidden rows stay untouched.
+            val selectable = isThreadItemSelectable(
                 msg = msg,
+                stickerPack = stickerPack,
                 imageGroup = imageGroup,
                 imageGroupExpanded = imageGroupExpanded,
-                imageGroupExpandProgress = imageGroupExpandProgress,
-                isIncomingGroup = derived.isIncomingGroup,
-                bubbleColorArgb = bubbleColorArgb,
-                onPhoneClick = actions.onPhoneClick,
+                chunkedGroupProgress = chunkedGroupProgress,
+                classificationPending = classificationPending,
             )
+            com.relay.sms.ui.components.MessageSelectionRow(
+                selectionMode = selectionMode,
+                selectable = selectable,
+                selected = isSelected,
+                onToggle = onToggleSelection,
+            ) {
+                CompositionLocalProvider(LocalJumpHighlightAlpha provides if (isJumpHighlighted) 1f else 0f) {
+                    when {
+                        // Sticker-pack transfer, non-leader chunk: the
+                        // leader's pack bubble represents the whole
+                        // transfer — this chunk renders nothing (its
+                        // day separator / notices above still render).
+                        stickerPack != null && !stickerPack.isAnchor -> Unit
+                        // Photo stacking, collapsed: the first member
+                        // renders the stack; the rest render nothing
+                        // (their items are zero-height until the tap
+                        // unfolds them below the stack). The stack's
+                        // menu acts on the first member, like its
+                        // long-press always did.
+                        imageGroup != null && !imageGroupExpanded &&
+                            msg.id != imageGroup.key -> Unit
+                        imageGroup != null && !imageGroupExpanded -> {
+                            CollapsedImageGroupBranch(
+                                msg = msg,
+                                imageGroup = imageGroup,
+                                chunkedGroupProgress = chunkedGroupProgress,
+                                nextAfterImageGroup = nextAfterImageGroup,
+                                senderLabel = derived.senderLabel,
+                                senderAvatar = senderAvatar,
+                                isIncomingGroup = derived.isIncomingGroup,
+                                bubbleColorArgb = bubbleColorArgb,
+                                actions = actions,
+                                gatedOnDelete = gatedOnDelete,
+                                gatedOnReply = onReply,
+                                gatedOnReact = onReact,
+                                gatedQuickReactions = quickReactions,
+                                gatedOnForward = onForward,
+                                gatedToggles = menuToggles,
+                                onExpandImageGroup = onExpandImageGroup,
+                                stackArrivalKey = stackArrivalKey,
+                            )
+                        }
+                        // E2E — the undecryptable-message placeholder: a
+                        // notice-style row, not a bubble — no lock, no menu,
+                        // and tapping it does nothing in v1.
+                        msg.decryptFailed -> {
+                            E2eDecryptFailedRow()
+                        }
+                        // Sticker-pack transfer leader: the one pack
+                        // bubble (title from the pack manifest, "Add
+                        // Stickers" install button when received) —
+                        // before the encrypted-media branch, whose
+                        // effective-name file row is what a received
+                        // pack used to render as, chunk by chunk.
+                        stickerPack != null -> {
+                            StickerPackBubble(
+                                message = msg,
+                                ui = stickerPack,
+                                senderLabel = derived.senderLabel,
+                                senderAvatar = senderAvatar,
+                                isIncomingGroup = derived.isIncomingGroup,
+                                customBubbleColorArgb = bubbleColorArgb,
+                                downloadStates = downloadStates,
+                                onRequestDownload = if (isClientMode) {
+                                    onRequestDownload
+                                } else {
+                                    null
+                                },
+                                onDelete = gatedOnDelete,
+                                onReply = onReply,
+                                onReact = onReact,
+                                quickReactions = quickReactions,
+                                onForward = onForward,
+                                toggles = menuToggles,
+                                onRetryChunkedTransfer = if (isClientMode) {
+                                    null
+                                } else {
+                                    actions.onRetryChunkedTransfer
+                                },
+                                // Cancel is wired on a linked device
+                                // too: it routes to the hub, which
+                                // stops the transfer there.
+                                onCancelChunkedTransfer = { request ->
+                                    actions.onCancelChunkedTransfers(
+                                        listOf(request),
+                                    )
+                                },
+                            )
+                        }
+                        derived.signalPack != null -> {
+                            SignalStickerPackBubble(
+                                message = msg,
+                                pack = derived.signalPack,
+                                senderLabel = derived.senderLabel,
+                                senderAvatar = senderAvatar,
+                                isIncomingGroup = derived.isIncomingGroup,
+                                customBubbleColorArgb = bubbleColorArgb,
+                                showTimestamp = showTimestamp,
+                                showStatus = showStatus,
+                                repliedToPreview = repliedToPreview,
+                                onQuoteClick = derived.quoteTap,
+                                onDelete = gatedOnDelete,
+                                onReply = onReply,
+                                onReact = onReact,
+                                quickReactions = quickReactions,
+                                onForward = onForward,
+                                toggles = menuToggles,
+                            )
+                        }
+                        derived.telegramPack != null -> {
+                            TelegramStickerPackBubble(
+                                message = msg,
+                                pack = derived.telegramPack,
+                                senderLabel = derived.senderLabel,
+                                senderAvatar = senderAvatar,
+                                isIncomingGroup = derived.isIncomingGroup,
+                                customBubbleColorArgb = bubbleColorArgb,
+                                showTimestamp = showTimestamp,
+                                showStatus = showStatus,
+                                repliedToPreview = repliedToPreview,
+                                onQuoteClick = derived.quoteTap,
+                                onDelete = gatedOnDelete,
+                                onReply = onReply,
+                                onReact = onReact,
+                                quickReactions = quickReactions,
+                                onForward = onForward,
+                                toggles = menuToggles,
+                            )
+                        }
+                        // Classification still making its first
+                        // key-names read: render nothing for this
+                        // split second rather than a grey receiving
+                        // card per chunk on thread open (Kristin
+                        // 2026-12-07). A genuinely keyless part
+                        // shows its card once the read lands.
+                        classificationPending && stickerPack == null &&
+                            msg.isIncoming && msg.encrypted &&
+                            msg.attachments.any {
+                                com.relay.sms.data.mms.RelayMediaFilename
+                                    .isEncryptedPart(it.mimeType, it.fileName)
+                            } -> Unit
+                        // Round 48 — an incoming encrypted-media MMS: the
+                        // wrapper renders the pending row while any part's
+                        // key is missing, else the decrypted bubble. BEFORE
+                        // the audio/media branches: the stored MIME is
+                        // `application/octet-stream`, so the media branch
+                        // would otherwise claim it as a generic file. INCOMING
+                        // only — our own outgoing encrypted media renders
+                        // from the plaintext original the sender kept.
+                        msg.isIncoming && msg.type == Message.Type.MMS && msg.encrypted &&
+                            msg.attachments.any {
+                                com.relay.sms.data.mms.RelayMediaFilename.isEncryptedPart(it.mimeType, it.fileName)
+                            } -> {
+                            EncryptedMediaBubble(
+                                message = msg,
+                                showTimestamp = showTimestamp,
+                                showStatus = showStatus,
+                                senderLabel = derived.senderLabel,
+                                senderAvatar = senderAvatar,
+                                isIncomingGroup = derived.isIncomingGroup,
+                                playbackProvider = playbackProvider,
+                                repliedToPreview = repliedToPreview,
+                                onQuoteClick = derived.quoteTap,
+                                searchHighlight = searchHighlight,
+                                onDelete = gatedOnDelete,
+                                onReply = onReply,
+                                onReact = onReact,
+                                quickReactions = quickReactions,
+                                onForward = onForward,
+                                toggles = menuToggles,
+                                onCopy = if (msg.body.isNotBlank()) onCopy else null,
+                                onPhoneClick = actions.onPhoneClick,
+                                onSeekPlayback = actions.onSeekPlayback,
+                                onTogglePlaybackAt = actions.onTogglePlaybackAt,
+                            )
+                        }
+                        audio != null -> {
+                            AudioMessageBubble(
+                                message = msg,
+                                audio = audio,
+                                playbackProvider = playbackProvider,
+                                onTogglePlay = onTogglePlay,
+                                onSeekTo = actions.onSeekPlayback,
+                                onDelete = gatedOnDelete,
+                                onReply = onReply,
+                                // Round 23 — "Réagir" on EVERY message: the v1.3.1
+                                // incoming-only gate is gone (it made reactions vanish
+                                // on outgoing messages — see [quickReactions] above).
+                                // The picker's "+" and the menu row both use it.
+                                onReact = onReact,
+                                // Round 23 — the menu's top row IS the quick-reaction
+                                // row (same bundle as the text bubble).
+                                quickReactions = quickReactions,
+                                onForward = onForward,
+                                // Feedback round 5 — bascule « épingler » sur les
+                                // trois types de bulle. Round 23 — pin only: the star
+                                // toggle is gone with the menu's "Star" entry.
+                                toggles = menuToggles,
+                                repliedToPreview = repliedToPreview,
+                                onQuoteClick = derived.quoteTap,
+                                showTimestamp = showTimestamp,
+                                showStatus = showStatus,
+                                senderLabel = derived.senderLabel,
+                                senderAvatar = senderAvatar,
+                                isIncomingGroup = derived.isIncomingGroup,
+                                // Round 69 — the per-chat colour on the voice
+                                // bubble too (outgoing only, like the text
+                                // bubble: resolveBubbleColors ignores it
+                                // incoming).
+                                customBubbleColorArgb = bubbleColorArgb,
+                                // Feedback round 5 — voice messages carry no searchable text
+                                // body, so there is nothing to highlight on an audio bubble.
+                                // Client mode C5 — the bubble auto-requests its bytes
+                                // when they are missing (null in hub mode).
+                                onRequestDownload = if (isClientMode) {
+                                    { onRequestDownload?.invoke(audio.id) }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        mediaAttachment != null -> {
+                            // While this stack spills, the leader
+                            // caption grows into place with the
+                            // progress as the departing captions
+                            // shrink under it (height transfer — no
+                            // caption pop when the spill settles).
+                            // A consecutive duplicate caption
+                            // (carrier-split MMS) never shows twice.
+                            val bubbleMsg = imageGroupBubbleMessage(msg, imageGroup)
+                            com.relay.sms.ui.components.MediaAttachmentBubble(
+                                message = bubbleMsg,
+                                attachment = mediaAttachment,
+                                autres = derived.mediaAttachments.drop(1),
+                                showTimestamp = showTimestamp,
+                                showStatus = showStatus,
+                                onDelete = gatedOnDelete,
+                                onReply = onReply,
+                                // Round 23 — "Réagir" on EVERY message: the v1.3.1
+                                // incoming-only gate is gone (see [quickReactions]
+                                // above). The menu row's "+" uses it.
+                                onReact = onReact,
+                                // Round 23 — the menu's top row IS the quick-reaction
+                                // row: long-press opens the menu, tap still opens the
+                                // viewer. The round-22 long-press quick bar is gone,
+                                // replaced by the menu row.
+                                quickReactions = quickReactions,
+                                // v1.3.11 (F3) — copy exposed only when the bubble carries a user-typed caption.
+                                onCopy = if (msg.body.isNotBlank()) onCopy else null,
+                                onForward = onForward,
+                                // Feedback round 5 — bascule « épingler » sur les
+                                // trois types de bulle. Round 23 — pin only: the star
+                                // toggle is gone with the menu's "Star" entry.
+                                toggles = menuToggles,
+                                onPhoneClick = actions.onPhoneClick,
+                                repliedToPreview = repliedToPreview,
+                                onQuoteClick = derived.quoteTap,
+                                senderLabel = derived.senderLabel,
+                                senderAvatar = senderAvatar,
+                                isIncomingGroup = derived.isIncomingGroup,
+                                searchHighlight = searchHighlight,
+                                // Round 71 item 14 — the media bubble takes
+                                // the same per-bubble colour as the text and
+                                // voice bubbles (solid or gradient-resolved):
+                                // the call site used to omit it, so a photo
+                                // or file bubble never took the chat colour
+                                // while the text bubbles did.
+                                customBubbleColorArgb = bubbleColorArgb,
+                                // Client mode C5 — the download states + the
+                                // tap-to-download callback (null in hub mode, so
+                                // the bubbles never ask).
+                                downloadStates = downloadStates,
+                                onRequestDownload = if (isClientMode) onRequestDownload else null,
+                                // Expanded gallery member: actual
+                                // aspect; the collapsed stack
+                                // cover-crops to the uniform tile.
+                                naturalImageAspect = imageGroupExpanded,
+                                groupExpandFractions = attachmentExpandFractions,
+                                groupExpandIsLeader = imageGroup != null &&
+                                    msg.id == imageGroup.key,
+                                groupExpandCaptionFraction = imageGroupCaptionExpandFraction(
+                                    imageGroupExpandProgress,
+                                    imageGroup,
+                                    msg,
+                                ),
+                            )
+                        }
+                        else -> {
+                            MessageBubble(
+                                message = msg,
+                                showTimestamp = showTimestamp,
+                                showStatus = showStatus,
+                                burstPosition = burstPosition,
+                                onTap = onTapFailed,
+                                onDelete = gatedOnDelete,
+                                // E2E edit/delete — Edit only on eligible own E2E text.
+                                onEdit = if (msg.isE2eEditEligible()) ({ actions.onEdit(msg) }) else null,
+                                onReply = onReply,
+                                // v1.7.1 — Translate via ACTION_PROCESS_TEXT system intent. Only wired when
+                                // the body is non-blank (nothing to translate on attachment-only messages).
+                                onTranslate = if (msg.body.isNotBlank()) onTranslate else null,
+                                // Round 23 — "Réagir" on EVERY message: the v1.3.1
+                                // incoming-only gate is gone (see [quickReactions]
+                                // above). The tap bar's "+" and the menu row's "+"
+                                // both use it.
+                                onReact = onReact,
+                                // Round 12 — quick-reaction bar on tap (round 23:
+                                // every message, not just incoming).
+                                quickReactions = quickReactions,
+                                onCopy = if (msg.body.isNotBlank()) onCopy else null,
+                                onForward = onForward,
+                                // Feedback round 5 — bascule « épingler » sur les
+                                // trois types de bulle. Round 23 — pin only: the star
+                                // toggle is gone with the menu's "Star" entry.
+                                toggles = menuToggles,
+                                onPhoneClick = actions.onPhoneClick,
+                                repliedToPreview = repliedToPreview,
+                                onQuoteClick = derived.quoteTap,
+                                senderLabel = derived.senderLabel,
+                                senderAvatar = senderAvatar,
+                                isIncomingGroup = derived.isIncomingGroup,
+                                customBubbleColorArgb = bubbleColorArgb,
+                                smishingReasons = smishingReasons,
+                                linkPreviewsEnabled = linkPreviewsEnabled,
+                                searchHighlight = searchHighlight,
+                            )
+                        }
+                    }
+                }
+                DepartingCaptionsSlot(
+                    msg = msg,
+                    imageGroup = imageGroup,
+                    imageGroupExpanded = imageGroupExpanded,
+                    imageGroupExpandProgress = imageGroupExpandProgress,
+                    isIncomingGroup = derived.isIncomingGroup,
+                    bubbleColorArgb = bubbleColorArgb,
+                    onPhoneClick = actions.onPhoneClick,
+                )
+            }
         }
     }
 }
