@@ -45,6 +45,14 @@ import timber.log.Timber
 internal class MessageMutationBackfill(
     private val source: SyncMessageSource,
     private val send: suspend (String) -> Unit,
+    /**
+     * Vault conversation sync — whether this session declared
+     * `supports_vault_conversations`. A non-declaring session
+     * gets no Vault tombstone replay (the conversation id
+     * itself would leak); its copy already left through the
+     * live `conversation_deleted` diff or the snapshot prune.
+     */
+    private val supportsVaultConversations: Boolean = false,
 ) {
     /**
      * Pushes the backfill frames after a FULL-mode initial
@@ -55,7 +63,14 @@ internal class MessageMutationBackfill(
         // Tombstones replay as batch frames: a deleted HD
         // transfer's chunk rows must leave a reconnecting device
         // in one update, not one frame per chunk.
-        for (batch in source.deletedMessageTombstones().chunked(TOMBSTONE_BATCH_SIZE)) {
+        val tombstones = source.deletedMessageTombstones().filter { tombstone ->
+            supportsVaultConversations ||
+                tombstone.conversationId.toLongOrNull()?.let { conversationId ->
+                    !runCatching { source.isVaultConversation(conversationId) }
+                        .getOrDefault(true)
+                } ?: true
+        }
+        for (batch in tombstones.chunked(TOMBSTONE_BATCH_SIZE)) {
             if (batch.size == 1) {
                 send(SyncProtocol.encodeMessageDeleted(batch[0]))
             } else {
@@ -124,8 +139,10 @@ internal class MessageMutationBackfill(
  * with `action_result` (echoing the message id and, when the hub
  * resolved it, the conversation id — the request frames carry
  * only the message id), and on success the resulting
- * `message_updated` / `message_deleted` is broadcast to EVERY
- * session through [broadcastFrame], the originator included, so
+ * `message_updated` / `message_deleted` is broadcast through
+ * [broadcastFrame] to every session that may see the
+ * conversation (a Vault mutation reaches declaring sessions
+ * only), the originator included, so
  * it reconciles from the same frame as the other linked devices.
  * Without a broadcast (unit tests, no server) the frame goes to
  * the originator only. An unparseable message id and a thrown

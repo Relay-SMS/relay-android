@@ -172,6 +172,19 @@ fun SyncedConversation.toData(): SyncedConversationData? {
         bubbleGradientId = chatGradient?.takeIf { BubbleGradient.isKnownId(it) },
         groupLeftAt = groupLeftAt,
         groupBlockedAt = groupBlockedAt,
+        // Disappearing messages — the hub's timer rides the
+        // frame (`0` / absent from an older hub = off); a
+        // non-positive wire value reads as off rather than
+        // dropping the row, like a corrupt colour.
+        disappearingTimerMs = disappearingTimerMs.takeIf { it > 0L },
+        // Vault conversation sync — the hub's placement
+        // mirrors onto the local row, so this device's Vault
+        // screen lists the conversation behind the synced
+        // PIN and the main list / search / scheduled masking
+        // / notification gates treat it like a locally
+        // vaulted conversation. Absent from an older hub
+        // reads false.
+        inVault = inVault,
     )
 }
 

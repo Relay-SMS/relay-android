@@ -219,7 +219,7 @@ class RepositorySyncMessageSourceMediaTest {
         storeKey()
         coEvery { repository.findAttachmentById(12L) } returns
             mediaAttachment(localUri = file.absolutePath, sizeBytes = ciphertext.size.toLong())
-        coEvery { repository.findMessageById(789L) } returns mediaMessage()
+        coEvery { repository.findMessageByIdForSync(789L) } returns mediaMessage()
         coEvery { repository.findById(123L) } returns conversation()
 
         val opened = source.openAttachment(12L, 789L)
@@ -235,7 +235,7 @@ class RepositorySyncMessageSourceMediaTest {
     fun `openAttachment on a keyless part answers Unreadable`() = runTest {
         val file = File(tempDir, "relay-media-$FILE_ID.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         coEvery { repository.findAttachmentById(12L) } returns mediaAttachment(localUri = file.absolutePath)
-        coEvery { repository.findMessageById(789L) } returns mediaMessage()
+        coEvery { repository.findMessageByIdForSync(789L) } returns mediaMessage()
         coEvery { repository.findById(123L) } returns conversation()
 
         assertThat(source.openAttachment(12L, 789L))

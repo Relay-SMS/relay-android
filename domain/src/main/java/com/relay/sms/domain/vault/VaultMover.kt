@@ -32,4 +32,24 @@ interface VaultMover {
 
     /** Déplacement de masse atomique, mêmes gardes que [requestMoveToVault]. Renvoie le nombre de lignes déplacées. */
     suspend fun requestBulkMoveToVault(ids: List<Long>, intoVault: Boolean): Outcome<Int>
+
+    /**
+     * Vault conversation sync — move-out asked by a linked
+     * device that declared `supports_vault_conversations`.
+     * Same app-lock / panic-decoy guards as
+     * [requestMoveToVault] and the same group-member move,
+     * and moving out stays free (no Pro check, like the
+     * phone), but the phone's Vault-session unlock is NOT
+     * required: the linked device's own Vault PIN gate is
+     * the second factor, exactly as for Vault notes — and
+     * the hub already streams the Vault content to that
+     * device, so requiring the phone session would only
+     * strand the move. The default refuses (test fakes);
+     * the real implementation overrides it.
+     */
+    suspend fun requestMoveOutOfVaultFromLinkedDevice(
+        conversationId: Long,
+    ): Outcome<Unit> = Outcome.Failure(
+        com.relay.sms.core.result.AppError.Locked(),
+    )
 }

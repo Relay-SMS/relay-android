@@ -84,9 +84,10 @@ data class NoteEntity(
     @ColumnInfo(name = "pinned_message_at") val pinnedMessageAt: Long? = null,
     /**
      * Note category/Vault (schema v39) — the note lives in the Vault:
-     * hidden from the main list, listed in the Vault screen. Unlike a
-     * vault conversation (never synced), a vault note DOES sync with
-     * this flag (see SYNC_PROTOCOL.md, Notes sync).
+     * hidden from the main list, listed in the Vault screen. Like a
+     * Vault conversation, a Vault note syncs with this flag to a
+     * linked device that declared Vault support (see
+     * SYNC_PROTOCOL.md, Notes sync / Vault conversation sync).
      */
     @ColumnInfo(name = "in_vault", defaultValue = "0") val inVault: Boolean = false,
     /**

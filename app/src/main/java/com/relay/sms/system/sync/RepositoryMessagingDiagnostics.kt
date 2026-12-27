@@ -84,4 +84,9 @@ private fun EncryptedSmsSnapshot.toSynced(): SyncProtocol.MessagingDiagnostics =
         repairRecovered = repairRecovered,
         repairFailed = repairFailed,
         repairSmsSegments = repairSmsSegments,
+        directSetupSmsSegments = directSetupSmsSegments,
+        directExtrasCarried = directExtrasCarried,
+        directConnectedMinutes = directConnectedMinutes,
+        fallbackExtrasSmsSegments = fallbackExtrasSmsSegments,
+        fallbackExtrasSuppressed = fallbackExtrasSuppressed,
     )

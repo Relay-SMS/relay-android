@@ -77,6 +77,7 @@ class RepositorySyncMessageSourceE2eTest {
     private fun stubConversations() {
         every { repository.observeAll(false) } returns flowOf(listOf(conversation()))
         every { repository.observeAll(true) } returns flowOf(emptyList())
+        every { repository.observeVaultForSync() } returns flowOf(emptyList())
         coEvery { repository.messageCountsByConversation() } returns mapOf(123L to 3)
         // Round 49 — the sync flag reads the group-encrypted set
         // too; these 1:1 tests keep it empty.
@@ -99,6 +100,7 @@ class RepositorySyncMessageSourceE2eTest {
                 listOf(conversation(addresses = listOf("5551234567"))),
             )
             every { repository.observeAll(true) } returns flowOf(emptyList())
+            every { repository.observeVaultForSync() } returns flowOf(emptyList())
             coEvery { repository.messageCountsByConversation() } returns mapOf(123L to 3)
             coEvery { peerRepository.encryptedAddresses() } returns setOf(peerAddress)
             coEvery { peerRepository.groupEncryptedAddresses() } returns emptySet()
@@ -145,6 +147,7 @@ class RepositorySyncMessageSourceE2eTest {
             ),
         )
         every { repository.observeAll(true) } returns flowOf(emptyList())
+        every { repository.observeVaultForSync() } returns flowOf(emptyList())
         coEvery { repository.messageCountsByConversation() } returns mapOf(123L to 3)
         coEvery { peerRepository.encryptedAddresses() } returns setOf(peerAddress)
         // Round 49 — groups CAN be encrypted now; this one stays

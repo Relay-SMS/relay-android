@@ -25,8 +25,10 @@ import javax.inject.Inject
  * renders from, so the chat shows the new background the moment
  * the frame lands. The mirror of the hub's
  * [com.relay.sms.system.sync.RepositorySyncMessageSource
- * .setChatBackground], minus the vault guard (the tablet only
- * mirrors conversations the hub already synced).
+ * .setChatBackground], minus the session gate (the hub only
+ * sends a Vault conversation's background to a session that
+ * declared Vault support, and this tablet mirrors the row
+ * into its Vault behind the synced PIN).
  *
  * The file write runs on IO; the row write goes through the DAO
  * like every other mirror write. An invalid frame (a bad kind,

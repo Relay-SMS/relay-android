@@ -59,6 +59,12 @@ class ReadReceiptSender @Inject constructor(
     // re-sends a receipt the peer already holds. Nullable
     // for hand-built tests (in-memory clock).
     signalClock: AutomaticSignalClock? = null,
+    // Direct extras (WebRTC 1:1): read receipts prefer the
+    // data channel and pause instead of SMS when the peer is
+    // direct-capable, direct is down, and SMS fallback extras
+    // are off. Lazy + nullable for hand-constructed tests.
+    private val directExtras:
+    dagger.Lazy<com.relay.sms.direct.DirectExtrasManager>? = null,
 ) {
 
     private val clock: AutomaticSignalClock =
@@ -185,13 +191,31 @@ class ReadReceiptSender @Inject constructor(
 
     /** One data SMS on the handshake port, under the read-receipt kind; `true` when accepted. */
     private fun sendData(address: String, subId: Int?, data: ByteArray): Boolean {
+        // 1:1 receipts only (group packet type differs):
+        // direct/paused never touches the carrier. A paused
+        // receipt is recorded as sent by the caller and the
+        // direct manager resyncs the latest claim on connect.
+        if (com.relay.sms.direct.DirectExtrasPolicy.isDirectPacket(data)) {
+            when (directExtras?.get()?.route(address, data, subId ?: -1)) {
+                com.relay.sms.direct.DirectExtrasPolicy.Route.DIRECT,
+                com.relay.sms.direct.DirectExtrasPolicy.Route.PAUSED,
+                -> return true
+                else -> Unit
+            }
+        }
         if (carrierBlockStore?.isSignalBlocked() == true) return false
-        return dataSmsSender.sendDataMessage(
+        val sent = dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
             port = E2eHandshake.E2E_DATA_SMS_PORT,
             data = data,
             kind = DataSmsKind.READ_RECEIPT,
         )
+        if (sent &&
+            com.relay.sms.direct.DirectExtrasPolicy.isDirectPacket(data)
+        ) {
+            directExtras?.get()?.noteFallbackSent(address)
+        }
+        return sent
     }
 }

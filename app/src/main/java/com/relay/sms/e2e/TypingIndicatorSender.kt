@@ -52,6 +52,12 @@ class TypingIndicatorSender @Inject constructor(
     // the real store.
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
+    // Direct extras (WebRTC 1:1): typing prefers the data
+    // channel and pauses instead of SMS when the peer is
+    // direct-capable, direct is down, and SMS fallback extras
+    // are off. Lazy + nullable for hand-constructed tests.
+    private val directExtras:
+    dagger.Lazy<com.relay.sms.direct.DirectExtrasManager>? = null,
 ) {
     /** Explicit Carrier-safe-off override for signals only. */
     fun allowSignalsAfterExplicitOverride() {
@@ -98,6 +104,17 @@ class TypingIndicatorSender @Inject constructor(
 
     /** One data SMS on the handshake port; `true` when accepted. */
     private fun sendData(address: String, subId: Int?, data: ByteArray): Boolean {
+        // 1:1 typing only (group typing packet type differs):
+        // direct/paused never touches the carrier, so neither
+        // the carrier-block gate nor SMS coalescing applies.
+        if (com.relay.sms.direct.DirectExtrasPolicy.isDirectPacket(data)) {
+            when (directExtras?.get()?.route(address, data, subId ?: -1)) {
+                com.relay.sms.direct.DirectExtrasPolicy.Route.DIRECT,
+                com.relay.sms.direct.DirectExtrasPolicy.Route.PAUSED,
+                -> return true
+                else -> Unit
+            }
+        }
         if (carrierBlockStore?.isSignalBlocked() == true) return false
         // Coalescing (2026-12-11): replaceable signals
         // inside a 1 s window collapse to the first —
@@ -106,12 +123,18 @@ class TypingIndicatorSender @Inject constructor(
         if (!CarrierBlockStore.tryAcquireSignal(address, "typing", 1_000L)) {
             return false
         }
-        return dataSmsSender.sendDataMessage(
+        val sent = dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
             port = E2eHandshake.E2E_DATA_SMS_PORT,
             data = data,
             kind = DataSmsKind.TYPING,
         )
+        if (sent &&
+            com.relay.sms.direct.DirectExtrasPolicy.isDirectPacket(data)
+        ) {
+            directExtras?.get()?.noteFallbackSent(address)
+        }
+        return sent
     }
 }

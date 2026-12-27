@@ -38,6 +38,8 @@ class RepositoryE2eSyncSourceEncryptionSettingsTest {
                 typingIndicators = false,
                 presenceIndicators = true,
                 readReceipts = false,
+                directExtras = false,
+                smsFallbackExtras = true,
             ),
         )
 
@@ -49,6 +51,8 @@ class RepositoryE2eSyncSourceEncryptionSettingsTest {
                 typingIndicators = false,
                 presenceIndicators = true,
                 readReceipts = false,
+                directExtras = false,
+                smsFallbackExtras = true,
             ),
         )
     }
@@ -142,6 +146,35 @@ class RepositoryE2eSyncSourceEncryptionSettingsTest {
         assertThat(updated.encryption.autoDiscoverRelayContacts).isFalse()
         assertThat(updated.encryption.typingIndicators).isTrue()
         assertThat(updated.encryption.presenceIndicators).isTrue()
+    }
+
+    @Test fun `setEncryptionSetting turns direct extras off`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        val transform = slot<(AppSettings) -> AppSettings>()
+        coEvery { harness.settings.update(capture(transform)) } just Runs
+
+        val result = harness.source.setEncryptionSetting("direct_extras", false)
+
+        assertThat(result.ok).isTrue()
+        val updated = transform.captured(AppSettings())
+        assertThat(updated.encryption.directExtras).isFalse()
+        assertThat(updated.encryption.smsFallbackExtras).isFalse()
+    }
+
+    @Test fun `setEncryptionSetting turns sms fallback extras on`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        val transform = slot<(AppSettings) -> AppSettings>()
+        coEvery { harness.settings.update(capture(transform)) } just Runs
+
+        val result = harness.source.setEncryptionSetting(
+            "sms_fallback_extras",
+            true,
+        )
+
+        assertThat(result.ok).isTrue()
+        val updated = transform.captured(AppSettings())
+        assertThat(updated.encryption.smsFallbackExtras).isTrue()
+        assertThat(updated.encryption.directExtras).isTrue()
     }
 
     @Test fun `setEncryptionSetting refuses an unknown key`() = runTest {

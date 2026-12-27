@@ -65,4 +65,11 @@ data class BubbleMenuToggles(
      * (RetrySendUseCase — MmsRetryUnsupported).
      */
     val onRetryFailed: (() -> Unit)? = null,
+    /**
+     * Multi-select (Kristin 2026-12-26) — the menu's Select
+     * entry: enters selection mode with this bubble selected.
+     * Rides the bundle like the others; `null` where the host
+     * has no selection mode (notes, previews) hides the entry.
+     */
+    val onSelect: (() -> Unit)? = null,
 )

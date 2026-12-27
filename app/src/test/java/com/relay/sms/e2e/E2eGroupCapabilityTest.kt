@@ -107,7 +107,15 @@ class E2eGroupCapabilityTest {
         val harness = Harness()
         harness.seedPeer()
 
-        harness.manager.onDeclarationReceived(BOB, SUB_ID, NOW, mediaCapable = true, groupCapable = true)
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            declared = DeclaredCapabilities(
+                mediaCapable = true,
+                groupCapable = true,
+            ),
+        )
 
         assertThat(harness.peerDao.peers[BOB]!!.mediaCapable).isTrue()
         assertThat(harness.peerDao.peers[BOB]!!.groupCapable).isTrue()
@@ -118,7 +126,15 @@ class E2eGroupCapabilityTest {
         val harness = Harness()
         harness.seedPeer(groupCapable = true)
 
-        harness.manager.onDeclarationReceived(BOB, SUB_ID, NOW, mediaCapable = true, groupCapable = false)
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            declared = DeclaredCapabilities(
+                mediaCapable = true,
+                groupCapable = false,
+            ),
+        )
 
         // Capable flags are monotonic: a stale declaration that
         // drops the group bit must not clear recorded capability.
@@ -130,7 +146,15 @@ class E2eGroupCapabilityTest {
         val harness = Harness()
         harness.seedPeer(mediaAnnounced = true, groupAnnounced = false)
 
-        harness.manager.onDeclarationReceived(BOB, SUB_ID, NOW, mediaCapable = true, groupCapable = true)
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            declared = DeclaredCapabilities(
+                mediaCapable = true,
+                groupCapable = true,
+            ),
+        )
 
         assertThat(harness.sender.sent).hasSize(1)
         assertThat(harness.peerDao.peers[BOB]!!.groupAnnounced).isTrue()
@@ -191,7 +215,15 @@ class E2eGroupCapabilityTest {
         val harness = Harness()
         harness.seedPeer()
 
-        harness.manager.onDeclarationReceived(BOB, SUB_ID, NOW, mediaCapable = true, groupCapable = true)
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            declared = DeclaredCapabilities(
+                mediaCapable = true,
+                groupCapable = true,
+            ),
+        )
 
         assertThat(harness.peerDao.peers[BOB]!!.groupCapable).isTrue()
         // The receipt itself is recorded once, by the handler —

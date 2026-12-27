@@ -23,9 +23,11 @@ package com.relay.sms.sync
  * `unknown_conversation`), applies it through the source, and
  * answers `action_result` (`action: "set_chat_background"`,
  * the conversation id echoed). A successful apply is then
- * forwarded to every authenticated session through [broadcast]
- * (the server's broadcast — the originator hears its own frame
- * back as an echo and re-applies it idempotently); a refusal
+ * forwarded through [broadcast] (the server's broadcast —
+ * every authenticated session that may see the conversation,
+ * so a Vault background reaches declaring sessions only; the
+ * originator hears its own frame back as an echo and
+ * re-applies it idempotently); a refusal
  * forwards nothing, so the other devices never see a background
  * the hub refused. A throwing source answers `internal` the same
  * way — the socket stays up.
@@ -35,11 +37,22 @@ internal suspend fun runSetChatBackground(
     send: suspend (String) -> Unit,
     broadcast: (suspend (String) -> Unit)?,
     request: SyncProtocol.SetChatBackground,
+    supportsVaultConversations: Boolean,
 ) {
     val conversationId = request.conversationId.toLongOrNull()
     val update = request.toBackgroundUpdate()
     val result = when {
         conversationId == null -> ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+            message = "Conversation not found.",
+        )
+        // Vault conversation sync — a Vault conversation's
+        // background is unknown to a non-declaring session
+        // (fail-closed on a lookup error).
+        !supportsVaultConversations &&
+            runCatching { source.isVaultConversation(conversationId) }
+                .getOrDefault(true) -> ActionResult(
             ok = false,
             code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
             message = "Conversation not found.",

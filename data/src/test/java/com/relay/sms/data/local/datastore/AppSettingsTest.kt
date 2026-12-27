@@ -36,6 +36,11 @@ class AppSettingsTest {
         assertThat(s.backup.encrypt).isTrue()
         // Auto-delete OFF — no surprise data loss
         assertThat(s.security.autoDeleteOlderThanDays).isNull()
+        // Direct extras ON, their SMS fallback OFF (2026-12-26):
+        // extras go direct when possible and are skipped rather
+        // than spending carrier SMS segments when not.
+        assertThat(s.encryption.directExtras).isTrue()
+        assertThat(s.encryption.smsFallbackExtras).isFalse()
     }
 
     @Test fun `v1_3_1 reaction send defaults are explicit`() {

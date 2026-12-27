@@ -16,6 +16,7 @@ import com.relay.sms.domain.model.Attachment
 import com.relay.sms.stickers.hdTileCacheKey
 import com.relay.sms.stickers.mediaTileCacheKey
 import com.relay.sms.stickers.stickerImageLoader
+import com.relay.sms.stickers.videoFrameCacheKey
 import kotlin.math.roundToInt
 
 internal fun imagePreviewTileHeight(
@@ -123,6 +124,49 @@ internal fun imagePreviewCacheKey(attachment: Attachment): String {
     } else {
         "${attachment.localUri}:${attachment.sizeBytes}"
     }
+}
+
+/**
+ * The Coil MEMORY cache key for a video first frame. A
+ * reassembled HD video (`chunked_media/<transferId>.mp4`)
+ * keys by transfer id — the entry the Sending card and the
+ * complete placeholder decoded under — so the sent bubble
+ * paints that same frame synchronously instead of missing
+ * the cache, showing the solid bubble colour with a play
+ * icon for a split second, then snapping the thumbnail in
+ * (Kristin 2026-12-26, HD video completion flash; the photo
+ * path already keyed this way, video did not). A plain
+ * local file keeps the staged chip / optimistic tile entry
+ * (length+mtime); anything else keeps the stable
+ * source+size frame key. Pure, unit-tested.
+ */
+internal fun videoPreviewMemoryCacheKey(
+    hasOverride: Boolean,
+    attachment: Attachment,
+): String? {
+    if (hasOverride) return null
+    hdTileTransferId(attachment.localUri)?.let { return hdTileCacheKey(it) }
+    if (!attachment.localUri.startsWith("content://")) {
+        val file = java.io.File(attachment.localUri)
+        if (file.isFile) return mediaTileCacheKey(file)
+    }
+    return videoFrameCacheKey(attachment)
+}
+
+/**
+ * The Coil DISK cache key for a video first frame: the
+ * transfer key for a reassembled HD video (same entry the
+ * Sending card wrote), the stable source+size key
+ * otherwise, null for a decrypted override (never cached
+ * to disk). Pure, unit-tested.
+ */
+internal fun videoPreviewDiskCacheKey(
+    hasOverride: Boolean,
+    attachment: Attachment,
+): String? {
+    if (hasOverride) return null
+    hdTileTransferId(attachment.localUri)?.let { return hdTileCacheKey(it) }
+    return videoFrameCacheKey(attachment)
 }
 
 /** Transfer id of a reassembled HD tile path, or null for any other file. */

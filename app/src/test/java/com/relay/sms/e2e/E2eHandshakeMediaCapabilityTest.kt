@@ -21,7 +21,8 @@ import java.util.Base64
  * Byte layout (the type/flag constants are private to the codec,
  * so the tests use the documented offsets): [0..3] `RLYH` magic,
  * [4] version 1, [5] type 0x03, [6] flags (bit 0 = media capable,
- * bit 1 = group capable).
+ * bit 1 = group capable), [7] flags2, [8] flags3 (bit 0 = WebRTC
+ * extras capable; flags and flags2 are full).
  *
  * Every test ends with a void assertion — JUnit silently skips a
  * `@Test` whose body returns a value.
@@ -31,6 +32,7 @@ class E2eHandshakeMediaCapabilityTest {
     private companion object {
         const val TYPE_OFFSET = 5
         const val FLAGS_OFFSET = 6
+        const val FLAGS3_OFFSET = 8
         const val CAPABILITY_TYPE: Byte = 0x03
     }
 
@@ -190,5 +192,46 @@ class E2eHandshakeMediaCapabilityTest {
         assertThat(bytes.sliceArray(0..3).toString(Charsets.UTF_8)).isEqualTo("RLYH")
         assertThat(bytes[4]).isEqualTo(0x01.toByte())
         assertThat(bytes[TYPE_OFFSET]).isEqualTo(CAPABILITY_TYPE)
+    }
+
+    @Test
+    fun `a capability packet declares WebRTC extras in flags3 bit 0`() {
+        val bytes = E2eHandshake.encodeCapabilityDeclaration()
+
+        // Flags3 is the third payload byte: flags [6] and
+        // flags2 [7] are full, so the bit lives at offset + 2.
+        assertThat(bytes[FLAGS3_OFFSET]).isEqualTo(0x01.toByte())
+        val decoded = E2eHandshake.decode(bytes) as HandshakePacket.Capability
+        assertThat(decoded.webrtcExtrasCapable).isTrue()
+        // Still probe-sized: an old build reads flags/flags2,
+        // ignores this padding byte, and never claims it.
+        assertThat(bytes.size).isEqualTo(70)
+    }
+
+    @Test
+    fun `a pre-flags3 declaration decodes as not WebRTC extras capable`() {
+        // An older build leaves the flags3 byte zero (padding).
+        val bytes = E2eHandshake.encodeCapabilityDeclaration()
+        bytes[FLAGS3_OFFSET] = 0x00
+
+        val decoded = E2eHandshake.decode(bytes) as HandshakePacket.Capability
+
+        assertThat(decoded.webrtcExtrasCapable).isFalse()
+        // The rest of the declaration still decodes.
+        assertThat(decoded.mediaCapable).isTrue()
+        assertThat(decoded.disappearingCapable).isTrue()
+    }
+
+    @Test
+    fun `flags3 reserved bits are ignored on decode`() {
+        val reservedOnly = E2eHandshake.encodeCapabilityDeclaration()
+        reservedOnly[FLAGS3_OFFSET] = 0xFE.toByte() // bits 1-7, bit 0 clear
+        val allSet = E2eHandshake.encodeCapabilityDeclaration()
+        allSet[FLAGS3_OFFSET] = 0xFF.toByte() // bit 0 + every reserved bit
+
+        val reserved = E2eHandshake.decode(reservedOnly) as HandshakePacket.Capability
+        assertThat(reserved.webrtcExtrasCapable).isFalse()
+        val all = E2eHandshake.decode(allSet) as HandshakePacket.Capability
+        assertThat(all.webrtcExtrasCapable).isTrue()
     }
 }
