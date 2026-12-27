@@ -280,6 +280,107 @@ class SyncEngine(
 
     private var started = false
 
+    /**
+     * Vault conversation sync — whether this session declared
+     * `supports_vault_conversations` on its latest
+     * `sync_request`. Starts `false` (the live collectors
+     * start at auth, before any declaration, and must never
+     * push Vault content to an undeclared client) and is
+     * re-read from every `sync_request`. Public so the
+     * server's broadcast filter can withhold Vault frames
+     * from non-declaring sessions.
+     */
+    @Volatile
+    var supportsVaultConversations: Boolean = false
+        private set
+
+    /**
+     * Vault conversation ids from the latest full
+     * conversation list the collector saw — the synchronous
+     * gate for the flow-shaped paths (message states, live
+     * pushes, category assignments) that cannot suspend to
+     * ask the source. Refreshed on every list emission and
+     * every snapshot read.
+     */
+    @Volatile
+    private var vaultConversationIds: Set<Long> = emptySet()
+
+    /** The conversations this session may see: Vault rows only when it declared support. */
+    private fun visibleConversations(
+        list: List<SyncedConversation>,
+    ): List<SyncedConversation> =
+        if (supportsVaultConversations) list else list.filter { !it.inVault }
+
+    /** Records the Vault ids in [list] for the synchronous gates. */
+    private fun noteVaultIds(list: List<SyncedConversation>) {
+        vaultConversationIds = list.filter { it.inVault }
+            .mapNotNull { it.id.toLongOrNull() }
+            .toSet()
+    }
+
+    /**
+     * True when [conversationId] is a Vault conversation
+     * this session may not address (it did not declare
+     * support). Asked of the source, so a frame naming a
+     * Vault id the collector has not seen yet is still
+     * refused; a read failure fails CLOSED for a
+     * non-declaring session (refusing is the safe answer).
+     */
+    private suspend fun vaultBlocked(conversationId: Long): Boolean {
+        if (supportsVaultConversations) return false
+        return runCatching { source.isVaultConversation(conversationId) }
+            .getOrDefault(true)
+    }
+
+    /** [vaultBlocked] for a message-addressed frame. */
+    private suspend fun vaultBlockedMessage(messageId: Long): Boolean {
+        if (supportsVaultConversations) return false
+        val conversationId = runCatching {
+            source.conversationIdForMessage(messageId)
+        }.getOrNull() ?: return false
+        return vaultBlocked(conversationId)
+    }
+
+    /**
+     * Vault conversation sync — the custom-category state as
+     * this session may see it. A non-declaring session gets
+     * no Vault conversation id anywhere in the frame: not in
+     * assignments, not in a category's excluded list, not in
+     * a managed category's included/excluded lists. Asked of
+     * the source per candidate id (fail-closed via
+     * [vaultBlocked]) rather than trusting the collector
+     * cache, whose refresh can race a move into the Vault.
+     */
+    private suspend fun visibleCustomCategories(
+        state: SyncProtocol.CustomCategories,
+    ): SyncProtocol.CustomCategories {
+        if (supportsVaultConversations) return state
+        val candidates = buildSet {
+            state.assignments.forEach { add(it.conversationId) }
+            state.categories.forEach { addAll(it.excludedConversationIds) }
+            state.builtins.forEach {
+                addAll(it.includedConversationIds)
+                addAll(it.excludedConversationIds)
+            }
+        }
+        val hidden = candidates.filter { raw ->
+            raw.toLongOrNull()?.let { vaultBlocked(it) } ?: false
+        }.toSet()
+        if (hidden.isEmpty()) return state
+        return state.copy(
+            categories = state.categories.map {
+                it.copy(excludedConversationIds = it.excludedConversationIds - hidden)
+            },
+            assignments = state.assignments.filter { it.conversationId !in hidden },
+            builtins = state.builtins.map {
+                it.copy(
+                    includedConversationIds = it.includedConversationIds - hidden,
+                    excludedConversationIds = it.excludedConversationIds - hidden,
+                )
+            },
+        )
+    }
+
     /** Last conversation snapshot the live collector saw (by id). */
     private var lastConversations: Map<String, SyncedConversation> = emptyMap()
 
@@ -356,6 +457,10 @@ class SyncEngine(
      * interleaving.
      */
     fun onSyncRequest(request: SyncProtocol.SyncRequest) {
+        // Vault conversation sync — the declaration is read
+        // before the stream starts, so the snapshot and the
+        // live diff agree on this session's visible set.
+        supportsVaultConversations = request.supportsVaultConversations
         streamJob?.cancel()
         streamJob = scope.launch {
             wakelock.acquire()
@@ -446,6 +551,24 @@ class SyncEngine(
         }
     }
 
+    /**
+     * Handles a `set_disappearing_timer`, answered with
+     * `action_result` like `set_muted` (the conversation id
+     * echoed, so the sender attributes a refusal to the thread
+     * it picked in and toasts the message). The source runs
+     * the phone UI's own path; the applied timer rides back
+     * to every session on the `conversation_updated` the row
+     * change emits — that push, not the ack, is what carries
+     * the new timer to the other linked devices.
+     */
+    fun onSetDisappearingTimer(request: SyncProtocol.SetDisappearingTimer) {
+        scope.launch {
+            runAction("set_disappearing_timer", request.conversationId, null) {
+                source.setDisappearingTimer(it, request.timerMs)
+            }
+        }
+    }
+
     /** Handles a `set_category_muted`, answered with `action_result` (the category echoed). */
     fun onSetCategoryMuted(request: SyncProtocol.SetCategoryMuted) {
         scope.launch {
@@ -533,7 +656,7 @@ class SyncEngine(
                 source.setCustomCategories(request.categories)
             }
             runCatching {
-                send(SyncProtocol.encodeCustomCategories(source.customCategories()))
+                send(SyncProtocol.encodeCustomCategories(visibleCustomCategories(source.customCategories())))
             }
         }
     }
@@ -589,7 +712,7 @@ class SyncEngine(
     fun onSetChatBackground(request: SyncProtocol.SetChatBackground) {
         scope.launch {
             try {
-                runSetChatBackground(source, send, broadcastFrame, request)
+                runSetChatBackground(source, send, broadcastFrame, request, supportsVaultConversations)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -616,6 +739,15 @@ class SyncEngine(
         scope.launch {
             runAction("leave_plain_group", request.conversationId, null) {
                 source.leavePlainGroup(it)
+            }
+        }
+    }
+
+    /** Handles a `set_vault`, answered with `action_result`. */
+    fun onSetVault(request: SyncProtocol.SetVault) {
+        scope.launch {
+            runAction("set_vault", request.conversationId, null) {
+                source.setVault(it, request.value)
             }
         }
     }
@@ -668,14 +800,26 @@ class SyncEngine(
                     broadcastFrame,
                     "edit_message",
                     command.value.messageId,
-                ) { messageId -> source.editMessage(messageId, command.value.body) }
+                ) { messageId ->
+                    if (vaultBlockedMessage(messageId)) {
+                        vaultMutationRefusal("This message couldn't be edited.")
+                    } else {
+                        source.editMessage(messageId, command.value.body)
+                    }
+                }
 
                 is SyncProtocol.Parsed.DeleteMessage -> runMessageMutation(
                     send,
                     broadcastFrame,
                     "delete_message",
                     command.value.messageId,
-                ) { messageId -> source.deleteMessage(messageId, command.value.scope) }
+                ) { messageId ->
+                    if (vaultBlockedMessage(messageId)) {
+                        vaultMutationRefusal("This message couldn't be deleted.")
+                    } else {
+                        source.deleteMessage(messageId, command.value.scope)
+                    }
+                }
 
                 is SyncProtocol.Parsed.DeleteMessages -> runMessageMutation(
                     send,
@@ -683,10 +827,12 @@ class SyncEngine(
                     "delete_messages",
                     command.value.messageIds.firstOrNull().orEmpty(),
                 ) {
-                    source.deleteMessages(
-                        command.value.messageIds.mapNotNull { it.toLongOrNull() },
-                        command.value.scope,
-                    )
+                    val ids = command.value.messageIds.mapNotNull { it.toLongOrNull() }
+                    if (ids.any { vaultBlockedMessage(it) }) {
+                        vaultMutationRefusal("This message couldn't be deleted.")
+                    } else {
+                        source.deleteMessages(ids, command.value.scope)
+                    }
                 }
 
                 is SyncProtocol.Parsed.ChunkRecoveryRequest -> runAction(
@@ -747,7 +893,7 @@ class SyncEngine(
                     }
                     return@launch
                 }
-                runAttachmentRequest(source, send, request)
+                runAttachmentRequest(source, send, request, supportsVaultConversations)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -818,7 +964,7 @@ class SyncEngine(
     fun onScheduleMessage(request: SyncProtocol.ScheduleMessage) {
         scope.launch {
             try {
-                runScheduleMessage(source, send, request)
+                runScheduleMessage(source, send, request, supportsVaultConversations)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -846,7 +992,7 @@ class SyncEngine(
     fun onCancelScheduledById(request: SyncProtocol.CancelScheduledById) {
         scope.launch {
             try {
-                runCancelScheduledById(source, send, request)
+                runCancelScheduledById(source, send, request, supportsVaultConversations)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -868,7 +1014,7 @@ class SyncEngine(
     fun onCreateConversation(request: SyncProtocol.CreateConversation) {
         scope.launch {
             try {
-                runCreateConversation(source, send, request)
+                runCreateConversation(source, send, request, supportsVaultConversations)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -1032,7 +1178,9 @@ class SyncEngine(
     fun onSendReadReceipt(request: SyncProtocol.SendReadReceipt) {
         scope.launch {
             val conversationId = request.conversationId.toLongOrNull() ?: return@launch
-            runCatching { e2eSource?.sendReadReceipt(conversationId, request.readUpToMs) }
+            if (!vaultBlocked(conversationId)) {
+                runCatching { e2eSource?.sendReadReceipt(conversationId, request.readUpToMs) }
+            }
         }
     }
 
@@ -1054,7 +1202,9 @@ class SyncEngine(
     fun onSendGroupReadReceipt(request: SyncProtocol.SendGroupReadReceipt) {
         scope.launch {
             val conversationId = request.conversationId.toLongOrNull() ?: return@launch
-            runCatching { e2eSource?.sendGroupReadReceipt(conversationId, request.readUpToMs) }
+            if (!vaultBlocked(conversationId)) {
+                runCatching { e2eSource?.sendGroupReadReceipt(conversationId, request.readUpToMs) }
+            }
         }
     }
 
@@ -1077,7 +1227,9 @@ class SyncEngine(
     fun onSendTyping(request: SyncProtocol.SendTyping) {
         scope.launch {
             val conversationId = request.conversationId.toLongOrNull() ?: return@launch
-            runCatching { e2eSource?.sendTyping(conversationId, request.typing) }
+            if (!vaultBlocked(conversationId)) {
+                runCatching { e2eSource?.sendTyping(conversationId, request.typing) }
+            }
         }
     }
 
@@ -1109,7 +1261,9 @@ class SyncEngine(
                 readUpToMs = (request.readUpTo ?: 0L).coerceAtLeast(0L),
                 e2eMessageId = request.e2eMessageId,
             )
-            runCatching { e2eSource?.sendPresence(conversationId, signal) }
+            if (!vaultBlocked(conversationId)) {
+                runCatching { e2eSource?.sendPresence(conversationId, signal) }
+            }
         }
     }
 
@@ -1133,7 +1287,9 @@ class SyncEngine(
     fun onRenameConversation(request: SyncProtocol.RenameConversation) {
         scope.launch {
             val conversationId = request.conversationId.toLongOrNull() ?: return@launch
-            runCatching { e2eSource?.renameGroup(conversationId, request.customName) }
+            if (!vaultBlocked(conversationId)) {
+                runCatching { e2eSource?.renameGroup(conversationId, request.customName) }
+            }
         }
     }
 
@@ -1272,9 +1428,25 @@ class SyncEngine(
         val contactsRead = readContacts(source)
         val totalContacts = (contactsRead as? ContactsRead.Ok)?.contacts?.size ?: 0
         val sinceId = request.sinceMessageId?.toLongOrNull() ?: 0L
-        val conversations = source.conversations()
-        val totalMessages = source.totalMessageCount()
-        val cursor = source.maxMessageId()
+        val allConversations = source.conversations()
+        noteVaultIds(allConversations)
+        // Vault conversation sync — everything below streams
+        // the VISIBLE set: Vault rows (and their messages,
+        // totals and cursor) only for a declaring session.
+        val conversations = visibleConversations(allConversations)
+        if (conversations.isEmpty() && allConversations.isNotEmpty()) {
+            // Every conversation is in the Vault and this
+            // session did not declare support: exactly the
+            // mirror-empty answer, so neither the Vault's
+            // existence nor its size leaks through totals.
+            sendHubStatus()
+            sendOwnProfileSnapshot()
+            sendPeerProfilesSnapshot()
+            send(mirrorEmptyError())
+            return
+        }
+        val totalMessages = conversations.sumOf { it.messageCount.toLong() }
+        val cursor = source.maxMessageId(supportsVaultConversations)
         // Round 36 phase 2 — the notes snapshot is read once, before
         // `sync_started`: the count + cursor feed the frame, and the
         // same list streams right after the conversations. A session
@@ -1326,8 +1498,9 @@ class SyncEngine(
         // peer delete it missed must still remove them) and,
         // after a delta, the edited state of recent messages at
         // or below the cursor ([MessageMutationBackfill]).
-        MessageMutationBackfill(source, send).backfillAfterSync(conversations, sinceId)
-        val endCursor = source.maxMessageId()
+        MessageMutationBackfill(source, send, supportsVaultConversations)
+            .backfillAfterSync(conversations, sinceId)
+        val endCursor = source.maxMessageId(supportsVaultConversations)
         val endNoteCursor = noteEngine?.maxNoteMessageId() ?: 0L
         // Val-extracted (was a 5-line nested `send(encode(...))`): keeps the
         // class under the LargeClass limit after the wrapping fixes above.
@@ -1414,7 +1587,7 @@ class SyncEngine(
         // an empty state is a real state (no custom categories:
         // the client clears its tabs), so the frame always goes
         // out.
-        send(SyncProtocol.encodeCustomCategories(source.customCategories()))
+        send(SyncProtocol.encodeCustomCategories(visibleCustomCategories(source.customCategories())))
         // Relay Pro — the canonical filter-rule snapshot rides
         // right after the categories it targets, so a fresh
         // connection learns the rules without waiting for a
@@ -1479,7 +1652,12 @@ class SyncEngine(
     private suspend fun sendPresenceSnapshot() {
         val e2e = e2eSource ?: return
         try {
-            val entries = e2e.presenceSnapshot()
+            val entries = e2e.presenceSnapshot().filter { entry ->
+                // Vault conversation sync — no Vault presence
+                // entry for a non-declaring session.
+                entry.conversationId.toLongOrNull()
+                    ?.let { !vaultBlocked(it) } ?: true
+            }
             send(SyncProtocol.encodePresenceSnapshot(SyncProtocol.PresenceSnapshot(entries)))
         } catch (e: CancellationException) {
             throw e
@@ -1682,7 +1860,7 @@ class SyncEngine(
      */
     private suspend fun sendScheduledSnapshot() {
         try {
-            val entries = source.pendingScheduledMessages()
+            val entries = source.pendingScheduledMessages(supportsVaultConversations)
             send(SyncProtocol.encodeScheduledMessages(SyncProtocol.ScheduledMessages(entries)))
         } catch (e: CancellationException) {
             throw e
@@ -1710,6 +1888,11 @@ class SyncEngine(
     private suspend fun sendChatBackgroundSnapshot() {
         try {
             for (entry in source.chatBackgrounds()) {
+                // Vault conversation sync — a Vault
+                // conversation's background (image bytes
+                // included) never crosses to a non-declaring
+                // session.
+                if (vaultBlocked(entry.conversationId)) continue
                 val frame = buildSetChatBackground(
                     entry.conversationId,
                     entry.imageBytes,
@@ -1803,7 +1986,9 @@ class SyncEngine(
             send(SyncProtocol.encodeError("unknown conversation: ${request.conversationId}"))
             return
         }
-        val known = source.conversations().any { it.id == request.conversationId }
+        val all = source.conversations()
+        noteVaultIds(all)
+        val known = visibleConversations(all).any { it.id == request.conversationId }
         if (!known) {
             send(SyncProtocol.encodeError("unknown conversation: ${request.conversationId}"))
             return
@@ -1829,6 +2014,22 @@ class SyncEngine(
     private suspend fun runSendMessage(request: SyncProtocol.SendMessage) {
         val conversationId = request.conversationId.toLongOrNull()
         if (conversationId == null) {
+            send(
+                SyncProtocol.encodeMessageFailed(
+                    SyncProtocol.MessageFailed(
+                        clientMessageId = request.clientMessageId,
+                        conversationId = request.conversationId,
+                        code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                        message = "Conversation not found.",
+                    ),
+                ),
+            )
+            return
+        }
+        if (vaultBlocked(conversationId)) {
+            // Vault conversation sync — a non-declaring
+            // session sending into a Vault conversation gets
+            // the unknown answer, exactly as before.
             send(
                 SyncProtocol.encodeMessageFailed(
                     SyncProtocol.MessageFailed(
@@ -1899,7 +2100,20 @@ class SyncEngine(
     ) {
         val result = try {
             val id = conversationId?.toLongOrNull()
-            if (conversationId != null && id == null) {
+            if (id != null && vaultBlocked(id)) {
+                // Vault conversation sync — a non-declaring
+                // session addressing a Vault conversation
+                // gets the unknown answer, exactly as before
+                // Vault sync existed. (`set_vault` move-in
+                // names a non-Vault row, so it passes; move-in
+                // of an already-Vault row and every move-out
+                // land here.)
+                ActionResult(
+                    ok = false,
+                    code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                    message = "Conversation not found.",
+                )
+            } else if (conversationId != null && id == null) {
                 ActionResult(
                     ok = false,
                     code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
@@ -2000,7 +2214,7 @@ class SyncEngine(
         // meanwhile; the sync stream still delivers everything.
         while (liveBaselineId == null) {
             try {
-                liveBaselineId = source.maxMessageId()
+                liveBaselineId = source.maxMessageId(includeVault = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -2010,12 +2224,24 @@ class SyncEngine(
         }
         var firstEmission = true
         source.observeConversations().collect { list ->
-            val snapshot = list.associateBy { it.id }
+            noteVaultIds(list)
+            // Vault conversation sync — the diff runs on the
+            // VISIBLE set, so a move into the Vault reads as
+            // `conversation_deleted` to a non-declaring
+            // session (and a move out as a fresh
+            // `conversation_updated`), while a declaring
+            // session sees the row update with its flag. The
+            // max-sent seeding covers ALL rows either way, so
+            // a later declaration never replays Vault history
+            // as `message_new`.
+            val visible = visibleConversations(list)
+            val snapshot = visible.associateBy { it.id }
             if (firstEmission) {
                 firstEmission = false
                 baselineMaxSent(list)
             } else {
-                pushConversationDiff(lastConversations, snapshot, list)
+                baselineMaxSent(list)
+                pushConversationDiff(lastConversations, snapshot, visible)
             }
             lastConversations = snapshot
         }
@@ -2083,6 +2309,11 @@ class SyncEngine(
 
     /** Pushes the messages that arrived in [conversationId] since the last push, oldest first. */
     private suspend fun pushNewMessages(conversationId: Long) {
+        // Vault conversation sync — never push a Vault
+        // conversation's messages to a non-declaring session
+        // (the media-key-arrival path lands here directly,
+        // bypassing the visible diff).
+        if (vaultBlocked(conversationId)) return
         // No baseline yet (its read is still retrying): push
         // nothing rather than everything (see [liveBaselineId]).
         val afterId = maxSentByConversation[conversationId] ?: liveBaselineId ?: return
@@ -2125,7 +2356,24 @@ class SyncEngine(
             } else {
                 source.observeMessageStates(ids).map { states -> ids to states }
             }
-        }.collect { (queriedIds, states) ->
+        }.collect { (queriedIds, rawStates) ->
+            // Vault conversation sync — a non-declaring
+            // session's watched Vault messages read as
+            // vanished (the deletion path below), never as
+            // updates. Asked of the source per conversation
+            // in this emission, fail-closed, so a move into
+            // the Vault cannot race one last update through.
+            val states = if (supportsVaultConversations) {
+                rawStates
+            } else {
+                val blocked = rawStates.map { it.conversationId }.distinct()
+                    .filter { vaultBlocked(it) }.toSet()
+                if (blocked.isEmpty()) {
+                    rawStates
+                } else {
+                    rawStates.filter { it.conversationId !in blocked }
+                }
+            }
             for (state in states) {
                 val pushed = pushedStates.remove(state.id)
                 val old = lastStates[state.id] ?: pushed
@@ -2242,7 +2490,7 @@ class SyncEngine(
      */
     private suspend fun collectCustomCategories() {
         source.observeCustomCategories().drop(1).distinctUntilChanged().collect { state ->
-            send(SyncProtocol.encodeCustomCategories(state))
+            send(SyncProtocol.encodeCustomCategories(visibleCustomCategories(state)))
         }
     }
 
@@ -2516,40 +2764,6 @@ private fun buildMessageUpdated(old: MessageState, new: MessageState): String {
     return SyncProtocol.encodeMessageUpdated(updated)
 }
 
-private fun noSmsAccessError(): String =
-    SyncProtocol.encodeSyncError(
-        SyncProtocol.SyncError(
-            code = SyncProtocol.SyncError.HUB_NO_SMS_ACCESS,
-            message = "Relay on the phone needs SMS permission to sync messages.",
-        ),
-    )
-
-private fun mirrorEmptyError(): String =
-    SyncProtocol.encodeSyncError(
-        SyncProtocol.SyncError(
-            code = SyncProtocol.SyncError.HUB_MIRROR_EMPTY,
-            message = "Relay on the phone hasn't imported any messages yet.",
-        ),
-    )
-
-private fun syncErrorInternal(): String =
-    SyncProtocol.encodeSyncError(
-        SyncProtocol.SyncError(
-            code = SyncProtocol.SyncError.INTERNAL,
-            message = "Sync failed on the phone. Try again.",
-        ),
-    )
-
-private fun sendFailedInternal(request: SyncProtocol.SendMessage): String =
-    SyncProtocol.encodeMessageFailed(
-        SyncProtocol.MessageFailed(
-            clientMessageId = request.clientMessageId,
-            conversationId = request.conversationId,
-            code = SyncProtocol.MessageFailed.INTERNAL,
-            message = "The message could not be sent.",
-        ),
-    )
-
 // -- Phase 2: scheduled sends (file scope, like the Slice 4 runners:
 // the runner touches no engine state beyond the source and the send
 // lambda, and the class is at the Detekt function limit) -------------
@@ -2559,9 +2773,27 @@ private suspend fun runScheduleMessage(
     source: SyncMessageSource,
     send: suspend (String) -> Unit,
     request: SyncProtocol.ScheduleMessage,
+    supportsVaultConversations: Boolean,
 ) {
     val conversationId = request.conversationId.toLongOrNull()
     if (conversationId == null) {
+        send(
+            SyncProtocol.encodeMessageFailed(
+                SyncProtocol.MessageFailed(
+                    clientMessageId = request.clientMessageId,
+                    conversationId = request.conversationId,
+                    code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                    message = "Conversation not found.",
+                ),
+            ),
+        )
+        return
+    }
+    if (!supportsVaultConversations &&
+        runCatching { source.isVaultConversation(conversationId) }.getOrDefault(true)
+    ) {
+        // Vault conversation sync — scheduling into a Vault
+        // conversation is unknown to a non-declaring session.
         send(
             SyncProtocol.encodeMessageFailed(
                 SyncProtocol.MessageFailed(
@@ -2659,6 +2891,7 @@ private suspend fun runCancelScheduledById(
     source: SyncMessageSource,
     send: suspend (String) -> Unit,
     request: SyncProtocol.CancelScheduledById,
+    supportsVaultConversations: Boolean,
 ) {
     // An id that is not a number names no row: idempotent, like
     // an unknown id — ack as cancelled, never a protocol violation
@@ -2672,7 +2905,7 @@ private suspend fun runCancelScheduledById(
         )
         return
     }
-    when (val result = source.cancelScheduledMessageById(messageId)) {
+    when (val result = source.cancelScheduledMessageById(messageId, supportsVaultConversations)) {
         CancelResult.Cancelled -> send(
             SyncProtocol.encodeScheduleCancelled(
                 SyncProtocol.ScheduleCancelled(messageId = request.messageId),
@@ -2721,13 +2954,36 @@ private suspend fun runCreateConversation(
     source: SyncMessageSource,
     send: suspend (String) -> Unit,
     request: SyncProtocol.CreateConversation,
+    supportsVaultConversations: Boolean,
 ) {
     when (val result = source.createConversation(request.addresses, request.customName)) {
-        is CreateConversationResult.Created -> send(
-            SyncProtocol.encodeConversationCreated(
-                SyncProtocol.ConversationCreated(result.conversation),
-            ),
-        )
+        is CreateConversationResult.Created -> if (
+            result.conversation.inVault && !supportsVaultConversations
+        ) {
+            // Vault conversation sync — the addresses named
+            // an existing Vault conversation: a non-declaring
+            // session learns nothing about it, not even that
+            // it exists. (The hub row itself is untouched
+            // apart from any custom name the frame carried,
+            // which `findOrCreate` applies before this gate
+            // can see the placement.)
+            send(
+                SyncProtocol.encodeActionResult(
+                    SyncProtocol.ActionResult(
+                        action = "create_conversation",
+                        ok = false,
+                        code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                        message = "Conversation not found.",
+                    ),
+                ),
+            )
+        } else {
+            send(
+                SyncProtocol.encodeConversationCreated(
+                    SyncProtocol.ConversationCreated(result.conversation),
+                ),
+            )
+        }
         is CreateConversationResult.Failed -> send(
             SyncProtocol.encodeActionResult(
                 SyncProtocol.ActionResult(
@@ -2823,6 +3079,7 @@ private suspend fun runAttachmentRequest(
     source: SyncMessageSource,
     send: suspend (String) -> Unit,
     request: SyncProtocol.AttachmentRequest,
+    supportsVaultConversations: Boolean,
 ) {
     val attachmentId = request.attachmentId.toLongOrNull()
     val messageId = request.messageId.toLongOrNull()
@@ -2837,6 +3094,27 @@ private suspend fun runAttachmentRequest(
             ),
         )
         return
+    }
+    if (!supportsVaultConversations) {
+        // Vault conversation sync — a Vault message's
+        // attachment bytes are unknown to a non-declaring
+        // session, same answer as a missing attachment.
+        val conversationId = runCatching {
+            source.conversationIdForMessage(messageId)
+        }.getOrNull()
+        val blocked = conversationId != null &&
+            runCatching { source.isVaultConversation(conversationId) }
+                .getOrDefault(true)
+        if (blocked) {
+            send(
+                attachmentError(
+                    request.attachmentId,
+                    SyncProtocol.AttachmentError.UNKNOWN_ATTACHMENT,
+                    "This attachment couldn't be found.",
+                ),
+            )
+            return
+        }
     }
     when (val opened = source.openAttachment(attachmentId, messageId)) {
         AttachmentOpenResult.Unknown -> send(

@@ -83,11 +83,9 @@ import com.relay.sms.stickers.HdCompletionScrim
 import com.relay.sms.stickers.HdDimScrim
 import com.relay.sms.stickers.ProcessingPill
 import com.relay.sms.stickers.StickerImage
-import com.relay.sms.stickers.mediaTileCacheKey
 import com.relay.sms.stickers.rememberMediaTileBitmap
 import com.relay.sms.stickers.rememberStickerImageLoader
 import com.relay.sms.stickers.rememberVideoImageLoader
-import com.relay.sms.stickers.videoFrameCacheKey
 import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.screens.thread.mediaSendingProgressVisible
 import com.relay.sms.ui.theme.RelayMotion
@@ -1052,7 +1050,9 @@ fun ImageGroupStackBubble(
     )
     // Arrival: a photo joining the stack slides up into it —
     // the deepest peek card rises from below with a subtle
-    // settle and fades in (standard motion, Kristin 2026-12-26). Driven only by [arrivalKey] changes
+    // settle and fades in (standard motion, Kristin 2026-12-26).
+    // Slow spatial: at default speed the join read as a snap
+    // (Kristin 2026-12-26). Driven only by [arrivalKey] changes
     // after first composition.
     val arrivalProgress = remember { Animatable(1f) }
     LaunchedEffect(arrivalKey) {
@@ -1060,7 +1060,7 @@ fun ImageGroupStackBubble(
             arrivalProgress.snapTo(0f)
             arrivalProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = RelayMotion.defaultSpatial(),
+                animationSpec = RelayMotion.slowSpatial(),
             )
         }
     }
@@ -2404,14 +2404,15 @@ private fun VideoPreview(
     // (a recycled list item must not keep the previous video's loaded/failed).
     var thumbLoaded by remember(attachment.localUri) { mutableStateOf(false) }
     var thumbFailed by remember(attachment.localUri) { mutableStateOf(false) }
-    val videoMemoryCacheKey = if (hasOverride) {
-        null
-    } else {
-        (attachment.modeleImage() as? java.io.File)
-            ?.takeIf { it.isFile }
-            ?.let { mediaTileCacheKey(it) }
-            ?: videoFrameCacheKey(attachment)
-    }
+    // Reassembled HD video: the transfer-key entry the
+    // Sending card / complete placeholder decoded, painted
+    // synchronously below — keying by file length+mtime
+    // missed that entry and flashed the solid bubble colour
+    // before the frame snapped in (Kristin 2026-12-26).
+    val isHdTile = !hasOverride &&
+        hdTileTransferId(attachment.localUri) != null
+    val videoMemoryCacheKey =
+        videoPreviewMemoryCacheKey(hasOverride, attachment)
     // The staged chip / Processing tile first frame, painted
     // synchronously at the swap (AsyncImage resolves even a
     // memory hit behind its placeholder — Kristin 2026-12-23).
@@ -2439,7 +2440,14 @@ private fun VideoPreview(
                 .widthIn(min = 80.dp, max = MEDIA_IMAGE_WIDTH)
                 .heightIn(min = 80.dp, max = MEDIA_IMAGE_HEIGHT)
                 .clip(shape)
-                .background(bgColor)
+                // HD tile: neutral surface behind the frame,
+                // never the solid bubble colour — a cache
+                // miss (evicted frame, scroll-back) must not
+                // flash blue before the thumbnail lands,
+                // same rule as the HD photo tile.
+                .background(
+                    if (isHdTile) cs.surfaceContainerHigh else bgColor,
+                )
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -2449,7 +2457,11 @@ private fun VideoPreview(
             Icon(
                 imageVector = Icons.Outlined.PlayCircleOutline,
                 contentDescription = null,
-                tint = if (isOutgoing) outgoingTextColor else cs.onSurface,
+                tint = if (isOutgoing && !isHdTile) {
+                    outgoingTextColor
+                } else {
+                    cs.onSurface
+                },
                 modifier = Modifier.size(48.dp),
             )
             // v1.3.10 (P5) — same 480px decode cap as [ImagePreview] so a
@@ -2483,7 +2495,7 @@ private fun VideoPreview(
                         // from cache at the swap, no grey tile.
                         .memoryCacheKey(videoMemoryCacheKey)
                         .diskCacheKey(
-                            if (hasOverride) null else videoFrameCacheKey(attachment),
+                            videoPreviewDiskCacheKey(hasOverride, attachment),
                         )
                         // Round 48 — an override model is decrypted
                         // plaintext (notes / encrypted media): Coil

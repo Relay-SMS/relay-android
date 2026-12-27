@@ -2523,6 +2523,8 @@ class ClientSyncEngine @Inject constructor(
                     ),
                     encryption = it.encryption.copy(
                         avatarSmsFallback = value.avatarSmsFallback,
+                        directExtras = value.directExtras,
+                        smsFallbackExtras = value.smsFallbackExtras,
                     ),
                 )
             }

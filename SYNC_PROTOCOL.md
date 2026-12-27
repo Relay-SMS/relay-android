@@ -88,7 +88,7 @@ Slice 2 — no bytes cross the channel yet.
 
 | Direction | Message | Shape |
 |---|---|---|
-| Client → server | `sync_request` | `{"type":"sync_request","mode":"full"\|"new_only","since_message_id":"12345"}` |
+| Client → server | `sync_request` | `{"type":"sync_request","mode":"full"\|"new_only","since_message_id":"12345","supports_vault_conversations":true}` |
 | Client → server | `messages_request` | `{"type":"messages_request","conversation_id":"123","before_id":"789","limit":200}` |
 | Server → client | `sync_started` | `{"type":"sync_started","mode":"full","total_conversations":87,"total_messages":12340,"cursor_message_id":"98765","hub_is_default_sms":true}` |
 | Server → client | `conversations` | `{"type":"conversations","conversations":[CONVERSATION, "…"],"has_more":false}` |
@@ -131,7 +131,11 @@ Slice 2 — no bytes cross the channel yet.
 | Server → client | `sticker_pack_file_chunk` | `{"type":"sticker_pack_file_chunk","pack_id":"3f2a…","file":"0.webp","offset":0,"data_base64url":"…","final":false}` |
 | Server → client | `sticker_pack_file_error` | `{"type":"sticker_pack_file_error","pack_id":"3f2a…","file":"0.webp","code":"unknown_sticker_file","message":"…"}` |
 
-Flow: the desktop sends `sync_request` after auth. The phone answers
+Flow: the desktop sends `sync_request` after auth. The optional
+`supports_vault_conversations` boolean declares that this client
+can hold Vault conversations behind its own Vault PIN gate (see
+"Vault conversation sync" below); absent or `false` keeps the
+pre-Vault-sync behavior exactly. The phone answers
 `sync_started` (totals + the current max message id as the cursor),
 streams the conversation snapshot in batches of 100 (most recent
 first), then — in `full` mode — every conversation's messages in
@@ -395,7 +399,13 @@ older peers (absent = the phone default): `carrier_safe_mode`
 (default `false`), `avatar_sms_fallback` (send profile photos
 by SMS if MMS is unavailable — default `false`), and
 `hd_photos_videos` (HD photos & videos / chunked HD sending —
-default `true`; Carrier-safe never changes it). The four
+default `true`; Carrier-safe never changes it), plus two
+direct-extras fields (2026-12-26): `direct_extras` (typing/
+presence/read over a direct phone-to-phone connection —
+default `true`) and `sms_fallback_extras` (extras fall back
+to SMS when no direct connection is available — default
+`false`, so they are skipped instead of spending segments).
+The four
 original toggles are
 SEND-ONLY toggles: turning one OFF stops the phone (and, through
 the hub, the linked device) SENDING that signal — incoming
@@ -411,7 +421,8 @@ defaults would wrongly overwrite a linked device's newer state).
 write-back, client → server only: `setting` is one of the
 snapshot field names (`auto_discover_relay_contacts`,
 `typing_indicators`, `presence_indicators`, `read_receipts`,
-`carrier_safe_mode`, `avatar_sms_fallback`, `hd_photos_videos`),
+`carrier_safe_mode`, `avatar_sms_fallback`, `hd_photos_videos`,
+`direct_extras`, `sms_fallback_extras`),
 `value` is the new state (REQUIRED — a missing flag is
 malformed). The phone applies it to its own settings (the same
 DataStore the mobile Encryption screen writes) and answers
@@ -440,7 +451,12 @@ separately, never in the SMS total), `encrypted_messages_sent`,
 canonical address this cycle — plain + encrypted + automatic +
 media-key, MMS itself never added — so a linked device's thread
 header can show the open conversation's live count; absent from
-a hub predating it, receivers hide that pill). The counts never
+a hub predating it, receivers hide that pill). Direct-extras
+measurement fields (2026-12-26, absent = 0 from an older hub):
+`direct_setup_sms_segments` and `fallback_extras_sms_segments`
+(attribution subsets of `internal_segments`, never additions),
+`direct_extras_carried`, `direct_connected_minutes`, and
+`fallback_extras_suppressed`. The counts never
 leave the authenticated
 device link — nothing is uploaded. A hub with no counter wired
 skips the frame (zeroes would overwrite a receiver's real
@@ -653,8 +669,11 @@ CONVERSATION: `id`, `thread_id` (may be null), `addresses`,
 authoritative for display), `last_message_at`,
 `last_message_preview`, `unread`, `pinned`, `archived`, `muted`,
 `blocked`, `message_count`, `pinned_message_id`,
-`pinned_message_at`. Not synced: `draft`, avatar.
-Vault conversations never leave the phone, by design.
+`pinned_message_at`, and the optional `in_vault` (bool, omitted
+while `false`). Not synced: `draft`, avatar. A Vault
+conversation (`in_vault: true`) is sent only to a session that
+declared `supports_vault_conversations` — see "Vault
+conversation sync" below.
 
 Round 62 adds the optional `chat_color` (CONVERSATION) — the
 per-chat accent as `"#RRGGBB"`, or absent when the conversation
@@ -670,6 +689,11 @@ Round 71 item 14 adds the optional `chat_gradient`
 gradient — same defaults-away rule as `chat_color`. Colour and
 gradient are mutually exclusive on a row: when one is set the
 other is absent on the wire too.
+
+Disappearing messages add the optional
+`disappearing_timer_ms` (CONVERSATION) — the conversation's
+timer in milliseconds, or `0` / absent when off — same
+defaults-away rule; see "Disappearing messages sync" below.
 
 Round 62 — the read/dismiss signal IS `conversation_updated`:
 there is no separate read frame. When a conversation is marked
@@ -788,8 +812,8 @@ were sent (group broadcast only).
 `message_failed` codes: `hub_not_default_sms` (the linked app
 doesn't hold the default SMS role — sending is impossible until it
 does; the same condition the default-app banner warns about),
-`unknown_conversation` (the conversation is gone, or is a vault
-conversation the desktop must never address),
+`unknown_conversation` (the conversation is gone, or is a Vault
+conversation this session did not declare support for),
 `blocked_recipient` (every recipient is blocked),
 `message_too_long` (body over the 64 KB wire cap), `send_failed`
 (the radio refused synchronously), `internal` (anything else; the
@@ -830,9 +854,10 @@ itself sent) so the desktop can match a live `message_new` to its
 optimistic row when the push arrives before the ack.
 
 **Validation (server-side, all cheap).** A `send_message` with a
-missing/blank body, a body over 64 KB, an unknown or vault
-conversation id, or a missing `client_message_id` is refused with
-`message_failed`. Action frames for an unknown or vault conversation
+missing/blank body, a body over 64 KB, an unknown conversation
+id (a Vault conversation counts as unknown to a session that did
+not declare Vault support), or a missing `client_message_id` is
+refused with `message_failed`. Action frames for such a conversation
 get `action_result` with `ok: false`, code `unknown_conversation`.
 An unauthenticated send or action frame is a protocol violation
 (the socket closes), like an unauthenticated sync frame.
@@ -945,9 +970,10 @@ unavailable" and keeps the placeholders.
 
 **Download.** `attachment_request` names the attachment and its
 message: `message_id` is the membership guard — the phone verifies
-the attachment belongs to that message and the message to a
-non-vault conversation, so a stale or malicious client cannot pull
-vault bytes by id. The phone answers with `attachment_chunk` frames
+the attachment belongs to that message and the message to an
+existing conversation; a Vault message's bytes cross only to a
+session that declared Vault support, so a stale or malicious
+client cannot pull Vault bytes by id. The phone answers with `attachment_chunk` frames
 (one per 64 KiB of raw bytes, base64url in JSON — no binary frames,
 no new transport) or one `attachment_error`. `offset` is the raw
 byte offset; chunks are sequential per attachment, so the desktop
@@ -968,9 +994,10 @@ the wire, each tagged with its `attachment_id`. If the socket drops
 mid-download, the desktop restarts from scratch on reconnect — no
 resume in Slice 4.
 
-`attachment_error` codes: `unknown_attachment` (no such row, or it
-belongs to a different message / a vault conversation — same answer
-for all three, so ids can't be probed), `attachment_unreadable`
+`attachment_error` codes: `unknown_attachment` (no such row, it
+belongs to a different message, or it belongs to a Vault
+conversation this session did not declare support for — same
+answer for all three, so ids can't be probed), `attachment_unreadable`
 (the row exists, but the bytes don't — file gone, part URI won't
 open), `attachment_too_large` (over the 25 MB cap), `internal`
 (anything else; the message stays generic, never a stack trace).
@@ -1102,8 +1129,8 @@ in the phone's own Scheduled Messages screen, like any schedule
 made on the phone.
 
 Failures reuse `message_failed` with the Slice 3 codes:
-`unknown_conversation` (the conversation is gone, or is a vault
-conversation the desktop must never address), `message_too_long`
+`unknown_conversation` (the conversation is gone, or is a Vault
+conversation this session did not declare support for), `message_too_long`
 (body over the 64 KB wire cap), `internal` (anything else —
 including a past `send_at` or a blank body; the message stays
 generic, never a stack trace). There is deliberately no
@@ -1116,8 +1143,9 @@ Messages screen. A refused schedule is never a protocol violation
 
 **Validation (server-side, all cheap).** A `schedule_message` with
 a missing/blank body, a body over 64 KB, a `send_at` in the past,
-an unknown or vault conversation id, or a missing
-`client_message_id` is refused with `message_failed`. An
+an unknown conversation id (Vault counts as unknown without the
+declaration), or a missing `client_message_id` is refused with
+`message_failed`. An
 unauthenticated schedule frame is a protocol violation (the socket
 closes), like an unauthenticated send.
 
@@ -1176,10 +1204,12 @@ id, the key the desktop cancels by and tracks the entry under),
 (always `"pending"`). A schedule with attachments (an MMS) IS
 listed, with `"has_attachments": true` — the desktop shows it as an
 MMS schedule, never as a text-only one; its `body` is the caption
-and may be empty for an image-only MMS. A vault conversation's
-schedule is never listed: the snapshot applies the same vault mask
-as the phone's own Scheduled Messages screen (hidden while the
-vault is locked in this session, and in a panic-decoy session). No
+and may be empty for an image-only MMS. A Vault conversation's
+schedule is listed only to a session that declared Vault
+support, and the receiver masks it behind its own Vault gate
+(the tablet's Scheduled screen keys the mask off the mirrored
+row's `in_vault` flag); a non-declaring session gets the
+snapshot masked exactly as before. No
 conversation title crosses in the entry — the desktop resolves it
 from its own synced conversations, falling back to the
 conversation id. A failed read skips the frame (an empty snapshot
@@ -1187,7 +1217,9 @@ from a failed read would wrongly clear the desktop's list); the
 next sync re-sends it.
 
 **Live scheduled updates (round 72).** The phone broadcasts
-`scheduled_message_new` to every authenticated session the moment
+`scheduled_message_new` to every authenticated session that may
+see the conversation (a Vault schedule's body reaches declaring
+sessions only) the moment
 it creates a schedule, and `scheduled_message_cancelled` the
 moment one is cancelled on the phone, deleted from its Scheduled
 Messages screen, or cancelled by a linked device by row id — so a
@@ -1241,9 +1273,10 @@ the same delete path as `cancel_scheduled` and answers
 field is present, else by `client_message_id`, as before). The
 cancel is IDEMPOTENT, like the key cancel: an unknown id (already
 cancelled, deleted, or never scheduled), an id whose message already
-fired, and an id in a vault conversation (which the desktop must
-never address — it is ignored, like an unknown id, so the ack
-reveals nothing about the row) all ack as cancelled. An id that is
+fired, and — for a session that did not declare Vault support —
+an id in a Vault conversation (ignored, like an unknown id, so
+the ack reveals nothing about the row) all ack as cancelled. A
+declaring session cancels a Vault schedule for real. An id that is
 not a number names no row and acks as cancelled too — the frame
 itself is well-formed, so this is not a protocol violation. Only a
 genuine internal failure answers `message_failed`, with an empty
@@ -1723,7 +1756,8 @@ clear. An EMPTY list clears the explicit assignment entirely —
 the conversation falls back to its classifier category and drops
 out of `assignments`. Duplicate keys collapse (the frame carries
 a set). The phone validates the whole set before applying
-anything: an unknown or vault `conversation_id` is refused with
+anything: an unknown `conversation_id` (Vault counts as unknown
+without the declaration) is refused with
 `action_result` `ok: false`, code `unknown_conversation`, and a
 malformed key or an unknown built-in / custom category is
 refused with `ok: false`, code `invalid_request` — either way
@@ -2097,7 +2131,8 @@ colour, and vice versa):
   solid pick sends `color` with no gradient; an unknown id is
   `invalid_request`, like a malformed color). The hub answers with `action_result`
   (`ok: false` code `invalid_request` for a malformed color,
-  `unknown_conversation` for an unknown or vault conversation)
+  `unknown_conversation` for an unknown conversation, Vault
+  included without the declaration)
   and the applied color rides back to every session on the next
   `conversation_updated` — that push, not the ack, is the
   confirmation, and what carries the color to the other linked
@@ -2149,7 +2184,8 @@ Two directions carry the frame:
   (`ok: false` code `invalid_request` for a malformed kind, a
   malformed colour, non-JPEG or oversized image bytes, or a
   brightness outside 0–100; `unknown_conversation` for an
-  unknown or vault conversation; `internal` for a store
+  unknown conversation (Vault included without the
+  declaration); `internal` for a store
   failure), and broadcasts the frame to every session —
   including the sender, which re-applies it idempotently — so
   the other linked devices learn it. That broadcast, not the
@@ -2197,9 +2233,11 @@ Two limitations, documented, not error states:
   every reconnect — a user with many image backgrounds pays
   that on each (re)connect, until a delta is added.
 
-Vault conversations never sync backgrounds: the hub refuses
-`set_chat_background` for them (`unknown_conversation`) and
-the snapshot filters them out.
+A Vault conversation's background syncs only to a session that
+declared Vault support: the hub refuses `set_chat_background`
+for it from a non-declaring session (`unknown_conversation`),
+the snapshot withholds it there, and the live broadcast reaches
+declaring sessions only.
 
 ## E2E safety numbers + notices (round 42, protocol version 1)
 
@@ -2772,6 +2810,135 @@ missing type is silently dropped. The client→server pack
 frames travel through the desktop's own
 `send_sticker_pack_frame` command (type-checked in Rust),
 not the allowlist.
+
+## Disappearing messages sync (protocol version 1)
+
+The conversation's disappearing-messages timer syncs like the
+chat colour: one optional field on CONVERSATION plus one
+write-back frame, in the same envelope; the protocol version
+stays 1.
+
+- Phone → clients: the optional `disappearing_timer_ms` field
+  on CONVERSATION — the hub conversation's current timer in
+  milliseconds (one of 30000, 60000, 300000, 1800000, 3600000,
+  21600000, 43200000, 86400000, 604800000, 2419200000), or
+  `0` / absent when the timer is off. Like `encrypted` it
+  defaults away: the hub omits it while off, so a frame from
+  an older hub still parses on a new client (absent reads as
+  off) and a new frame still parses on an older client
+  (unknown keys are ignored). The hub populates it from the
+  conversation row on every snapshot, and a timer change —
+  picked on the phone, received from the peer, or applied
+  from a linked device's write-back below — re-emits the row,
+  so every session gets a `conversation_updated` carrying the
+  new value. That push, not the write-back's ack, is what
+  converges the other linked devices.
+- Clients → phone: the `set_disappearing_timer` frame —
+  `{"type":"set_disappearing_timer","conversation_id":"123","timer_ms":3600000}`
+  — `timer_ms` is the picked duration in milliseconds, `0`
+  for off. The hub runs the phone UI's own path: in an
+  encrypted conversation the change dispatches to the peer
+  (every member, for a group) as one SMS segment each and
+  the hub timer moves only when every dispatch was accepted;
+  in a not-encrypted conversation the timer is local-only on
+  the hub (the picking device shows the not-encrypted warning
+  before turning a timer on, exactly as the phone does —
+  turning off never warns). Answered with `action_result`
+  (`action: "set_disappearing_timer"`, the conversation id
+  echoed), like `set_muted`: `ok: true` when applied,
+  `ok: false` with a `code` and a user-facing `message` on
+  refusal — `peer_not_capable` when the peer (or a group
+  member) has not updated Relay yet and cannot receive the
+  change (nothing changed anywhere), `send_failed` when a
+  dispatch was refused (nothing changed on the hub),
+  `invalid_request` for a `timer_ms` outside the offered
+  durations (and `0`), `unknown_conversation` for a gone or
+  vault conversation. The sender toasts the `message` and
+  keeps showing the last hub-confirmed timer — do not apply
+  the pick locally first, the hub's `conversation_updated`
+  is the confirmation. `set_disappearing_timer` before auth
+  is a protocol violation, like every write-back. An older
+  hub answers it as an unknown type; the timer then simply
+  does not change from that device.
+
+Expiry itself stays on the hub: a linked device displays the
+timer but never expires its mirrored copies from it — the
+hub's purge deletions sync back as the usual
+`message_deleted` frames.
+
+## Vault conversation sync (protocol version 1)
+
+Vault conversations sync to linked devices that can hold them
+behind a Vault PIN gate, manageable there (open, read, send,
+move in and out) like Vault notes. Same envelope; the protocol
+version stays 1, and every addition is additive.
+
+- **The declaration.** `sync_request` gains the optional
+  `supports_vault_conversations` boolean. The hub reads it from
+  every `sync_request` and treats the session as non-declaring
+  until the first one lands (the live collectors start at auth
+  and must never push Vault content to an undeclared client).
+  The tablet client always sends `true`.
+- **A non-declaring session** gets exactly the pre-Vault-sync
+  behavior: Vault conversations are excluded from the snapshot,
+  the message stream and pages, live updates, message-state
+  updates, totals and the cursor; their scheduled bodies, chat
+  backgrounds, category assignments, presence entries and
+  deletion tombstones are withheld; broadcasts naming a Vault
+  conversation (typing, presence, scheduled-new, background,
+  message edit/delete) reach declaring sessions only; and any
+  frame addressing a Vault conversation or message answers the
+  unknown answer (`unknown_conversation` /
+  `unknown_attachment`), so the Vault cannot be probed. If
+  every conversation is in the Vault, the session gets the
+  mirror-empty answer. `set_vault` move-in (below) still works
+  from such a session — and the conversation then disappears
+  for it through the normal diff (`conversation_deleted`).
+- **A declaring session** receives Vault conversations flagged
+  `in_vault: true` (the field is omitted while `false`), their
+  messages in the stream, delta and pages, live
+  `conversation_updated` / `message_new` / `message_updated`
+  frames, attachment fetches, and may address them in every
+  action (send, schedule, mark read, react, edit/delete, chat
+  color/background, disappearing timer, categories, …). Totals
+  and the cursor include Vault messages. The receiver MUST
+  file them behind its Vault PIN gate: main list and search
+  exclude them, notifications stay masked, and scheduled
+  entries for them stay masked while its Vault is locked. The
+  phone's own Vault-session state plays no part — the linked
+  device's PIN gate is the second factor.
+- **Presence, typing and read-receipt signals stay closed for
+  Vault threads**, exactly as on the phone: a declaring device
+  can read and send in a Vault conversation, but no presence /
+  typing / read-receipt packet leaves the hub for it.
+- **Move in and out.** `set_vault`
+  (`{"type":"set_vault","conversation_id":"123","value":true}`)
+  works in both directions, answered with `action_result`
+  (`action: "set_vault"`, the conversation id echoed).
+  Move-in runs the phone UI's guarded path (Pro, app-lock and
+  panic-decoy checks; a group's members' 1:1 conversations move
+  with the group; the system shortcut is removed) and is
+  available to any session. Move-out is declaring-only and
+  follows the phone's move-out rules — no Pro check (moving out
+  is always allowed; a downgrade keeps the data), app-lock and
+  panic-decoy guards still apply, group members move out with
+  the group — except the phone's Vault-session unlock, which
+  the linked device's own PIN gate replaces. Refusals carry
+  `pro_required` (move-in on a Free hub), `locked` (Relay
+  locked or in panic-decoy on the phone) or `internal`, with a
+  user-facing `message`; nothing changed on the hub. An unknown
+  id answers `unknown_conversation`; already being in the
+  requested state answers idempotent `ok: true` (like
+  `set_pin` / `set_note_vault`) — except that a non-declaring
+  session addressing an already-Vault conversation still gets
+  `unknown_conversation`, so the idempotence cannot probe the
+  Vault. On success, declaring sessions receive
+  `conversation_updated` with the new placement; a
+  non-declaring session sees a move-in as `conversation_deleted`
+  and a move-out as a fresh `conversation_updated` without the
+  flag. `set_vault` before auth is a protocol violation, like
+  every write-back. An older hub answers it as an unknown type;
+  the conversation then simply does not move from that device.
 
 ## VPN / tunnel (protocol version 1)
 

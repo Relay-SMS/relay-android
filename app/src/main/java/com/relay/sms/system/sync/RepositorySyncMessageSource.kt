@@ -28,6 +28,7 @@ import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Contact
 import com.relay.sms.domain.model.Conversation
+import com.relay.sms.domain.model.DisappearingTimer
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.ScheduledMessage
@@ -54,12 +55,14 @@ import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.domain.usecase.SendReactionUseCase
 import com.relay.sms.domain.usecase.UnblockNumberUseCase
 import com.relay.sms.e2e.ChunkRecoveryManager
+import com.relay.sms.e2e.DisappearingSettingManager
 import com.relay.sms.e2e.E2eChunkRequest
 import com.relay.sms.e2e.E2eChunkRequestMessage
 import com.relay.sms.e2e.E2eChunkRetainedStore
 import com.relay.sms.e2e.E2eMediaResolver
 import com.relay.sms.e2e.E2eMessageMutationManager
 import com.relay.sms.e2e.E2ePeerRepository
+import com.relay.sms.e2e.E2eThreadEntryPoint
 import com.relay.sms.e2e.withMediaKey
 import com.relay.sms.stickers.CustomStickerSendFileResult
 import com.relay.sms.stickers.customStickerSendFile
@@ -89,6 +92,7 @@ import com.relay.sms.sync.SyncedContact
 import com.relay.sms.sync.SyncedConversation
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.UploadResult
+import com.relay.sms.sync.VaultSyncEntryPoint
 import com.relay.sms.sync.VpnAddressProvider
 import com.relay.sms.sync.categoryStorageKey
 import com.relay.sms.sync.customCategoryStorageKey
@@ -103,6 +107,7 @@ import com.relay.sms.sync.toCustomFilters
 import com.relay.sms.sync.toRuleOrNull
 import com.relay.sms.sync.toSyncedFilterRule
 import com.relay.sms.sync.toWire
+import com.relay.sms.system.scheduler.DisappearingMessagePurgeManager
 import com.relay.sms.ui.appearance.ChatBackgroundStore
 import com.relay.sms.ui.components.stickerSendUri
 import com.relay.sms.ui.theme.BubbleGradient
@@ -147,8 +152,9 @@ import com.relay.sms.domain.model.MessageState as DomainMessageState
  * after a lost ack never sends the same text twice.
  *
  * Slice 4 adds the attachment-byte surface: downloads (open an
- * attachment's bytes behind the same membership + vault guard the
- * write-back actions use), upload staging (`cacheDir/sync_uploads/`,
+ * attachment's bytes behind the same membership guard the
+ * write-back actions use; Vault rows are engine-gated per
+ * session), upload staging (`cacheDir/sync_uploads/`,
  * one dir per send key, 24 h TTL sweep, size + SHA-256 verified
  * before a part becomes sendable), and the extended send (uploads
  * and stickers mapped to MMS payloads after the dedup check, before
@@ -171,8 +177,10 @@ import com.relay.sms.domain.model.MessageState as DomainMessageState
  * vault-masked `observePending` flow (one-shot, throwing — a failed
  * read skips the frame, never an empty snapshot), and
  * [cancelScheduledMessageById] cancels a phone-created schedule by
- * its row id through the same delete path as the key cancel, ignoring
- * vault rows like unknown ids.
+ * its row id through the same delete path as the key cancel.
+ * Vault conversation sync adds the declaration-aware overloads:
+ * a declaring session also lists and cancels Vault schedules
+ * (the receiver masks them behind its own Vault gate).
  *
  * Slice 5 adds the contact-sync surface: the snapshot maps the
  * provider's rows to wire DTOs (normalized numbers, blank names
@@ -207,8 +215,9 @@ import com.relay.sms.domain.model.MessageState as DomainMessageState
  * [customCategories]: the phone's custom categories (from
  * [CustomCategoryRepository]) plus the per-conversation EFFECTIVE
  * membership — the explicit built-in rows plus the explicit custom
- * rows, restricted to conversations that exist (the vault rows
- * never sync, by construction). A conversation with no explicit
+ * rows, restricted to conversations that exist (Vault rows
+ * included; the engine strips their assignments for a
+ * non-declaring session). A conversation with no explicit
  * assignment is absent from the payload: the client falls back to
  * its own classifier for it, so the frame carries no classifier
  * input at all. The wire keys are the storage keys
@@ -335,6 +344,43 @@ class RepositorySyncMessageSource @Inject constructor(
     }
 
     /**
+     * Desktop Details "Move to vault" — the guarded
+     * conversation-state use case a linked device's
+     * `set_vault` applies through, resolved via the entry
+     * point like [mutationManager] (the constructor is at the
+     * Detekt 20-parameter cap). Null when Hilt cannot serve it
+     * (unit tests with a mocked context) — the move then fails
+     * generically, the safe default.
+     */
+    private val toggleConversationState:
+        com.relay.sms.domain.usecase.ToggleConversationStateUseCase? by lazy {
+            runCatching {
+                dagger.hilt.android.EntryPointAccessors.fromApplication(
+                    context,
+                    VaultSyncEntryPoint::class.java,
+                ).toggleConversationState()
+            }.getOrNull()
+        }
+
+    /**
+     * Disappearing messages — the setting manager a linked
+     * device's `set_disappearing_timer` applies through on an
+     * encrypted conversation, resolved via the entry point
+     * like [mutationManager] (the constructor is at the Detekt
+     * 20-parameter cap). Null when Hilt cannot serve it (unit
+     * tests with a mocked context) — an encrypted pick then
+     * fails generically, the safe default.
+     */
+    private val disappearingSettingManager: DisappearingSettingManager? by lazy {
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                E2eThreadEntryPoint::class.java,
+            ).disappearingSettingManager()
+        }.getOrNull()
+    }
+
+    /**
      * HD-send recovery — the retained chunk-source store, resolved
      * via the entry point like [mutationManager]. The hub retains
      * every linked-device chunk part as it passes through, so a
@@ -451,15 +497,21 @@ class RepositorySyncMessageSource @Inject constructor(
 
     /**
      * `observeAll`'s parameter means "archived ONLY", not "include
-     * archived" — both halves are needed for the whole list. Vault
-     * conversations are excluded by the DAO itself (`in_vault = 0`),
-     * so sync can never leak them, by construction.
+     * archived" — both halves are needed for the whole list, plus
+     * the Vault half ([ConversationRepository.observeVaultForSync],
+     * ungated by the phone's Vault session): vault conversation
+     * sync streams Vault rows flagged `in_vault`, and the ENGINE
+     * filters them out for a session that did not declare
+     * `supports_vault_conversations`. The three lists are
+     * disjoint by construction (`in_vault` / `archived` in the
+     * DAO queries), so no row can appear twice.
      */
     private fun allConversations(): Flow<List<Conversation>> =
         combine(
             repository.observeAll(false),
             repository.observeAll(true),
-        ) { active, archived -> active + archived }
+            repository.observeVaultForSync(),
+        ) { active, archived, vault -> active + archived + vault }
 
     override suspend fun messagesBefore(
         conversationId: Long,
@@ -540,7 +592,7 @@ class RepositorySyncMessageSource @Inject constructor(
      * failed them — failed is deliverable too). Each id is
      * re-read by `messagesBefore(id + 1, 1)`, which returns
      * exactly the row with this id with its attachments
-     * (`findMessageById` does not load attachments by design);
+     * (`findMessageByIdForSync` does not load attachments by design);
      * a deleted message leaves the set quietly. Delivered ids
      * leave the set here — the caller maps them this round.
      */
@@ -669,6 +721,19 @@ class RepositorySyncMessageSource @Inject constructor(
         repository.messageCountsByConversation()
 
     override suspend fun maxMessageId(): Long = repository.maxMessageId()
+
+    override suspend fun maxMessageId(includeVault: Boolean): Long =
+        if (includeVault) {
+            repository.maxMessageIdIncludingVault()
+        } else {
+            repository.maxMessageId()
+        }
+
+    override suspend fun isVaultConversation(conversationId: Long): Boolean =
+        repository.findById(conversationId)?.inVault == true
+
+    override suspend fun conversationIdForMessage(messageId: Long): Long? =
+        repository.findMessageByIdForSync(messageId)?.conversationId
 
     override fun observeMessageStates(ids: List<Long>): Flow<List<MessageState>> {
         if (ids.isEmpty()) return flowOf(emptyList())
@@ -953,9 +1018,15 @@ class RepositorySyncMessageSource @Inject constructor(
             // a lookup failure) sends without a snapshot — the
             // reply still goes out with its id.
             val replyQuote = replyToMessageId?.let { targetId ->
-                runCatching { repository.findMessageById(targetId) }.getOrNull()?.let {
-                    ReplyQuote(senderAddress = it.address, text = it.body)
-                }
+                runCatching { repository.findMessageByIdForSync(targetId) }.getOrNull()
+                    // Only a target in THIS conversation may be
+                    // quoted: naming another thread's message
+                    // (a Vault one included) must not pull its
+                    // text into this send.
+                    ?.takeIf { it.conversationId == conversationId }
+                    ?.let {
+                        ReplyQuote(senderAddress = it.address, text = it.body)
+                    }
             }
             val outcome = withContext(NonCancellable) {
                 envoyerMessage(
@@ -1076,7 +1147,7 @@ class RepositorySyncMessageSource @Inject constructor(
         // The ack status is the row's status at ack time: normally
         // PENDING, but a broadcast group echo is frozen SENT (all
         // dispatched) or FAILED (some failed) at write time.
-        val status = repository.findMessageById(messageId)?.status?.name?.lowercase()
+        val status = repository.findMessageByIdForSync(messageId)?.status?.name?.lowercase()
             ?: Message.Status.PENDING.name.lowercase()
         return SendResult.Sent(messageId, status, report.blocked.size)
     }
@@ -1267,6 +1338,11 @@ class RepositorySyncMessageSource @Inject constructor(
     // -- Round 71: scheduled listing + cancel by row id -------------
 
     override suspend fun pendingScheduledMessages(): List<SyncProtocol.ScheduledMessageEntry> =
+        pendingScheduledMessages(includeVault = false)
+
+    override suspend fun pendingScheduledMessages(
+        includeVault: Boolean,
+    ): List<SyncProtocol.ScheduledMessageEntry> =
         // A throwing read (not a fail-soft flow): a database failure
         // propagates, and the engine skips the frame — an empty list
         // from a failed read would wrongly clear the desktop's
@@ -1277,8 +1353,10 @@ class RepositorySyncMessageSource @Inject constructor(
         // never appear. Only phone-created rows are listed: a row
         // carrying a client key is the desktop's own schedule, which
         // it already tracks — the snapshot is the set it cannot
-        // otherwise learn.
-        scheduledMessageRepository.observePending().first().mapNotNull { row ->
+        // otherwise learn. With `includeVault` the rows come
+        // from the unmasked unsettled set instead (see
+        // [pendingScheduleRows]).
+        pendingScheduleRows(includeVault).mapNotNull { row ->
             val conversationId = row.conversationId
             // A linked-device series' spawned occurrence is also
             // skipped: its originator tracks and advances its own
@@ -1303,7 +1381,33 @@ class RepositorySyncMessageSource @Inject constructor(
             }
         }
 
+    /**
+     * The pending rows behind [pendingScheduledMessages]:
+     * masked like the phone's Scheduled screen by default;
+     * with [includeVault] the unmasked unsettled set instead
+     * (the phone's Vault-session state must not hide a Vault
+     * schedule from a declaring session — the receiver masks
+     * it behind its own gate), narrowed to the same pending
+     * scope and earliest-send order.
+     */
+    private suspend fun pendingScheduleRows(
+        includeVault: Boolean,
+    ): List<ScheduledMessage> =
+        if (includeVault) {
+            scheduledMessageRepository.allUnsettled()
+                .filter { it.state == ScheduledMessage.State.PENDING }
+                .sortedBy { it.scheduledAt }
+        } else {
+            scheduledMessageRepository.observePending().first()
+        }
+
     override suspend fun cancelScheduledMessageById(messageId: Long): CancelResult =
+        cancelScheduledMessageById(messageId, includeVault = false)
+
+    override suspend fun cancelScheduledMessageById(
+        messageId: Long,
+        includeVault: Boolean,
+    ): CancelResult =
         sendMutex.withLock {
             try {
                 // Idempotent, like the cancel by key: no row with
@@ -1314,13 +1418,15 @@ class RepositorySyncMessageSource @Inject constructor(
                 // Either way the schedule is gone: ack, don't fail.
                 val scheduled = scheduledMessageRepository.findById(messageId)
                     ?: return@withLock CancelResult.Cancelled
-                // A vault conversation's schedule is never the
-                // desktop's to cancel: ignored, like an unknown id
-                // — the ack reveals nothing about the row. A row
-                // whose conversation is gone is not vault, so it
-                // cancels normally.
+                // A Vault conversation's schedule is a
+                // non-declaring session's to never cancel:
+                // ignored, like an unknown id — the ack
+                // reveals nothing about the row. A declaring
+                // session cancels it for real. A row whose
+                // conversation is gone is not Vault, so it
+                // cancels normally either way.
                 val conversationId = scheduled.conversationId
-                if (conversationId != null &&
+                if (!includeVault && conversationId != null &&
                     repository.findById(conversationId)?.inVault == true
                 ) {
                     return@withLock CancelResult.Cancelled
@@ -1458,16 +1564,17 @@ class RepositorySyncMessageSource @Inject constructor(
 
     /**
      * Resolves the attachment a download may read: existing, of
-     * [messageId], in a non-vault conversation — or null. Same
-     * membership guard as `setReaction` / `setPinnedMessage`: a stale
-     * or malicious client must not pull vault bytes by id, and all
-     * three failures look the same, so ids can't be probed.
+     * [messageId], in an existing conversation — or null. Same
+     * membership guard as `setReaction` / `setPinnedMessage`;
+     * a Vault message is refused by the engine first for a
+     * non-declaring session, and every failure here looks the
+     * same, so ids can't be probed.
      */
     private suspend fun resolveDownloadTarget(attachmentId: Long, messageId: Long): Attachment? {
         val attachment = repository.findAttachmentById(attachmentId)
             ?.takeIf { it.messageId == messageId }
             ?: return null
-        val message = repository.findMessageById(messageId) ?: return null
+        val message = repository.findMessageByIdForSync(messageId) ?: return null
         resolveActionTarget(message.conversationId) ?: return null
         return attachment
     }
@@ -1888,6 +1995,75 @@ class RepositorySyncMessageSource @Inject constructor(
         return ActionResult(ok = true)
     }
 
+    /**
+     * Disappearing messages — the `set_disappearing_timer`
+     * write-back, run exactly as the phone's Details picker
+     * runs it (`ThreadViewModel.setDisappearingDuration`): an
+     * encrypted conversation goes through
+     * [DisappearingSettingManager] (capability gate, old-peer
+     * refusal, group all-capable, dispatch before the local
+     * timer moves), a not-encrypted one is written straight
+     * to the repository, local-only on the hub — the picking
+     * device showed the not-encrypted warning before turning
+     * a timer on. Refusals carry the phone dialogs' own
+     * wording so the sender can toast it verbatim. The
+     * applied timer reaches every session on the
+     * `conversation_updated` the row change emits.
+     */
+    @Suppress("ReturnCount")
+    override suspend fun setDisappearingTimer(
+        conversationId: Long,
+        timerMs: Long,
+    ): ActionResult {
+        val conversation = resolveActionTarget(conversationId)
+            ?: return unknownConversation()
+        // Only the offered durations (and 0 = off) are a timer
+        // a linked device may pick; anything else is a client
+        // bug, refused before any dispatch.
+        if (timerMs != 0L && !DisappearingTimer.isValidMs(timerMs)) {
+            return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+                message = "That disappearing-messages timer isn't valid.",
+            )
+        }
+        // An ended group is read-only — the phone hides the
+        // row there, and a linked device must not move a timer
+        // the group no longer shares.
+        if (conversation.groupLeftAt != null || conversation.groupBlockedAt != null) {
+            return disappearingFailed()
+        }
+        val pickedMs = timerMs.takeIf { it != 0L }
+        if (!isEncryptedConversation(conversation)) {
+            repository.setDisappearingTimer(
+                conversationId,
+                pickedMs,
+                System.currentTimeMillis(),
+            )
+            runCatching {
+                DisappearingMessagePurgeManager(context, repository).refreshSchedule()
+            }
+            return ActionResult(ok = true)
+        }
+        val manager = disappearingSettingManager ?: return disappearingFailed()
+        return when (
+            runCatching { manager.setTimerEncrypted(conversationId, pickedMs) }
+                .getOrNull()
+        ) {
+            DisappearingSettingManager.Result.Applied -> ActionResult(ok = true)
+            DisappearingSettingManager.Result.PeerNotCapable -> ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.PEER_NOT_CAPABLE,
+                message = "Disappearing messages can't be changed until everyone " +
+                    "in this conversation has updated Relay. Nothing was changed.",
+            )
+            DisappearingSettingManager.Result.NotEncrypted,
+            DisappearingSettingManager.Result.SendFailed,
+            null,
+            -> disappearingFailed()
+        }
+    }
+
     override suspend fun setChatColor(
         conversationId: Long,
         color: String?,
@@ -1961,13 +2137,13 @@ class RepositorySyncMessageSource @Inject constructor(
     }
 
     override suspend fun chatBackgrounds(): List<ChatBackgroundEntry> {
-        // Vault-masked like the conversation snapshot itself: a
-        // vault conversation's background never crosses, and a
-        // conversation whose image file can no longer be read is
-        // skipped, not advertised as an image — the receiver keeps
+        // Vault conversations included (vault conversation
+        // sync — the engine drops their entries for a
+        // non-declaring session). A conversation whose image
+        // file can no longer be read is skipped, not
+        // advertised as an image — the receiver keeps
         // whatever it already has for it.
         return allConversations().first()
-            .filter { !it.inVault }
             .filter { it.backgroundImagePath != null || it.backgroundColorArgb != null }
             .mapNotNull { conversation ->
                 val bytes = conversation.backgroundImagePath?.let { backgroundStore.readBytes(it) }
@@ -2006,6 +2182,56 @@ class RepositorySyncMessageSource @Inject constructor(
                 code = SyncProtocol.MessageFailed.INTERNAL,
                 message = "Couldn't leave the group.",
             )
+        }
+    }
+
+    override suspend fun setVault(conversationId: Long, inVault: Boolean): ActionResult {
+        val conversation = repository.findById(conversationId)
+            ?: return unknownConversation()
+        // Already in the requested state: idempotent success,
+        // like `set_pin` / `set_note_vault`. (A non-declaring
+        // session never reaches this for a Vault row — the
+        // engine answers `unknown_conversation` first, so the
+        // idempotence cannot be used to probe the Vault.)
+        if (conversation.inVault == inVault) return ActionResult(ok = true)
+        val useCase = toggleConversationState ?: return vaultMoveFailed(inVault)
+        val outcome = if (inVault) {
+            useCase.requestMoveToVault(conversationId, intoVault = true)
+        } else {
+            // Move-out: Pro-free and no phone Vault-session
+            // requirement (the linked device's PIN gate is the
+            // second factor); app-lock / panic-decoy guards
+            // and the group-member move still apply.
+            useCase.requestMoveOutOfVaultFromLinkedDevice(conversationId)
+        }
+        return when (outcome) {
+            is Outcome.Success -> ActionResult(ok = true)
+            is Outcome.Failure -> when (val error = outcome.error) {
+                is AppError.Locked -> ActionResult(
+                    ok = false,
+                    code = "locked",
+                    message = if (inVault) {
+                        "Unlock Relay on your phone to move this conversation to the Vault."
+                    } else {
+                        "Unlock Relay on your phone to move this conversation out of the Vault."
+                    },
+                )
+                is AppError.Validation -> if (error.message == "vault_requires_pro") {
+                    ActionResult(
+                        ok = false,
+                        code = SyncProtocol.MessageFailed.PRO_REQUIRED,
+                        message = "Moving conversations to the Vault is a Relay Pro feature.",
+                    )
+                } else {
+                    vaultMoveFailed(inVault)
+                }
+                is AppError.VaultPurging -> ActionResult(
+                    ok = false,
+                    code = SyncProtocol.MessageFailed.INTERNAL,
+                    message = "The Vault is being emptied. Try again in a moment.",
+                )
+                else -> vaultMoveFailed(inVault)
+            }
         }
     }
 
@@ -2231,8 +2457,9 @@ class RepositorySyncMessageSource @Inject constructor(
      * assignment, each with its effective membership keys —
      * built-ins first in enum order, then customs in the user's
      * order. Rows naming a deleted category or a conversation
-     * that no longer exists (vault rows never sync) are dropped,
-     * never sent. A conversation with rows in neither table is
+     * that no longer exists are dropped, never sent (Vault
+     * rows ride along; the engine strips their assignments
+     * for a non-declaring session). A conversation with rows in neither table is
      * absent: the client falls back to its own classifier.
      */
     private fun buildCustomCategories(
@@ -2715,10 +2942,10 @@ class RepositorySyncMessageSource @Inject constructor(
     override suspend fun setReaction(conversationId: Long, messageId: Long, emoji: String?): ActionResult {
         if (resolveActionTarget(conversationId) == null) return unknownConversation()
         // The message must belong to the named conversation: without
-        // this, a stale or malicious client could set a reaction on a
-        // message in a vault conversation (`setReaction` itself has no
-        // vault guard — it is a local-state write, not a read).
-        val message = repository.findMessageById(messageId)
+        // this, a stale or malicious client could set a reaction on
+        // another thread's message (`setReaction` itself has no
+        // membership guard — it is a local-state write, not a read).
+        val message = repository.findMessageByIdForSync(messageId)
         if (message == null || message.conversationId != conversationId) {
             return ActionResult(
                 ok = false,
@@ -2758,7 +2985,7 @@ class RepositorySyncMessageSource @Inject constructor(
             !sending.sendReactionsToRecipient -> true
             isRecentDuplicate(dispatch, recentReactionDispatches) -> true
             dispatch.isRemoval ->
-                repository.findMessageById(dispatch.messageId)?.reactionEmoji != null
+                repository.findMessageByIdForSync(dispatch.messageId)?.reactionEmoji != null
             else -> false
         }
         if (skipSms) return ActionResult(ok = true)
@@ -2781,7 +3008,7 @@ class RepositorySyncMessageSource @Inject constructor(
         if (messageId != null) {
             // Same membership guard as `setReaction`: only a message
             // of this thread can be pinned in it.
-            val message = repository.findMessageById(messageId)
+            val message = repository.findMessageByIdForSync(messageId)
             if (message == null || message.conversationId != conversationId) {
                 return ActionResult(
                     ok = false,
@@ -2798,9 +3025,10 @@ class RepositorySyncMessageSource @Inject constructor(
 
     /**
      * E2E edit/delete — a linked device's `edit_message`. The
-     * message must resolve outside the vault (an unknown, vault,
-     * or ineligible id all fail the same generic way, so ids
-     * can't be probed); eligibility itself is the mutation
+     * message must resolve (an unknown or ineligible id fails
+     * the same generic way, so ids can't be probed; a Vault
+     * message is engine-gated for a non-declaring session);
+     * eligibility itself is the mutation
      * manager's call — it re-validates own / encrypted /
      * identified / SENT-or-DELIVERED text and the peer's current
      * capability before dispatching. On success the applied row
@@ -2829,7 +3057,7 @@ class RepositorySyncMessageSource @Inject constructor(
             ?: return mutationFailure("This message couldn't be edited.")
         return when (val outcome = manager.editMessage(messageId, body)) {
             is Outcome.Success -> {
-                val applied = repository.findMessageById(messageId) ?: message
+                val applied = repository.findMessageByIdForSync(messageId) ?: message
                 MessageMutationResult(
                     result = ActionResult(ok = true),
                     conversationId = applied.conversationId,
@@ -2881,7 +3109,7 @@ class RepositorySyncMessageSource @Inject constructor(
             message = "Chunk recovery is unavailable.",
         )
         val tid = transferId.lowercase()
-        val messages = repository.observeMessages(conversationId).first()
+        val messages = repository.messagesAfter(conversationId, 0L)
         val chunkRows = messages.mapNotNull { message ->
             val ref = message.attachments.firstNotNullOfOrNull {
                 parseChunkTransfer(it.fileName)
@@ -2942,7 +3170,7 @@ class RepositorySyncMessageSource @Inject constructor(
         val tid = transferId.lowercase()
         val incoming = direction ==
             SyncProtocol.ChunkedTransferCancel.DIRECTION_INCOMING
-        val messages = repository.observeMessages(conversationId).first()
+        val messages = repository.messagesAfter(conversationId, 0L)
         val chunkRows = messages.mapNotNull { message ->
             val ref = message.attachments.firstNotNullOfOrNull {
                 parseChunkTransfer(it.fileName)
@@ -3106,7 +3334,7 @@ class RepositorySyncMessageSource @Inject constructor(
         if (transferIds.isEmpty()) return
         val present = mutableMapOf<String, MutableSet<Int>>()
         val totals = mutableMapOf<String, Int>()
-        val refs = repository.observeMessages(conversationId).first()
+        val refs = repository.messagesAfter(conversationId, 0L)
             .flatMap { it.attachments }
             .mapNotNull { parseChunkTransfer(it.fileName) }
             .filter { it.transferId in transferIds }
@@ -3159,18 +3387,25 @@ class RepositorySyncMessageSource @Inject constructor(
         runCatching { tombstones.frames() }.getOrDefault(emptyList())
 
     /**
-     * The message a mutation may touch: existing, with its
-     * conversation outside the vault. Null for unknown and vault
-     * alike — the caller answers both the same generic failure.
+     * The message a mutation may touch: existing, in an
+     * existing conversation (Vault included — the engine
+     * gates Vault targets per session). Null for an unknown
+     * id — the caller answers the generic failure.
      */
     private suspend fun resolveMutationTarget(messageId: Long): Message? {
-        val message = repository.findMessageById(messageId) ?: return null
+        val message = repository.findMessageByIdForSync(messageId) ?: return null
         return message.takeIf { resolveActionTarget(it.conversationId) != null }
     }
 
-    /** The conversation an action may touch: existing and never vault. */
+    /**
+     * The conversation an action may touch: existing. Vault
+     * rows resolve like any other (vault conversation sync);
+     * the ENGINE refuses a Vault target for a session that
+     * did not declare `supports_vault_conversations`, before
+     * any of these paths run.
+     */
     private suspend fun resolveActionTarget(conversationId: Long): Conversation? =
-        repository.findById(conversationId)?.takeIf { !it.inVault }
+        repository.findById(conversationId)
 
     companion object {
         /** The render size `stickerSendUri` produces (512 px PNG). */
@@ -3258,11 +3493,35 @@ private fun unknownConversation(): ActionResult = ActionResult(
     message = "Conversation not found.",
 )
 
+/** Linked-device Vault move — the generic move refusal. */
+private fun vaultMoveFailed(inVault: Boolean = true): ActionResult = ActionResult(
+    ok = false,
+    code = SyncProtocol.MessageFailed.INTERNAL,
+    message = if (inVault) {
+        "Couldn't move this conversation to the Vault."
+    } else {
+        "Couldn't move this conversation out of the Vault."
+    },
+)
+
+/**
+ * Disappearing messages — the generic timer-change refusal,
+ * in the phone dialog's own wording
+ * (`details_disappearing_failed_body`), so a linked device
+ * toasts exactly what the phone would have shown. File
+ * scope, like [unknownConversation].
+ */
+private fun disappearingFailed(): ActionResult = ActionResult(
+    ok = false,
+    code = SyncProtocol.MessageFailed.SEND_FAILED,
+    message = "Couldn't change disappearing messages. Nothing was changed. Try again.",
+)
+
 /**
  * E2E edit/delete — one generic mutation failure. The code maps
  * the manager's [AppError] onto the wire set; the message stays
- * generic so a linked device learns nothing about the row (vault,
- * ineligible, and unknown all read the same). File scope, like
+ * generic so a linked device learns nothing about the row
+ * (ineligible and unknown read the same). File scope, like
  * [unknownConversation].
  */
 private fun mutationFailure(
@@ -3538,6 +3797,17 @@ private fun Conversation.toSynced(
         groupLeftAt = groupLeftAt,
         groupBlockedAt = groupBlockedAt,
         plainGroupLeft = groupBlockedAt != null,
+        // Disappearing messages — the timer rides the row the
+        // same way (0 = off, omitted on the wire): a change
+        // picked on the phone, received from the peer, or
+        // applied from a linked device re-emits the list, so
+        // the engine pushes a `conversation_updated` carrying
+        // the new timer to every session.
+        disappearingTimerMs = disappearingTimerMs ?: 0L,
+        // Vault conversation sync — the placement rides the
+        // row (omitted on the wire while false); the engine
+        // withholds Vault rows from a non-declaring session.
+        inVault = inVault,
     )
 }
 

@@ -3044,6 +3044,22 @@ class ConversationMirror @Inject constructor(
                     bubbleGradientId = data.bubbleGradientId,
                     groupLeftAt = data.groupLeftAt,
                     groupBlockedAt = data.groupBlockedAt,
+                    // Disappearing messages — the hub's timer
+                    // wins, `null` (off) included, so the Details
+                    // row never keeps a timer the hub turned off
+                    // or refused. Display only here: the change
+                    // boundary is cleared with it, so the stamp
+                    // triggers (which require a boundary) never
+                    // snapshot the mirrored timer onto this
+                    // device's messages — the hub expires them
+                    // and its deletions sync back.
+                    disappearingTimerMs = data.disappearingTimerMs,
+                    disappearingChangedAt = null,
+                    // Vault conversation sync — the hub's
+                    // placement wins, both ways: a move in or
+                    // out on any device re-files this row
+                    // between the main list and the Vault.
+                    inVault = data.inVault,
                     pinnedMessageId = when {
                         data.pinnedMessageHubId == null -> null
                         pinnedLocalId != null -> pinnedLocalId
@@ -3375,6 +3391,16 @@ class ConversationMirror @Inject constructor(
                 bubbleGradientId = data.bubbleGradientId,
                 groupLeftAt = data.groupLeftAt,
                 groupBlockedAt = data.groupBlockedAt,
+                // Disappearing messages — the hub's timer lands
+                // on the mirror row for the Details subtitle;
+                // `disappearingChangedAt` stays null, so nothing
+                // stamps or expires from it on this device (see
+                // the upsert path).
+                disappearingTimerMs = data.disappearingTimerMs,
+                // Vault conversation sync — a fresh mirror
+                // row for a Vault conversation lands in the
+                // Vault, never the main list.
+                inVault = data.inVault,
             ),
         )
 

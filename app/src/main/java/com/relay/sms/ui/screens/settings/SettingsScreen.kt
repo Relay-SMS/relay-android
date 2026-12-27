@@ -1108,6 +1108,42 @@ private fun SendingSectionContent(
             }
             item {
                 RelaySwitchRow(
+                    icon = Icons.Outlined.Public,
+                    title = stringResource(R.string.e2e_settings_direct_extras_title),
+                    subtitle = stringResource(
+                        R.string.e2e_settings_direct_extras_subtitle,
+                    ),
+                    checked = encryption.directExtras,
+                    onCheckedChange = { v ->
+                        onUpdate {
+                            it.copy(encryption = it.encryption.copy(directExtras = v))
+                        }
+                    },
+                    infoText = stringResource(R.string.e2e_settings_direct_extras_info),
+                )
+            }
+            item {
+                RelaySwitchRow(
+                    icon = Icons.Outlined.Sms,
+                    title = stringResource(R.string.e2e_settings_sms_fallback_extras_title),
+                    subtitle = stringResource(
+                        R.string.e2e_settings_sms_fallback_extras_subtitle,
+                    ),
+                    checked = encryption.smsFallbackExtras,
+                    onCheckedChange = { v ->
+                        onUpdate {
+                            it.copy(
+                                encryption = it.encryption.copy(smsFallbackExtras = v),
+                            )
+                        }
+                    },
+                    infoText = stringResource(
+                        R.string.e2e_settings_sms_fallback_extras_info,
+                    ),
+                )
+            }
+            item {
+                RelaySwitchRow(
                     icon = Icons.Outlined.PersonOutline,
                     title = stringResource(R.string.e2e_settings_avatar_sms_title),
                     subtitle = stringResource(R.string.e2e_settings_avatar_sms_subtitle),
