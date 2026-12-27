@@ -262,6 +262,8 @@ class SyncProtocolE2eTest {
                 readReceipts = true,
                 avatarSmsFallback = true,
                 hdPhotosVideos = false,
+                directExtras = false,
+                smsFallbackExtras = true,
             ),
         )
         val obj = Json.parseToJsonElement(encoded).jsonObject
@@ -269,6 +271,10 @@ class SyncProtocolE2eTest {
             .isEqualTo("true")
         assertThat(obj["hd_photos_videos"]?.jsonPrimitive?.content)
             .isEqualTo("false")
+        assertThat(obj["direct_extras"]?.jsonPrimitive?.content)
+            .isEqualTo("false")
+        assertThat(obj["sms_fallback_extras"]?.jsonPrimitive?.content)
+            .isEqualTo("true")
         // An older hub omits both: avatar off, HD on.
         val defaults = SyncProtocol.EncryptionSettings(
             autoDiscover = false,
@@ -278,6 +284,10 @@ class SyncProtocolE2eTest {
         )
         assertThat(defaults.avatarSmsFallback).isFalse()
         assertThat(defaults.hdPhotosVideos).isTrue()
+        // An older hub omits both direct-extras toggles too:
+        // direct on, SMS fallback off.
+        assertThat(defaults.directExtras).isTrue()
+        assertThat(defaults.smsFallbackExtras).isFalse()
         assertThat(
             SyncProtocol.parse(
                 """{"type":"set_encryption_setting","setting":"hd_photos_videos","value":false}""",
@@ -319,6 +329,11 @@ class SyncProtocolE2eTest {
                 repairRecovered = 3,
                 repairFailed = 1,
                 repairSmsSegments = 0,
+                directSetupSmsSegments = 2,
+                directExtrasCarried = 40,
+                directConnectedMinutes = 17,
+                fallbackExtrasSmsSegments = 1,
+                fallbackExtrasSuppressed = 6,
                 perAddressSegments = mapOf(
                     "5551234567" to 400L,
                     "5557654321" to 75L,
@@ -358,6 +373,17 @@ class SyncProtocolE2eTest {
         assertThat(obj["repair_recovered"]?.jsonPrimitive?.content).isEqualTo("3")
         assertThat(obj["repair_failed"]?.jsonPrimitive?.content).isEqualTo("1")
         assertThat(obj["repair_sms_segments"]?.jsonPrimitive?.content).isEqualTo("0")
+        // Direct-extras measurement rides along (2026-12-26).
+        assertThat(obj["direct_setup_sms_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("2")
+        assertThat(obj["direct_extras_carried"]?.jsonPrimitive?.content)
+            .isEqualTo("40")
+        assertThat(obj["direct_connected_minutes"]?.jsonPrimitive?.content)
+            .isEqualTo("17")
+        assertThat(obj["fallback_extras_sms_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("1")
+        assertThat(obj["fallback_extras_suppressed"]?.jsonPrimitive?.content)
+            .isEqualTo("6")
         // Per-address counts ride along for the linked
         // devices' thread header pill (canonical keys).
         val perAddress = obj["per_address"]?.jsonObject

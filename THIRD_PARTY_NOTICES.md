@@ -77,6 +77,7 @@ the library publishes — not from memory.
 | BouncyCastle (`bcprov-jdk18on`, `bcpkix-jdk18on`) | 1.87 | Legion of the Bouncy Castle Inc. | MIT |
 | Trixnity vodozemac bindings (`de.connect2x.trixnity:trixnity-vodozemac-android`) | 5.11.0 | connect2x GmbH / Trixnity contributors | Apache 2.0 |
 | vodozemac (embedded native library, via `trixnity-vodozemac-binaries-android`) | 0.11.2 | Matrix.org Foundation | Apache 2.0 |
+| WebRTC Android SDK, prefixed + codec-stripped (`io.github.webrtc-sdk:android-prefixed-stripped`) | 150.7871.10 | WebRTC project / webrtc-sdk contributors | **BSD-3-Clause** |
 | **SQLCipher for Android** | 4.19.0 | Zetetic LLC | **BSD-3-Clause** — full text below |
 
 OkHttp is present because Coil depends on it. Relay uses Coil to display contact photos and
@@ -119,6 +120,18 @@ as downloaded from Maven Central (2026-11-20): bindings
 `1fbf2a832e5b0d3040e8c91bfb0717b5cd218e3254383f99cb50f1e5e34b5c80`. The embedded vodozemac
 must stay at 0.10.0 or newer (older versions carry the flaws Soatok reported in February 2026,
 fixed in 0.10.0).
+
+The WebRTC Android SDK is used only for the 1:1 direct-extras data channel
+(typing, presence, and read signals between two Relay phones). The prefixed,
+codec-stripped artifact (`livekit.org.webrtc`, software video codecs removed)
+is about 14 MB as an AAR with native libraries for all ABIs, so it grows the
+APK materially; that size is the price of a maintained WebRTC build instead
+of the deprecated Google prebuilt artifact. Signaling travels inside Relay's
+existing encrypted SMS payloads and no TURN relay or Relay server is used; a
+public STUN lookup helps each phone learn its server-reflexive candidate.
+SHA-256 of the AAR as downloaded from Maven Central (2026-12-26):
+`9032a662101426b384b2a24c4badb2a6706cf53486591c6de00e0e2f033d21a6`,
+verified against Maven Central's published `.sha256`.
 
 ## Licence texts
 

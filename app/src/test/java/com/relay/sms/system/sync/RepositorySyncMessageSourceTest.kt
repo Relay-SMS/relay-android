@@ -93,7 +93,7 @@ class RepositorySyncMessageSourceTest {
     @Test fun `an unseen key dispatches through the router with the key`() = runTest {
         coEvery { repository.findById(123L) } returns conversation()
         coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
-        coEvery { repository.findMessageById(789L) } returns message(status = Message.Status.PENDING)
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(status = Message.Status.PENDING)
         stubRouter(Outcome.Success(report()))
 
         val result = source.sendMessage(CLIENT_KEY, 123L, "See you at 6", null)
@@ -117,7 +117,7 @@ class RepositorySyncMessageSourceTest {
             addresses = listOf("+15551234567", "+15557654321"),
         )
         coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
-        coEvery { repository.findMessageById(800L) } returns message(
+        coEvery { repository.findMessageByIdForSync(800L) } returns message(
             id = 800L,
             status = Message.Status.SENT,
             address = "+15551234567;+15557654321",
@@ -142,7 +142,7 @@ class RepositorySyncMessageSourceTest {
     @Test fun `a reply id is passed to the router`() = runTest {
         coEvery { repository.findById(123L) } returns conversation()
         coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
-        coEvery { repository.findMessageById(789L) } returns message(status = Message.Status.PENDING)
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(status = Message.Status.PENDING)
         stubRouter(Outcome.Success(report()))
 
         source.sendMessage(CLIENT_KEY, 123L, "Agreed", 555L)
@@ -243,18 +243,20 @@ class RepositorySyncMessageSourceTest {
         coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
-    @Test fun `a vault conversation is refused like an unknown one`() = runTest {
+    @Test fun `a vault conversation sends like any other at the source`() = runTest {
+        // Vault conversation sync — the source is Vault-inclusive;
+        // the ENGINE refuses a Vault target for a session that did
+        // not declare support (pinned in SyncEngineTest).
         coEvery { repository.findById(123L) } returns conversation(inVault = true)
+        coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
+        coEvery { repository.findMessageByIdForSync(789L) } returns
+            message(status = Message.Status.PENDING)
+        stubRouter(Outcome.Success(report()))
 
         val result = source.sendMessage(CLIENT_KEY, 123L, "Hi", null)
 
-        assertThat(result).isEqualTo(
-            SendResult.Failed(
-                code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
-                message = "Conversation not found.",
-            ),
-        )
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
+        assertThat(result).isEqualTo(SendResult.Sent(messageId = 789L, status = "pending"))
+        coVerify(exactly = 1) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a blank body is refused without touching the router`() = runTest {
@@ -350,11 +352,14 @@ class RepositorySyncMessageSourceTest {
         coVerify(exactly = 0) { repository.markRead(any()) }
     }
 
-    @Test fun `mark_read on a vault conversation is refused`() = runTest {
+    @Test fun `mark_read on a vault conversation applies at the source`() = runTest {
+        // Vault conversation sync — declaring sessions manage
+        // Vault rows; the engine gates non-declaring ones.
         coEvery { repository.findById(123L) } returns conversation(inVault = true)
+        coEvery { repository.markRead(123L) } returns Unit
 
-        assertThat(source.markRead(123L).ok).isFalse()
-        coVerify(exactly = 0) { repository.markRead(any()) }
+        assertThat(source.markRead(123L)).isEqualTo(ActionResult(ok = true))
+        coVerify(exactly = 1) { repository.markRead(123L) }
     }
 
     @Test fun `mark_all_read applies and answers ok`() = runTest {
@@ -376,6 +381,51 @@ class RepositorySyncMessageSourceTest {
         coVerify(exactly = 1) { repository.setPinned(123L, true) }
         coVerify(exactly = 1) { repository.setArchived(123L, false) }
         coVerify(exactly = 1) { repository.setMuted(123L, true) }
+    }
+
+    @Test fun `set_disappearing_timer on a plain conversation applies local-only`() = runTest {
+        // No E2E peer repository in this harness, so the
+        // conversation is not encrypted: the pick writes
+        // straight to the repository, like the phone UI's
+        // not-encrypted path. `0` turns the timer off (null).
+        coEvery { repository.findById(123L) } returns conversation()
+        coEvery { repository.setDisappearingTimer(123L, 3_600_000L, any()) } returns Unit
+        coEvery { repository.setDisappearingTimer(123L, null, any()) } returns Unit
+
+        assertThat(source.setDisappearingTimer(123L, 3_600_000L))
+            .isEqualTo(ActionResult(ok = true))
+        assertThat(source.setDisappearingTimer(123L, 0L))
+            .isEqualTo(ActionResult(ok = true))
+        coVerify(exactly = 1) { repository.setDisappearingTimer(123L, 3_600_000L, any()) }
+        coVerify(exactly = 1) { repository.setDisappearingTimer(123L, null, any()) }
+    }
+
+    @Test fun `set_disappearing_timer refuses an unoffered timer without applying`() = runTest {
+        coEvery { repository.findById(123L) } returns conversation()
+
+        val result = source.setDisappearingTimer(123L, 45_000L)
+
+        assertThat(result.ok).isFalse()
+        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.INVALID_REQUEST)
+        assertThat(result.message).isNotNull()
+        coVerify(exactly = 0) { repository.setDisappearingTimer(any(), any(), any()) }
+    }
+
+    @Test fun `set_disappearing_timer on an unknown conversation is refused`() = runTest {
+        coEvery { repository.findById(999L) } returns null
+
+        assertThat(source.setDisappearingTimer(999L, 3_600_000L).code)
+            .isEqualTo(SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION)
+        coVerify(exactly = 0) { repository.setDisappearingTimer(any(), any(), any()) }
+    }
+
+    @Test fun `set_disappearing_timer on a vault conversation applies at the source`() = runTest {
+        coEvery { repository.findById(123L) } returns conversation(inVault = true)
+        coEvery { repository.setDisappearingTimer(123L, 3_600_000L, any()) } returns Unit
+
+        assertThat(source.setDisappearingTimer(123L, 3_600_000L))
+            .isEqualTo(ActionResult(ok = true))
+        coVerify(exactly = 1) { repository.setDisappearingTimer(123L, 3_600_000L, any()) }
     }
 
     @Test fun `set_blocked blocks every address and answers ok`() = runTest {
@@ -428,11 +478,46 @@ class RepositorySyncMessageSourceTest {
         )
     }
 
+    @Test fun `set_vault on an unknown conversation answers unknown_conversation both ways`() =
+        runTest {
+            coEvery { repository.findById(999L) } returns null
+
+            assertThat(source.setVault(999L, inVault = true).code)
+                .isEqualTo(SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION)
+            assertThat(source.setVault(999L, inVault = false).code)
+                .isEqualTo(SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION)
+        }
+
+    @Test fun `set_vault already in the requested state answers idempotent ok`() = runTest {
+        // Vault conversation sync — like set_pin / set_note_vault.
+        // (A non-declaring session never reaches the already-Vault
+        // half: the engine answers unknown first.)
+        coEvery { repository.findById(123L) } returns conversation(inVault = true)
+        coEvery { repository.findById(456L) } returns conversation(id = 456L, inVault = false)
+
+        assertThat(source.setVault(123L, inVault = true)).isEqualTo(ActionResult(ok = true))
+        assertThat(source.setVault(456L, inVault = false)).isEqualTo(ActionResult(ok = true))
+    }
+
+    @Test fun `set_vault move-out without the guarded path answers internal`() = runTest {
+        // This harness wires no ToggleConversationStateUseCase
+        // (entry-point resolved in production), so a real move
+        // answers the generic refusal rather than moving anything;
+        // the guarded move itself is device/Hilt proof.
+        coEvery { repository.findById(123L) } returns conversation(inVault = true)
+
+        val result = source.setVault(123L, inVault = false)
+
+        assertThat(result.ok).isFalse()
+        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.INTERNAL)
+        assertThat(result.message).contains("out of the Vault")
+    }
+
     // -- reactions -----------------------------------------------------
 
     @Test fun `set_reaction sets local state first, then sends the SMS`() = runTest {
         coEvery { repository.findById(123L) } returns conversation()
-        coEvery { repository.findMessageById(789L) } returns message(
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(
             direction = Message.Direction.INCOMING,
             reactionEmoji = null,
         )
@@ -456,7 +541,7 @@ class RepositorySyncMessageSourceTest {
 
     @Test fun `a failed reaction SMS keeps the local reaction and answers send_failed`() = runTest {
         coEvery { repository.findById(123L) } returns conversation()
-        coEvery { repository.findMessageById(789L) } returns message(
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(
             direction = Message.Direction.INCOMING,
             reactionEmoji = null,
         )
@@ -479,7 +564,7 @@ class RepositorySyncMessageSourceTest {
 
     @Test fun `set_reaction on a message from another conversation is refused`() = runTest {
         coEvery { repository.findById(123L) } returns conversation()
-        coEvery { repository.findMessageById(789L) } returns message(conversationId = 456L)
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(conversationId = 456L)
 
         assertThat(source.setReaction(123L, 789L, "❤️")).isEqualTo(
             ActionResult(
@@ -494,7 +579,7 @@ class RepositorySyncMessageSourceTest {
 
     @Test fun `set_reaction on an outgoing message sets local state and sends the SMS`() = runTest {
         coEvery { repository.findById(123L) } returns conversation()
-        coEvery { repository.findMessageById(789L) } returns message(
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(
             direction = Message.Direction.OUTGOING,
             reactionEmoji = null,
         )
@@ -518,7 +603,7 @@ class RepositorySyncMessageSourceTest {
 
     @Test fun `set_reaction sends nothing when reactions-to-recipient is off`() = runTest {
         coEvery { repository.findById(123L) } returns conversation()
-        coEvery { repository.findMessageById(789L) } returns message(
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(
             direction = Message.Direction.INCOMING,
             reactionEmoji = null,
         )
@@ -536,7 +621,7 @@ class RepositorySyncMessageSourceTest {
         coEvery { repository.findById(123L) } returns conversation()
         // Two reads: before the set (reaction present) and the anti-race
         // re-read before dispatch (reaction gone — the removal stands).
-        coEvery { repository.findMessageById(789L) } returns
+        coEvery { repository.findMessageByIdForSync(789L) } returns
             message(direction = Message.Direction.INCOMING, reactionEmoji = "❤️") andThen
             message(direction = Message.Direction.INCOMING, reactionEmoji = null)
         coEvery { repository.setReaction(789L, null) } returns SetReactionResult.Removed
@@ -554,7 +639,7 @@ class RepositorySyncMessageSourceTest {
 
     @Test fun `set_pinned_message pins a message of the thread`() = runTest {
         coEvery { repository.findById(123L) } returns conversation()
-        coEvery { repository.findMessageById(789L) } returns message()
+        coEvery { repository.findMessageByIdForSync(789L) } returns message()
         coEvery { repository.setPinnedMessage(123L, 789L, any()) } returns Unit
 
         assertThat(source.setPinnedMessage(123L, 789L)).isEqualTo(ActionResult(ok = true))
@@ -571,7 +656,7 @@ class RepositorySyncMessageSourceTest {
 
     @Test fun `set_pinned_message refuses a message from another conversation`() = runTest {
         coEvery { repository.findById(123L) } returns conversation()
-        coEvery { repository.findMessageById(789L) } returns message(conversationId = 456L)
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(conversationId = 456L)
 
         assertThat(source.setPinnedMessage(123L, 789L)).isEqualTo(
             ActionResult(

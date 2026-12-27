@@ -47,14 +47,14 @@ class TypingIndicatorManagerTest {
     }
 
     @Test
-    fun `a lost STOP expires the indicator after 10 seconds`() = runTest {
+    fun `a lost STOP expires the indicator after 20 seconds`() = runTest {
         val manager = TypingIndicatorManager(this)
         manager.onTypingReceived(conversationId, typing = true, nowMs = 1_000L)
         assertThat(manager.isTyping(conversationId)).isTrue()
 
-        // A live typist heartbeats every 5 s — just before the
-        // expiry, still typing.
-        advanceTimeBy(9_999L)
+        // A live typist heartbeats every 10 s on SMS — just
+        // before the 20 s expiry, still typing.
+        advanceTimeBy(19_999L)
         runCurrent()
         assertThat(manager.isTyping(conversationId)).isTrue()
 
@@ -67,11 +67,12 @@ class TypingIndicatorManagerTest {
     fun `a heartbeat re-arms the expiry`() = runTest {
         val manager = TypingIndicatorManager(this)
         manager.onTypingReceived(conversationId, typing = true, nowMs = 1_000L)
-        advanceTimeBy(5_000L)
-        // The 5 s heartbeat lands: the indicator must survive
-        // another full 10 s from here, not die at the first job.
-        manager.onTypingReceived(conversationId, typing = true, nowMs = 6_000L)
-        advanceTimeBy(9_999L)
+        advanceTimeBy(10_000L)
+        // The 10 s SMS heartbeat lands: the indicator must
+        // survive another full 20 s from here, not die at
+        // the first job.
+        manager.onTypingReceived(conversationId, typing = true, nowMs = 11_000L)
+        advanceTimeBy(19_999L)
         runCurrent()
         assertThat(manager.isTyping(conversationId)).isTrue()
         advanceTimeBy(1L)
@@ -172,17 +173,17 @@ class TypingIndicatorManagerTest {
         val alice = "+15551234567"
         val bob = "+15557654321"
         manager.onGroupTypingReceived(conversationId, alice, typing = true, nowMs = 1_000L)
-        advanceTimeBy(5_000L)
-        manager.onGroupTypingReceived(conversationId, bob, typing = true, nowMs = 6_000L)
+        advanceTimeBy(10_000L)
+        manager.onGroupTypingReceived(conversationId, bob, typing = true, nowMs = 11_000L)
 
-        // Alice's 10 s are up; Bob (5 s in) keeps the conversation typing.
-        advanceTimeBy(5_000L)
+        // Alice's 20 s are up; Bob (10 s in) keeps the conversation typing.
+        advanceTimeBy(10_000L)
         runCurrent()
         assertThat(manager.typingSendersFor(conversationId)).containsExactly("5557654321")
         assertThat(manager.isTyping(conversationId)).isTrue()
 
-        // Bob's 10 s are up too.
-        advanceTimeBy(5_000L)
+        // Bob's 20 s are up too.
+        advanceTimeBy(10_000L)
         runCurrent()
         assertThat(manager.typingSendersFor(conversationId)).isEmpty()
         assertThat(manager.isTyping(conversationId)).isFalse()

@@ -150,14 +150,27 @@ internal fun computeImageGroups(
      */
     hiddenIds: Set<Long> = emptySet(),
     /**
-     * Effective form of a message for grouping (a completed
-     * chunked HD image's leader, carrying the reassembled photo):
-     * groupability and stack content read this instead of the raw
-     * chunk row. Incomplete transfers get no effective form, so
-     * each in-flight image stays its own card and only joins a
-     * stack once it has fully arrived/sent.
+     * Effective form of a message for grouping (a chunked HD
+     * image's leader, carrying the sender preview / reassembled
+     * photo): groupability and stack content read this instead
+     * of the raw chunk row.
      */
     effectiveMessages: Map<Long, Message> = emptyMap(),
+    /**
+     * Anchor ids still sending/receiving (chunked transfers not
+     * yet finished, or with a failed chunk). A lone in-flight
+     * photo does NOT join a stack of finished photos while it
+     * sends — the stack would claim it is done and hide its
+     * progress in the aggregate (Kristin 2026-12-26); it stays
+     * its own card and joins once finished. Photos sent
+     * together still stack while in flight (count + aggregate
+     * bar): adjacency in the same in-flight state, or dates
+     * within [IMAGE_GROUP_BATCH_WINDOW_MS] of each other, mark
+     * one batch — the window keeps a batch together as its
+     * members finish one by one. A plain outgoing photo still
+     * PENDING counts as in flight without being listed here.
+     */
+    inFlightIds: Set<Long> = emptySet(),
 ): Map<Long, ImageGroup> {
     val groups = mutableMapOf<Long, ImageGroup>()
     var runMembers = mutableListOf<Message>()
@@ -182,13 +195,36 @@ internal fun computeImageGroups(
         if (raw.id in hiddenIds) continue
         val message = effectiveMessages[raw.id] ?: raw
         val previous = previousVisible
+        // A finished batch leader (see [leadsInFlightBatch])
+        // breaks from a finished run ahead of it when the
+        // gap says separate sends; a run already carrying
+        // an in-flight member is the batch itself and keeps
+        // absorbing its finished members.
+        val batchBreak = previous != null && runMembers.isNotEmpty() &&
+            isGroupableImageMessage(message) &&
+            runMembers.none { isImageInFlight(it, inFlightIds) } &&
+            !isImageInFlight(previous, inFlightIds) &&
+            !isImageInFlight(message, inFlightIds) &&
+            kotlin.math.abs(message.date - previous.date) >
+            IMAGE_GROUP_BATCH_WINDOW_MS &&
+            leadsInFlightBatch(
+                messages,
+                hiddenIds,
+                effectiveMessages,
+                breakBeforeIndices,
+                inFlightIds,
+                index,
+                message,
+            )
         val continuesRun = runMembers.isNotEmpty() && previous != null &&
             index !in breakBeforeIndices &&
+            !batchBreak &&
             isGroupableImageMessage(message) &&
             previous.isOutgoing == message.isOutgoing &&
             previous.address.canonicalPhone() == message.address.canonicalPhone() &&
             sameCalendarDay(previous.date, message.date) &&
-            imageGroupCaptionsCompatible(previous.body, message.body)
+            imageGroupCaptionsCompatible(previous.body, message.body) &&
+            imageGroupFlightCompatible(previous, message, inFlightIds)
         when {
             continuesRun -> runMembers.add(message)
             isGroupableImageMessage(message) -> {
@@ -203,6 +239,44 @@ internal fun computeImageGroups(
     return groups
 }
 
+// Whether the finished photo at [index] leads a batch
+// whose later members are still in flight: the chain of
+// adjacent groupable photos within the batch window of
+// each other contains an in-flight photo. Such a leader
+// must not merge into an older finished stack ahead of
+// it — the batch stays its own stack (count + progress)
+// until its last member finishes, then the whole batch
+// joins the older stack like a lone finished photo does.
+private fun leadsInFlightBatch(
+    messages: List<Message>,
+    hiddenIds: Set<Long>,
+    effectiveMessages: Map<Long, Message>,
+    breakBeforeIndices: Set<Int>,
+    inFlightIds: Set<Long>,
+    index: Int,
+    leader: Message,
+): Boolean {
+    var chainPrevious = leader
+    for (nextIndex in index + 1 until messages.size) {
+        if (nextIndex in breakBeforeIndices) return false
+        val rawNext = messages[nextIndex]
+        if (rawNext.id in hiddenIds) continue
+        val next = effectiveMessages[rawNext.id] ?: rawNext
+        val inChain = isGroupableImageMessage(next) &&
+            chainPrevious.isOutgoing == next.isOutgoing &&
+            chainPrevious.address.canonicalPhone() ==
+            next.address.canonicalPhone() &&
+            sameCalendarDay(chainPrevious.date, next.date) &&
+            imageGroupCaptionsCompatible(chainPrevious.body, next.body) &&
+            kotlin.math.abs(next.date - chainPrevious.date) <=
+            IMAGE_GROUP_BATCH_WINDOW_MS
+        if (!inChain) return false
+        if (isImageInFlight(next, inFlightIds)) return true
+        chainPrevious = next
+    }
+    return false
+}
+
 /**
  * Whether two adjacent photo messages may stack together,
  * caption-wise: both uncaptioned (sent back-to-back), or the
@@ -213,6 +287,33 @@ internal fun computeImageGroups(
  */
 internal fun imageGroupCaptionsCompatible(previousBody: String, body: String): Boolean =
     previousBody.trim() == body.trim()
+
+/**
+ * How close two adjacent photos' dates must be to count as one
+ * send batch when only one of them is still in flight. A
+ * multi-photo send dispatches its photos seconds apart; a new
+ * photo sent minutes after a finished stack is a separate
+ * send and stays separate until it finishes.
+ */
+internal const val IMAGE_GROUP_BATCH_WINDOW_MS = 90_000L
+
+/** Still sending/receiving: listed, or a plain outgoing PENDING. */
+internal fun isImageInFlight(message: Message, inFlightIds: Set<Long>): Boolean =
+    message.id in inFlightIds ||
+        (message.isOutgoing && message.status == Message.Status.PENDING)
+
+/**
+ * Whether two adjacent photos may stack given their flight
+ * state (see [computeImageGroups]' inFlightIds): same state
+ * always may; mixed states only inside one send batch.
+ */
+internal fun imageGroupFlightCompatible(
+    previous: Message,
+    message: Message,
+    inFlightIds: Set<Long>,
+): Boolean =
+    isImageInFlight(previous, inFlightIds) == isImageInFlight(message, inFlightIds) ||
+        kotlin.math.abs(message.date - previous.date) <= IMAGE_GROUP_BATCH_WINDOW_MS
 
 /**
  * One member's share of a tapped stack's unfold: the global

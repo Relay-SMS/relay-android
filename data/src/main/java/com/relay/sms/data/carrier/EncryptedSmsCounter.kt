@@ -60,6 +60,15 @@ enum class InternalSignalBucket {
     /** Capability declarations. */
     CAPABILITY,
 
+    /**
+     * Direct-connection setup segments (2026-12-26): the SMS
+     * signaling that establishes a direct phone-to-phone
+     * connection for extras. A subset of the automatic total,
+     * also surfaced as
+     * [EncryptedSmsSnapshot.directSetupSmsSegments].
+     */
+    DIRECT_SETUP,
+
     /** Group sender-key distributions/requests and group leave. */
     GROUP_KEYS,
 
@@ -137,6 +146,26 @@ data class EncryptedSmsSnapshot(
     val repairRecovered: Long = 0L,
     val repairFailed: Long = 0L,
     val repairSmsSegments: Long = 0L,
+    /**
+     * Direct-extras measurement (2026-12-26), this cycle.
+     * [directSetupSmsSegments] is an attribution subset of
+     * [internalSegments] (the DIRECT_SETUP breakdown bucket),
+     * never an addition. [directExtrasCarried] counts extras
+     * (typing/presence/read) carried over a direct connection
+     * instead of SMS. [directConnectedMinutes] is total
+     * direct-connected time in whole minutes, summed across
+     * peers. [fallbackExtrasSmsSegments] is an attribution
+     * subset of [internalSegments]: extras that fell back to
+     * SMS (already inside the presence/typing/read buckets).
+     * [fallbackExtrasSuppressed] counts extras skipped
+     * because no direct connection was available and the SMS
+     * fallback was off.
+     */
+    val directSetupSmsSegments: Long = 0L,
+    val directExtrasCarried: Long = 0L,
+    val directConnectedMinutes: Long = 0L,
+    val fallbackExtrasSmsSegments: Long = 0L,
+    val fallbackExtrasSuppressed: Long = 0L,
 ) {
     /** Total encrypted media files sent, all kinds. */
     val encryptedMediaTotal: Long get() = encryptedMediaSent.values.sum()
@@ -164,6 +193,7 @@ data class EncryptedSmsSnapshot(
             InternalSignalBucket.PROBES,
             InternalSignalBucket.BUNDLES,
             InternalSignalBucket.CAPABILITY,
+            InternalSignalBucket.DIRECT_SETUP,
             InternalSignalBucket.GROUP_KEYS,
             InternalSignalBucket.KEY_REQUESTS,
             InternalSignalBucket.STATUS_REQUESTS,
@@ -262,6 +292,12 @@ class EncryptedSmsCounter internal constructor(
     private var repairFailed = 0L
     private var repairSmsSegments = 0L
     private var repairFeedDepth = 0
+    private var directExtrasCarried = 0L
+    // Milliseconds, so short connections still accumulate;
+    // the snapshot exposes whole minutes.
+    private var directConnectedMs = 0L
+    private var fallbackExtrasSmsSegments = 0L
+    private var fallbackExtrasSuppressed = 0L
 
     init {
         load()
@@ -358,6 +394,83 @@ class EncryptedSmsCounter internal constructor(
         persist()
     }
 
+    /**
+     * Counts one radio-accepted direct-connection setup SMS
+     * segment to [address]: an automatic segment in the
+     * DIRECT_SETUP bucket, so it is inside the automatic and
+     * grand totals and the per-address attribution, exactly
+     * like every other signaling segment.
+     */
+    @Synchronized
+    fun recordDirectSetupSegment(address: String) {
+        recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            address,
+            InternalSignalBucket.DIRECT_SETUP,
+        )
+    }
+
+    /** Counts one extra carried over a direct connection. */
+    @Synchronized
+    fun recordDirectExtraCarried() {
+        rollCycleIfNeeded()
+        directExtrasCarried++
+        persist()
+    }
+
+    /**
+     * Adds one direct connection's lifetime (or one elapsed
+     * slice of a live one) to the connected-time total.
+     * Summed across peers; negative values count as zero.
+     */
+    @Synchronized
+    fun recordDirectConnectedDuration(durationMs: Long) {
+        rollCycleIfNeeded()
+        directConnectedMs += durationMs.coerceAtLeast(0L)
+        persist()
+    }
+
+    /**
+     * Counts one radio-accepted fallback-extra SMS segment
+     * to [address]: an automatic segment in its signal
+     * [bucket] (presence/typing/read), plus the fallback
+     * attribution, so the fallback row names what the SMS
+     * fallback spent without double-counting the total.
+     */
+    @Synchronized
+    fun recordFallbackExtraSegment(
+        address: String,
+        bucket: InternalSignalBucket,
+    ) {
+        rollCycleIfNeeded()
+        fallbackExtrasSmsSegments++
+        recordSegment(EncryptedSmsCategory.INTERNAL, address, bucket)
+    }
+
+    /**
+     * Attribution only for one radio-accepted fallback extra:
+     * the segment itself was already counted by the data-SMS
+     * sender in its signal bucket, so this increments only
+     * the fallback row (never the totals again).
+     */
+    @Synchronized
+    fun recordFallbackExtraAttribution() {
+        rollCycleIfNeeded()
+        fallbackExtrasSmsSegments++
+        persist()
+    }
+
+    /**
+     * Counts one extra skipped because no direct connection
+     * was available and the SMS fallback was off.
+     */
+    @Synchronized
+    fun recordFallbackExtraSuppressed() {
+        rollCycleIfNeeded()
+        fallbackExtrasSuppressed++
+        persist()
+    }
+
     /** Counts one dispatched MMS (kept apart from the SMS segment total). */
     @Synchronized
     fun recordMms(avatar: Boolean = false) {
@@ -395,6 +508,12 @@ class EncryptedSmsCounter internal constructor(
             repairRecovered = repairRecovered,
             repairFailed = repairFailed,
             repairSmsSegments = repairSmsSegments,
+            directSetupSmsSegments =
+                internalByBucket[InternalSignalBucket.DIRECT_SETUP] ?: 0L,
+            directExtrasCarried = directExtrasCarried,
+            directConnectedMinutes = directConnectedMs / 60_000L,
+            fallbackExtrasSmsSegments = fallbackExtrasSmsSegments,
+            fallbackExtrasSuppressed = fallbackExtrasSuppressed,
         )
     }
 
@@ -496,14 +615,20 @@ class EncryptedSmsCounter internal constructor(
         repairRecovered = 0L
         repairFailed = 0L
         repairSmsSegments = 0L
+        directExtrasCarried = 0L
+        directConnectedMs = 0L
+        fallbackExtrasSmsSegments = 0L
+        fallbackExtrasSuppressed = 0L
     }
 
     private fun load() {
         val lines = runCatching { file?.readLines() }.getOrNull() ?: return
         for (line in lines) {
             val parts = line.split('\t')
-            if (!loadScalar(parts) && !loadBreakdown(parts)) {
-                loadRepairCount(parts)
+            if (!loadScalar(parts) && !loadBreakdown(parts) &&
+                !loadRepairCount(parts)
+            ) {
+                loadDirectCount(parts)
             }
         }
         // A pre-cycle file (calendar month only) migrates to a
@@ -582,7 +707,7 @@ class EncryptedSmsCounter internal constructor(
     }
 
     /** One repair-stat line from the counter file (see [load]). */
-    private fun loadRepairCount(parts: List<String>) {
+    private fun loadRepairCount(parts: List<String>): Boolean {
         val count = parts.getOrNull(1)?.toLongOrNull() ?: 0L
         when (parts.firstOrNull()) {
             "repairRuns" -> repairRuns = count
@@ -590,6 +715,26 @@ class EncryptedSmsCounter internal constructor(
             "repairRecovered" -> repairRecovered = count
             "repairFailed" -> repairFailed = count
             "repairSms" -> repairSmsSegments = count
+            else -> return false
+        }
+        return true
+    }
+
+    /**
+     * One direct-extras line from the counter file (see
+     * [load]). Absent in files from before direct extras
+     * existed: every count reads as zero. Setup segments
+     * need no line of their own — they persist as the
+     * DIRECT_SETUP internalKind bucket.
+     */
+    private fun loadDirectCount(parts: List<String>) {
+        val count = (parts.getOrNull(1)?.toLongOrNull() ?: 0L)
+            .coerceAtLeast(0L)
+        when (parts.firstOrNull()) {
+            "directExtrasCarried" -> directExtrasCarried = count
+            "directConnectedMs" -> directConnectedMs = count
+            "fallbackExtrasSms" -> fallbackExtrasSmsSegments = count
+            "fallbackExtrasSuppressed" -> fallbackExtrasSuppressed = count
         }
     }
 
@@ -612,6 +757,14 @@ class EncryptedSmsCounter internal constructor(
                 append("repairRecovered\t").append(repairRecovered).append('\n')
                 append("repairFailed\t").append(repairFailed).append('\n')
                 append("repairSms\t").append(repairSmsSegments).append('\n')
+                append("directExtrasCarried\t").append(directExtrasCarried)
+                    .append('\n')
+                append("directConnectedMs\t").append(directConnectedMs)
+                    .append('\n')
+                append("fallbackExtrasSms\t")
+                    .append(fallbackExtrasSmsSegments).append('\n')
+                append("fallbackExtrasSuppressed\t")
+                    .append(fallbackExtrasSuppressed).append('\n')
                 for (kind in EncryptedMediaKind.entries) {
                     append("mediaKind\t").append(kind.name).append('\t')
                         .append(encryptedMediaByKind[kind] ?: 0L).append('\n')

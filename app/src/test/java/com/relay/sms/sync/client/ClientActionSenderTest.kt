@@ -88,6 +88,26 @@ class ClientActionSenderTest {
         }
     }
 
+    @Test fun `set_vault carries the value both directions`() = runTest {
+        // Vault conversation sync — Details Move to/out of
+        // vault in client mode routes `set_vault` to the hub
+        // (the optimistic local move reverts on refusal, like
+        // every other flag action).
+        val h = harness()
+
+        assertThat(h.sender.sendAction(ClientAction.SetVault(7L, true))).isTrue()
+        assertThat(h.sender.sendAction(ClientAction.SetVault(7L, false))).isTrue()
+
+        assertThat(h.channel.sent).hasSize(2)
+        val into = h.channel.sent[0].asActionObject()
+        assertThat(into.actionType()).isEqualTo("set_vault")
+        assertThat(into["conversation_id"]?.jsonPrimitive?.content).isEqualTo("7")
+        assertThat(into["value"]?.jsonPrimitive?.boolean).isTrue()
+        val out = h.channel.sent[1].asActionObject()
+        assertThat(out.actionType()).isEqualTo("set_vault")
+        assertThat(out["value"]?.jsonPrimitive?.boolean).isFalse()
+    }
+
     @Test fun `set_chat_color sends the hub id and the color, or nothing to clear`() = runTest {
         val h = harness()
 

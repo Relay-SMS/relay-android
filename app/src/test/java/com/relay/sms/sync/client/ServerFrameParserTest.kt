@@ -298,6 +298,32 @@ class ServerFrameParserTest {
         assertThat(obj["brightness"]?.jsonPrimitive?.content).isEqualTo("75")
     }
 
+    @Test fun `sync_request declares vault conversation support`() {
+        // Vault conversation sync — the tablet always declares:
+        // Vault conversations mirror into its Vault behind the
+        // synced PIN, like Vault notes.
+        val json = ClientFrames.encodeSyncRequest("full", "12345", "678")
+        val obj = Json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("sync_request")
+        assertThat(obj["supports_vault_conversations"]?.jsonPrimitive?.content)
+            .isEqualTo("true")
+        assertThat(obj["since_message_id"]?.jsonPrimitive?.content).isEqualTo("12345")
+    }
+
+    @Test fun `set_vault encodes both directions`() {
+        val into = Json.parseToJsonElement(
+            ClientFrames.encodeSetVault(SyncProtocol.SetVault("123", true)),
+        ).jsonObject
+        assertThat(into["type"]?.jsonPrimitive?.content).isEqualTo("set_vault")
+        assertThat(into["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+        assertThat(into["value"]?.jsonPrimitive?.content).isEqualTo("true")
+
+        val out = Json.parseToJsonElement(
+            ClientFrames.encodeSetVault(SyncProtocol.SetVault("123", false)),
+        ).jsonObject
+        assertThat(out["value"]?.jsonPrimitive?.content).isEqualTo("false")
+    }
+
     @Test fun `cancel_scheduled_by_id encodes with the row id`() {
         val json = ClientFrames.encodeCancelScheduledById(
             SyncProtocol.CancelScheduledById("4242"),

@@ -23,8 +23,9 @@ import javax.inject.Singleton
 
 /**
  * Round 74 — the linked device's awaited write-backs to the hub:
- * `set_e2e_verified`, `set_display_setting`, `set_profile`, and
- * `retry_e2e_probe`. Split out of [ClientActionSender] when that
+ * `set_e2e_verified`, `set_display_setting`, `set_profile`,
+ * `retry_e2e_probe`, and (disappearing messages)
+ * `set_disappearing_timer`. Split out of [ClientActionSender] when that
  * class crossed Detekt's LargeClass threshold (the profile
  * write-back pushed it over): the four senders share one shape —
  * a dedicated mutex + pending deferred, one frame at a time, up
@@ -61,6 +62,14 @@ class ClientWritebackSender @Inject constructor(
     /** Gap 8 — one `retry_e2e_probe` at a time (the frame carries no request id). */
     private val retryProbeMutex = Mutex()
     private var pendingRetryProbe: CompletableDeferred<Outcome<ProbeResult>>? = null
+
+    /**
+     * Disappearing messages — one `set_disappearing_timer` at
+     * a time: a second pick waits for the first verdict, then
+     * sends its own value, so picks can never cross answers.
+     */
+    private val disappearingMutex = Mutex()
+    private var pendingDisappearing: CompletableDeferred<Outcome<Unit>>? = null
 
     /**
      * Gap 8 — sends a `set_e2e_verified` for one peer (the
@@ -232,10 +241,57 @@ class ClientWritebackSender @Inject constructor(
     }
 
     /**
+     * Disappearing messages — sends `set_disappearing_timer`
+     * ([timerMs] `0` = off) for [localConversationId] and
+     * awaits the hub's `action_result` (one pick at a time, up
+     * to [ClientActionSender.DISAPPEARING_TIMEOUT_MS] — an
+     * encrypted group pick dispatches one SMS per member on
+     * the hub before it can answer). Nothing is applied
+     * locally first: the hub runs the phone UI's own path,
+     * and on success its `conversation_updated` carries the
+     * new timer back. A refusal fails with the hub's code in
+     * [AppError.Validation] (`peer_not_capable` /
+     * `send_failed` / …), so the thread shows the same
+     * dialogs the phone shows. Offline fails fast with
+     * [AppError.ClientOffline].
+     */
+    suspend fun setDisappearingTimer(
+        localConversationId: Long,
+        timerMs: Long,
+    ): Outcome<Unit> {
+        val hubId = conversationDao.findById(localConversationId)?.hubConversationId
+            ?: return Outcome.Failure(
+                AppError.Validation("conversation is not synced with the phone"),
+            )
+        return disappearingMutex.withLock {
+            val deferred = CompletableDeferred<Outcome<Unit>>()
+            mutex.withLock { pendingDisappearing = deferred }
+            val sent = channel.send(
+                ClientFrames.encodeSetDisappearingTimer(
+                    SyncProtocol.SetDisappearingTimer(hubId.toString(), timerMs),
+                ),
+            )
+            if (!sent) {
+                mutex.withLock {
+                    if (pendingDisappearing === deferred) pendingDisappearing = null
+                }
+                return@withLock Outcome.Failure(AppError.ClientOffline)
+            }
+            val outcome = withTimeoutOrNull(ClientActionSender.DISAPPEARING_TIMEOUT_MS) {
+                deferred.await()
+            } ?: Outcome.Failure(AppError.Network())
+            mutex.withLock {
+                if (pendingDisappearing === deferred) pendingDisappearing = null
+            }
+            outcome
+        }
+    }
+
+    /**
      * Routes an `action_result` to one of this sender's pending
-     * writes; true when the action was one of the four (the
-     * caller falls through to its own dispatch otherwise).
-     * The four completions are the ones
+     * writes; true when the action was one of this sender's
+     * (the caller falls through to its own dispatch otherwise).
+     * The completions are the ones
      * [ClientActionSender.onActionResult] used to hold inline.
      */
     suspend fun onActionResult(result: SyncProtocol.ActionResult): Boolean {
@@ -309,6 +365,25 @@ class ClientWritebackSender @Inject constructor(
                 { pendingRetryProbe?.also { pendingRetryProbe = null } },
                 Outcome.Success(probeResultFor(result)),
             )
+            // Disappearing messages — the
+            // `set_disappearing_timer` answer: the pending pick
+            // completes, a refusal carrying the hub's code (not
+            // its message), so the thread can tell "everyone
+            // must update" from a plain send failure.
+            ACTION_SET_DISAPPEARING_TIMER -> {
+                completePending(
+                    { pendingDisappearing?.also { pendingDisappearing = null } },
+                    if (result.ok) {
+                        Outcome.Success(Unit)
+                    } else {
+                        Outcome.Failure(
+                            AppError.Validation(
+                                result.code ?: result.message ?: "send_failed",
+                            ),
+                        )
+                    },
+                )
+            }
             else -> return false
         }
         return true
@@ -370,6 +445,10 @@ class ClientWritebackSender @Inject constructor(
             { pendingRetryProbe?.also { pendingRetryProbe = null } },
             Outcome.Failure(AppError.ClientOffline),
         )
+        completePending(
+            { pendingDisappearing?.also { pendingDisappearing = null } },
+            Outcome.Failure(AppError.ClientOffline),
+        )
     }
 
     /**
@@ -395,5 +474,6 @@ class ClientWritebackSender @Inject constructor(
         private const val ACTION_SET_PROFILE = "set_profile"
         private const val ACTION_SET_CATEGORY_MUTED = "set_category_muted"
         private const val ACTION_RETRY_E2E_PROBE = "retry_e2e_probe"
+        private const val ACTION_SET_DISAPPEARING_TIMER = "set_disappearing_timer"
     }
 }

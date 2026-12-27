@@ -253,6 +253,18 @@ enum class SettingsItem(
         SettingsSection.SENDING,
     ),
 
+    // Direct extras + SMS fallback (2026-12-26), Relay only
+    // below read receipts: direct on by default, SMS
+    // fallback off by default.
+    SECURITY_E2E_DIRECT_EXTRAS(
+        "encryption.directExtras",
+        SettingsSection.SENDING,
+    ),
+    SECURITY_E2E_SMS_FALLBACK_EXTRAS(
+        "encryption.smsFallbackExtras",
+        SettingsSection.SENDING,
+    ),
+
     // Avatar SMS fallback (2026-12-15), Relay only below read
     // receipts, off by default.
     SECURITY_E2E_AVATAR_SMS_FALLBACK(

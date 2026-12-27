@@ -82,6 +82,15 @@ bouncycastle = "1.87"
 # no ktor, no networking. SHA-256 of both AARs recorded in
 # THIRD_PARTY_NOTICES.md. Never libsignal (AGPL) — see the design doc.
 trixnity-vodozemac = "5.11.0"
+# Direct extras (1:1 typing/presence/read over WebRTC data channel).
+# The maintained webrtc-sdk Android build, prefixed package
+# (livekit.org.webrtc) and stripped of software video codecs: Relay
+# uses data channels only in this slice, never audio/video. This is a
+# large prebuilt native dependency (about 14 MB AAR, all ABIs); the
+# size/provenance tradeoff is deliberate and held for Kristin's
+# device measurement before any push. No Google Play Services, no
+# Firebase, no analytics. SHA-256 recorded in THIRD_PARTY_NOTICES.md.
+webrtc-sdk = "150.7871.10"
 
 # Logging
 timber = "5.0.1"
@@ -247,6 +256,11 @@ bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = 
 # bindings classes.jar in ~/workspace/tools/app-deps/ (see
 # trixnity-vodozemac-android-5.11.0.jar there) — Gradle/CI need nothing.
 trixnity-vodozemac-android = { module = "de.connect2x.trixnity:trixnity-vodozemac-android", version.ref = "trixnity-vodozemac" }
+# Direct extras data channel only (see the version note above). The
+# local harness needs the AAR's shadow-all.jar in
+# ~/workspace/tools/app-deps/ (webrtc-android-prefixed-stripped-
+# 150.7871.10.jar there) — Gradle/CI need nothing.
+webrtc-android = { module = "io.github.webrtc-sdk:android-prefixed-stripped", version.ref = "webrtc-sdk" }
 
 # Logging
 timber = { module = "com.jakewharton.timber:timber", version.ref = "timber" }

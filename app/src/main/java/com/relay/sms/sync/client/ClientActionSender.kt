@@ -80,6 +80,12 @@ private typealias ActionKey = ClientActionEncoder.ActionKey
  * [ClientActionEncoder] and the call/read-receipt/rename write-backs in
  * [ClientCallSender] for the same reason.
  *
+ * Disappearing messages — `set_disappearing_timer` is awaited
+ * like a delete ([setDisappearingTimer]): nothing is applied
+ * locally first, the hub runs the phone UI's own path, and a
+ * refusal fails with the hub's code so the thread shows the
+ * phone's own dialogs.
+ *
  * Round 36 phase 2 — notes follow the same shapes: `create_note`
  * (one at a time, awaited up to 20 s, answered by `note_created`
  * or a refused `action_result`), `delete_note` /
@@ -318,6 +324,25 @@ class ClientActionSender @Inject constructor(
             )
         }
     }
+
+    /**
+     * Disappearing messages — sends `set_disappearing_timer`
+     * ([timerMs] `0` = off) and awaits the hub's
+     * `action_result`, the [deleteMessage] shape: nothing is
+     * applied locally first (the hub runs the phone UI's own
+     * path, dispatching to the peer / every group member
+     * before its timer moves), and on success the hub's
+     * `conversation_updated` carries the new timer back. A
+     * refusal fails with the hub's code in
+     * [AppError.Validation] (`peer_not_capable` /
+     * `send_failed` / …), so the thread shows the same
+     * dialogs the phone shows. One pick at a time; offline →
+     * [AppError.ClientOffline].
+     */
+    override suspend fun setDisappearingTimer(
+        localConversationId: Long,
+        timerMs: Long,
+    ): Outcome<Unit> = writebackSender.setDisappearingTimer(localConversationId, timerMs)
 
     /**
      * HD-send recovery write-back: ask the hub to request the
@@ -619,6 +644,16 @@ class ClientActionSender @Inject constructor(
 
         /** Display-settings sync — a display write that hears no `action_result` in 20 s fails. */
         const val DISPLAY_SETTING_TIMEOUT_MS: Long = 20_000L
+
+        /**
+         * Disappearing messages — a timer pick that hears no
+         * `action_result` in 60 s fails: an encrypted group
+         * pick dispatches one SMS per member on the hub
+         * before it can answer, so it gets longer than the
+         * other awaited writes. A late apply still lands on
+         * this device through `conversation_updated`.
+         */
+        const val DISAPPEARING_TIMEOUT_MS: Long = 60_000L
     }
 }
 

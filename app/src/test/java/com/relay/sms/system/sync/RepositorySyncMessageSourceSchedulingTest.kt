@@ -212,20 +212,21 @@ class RepositorySyncMessageSourceSchedulingTest {
         }
     }
 
-    @Test fun `a vault conversation is refused like an unknown one`() = runTest {
+    @Test fun `a vault conversation schedules like any other at the source`() = runTest {
+        // Vault conversation sync — the engine gates scheduling
+        // into a Vault conversation per session declaration.
         coEvery { repository.findById(123L) } returns conversation(inVault = true)
+        coEvery { scheduledMessages.findByClientMessageId(CLIENT_KEY) } returns null
+        coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
+        coEvery {
+            scheduleUseCase.invoke(any(), any(), any(), any(), any(), any(), any())
+        } returns Outcome.Success(4242L)
 
         val result = source.scheduleMessage(CLIENT_KEY, 123L, "Hi", SEND_AT)
 
         assertThat(result).isEqualTo(
-            ScheduleResult.Failed(
-                code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
-                message = "Conversation not found.",
-            ),
+            ScheduleResult.Scheduled(messageId = 4242L, sendAt = SEND_AT),
         )
-        coVerify(exactly = 0) {
-            scheduleUseCase.invoke(any(), any(), any(), any(), any(), any(), any())
-        }
     }
 
     @Test fun `a scheduler failure maps to internal`() = runTest {
@@ -349,13 +350,26 @@ class RepositorySyncMessageSourceSchedulingTest {
         coVerify(exactly = 0) { deleteScheduled.invoke(any()) }
     }
 
-    @Test fun `cancel by id of a vault schedule is ignored like an unknown id`() = runTest {
+    @Test fun `cancel by id of a vault schedule is ignored without the declaration`() = runTest {
         coEvery { scheduledMessages.findById(4242L) } returns
             scheduled(id = 4242L, scheduledAt = SEND_AT, clientMessageId = null)
         coEvery { repository.findById(123L) } returns conversation(inVault = true)
 
         assertThat(source.cancelScheduledMessageById(4242L)).isEqualTo(CancelResult.Cancelled)
+        assertThat(source.cancelScheduledMessageById(4242L, includeVault = false))
+            .isEqualTo(CancelResult.Cancelled)
         coVerify(exactly = 0) { deleteScheduled.invoke(any()) }
+    }
+
+    @Test fun `cancel by id of a vault schedule deletes for a declaring session`() = runTest {
+        coEvery { scheduledMessages.findById(4242L) } returns
+            scheduled(id = 4242L, scheduledAt = SEND_AT, clientMessageId = null)
+        coEvery { repository.findById(123L) } returns conversation(inVault = true)
+        coEvery { deleteScheduled.invoke(4242L) } returns Outcome.Success(Unit)
+
+        assertThat(source.cancelScheduledMessageById(4242L, includeVault = true))
+            .isEqualTo(CancelResult.Cancelled)
+        coVerify(exactly = 1) { deleteScheduled.invoke(4242L) }
     }
 
     @Test fun `cancel by id of an already fired schedule acks and deletes its trace row`() = runTest {

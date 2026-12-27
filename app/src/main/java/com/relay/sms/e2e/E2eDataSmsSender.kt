@@ -267,6 +267,14 @@ enum class DataSmsKind(val failureTag: String) {
      * per recipient.
      */
     DISAPPEARING_SETTING("e2e-disappearing-setting-send"),
+
+    /**
+     * Direct-extras WebRTC signaling — one fragment of a
+     * WEBRTC_SIGNAL payload (flags3 bit 0), regular SMS only.
+     * Counted in Diagnostics as direct setup, so setup cost is
+     * never hidden inside another automatic bucket.
+     */
+    WEBRTC_SIGNAL("direct-webrtc-signal-send"),
 }
 
 /** The real sender over `SmsManager.sendDataMessage` / `sendTextMessage`. */
@@ -522,6 +530,8 @@ class E2eDataSmsSenderImpl @Inject constructor(
         DataSmsKind.BOOT_STATUS_REQUEST,
         DataSmsKind.GROUP_BOOT_STATUS_REQUEST, DataSmsKind.GROUP_NAME ->
             com.relay.sms.data.carrier.InternalSignalBucket.STATUS_REQUESTS
+        DataSmsKind.WEBRTC_SIGNAL ->
+            com.relay.sms.data.carrier.InternalSignalBucket.DIRECT_SETUP
     }
 
     private companion object {

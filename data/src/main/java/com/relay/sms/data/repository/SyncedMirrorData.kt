@@ -194,6 +194,32 @@ data class SyncedConversationData(
     val bubbleGradientId: String? = null,
     val groupLeftAt: Long? = null,
     val groupBlockedAt: Long? = null,
+
+    /**
+     * Disappearing messages — the hub conversation's current
+     * timer in milliseconds (the wire `disappearing_timer_ms`,
+     * `0` / absent on the wire reads as `null` = off here), or
+     * `null` when off. Stored on the mirror row
+     * (`ConversationEntity.disappearingTimerMs`) so the linked
+     * device's Details row shows the hub's timer exactly like
+     * the phone's does. Display only on this device: the mirror
+     * clears `disappearingChangedAt` when it applies the value,
+     * so the stamp triggers never snapshot it onto mirrored
+     * messages — expiry is the hub's job, and the hub's purge
+     * deletions sync back like any other deletion.
+     */
+    val disappearingTimerMs: Long? = null,
+
+    /**
+     * Vault conversation sync — the hub conversation lives
+     * in the Vault (wire `in_vault`, absent = false). Stored
+     * on the mirror row (`ConversationEntity.inVault`), so
+     * this device's Vault screen lists it behind the synced
+     * PIN and the main list / search / scheduled masking /
+     * notification gates exclude or mask it exactly like a
+     * locally-vaulted conversation.
+     */
+    val inVault: Boolean = false,
 )
 
 /**

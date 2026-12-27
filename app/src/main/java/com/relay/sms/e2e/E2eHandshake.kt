@@ -92,6 +92,15 @@ package com.relay.sms.e2e
  * keeps receiving the legacy text payload and never an unknown
  * type.
  *
+ * WebRTC extras — flags and flags2 are both full, so the
+ * capability rides a third payload byte, flags3 (the byte after
+ * flags2), bit 0: "I can carry presence / typing / read extras
+ * over a WebRTC data channel". An older build reads flags and
+ * flags2 and ignores the rest of the probe-sized padding, so it
+ * never claims WebRTC extras — and no WebRTC extras signalling
+ * is ever sent to a peer that did not declare flags3 bit 0.
+ * Bits 1-7 of flags3 are reserved for future capabilities.
+ *
  * The declaration is deliberately PROBE-SIZED (70 bytes, flags in
  * the first payload byte, the rest zeroes) — not the 6-byte header
  * alone. An old build drops an unknown packet type silently on the
@@ -196,9 +205,15 @@ object E2eHandshake {
      * mutations; bit 5 ([MEDIA_DELETE_FLAG]) says the sender
      * stores media message UUIDs for delete-for-everyone;
      * bit 6 ([AVATAR_MMS_FLAG]) says the sender intercepts
-     * avatar-MMS parts invisibly.
-     * Bit 7–7 are reserved (zero today) so a future
-     * capability can ride the same packet without a new type.
+     * avatar-MMS parts invisibly; bit 7 ([GROUP_LEAVE_FLAG])
+     * says the sender handles group Leave. Flags2, the byte
+     * after flags, is likewise full (bits 0-7, ending with
+     * disappearing-messages sync at bit 7), so flags3 — the
+     * byte after flags2, at this offset + 2 — carries the next
+     * capabilities: bit 0 ([WEBRTC_EXTRAS_FLAG]) says the
+     * sender can carry extras over WebRTC, and bits 1-7 are
+     * reserved (zero today) so a future capability can ride
+     * the same packet without a new type.
      */
     private const val CAPABILITY_FLAGS_OFFSET: Int = HEADER_SIZE
 
@@ -255,6 +270,9 @@ object E2eHandshake {
 
     /** Flags2 bit 7: disappearing-messages setting sync (payload 0x14/0x15, tag 0xC9). */
     private const val DISAPPEARING_FLAG: Int = 0x80
+
+    /** Flags3 (byte after flags2) bit 0: WebRTC extras transport. */
+    private const val WEBRTC_EXTRAS_FLAG: Int = 0x01
 
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
@@ -431,6 +449,14 @@ object E2eHandshake {
             val slimTransferCapable: Boolean = false,
             /** Disappearing-messages setting sync (flags2 bit 7). */
             val disappearingCapable: Boolean = false,
+            /**
+             * WebRTC extras transport (flags3 bit 0). Defaults
+             * to false so a declaration built before flags3
+             * existed still decodes — an older build leaves
+             * that padding byte zero and never claims it, so
+             * no WebRTC extras signalling is sent to it.
+             */
+            val webrtcExtrasCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -509,7 +535,8 @@ object E2eHandshake {
      * — probe-sized, see the class KDoc): the header, the flags
      * byte with bits 0 (media), 1 (groups, round 49), 2 (group
      * media, round 54), 3 (chunk recovery), 4 (edit/delete)
-     * 5 (media delete) and 6 (avatar MMS) set, and zeroes.
+     * 5 (media delete) and 6 (avatar MMS) set, the full flags2
+     * byte, flags3 bit 0 (WebRTC extras), and zeroes.
      * Sent after the
      * session is established, never before — a declaration from
      * a peer with no session is meaningless, and the receiver
@@ -535,6 +562,7 @@ object E2eHandshake {
                         (if (announceBackRequested) ANNOUNCE_BACK_REQUEST_FLAG else 0)
                     )
                     .toByte()
+            this[CAPABILITY_FLAGS_OFFSET + 2] = WEBRTC_EXTRAS_FLAG.toByte()
         }
     }
 
@@ -715,12 +743,12 @@ object E2eHandshake {
 
     /**
      * Decode a capability declaration: exactly [CAPABILITY_SIZE]
-     * bytes, flags bits 0 (media), 1 (groups, round 49), 2
-     * (group media, round 54), 3 (chunk recovery) and 4
-     * (edit/delete) and 5 (media delete) read leniently —
-     * bits 6–7 are reserved for
-     * future capabilities
-     * and must not break decoding when a newer build sets them.
+     * bytes, flags, flags2 and flags3 bit 0 (WebRTC extras)
+     * read leniently — reserved bits (flags3 bits 1-7 today)
+     * are for future capabilities and must not break decoding
+     * when a newer build sets them. A declaration from a build
+     * before flags3 leaves that byte zero, so it decodes as
+     * not WebRTC-extras-capable.
      */
     private fun decodeCapability(bytes: ByteArray): HandshakePacket.Capability? =
         if (bytes.size != CAPABILITY_SIZE) {
@@ -747,6 +775,8 @@ object E2eHandshake {
                 (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and SLIM_TRANSFER_FLAG) != 0,
                 disappearingCapable =
                 (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and DISAPPEARING_FLAG) != 0,
+                webrtcExtrasCapable =
+                (bytes[CAPABILITY_FLAGS_OFFSET + 2].toInt() and WEBRTC_EXTRAS_FLAG) != 0,
             )
         }
 

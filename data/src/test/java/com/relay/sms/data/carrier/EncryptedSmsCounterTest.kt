@@ -340,4 +340,87 @@ class EncryptedSmsCounterTest {
         assertThat(after.internalBreakdown.values.sum())
             .isEqualTo(after.internalSegments)
     }
+
+    @Test
+    fun `direct extras buckets persist and clear with the cycle`() {
+        var today = LocalDate.of(2026, 12, 15)
+        val counter = counter { today }
+        // Two setup segments and one fallback typing segment:
+        // all three are automatic segments in the total, with
+        // setup/fallback as attribution subsets, never added.
+        counter.recordDirectSetupSegment("+15551234567")
+        counter.recordDirectSetupSegment("+15551234567")
+        counter.recordFallbackExtraSegment(
+            "+15551234567",
+            InternalSignalBucket.TYPING,
+        )
+        repeat(5) { counter.recordDirectExtraCarried() }
+        // 90s + 45s of connection = 2 whole minutes.
+        counter.recordDirectConnectedDuration(90_000L)
+        counter.recordDirectConnectedDuration(45_000L)
+        counter.recordDirectConnectedDuration(-1L)
+        repeat(3) { counter.recordFallbackExtraSuppressed() }
+
+        val snapshot = counter.snapshot()
+        assertThat(snapshot.internalSegments).isEqualTo(3L)
+        assertThat(snapshot.totalSegments).isEqualTo(3L)
+        assertThat(snapshot.directSetupSmsSegments).isEqualTo(2L)
+        assertThat(
+            snapshot.internalSegments(InternalSignalBucket.DIRECT_SETUP),
+        ).isEqualTo(2L)
+        assertThat(snapshot.handshakeKeySegments).isEqualTo(2L)
+        assertThat(snapshot.internalBreakdown.values.sum())
+            .isEqualTo(snapshot.internalSegments)
+        assertThat(snapshot.directExtrasCarried).isEqualTo(5L)
+        assertThat(snapshot.directConnectedMinutes).isEqualTo(2L)
+        assertThat(snapshot.fallbackExtrasSmsSegments).isEqualTo(1L)
+        assertThat(snapshot.fallbackExtrasSuppressed).isEqualTo(3L)
+        assertThat(counter.segmentsFor(listOf("+15551234567"))).isEqualTo(3L)
+
+        // Persisted: a fresh counter over the same file reads
+        // them, connected milliseconds included.
+        val reloaded = counter { today }.snapshot()
+        assertThat(reloaded.directSetupSmsSegments).isEqualTo(2L)
+        assertThat(reloaded.directExtrasCarried).isEqualTo(5L)
+        assertThat(reloaded.directConnectedMinutes).isEqualTo(2L)
+        assertThat(reloaded.fallbackExtrasSmsSegments).isEqualTo(1L)
+        assertThat(reloaded.fallbackExtrasSuppressed).isEqualTo(3L)
+
+        // Manual reset zeroes them with every other count.
+        counter.reset()
+        val reset = counter.snapshot()
+        assertThat(reset.directSetupSmsSegments).isEqualTo(0L)
+        assertThat(reset.directExtrasCarried).isEqualTo(0L)
+        assertThat(reset.directConnectedMinutes).isEqualTo(0L)
+        assertThat(reset.fallbackExtrasSmsSegments).isEqualTo(0L)
+        assertThat(reset.fallbackExtrasSuppressed).isEqualTo(0L)
+
+        // And the automatic cycle rollover clears them too.
+        counter.recordDirectExtraCarried()
+        counter.recordDirectConnectedDuration(120_000L)
+        counter.recordFallbackExtraSuppressed()
+        today = LocalDate.of(2027, 1, 15)
+        val rolled = counter.snapshot()
+        assertThat(rolled.directExtrasCarried).isEqualTo(0L)
+        assertThat(rolled.directConnectedMinutes).isEqualTo(0L)
+        assertThat(rolled.fallbackExtrasSuppressed).isEqualTo(0L)
+    }
+
+    @Test
+    fun `pre-direct counter file loads direct buckets as zero`() {
+        File(dir, "counter.tsv").writeText(
+            "month\t2026-12\n" +
+                "resetDay\t1\n" +
+                "cycleStart\t2026-12-01\n" +
+                "internal\t4\n" +
+                "internalKind\tPRESENCE\t4\n",
+        )
+        val snapshot = counter { LocalDate.of(2026, 12, 16) }.snapshot()
+        assertThat(snapshot.internalSegments).isEqualTo(4L)
+        assertThat(snapshot.directSetupSmsSegments).isEqualTo(0L)
+        assertThat(snapshot.directExtrasCarried).isEqualTo(0L)
+        assertThat(snapshot.directConnectedMinutes).isEqualTo(0L)
+        assertThat(snapshot.fallbackExtrasSmsSegments).isEqualTo(0L)
+        assertThat(snapshot.fallbackExtrasSuppressed).isEqualTo(0L)
+    }
 }

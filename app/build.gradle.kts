@@ -437,6 +437,13 @@ dependencies {
     // client, no networking, no telemetry.
     implementation(libs.trixnity.vodozemac.android)
 
+    // Direct extras (1:1 typing/presence/read): WebRTC data
+    // channel only, prefixed + codec-stripped build. Only
+    // DirectExtrasManager (com.relay.sms.direct) imports these
+    // types. Signaling rides encrypted SMS; no Relay server,
+    // no TURN. Large native AAR — see THIRD_PARTY_NOTICES.md.
+    implementation(libs.webrtc.android)
+
     // Logging
     implementation(libs.timber)
 

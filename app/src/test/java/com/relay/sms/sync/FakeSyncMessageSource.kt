@@ -83,6 +83,36 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         return maxId
     }
 
+    // -- Vault conversation sync -------------------------------------
+    // The fake's Vault rows are the snapshot/flow rows flagged
+    // `inVault`; the engine's per-session gate reads them through
+    // these overrides exactly as it reads the real source.
+
+    /** The rows the gate should judge: the latest live emission, else the snapshot. */
+    private fun currentConversations(): List<SyncedConversation> =
+        conversationsFlow.replayCache.lastOrNull()?.takeIf { it.isNotEmpty() }
+            ?: snapshot
+
+    override suspend fun maxMessageId(includeVault: Boolean): Long {
+        if (includeVault) return maxMessageId()
+        val vaultIds = currentConversations().filter { it.inVault }
+            .mapNotNull { it.id.toLongOrNull() }.toSet()
+        return messagesByConversation.entries
+            .filter { it.key !in vaultIds }
+            .flatMap { it.value }
+            .maxOfOrNull { it.id.toLong() } ?: 0L
+    }
+
+    override suspend fun isVaultConversation(conversationId: Long): Boolean =
+        currentConversations().any {
+            it.id.toLongOrNull() == conversationId && it.inVault
+        }
+
+    override suspend fun conversationIdForMessage(messageId: Long): Long? =
+        messagesByConversation.entries.firstOrNull { (_, messages) ->
+            messages.any { it.id.toLongOrNull() == messageId }
+        }?.key
+
     override fun observeMessageStates(ids: List<Long>): Flow<List<MessageState>> =
         statesFlow.map { states -> ids.mapNotNull { states[it] } }
 
@@ -165,9 +195,24 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         return actionResult
     }
 
+    override suspend fun setDisappearingTimer(
+        conversationId: Long,
+        timerMs: Long,
+    ): ActionResult {
+        actionError?.let { throw it }
+        actions += ActionCall("set_disappearing_timer", conversationId, timerMs = timerMs)
+        return actionResult
+    }
+
     override suspend fun setBlocked(conversationId: Long, blocked: Boolean): ActionResult {
         actionError?.let { throw it }
         actions += ActionCall("set_blocked", conversationId, value = blocked)
+        return actionResult
+    }
+
+    override suspend fun setVault(conversationId: Long, inVault: Boolean): ActionResult {
+        actionError?.let { throw it }
+        actions += ActionCall("set_vault", conversationId, value = inVault)
         return actionResult
     }
 
@@ -373,20 +418,41 @@ internal class FakeSyncMessageSource : SyncMessageSource {
     /** When set, [pendingScheduledMessages] throws this instead of answering. */
     var pendingScheduledError: Throwable? = null
 
-    override suspend fun pendingScheduledMessages(): List<SyncProtocol.ScheduledMessageEntry> {
+    override suspend fun pendingScheduledMessages(): List<SyncProtocol.ScheduledMessageEntry> =
+        pendingScheduledMessages(includeVault = false)
+
+    override suspend fun pendingScheduledMessages(
+        includeVault: Boolean,
+    ): List<SyncProtocol.ScheduledMessageEntry> {
         pendingScheduledError?.let { throw it }
-        return pendingScheduled
+        if (includeVault) return pendingScheduled
+        // The masked snapshot: Vault conversations' schedules
+        // are withheld, like the real source's screen mask.
+        return pendingScheduled.filter { entry ->
+            entry.conversationId.toLongOrNull()
+                ?.let { !isVaultConversation(it) } ?: true
+        }
     }
 
     val cancelByIds = mutableListOf<Long>()
+
+    /** The `includeVault` flag each cancel-by-id carried, in call order. */
+    val cancelByIdIncludeVault = mutableListOf<Boolean>()
     var cancelByIdResult: CancelResult = CancelResult.Cancelled
 
     /** When set, [cancelScheduledMessageById] throws this instead of answering. */
     var cancelByIdError: Throwable? = null
 
-    override suspend fun cancelScheduledMessageById(messageId: Long): CancelResult {
+    override suspend fun cancelScheduledMessageById(messageId: Long): CancelResult =
+        cancelScheduledMessageById(messageId, includeVault = false)
+
+    override suspend fun cancelScheduledMessageById(
+        messageId: Long,
+        includeVault: Boolean,
+    ): CancelResult {
         cancelByIdError?.let { throw it }
         cancelByIds += messageId
+        cancelByIdIncludeVault += includeVault
         return cancelByIdResult
     }
 
@@ -737,6 +803,8 @@ internal data class ActionCall(
     val color: String? = null,
     /** Round 71 item 14 — the gradient preset id on a `set_chat_color` call, when one was sent. */
     val gradient: String? = null,
+    /** Disappearing messages — the picked timer on a `set_disappearing_timer` call. */
+    val timerMs: Long? = null,
 )
 
 /** A minimal conversation for tests; override what the test cares about. */
@@ -747,6 +815,7 @@ internal fun sampleConversation(
     unread: Int = 0,
     messageCount: Int = 0,
     title: String = "Marie",
+    inVault: Boolean = false,
 ): SyncedConversation = SyncedConversation(
     id = id.toString(),
     threadId = null,
@@ -764,6 +833,7 @@ internal fun sampleConversation(
     messageCount = messageCount,
     pinnedMessageId = null,
     pinnedMessageAt = null,
+    inVault = inVault,
 )
 
 /** A minimal message for tests. */

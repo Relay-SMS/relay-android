@@ -49,6 +49,12 @@ class PresenceSender @Inject constructor(
     // Persisted automatic-signal clocks: coalesce + last-sent
     // state survive a process restart. Nullable for tests.
     signalClock: AutomaticSignalClock? = null,
+    // Direct extras (WebRTC 1:1): presence prefers the data
+    // channel and pauses instead of SMS when the peer is
+    // direct-capable, direct is down, and SMS fallback extras
+    // are off. Lazy + nullable for hand-constructed tests.
+    private val directExtras:
+    dagger.Lazy<com.relay.sms.direct.DirectExtrasManager>? = null,
 ) {
 
     private val clock: AutomaticSignalClock =
@@ -444,7 +450,13 @@ class PresenceSender @Inject constructor(
         stopGrace: Boolean,
         bootAnswer: Boolean,
     ): Boolean {
-        if (carrierBlockStore?.isSignalBlocked() == true) return false
+        // A live direct channel spends no SMS, so carrier
+        // blocking must not suppress presence that can ride it.
+        if (carrierBlockStore?.isSignalBlocked() == true &&
+            directExtras?.get()?.isConnected(address) != true
+        ) {
+            return false
+        }
         val key = "peer:${address.canonicalPhone()}"
         var incoming = signal
         var cancelledHeldStop = false
@@ -489,14 +501,28 @@ class PresenceSender @Inject constructor(
                         outgoing = mergeClaim(outgoing, held.signal)
                     }
                 }
-                val sent = dataSmsSender.sendDataMessage(
-                    address = address,
-                    subId = subId,
-                    port = E2eHandshake.E2E_DATA_SMS_PORT,
-                    data = PresencePacket.encode(outgoing),
-                    kind = DataSmsKind.PRESENCE,
-                )
-                if (sent) recordAccepted(key, outgoing)
+                val packet = PresencePacket.encode(outgoing)
+                val route = directExtras?.get()?.route(address, packet, subId ?: -1)
+                val sent = when (route) {
+                    com.relay.sms.direct.DirectExtrasPolicy.Route.DIRECT,
+                    com.relay.sms.direct.DirectExtrasPolicy.Route.PAUSED,
+                    -> true
+                    else -> dataSmsSender.sendDataMessage(
+                        address = address,
+                        subId = subId,
+                        port = E2eHandshake.E2E_DATA_SMS_PORT,
+                        data = packet,
+                        kind = DataSmsKind.PRESENCE,
+                    )
+                }
+                if (sent) {
+                    recordAccepted(key, outgoing)
+                    if (route ==
+                        com.relay.sms.direct.DirectExtrasPolicy.Route.SMS_FALLBACK
+                    ) {
+                        directExtras?.get()?.noteFallbackSent(address)
+                    }
+                }
                 sent
             }
         }

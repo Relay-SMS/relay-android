@@ -413,6 +413,12 @@ abstract class AppDatabase : RoomDatabase() {
         //   Migrations.DISAPPEARING_STAMP_TRIGGERS). Strictly
         //   additive: existing rows project NULL / 0 = timer off,
         //   nothing expires.
-        const val SCHEMA_VERSION = 55
+        // v56 (WebRTC extras capability): two capability columns
+        //   on `e2e_peers` (`webrtc_extras_capable` /
+        //   `webrtc_extras_announced`, INTEGER NOT NULL DEFAULT 0,
+        //   the flags3 bit 0 pair). Strictly additive: existing
+        //   rows project 0 / 0 = peer not declared, declaration
+        //   carrying flags3 not sent yet.
+        const val SCHEMA_VERSION = 56
     }
 }

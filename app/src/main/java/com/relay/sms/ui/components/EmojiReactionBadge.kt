@@ -164,8 +164,14 @@ fun BubbleReactionOverlay(
     val visibleReaction = reactionEmoji?.takeIf { IncomingReactionDecoder.isVisibleEmoji(it) }
     // Round 71 — the avatar is incoming-only (see the KDoc above).
     val avatar = senderAvatar?.takeIf { !isOutgoing }
+    // Kristin 2026-12-26 — reaction landing animation (arc + pop + bubble
+    // pulse, heart burst / thumbs tilt / laugh shake). Tracked BEFORE the
+    // early return so the first reaction on a bare bubble registers as a
+    // change and animates; a reaction already present at first composition
+    // (thread entry, scroll-in) never does.
+    val land = rememberReactionLandState(visibleReaction)
     if (visibleReaction == null && avatar == null) {
-        content()
+        Box(modifier = Modifier.reactionLandBubble(land)) { content() }
         return
     }
     // Feedback round 6 — the Box reserves 20dp below the bubble: the badge
@@ -188,7 +194,7 @@ fun BubbleReactionOverlay(
             bottom = if (visibleReaction != null) 20.dp else GROUP_AVATAR_BOTTOM_RESERVE,
         ),
     ) {
-        content()
+        Box(modifier = Modifier.reactionLandBubble(land)) { content() }
         if (visibleReaction != null) {
             EmojiReactionBadge(
                 emoji = visibleReaction,
@@ -196,6 +202,7 @@ fun BubbleReactionOverlay(
                 onClick = onReactionBadgeTap,
                 modifier = Modifier
                     .align(if (isOutgoing) Alignment.BottomStart else Alignment.BottomEnd)
+                    .reactionLandBadge(land, isOutgoing)
                     // Feedback round 5 — the badge hung 12dp below the edge, so it
                     // overlapped the bubble's bottom by its height minus 12dp
                     // (~15dp: the 10dp bottom padding plus 5dp of the text or the
@@ -203,6 +210,17 @@ fun BubbleReactionOverlay(
                     // At 20dp it overlaps only ~7dp, inside the bottom padding,
                     // and clears both the text and the time while still
                     // straddling the edge.
+                    .offset(
+                        x = if (isOutgoing) (-8).dp else 8.dp - badgeEndInset,
+                        y = 20.dp,
+                    ),
+            )
+            // Kristin 2026-12-26 — tiny hearts burst from the badge as a
+            // heart reaction lands; same corner anchor as the badge.
+            ReactionHeartBurst(
+                state = land,
+                modifier = Modifier
+                    .align(if (isOutgoing) Alignment.BottomStart else Alignment.BottomEnd)
                     .offset(
                         x = if (isOutgoing) (-8).dp else 8.dp - badgeEndInset,
                         y = 20.dp,

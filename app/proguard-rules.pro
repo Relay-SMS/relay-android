@@ -230,3 +230,12 @@
     public static *** e(...);
     public static *** wtf(...);
 }
+
+# ----- WebRTC direct extras -----------------------------------------------------------------
+# The prefixed SDK registers native methods through JNI and reflects
+# over its observer/callback classes; stripping or renaming them
+# breaks the data channel in release only. Keep the whole prefixed
+# package (APK size cost only, same shape as the Netty keep above).
+# Release R8 verification is CI-only (the local harness never runs R8).
+-keep class livekit.org.webrtc.** { *; }
+-dontwarn livekit.org.webrtc.**

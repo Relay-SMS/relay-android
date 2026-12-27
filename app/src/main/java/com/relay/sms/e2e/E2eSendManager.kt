@@ -564,6 +564,30 @@ class E2eSendManager @Inject constructor(
     )
 
     /**
+     * Direct-extras WebRTC signaling (flags3 bit 0) — sends
+     * one compact offer/answer as encrypted fragments with
+     * payload type WEBRTC_SIGNAL. Same shape as
+     * [sendDisappearingSetting]: no message row, random
+     * fragment-set id. The caller
+     * ([com.relay.sms.direct.DirectExtrasManager]) gates on
+     * the peer's declared flags3 bit 0 and on the user's
+     * direct-extras toggle.
+     */
+    suspend fun sendWebRtcSignal(
+        address: String,
+        payload: ByteArray,
+        subId: Int?,
+    ): Outcome<Unit> = sendControlMessage(
+        address = address,
+        body = payload,
+        date = System.currentTimeMillis(),
+        subId = subId,
+        payloadType = E2ePayloadType.WEBRTC_SIGNAL,
+        kind = DataSmsKind.WEBRTC_SIGNAL,
+        logLabel = "direct extras signal",
+    )
+
+    /**
      * The group form: dispatches one PRE-BUILT
      * GROUP_DISAPPEARING_SETTING fragment set (built by the
      * group session manager under our sender key) to one
@@ -880,6 +904,7 @@ class E2eSendManager @Inject constructor(
         // it on a 1:1 (Olm) message, like the group mutations.
         E2ePayloadType.GROUP_DISAPPEARING_SETTING ->
             E2eWireFormat.PayloadType.GROUP_DISAPPEARING_SETTING
+        E2ePayloadType.WEBRTC_SIGNAL -> E2eWireFormat.PayloadType.WEBRTC_SIGNAL
     }
 
     /**

@@ -58,6 +58,17 @@ import javax.inject.Singleton
  * ever receives legacy text payloads, never an identified
  * envelope or a mutation.
  *
+ * WebRTC extras — flags and flags2 are full, so this
+ * capability rides flags3 bit 0 (the byte after flags2), with
+ * its own announced flag like every later bit: a peer announced
+ * before flags3 existed still gets the declaration carrying
+ * it, since the unset flag re-fires the thread-open trigger.
+ * An older build ignores flags3 (it is padding to its decoder),
+ * so declaring to it is harmless — it just never declares back,
+ * and no WebRTC extras signalling is ever sent to it. The
+ * bounded re-declare proxy (see [announceIfNeeded]) is this
+ * newest bit, moved here from disappearing.
+ *
  * Three send triggers, all best-effort and idempotent (a duplicate
  * declaration is a no-op on receipt — the flag just sets again):
  *
@@ -119,6 +130,34 @@ import javax.inject.Singleton
  * record nothing: every thread-open on an announced peer would
  * otherwise spam the 10-report rotation.
  */
+
+/**
+ * The capability bits one declaration packet carried, as
+ * decoded from its flags bytes (see [E2eMediaCapabilityManager]).
+ * Grouped so [E2eMediaCapabilityManager.onDeclarationReceived]
+ * takes one parameter for the whole declaration instead of
+ * one per bit — each new bit is a field here, not a new
+ * parameter. Defaults match a bare media declaration: an
+ * older build's packet declares media and nothing later.
+ */
+data class DeclaredCapabilities(
+    val mediaCapable: Boolean = true,
+    val groupCapable: Boolean = false,
+    val groupMediaCapable: Boolean = false,
+    val chunkRecoveryCapable: Boolean = false,
+    val editDeleteCapable: Boolean = false,
+    val mediaDeleteCapable: Boolean = false,
+    val avatarMmsCapable: Boolean = false,
+    val groupLeaveCapable: Boolean = false,
+    val groupRejoinCapable: Boolean = false,
+    val transferKeyCapable: Boolean = false,
+    val compactMediaKeyCapable: Boolean = false,
+    val compactBinaryCapable: Boolean = false,
+    val slimTransferCapable: Boolean = false,
+    val disappearingCapable: Boolean = false,
+    val webrtcExtrasCapable: Boolean = false,
+)
+
 @Singleton
 class E2eMediaCapabilityManager @Inject constructor(
     private val peers: E2ePeerRepository,
@@ -127,7 +166,7 @@ class E2eMediaCapabilityManager @Inject constructor(
     private val recorder: E2eFailureRecorder,
 ) {
     // Bounded re-declare when we are fully announced but the
-    // peer never declared compact binary back (deadlock: both
+    // peer never declared WebRTC extras back (deadlock: both
     // sides announced before the bit existed / declaration or
     // announce-back lost, Kristin 2026-12-22/23 media key
     // still 2 segments, capability 0). At most one accepted
@@ -167,19 +206,19 @@ class E2eMediaCapabilityManager @Inject constructor(
         return runCatching {
             if (peers.state(address) != E2ePeerState.ENCRYPTED) return@runCatching false
             // The re-declare proxy is the NEWEST bit
-            // (disappearing, flags2 bit 7), moved here from
-            // slim transfer: a peer fully announced before
+            // (WebRTC extras, flags3 bit 0), moved here from
+            // disappearing: a peer fully announced before
             // this bit existed must still get one declaration
             // carrying it (asking for an announce-back), or
-            // neither side ever learns the other can sync the
-            // disappearing timer. Bounded like before: at
+            // neither side ever learns the other can carry
+            // extras over WebRTC. Bounded like before: at
             // most one accepted re-declare per peer per hour
             // in this process, so an old build that never
-            // declares bit 7 costs at most that.
-            val peerCapable = peers.laterCapabilityFlags(address).disappearingCapable
+            // declares flags3 bit 0 costs at most that.
+            val peerCapable = peers.laterCapabilityFlags(address).webrtcExtrasCapable
             if (!isFullyAnnounced(address)) {
                 // Ask for announce-back whenever the peer has
-                // not declared compact binary: a plain
+                // not declared WebRTC extras: a plain
                 // declaration to a fully-announced peer on an
                 // older build gets no reply, leaving capable
                 // false forever.
@@ -249,20 +288,7 @@ class E2eMediaCapabilityManager @Inject constructor(
         address: String,
         subId: Int?,
         now: Long = System.currentTimeMillis(),
-        mediaCapable: Boolean = true,
-        groupCapable: Boolean = false,
-        groupMediaCapable: Boolean = false,
-        chunkRecoveryCapable: Boolean = false,
-        editDeleteCapable: Boolean = false,
-        mediaDeleteCapable: Boolean = false,
-        avatarMmsCapable: Boolean = false,
-        groupLeaveCapable: Boolean = false,
-        groupRejoinCapable: Boolean = false,
-        transferKeyCapable: Boolean = false,
-        compactMediaKeyCapable: Boolean = false,
-        compactBinaryCapable: Boolean = false,
-        slimTransferCapable: Boolean = false,
-        disappearingCapable: Boolean = false,
+        declared: DeclaredCapabilities = DeclaredCapabilities(),
         announceBackRequested: Boolean = false,
         channel: HandshakeChannel? = null,
     ) {
@@ -284,34 +310,36 @@ class E2eMediaCapabilityManager @Inject constructor(
             // declared — that re-sealed the compact-binary
             // deadlock after it had closed.
             val existing = peers.laterCapabilityFlags(address)
-            peers.setMediaCapable(address, mediaCapable || peers.isMediaCapable(address), now)
-            peers.setGroupCapable(address, groupCapable || peers.isGroupCapable(address), now)
+            peers.setMediaCapable(address, declared.mediaCapable || peers.isMediaCapable(address), now)
+            peers.setGroupCapable(address, declared.groupCapable || peers.isGroupCapable(address), now)
             peers.setLaterCapabilityFlags(
                 address,
-                groupMediaCapable = groupMediaCapable || existing.groupMediaCapable,
-                chunkRecoveryCapable = chunkRecoveryCapable || existing.chunkRecoveryCapable,
-                editDeleteCapable = editDeleteCapable || existing.editDeleteCapable,
-                mediaDeleteCapable = mediaDeleteCapable || existing.mediaDeleteCapable,
-                avatarMmsCapable = avatarMmsCapable || existing.avatarMmsCapable,
-                groupLeaveCapable = groupLeaveCapable || existing.groupLeaveCapable,
-                groupRejoinCapable = groupRejoinCapable || existing.groupRejoinCapable,
-                transferKeyCapable = transferKeyCapable || existing.transferKeyCapable,
-                compactMediaKeyCapable = compactMediaKeyCapable || existing.compactMediaKeyCapable,
-                compactBinaryCapable = compactBinaryCapable || existing.compactBinaryCapable,
-                slimTransferCapable = slimTransferCapable || existing.slimTransferCapable,
-                disappearingCapable = disappearingCapable || existing.disappearingCapable,
+                groupMediaCapable = declared.groupMediaCapable || existing.groupMediaCapable,
+                chunkRecoveryCapable = declared.chunkRecoveryCapable || existing.chunkRecoveryCapable,
+                editDeleteCapable = declared.editDeleteCapable || existing.editDeleteCapable,
+                mediaDeleteCapable = declared.mediaDeleteCapable || existing.mediaDeleteCapable,
+                avatarMmsCapable = declared.avatarMmsCapable || existing.avatarMmsCapable,
+                groupLeaveCapable = declared.groupLeaveCapable || existing.groupLeaveCapable,
+                groupRejoinCapable = declared.groupRejoinCapable || existing.groupRejoinCapable,
+                transferKeyCapable = declared.transferKeyCapable || existing.transferKeyCapable,
+                compactMediaKeyCapable = declared.compactMediaKeyCapable || existing.compactMediaKeyCapable,
+                compactBinaryCapable = declared.compactBinaryCapable || existing.compactBinaryCapable,
+                slimTransferCapable = declared.slimTransferCapable || existing.slimTransferCapable,
+                disappearingCapable = declared.disappearingCapable || existing.disappearingCapable,
+                webrtcExtrasCapable = declared.webrtcExtrasCapable || existing.webrtcExtrasCapable,
                 now = now,
             )
             Timber.i(
-                "E2E: peer declared capabilities (media=$mediaCapable, groups=$groupCapable, " +
-                    "groupMedia=$groupMediaCapable, chunkRecovery=$chunkRecoveryCapable, " +
-                    "editDelete=$editDeleteCapable, mediaDelete=$mediaDeleteCapable, " +
-                    "avatarMms=$avatarMmsCapable, groupLeave=$groupLeaveCapable, " +
-                    "groupRejoin=$groupRejoinCapable, transferKey=$transferKeyCapable, " +
-                    "compactMediaKey=$compactMediaKeyCapable, " +
-                    "compactBinary=$compactBinaryCapable, " +
-                    "slimTransfer=$slimTransferCapable, " +
-                    "disappearing=$disappearingCapable)",
+                "E2E: peer declared capabilities (media=${declared.mediaCapable}, groups=${declared.groupCapable}, " +
+                    "groupMedia=${declared.groupMediaCapable}, chunkRecovery=${declared.chunkRecoveryCapable}, " +
+                    "editDelete=${declared.editDeleteCapable}, mediaDelete=${declared.mediaDeleteCapable}, " +
+                    "avatarMms=${declared.avatarMmsCapable}, groupLeave=${declared.groupLeaveCapable}, " +
+                    "groupRejoin=${declared.groupRejoinCapable}, transferKey=${declared.transferKeyCapable}, " +
+                    "compactMediaKey=${declared.compactMediaKeyCapable}, " +
+                    "compactBinary=${declared.compactBinaryCapable}, " +
+                    "slimTransfer=${declared.slimTransferCapable}, " +
+                    "disappearing=${declared.disappearingCapable}, " +
+                    "webrtcExtras=${declared.webrtcExtrasCapable})",
             )
             // No receipt event here: [E2eHandshakeHandler] already
             // recorded this packet under `e2e-capability-received`
@@ -341,14 +369,17 @@ class E2eMediaCapabilityManager @Inject constructor(
             later.avatarMmsAnnounced && later.groupLeaveAnnounced &&
             later.groupRejoinAnnounced && later.transferKeyAnnounced &&
             later.compactMediaKeyAnnounced && later.compactBinaryAnnounced &&
-            later.slimTransferAnnounced && later.disappearingAnnounced
+            later.slimTransferAnnounced && later.disappearingAnnounced &&
+            later.webrtcExtrasAnnounced
     }
 
     /**
      * Sends one declaration on the peer's proven channel (or both
      * channels when none is recorded — see the class KDoc) and
-     * marks the peer announced (ALL SIX capability flags — one
-     * packet announces all six) when at least one send was accepted.
+     * marks the peer announced (every capability flag — one
+     * packet announces them all, flags3 included) only when at
+     * least one send was accepted: a refused send leaves every
+     * announced flag clear for the next trigger.
      * Returns `true` when at least one send went out. Blocked
      * peers get nothing.
      */
@@ -407,6 +438,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 compactBinaryAnnounced = true,
                 slimTransferAnnounced = true,
                 disappearingAnnounced = true,
+                webrtcExtrasAnnounced = true,
                 now = now,
             )
             Timber.i("E2E: capability declaration sent")
@@ -426,7 +458,7 @@ class E2eMediaCapabilityManager @Inject constructor(
     }
 
     private companion object {
-        /** Minimum spacing between accepted compact-binary re-declares per peer. */
+        /** Minimum spacing between accepted WebRTC-extras re-declares per peer. */
         const val REDECLARE_MIN_INTERVAL_MS = 60L * 60L * 1000L
 
         /** Error-log tag for a sent capability declaration. */

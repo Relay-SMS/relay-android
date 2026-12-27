@@ -51,6 +51,14 @@ class E2eMediaCapabilityManagerTest {
             recorder = recorder,
         )
 
+        /** The newest capability bits' seed state (see [seedPeer]). */
+        data class LatestCapabilitySeed(
+            val disappearingAnnounced: Boolean = false,
+            val disappearingCapable: Boolean = false,
+            val webrtcExtrasAnnounced: Boolean = false,
+            val webrtcExtrasCapable: Boolean = false,
+        )
+
         fun seedPeer(
             state: E2ePeerState = E2ePeerState.ENCRYPTED,
             mediaAnnounced: Boolean = false,
@@ -68,8 +76,7 @@ class E2eMediaCapabilityManagerTest {
             compactBinaryCapable: Boolean = false,
             slimTransferAnnounced: Boolean = false,
             slimTransferCapable: Boolean = false,
-            disappearingAnnounced: Boolean = false,
-            disappearingCapable: Boolean = false,
+            latest: LatestCapabilitySeed = LatestCapabilitySeed(),
             handshakeChannel: String? = null,
         ) {
             peerDao.peers[BOB] = E2ePeerEntity(
@@ -90,8 +97,10 @@ class E2eMediaCapabilityManagerTest {
                 compactBinaryCapable = compactBinaryCapable,
                 slimTransferAnnounced = slimTransferAnnounced,
                 slimTransferCapable = slimTransferCapable,
-                disappearingAnnounced = disappearingAnnounced,
-                disappearingCapable = disappearingCapable,
+                disappearingAnnounced = latest.disappearingAnnounced,
+                disappearingCapable = latest.disappearingCapable,
+                webrtcExtrasAnnounced = latest.webrtcExtrasAnnounced,
+                webrtcExtrasCapable = latest.webrtcExtrasCapable,
                 handshakeChannel = handshakeChannel,
                 updatedAt = NOW,
             )
@@ -178,8 +187,12 @@ class E2eMediaCapabilityManagerTest {
             compactBinaryCapable = true,
             slimTransferAnnounced = true,
             slimTransferCapable = true,
-            disappearingAnnounced = true,
-            disappearingCapable = true,
+            latest = Harness.LatestCapabilitySeed(
+                disappearingAnnounced = true,
+                disappearingCapable = true,
+                webrtcExtrasAnnounced = true,
+                webrtcExtrasCapable = true,
+            ),
         )
 
         val sent = harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)
@@ -193,23 +206,35 @@ class E2eMediaCapabilityManagerTest {
     }
 
     @Test
-    fun `fully announced but peer never declared compact binary redeclares once asking announce back`() = runTest {
+    fun `fully announced but peer never declared webrtc extras redeclares once asking announce back`() = runTest {
         val harness = Harness()
         harness.seedPeer(
-            mediaAnnounced = true, groupAnnounced = true, groupMediaAnnounced = true,
-            chunkRecoveryAnnounced = true, editDeleteAnnounced = true,
-            mediaDeleteAnnounced = true, avatarMmsAnnounced = true,
-            groupLeaveAnnounced = true, groupRejoinAnnounced = true,
-            transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
-            compactBinaryAnnounced = true, compactBinaryCapable = false,
-            slimTransferAnnounced = true, disappearingAnnounced = true,
+            mediaAnnounced = true,
+            groupAnnounced = true,
+            groupMediaAnnounced = true,
+            chunkRecoveryAnnounced = true,
+            editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true,
+            avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true,
+            groupRejoinAnnounced = true,
+            transferKeyAnnounced = true,
+            compactMediaKeyAnnounced = true,
+            compactBinaryAnnounced = true,
+            compactBinaryCapable = false,
+            slimTransferAnnounced = true,
             handshakeChannel = "DATA_SMS",
+            latest = Harness.LatestCapabilitySeed(
+                disappearingAnnounced = true,
+                webrtcExtrasAnnounced = true,
+            ),
         )
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isTrue()
         assertThat(harness.sender.sent).hasSize(1)
         val decoded = E2eHandshake.decode(harness.sender.sent[0].data)
             as E2eHandshake.HandshakePacket.Capability
         assertThat(decoded.compactBinaryCapable).isTrue()
+        assertThat(decoded.webrtcExtrasCapable).isTrue()
         assertThat(decoded.announceBackRequested).isTrue()
         // Bounded: second trigger within the hour sends nothing.
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isFalse()
@@ -226,14 +251,25 @@ class E2eMediaCapabilityManagerTest {
     fun `refused redeclare does not consume the bound`() = runTest {
         val harness = Harness(sender = RecordingDataSmsSender(result = false))
         harness.seedPeer(
-            mediaAnnounced = true, groupAnnounced = true, groupMediaAnnounced = true,
-            chunkRecoveryAnnounced = true, editDeleteAnnounced = true,
-            mediaDeleteAnnounced = true, avatarMmsAnnounced = true,
-            groupLeaveAnnounced = true, groupRejoinAnnounced = true,
-            transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
-            compactBinaryAnnounced = true, compactBinaryCapable = false,
-            slimTransferAnnounced = true, disappearingAnnounced = true,
+            mediaAnnounced = true,
+            groupAnnounced = true,
+            groupMediaAnnounced = true,
+            chunkRecoveryAnnounced = true,
+            editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true,
+            avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true,
+            groupRejoinAnnounced = true,
+            transferKeyAnnounced = true,
+            compactMediaKeyAnnounced = true,
+            compactBinaryAnnounced = true,
+            compactBinaryCapable = false,
+            slimTransferAnnounced = true,
             handshakeChannel = "DATA_SMS",
+            latest = Harness.LatestCapabilitySeed(
+                disappearingAnnounced = true,
+                webrtcExtrasAnnounced = true,
+            ),
         )
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isFalse()
         harness.sender.result = true
@@ -245,44 +281,77 @@ class E2eMediaCapabilityManagerTest {
     fun `stale declaration never clears compact binary capable`() = runTest {
         val harness = Harness()
         harness.seedPeer(
-            mediaAnnounced = true, groupAnnounced = true, groupMediaAnnounced = true,
-            chunkRecoveryAnnounced = true, editDeleteAnnounced = true,
-            mediaDeleteAnnounced = true, avatarMmsAnnounced = true,
-            groupLeaveAnnounced = true, groupRejoinAnnounced = true,
-            transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
-            compactBinaryAnnounced = true, compactBinaryCapable = true,
-            slimTransferAnnounced = true, slimTransferCapable = true,
-            disappearingAnnounced = true, disappearingCapable = true,
+            mediaAnnounced = true,
+            groupAnnounced = true,
+            groupMediaAnnounced = true,
+            chunkRecoveryAnnounced = true,
+            editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true,
+            avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true,
+            groupRejoinAnnounced = true,
+            transferKeyAnnounced = true,
+            compactMediaKeyAnnounced = true,
+            compactBinaryAnnounced = true,
+            compactBinaryCapable = true,
+            slimTransferAnnounced = true,
+            slimTransferCapable = true,
             handshakeChannel = "DATA_SMS",
+            latest = Harness.LatestCapabilitySeed(
+                disappearingAnnounced = true,
+                disappearingCapable = true,
+                webrtcExtrasAnnounced = true,
+                webrtcExtrasCapable = true,
+            ),
         )
         harness.manager.onDeclarationReceived(
             BOB,
             SUB_ID,
             NOW,
-            compactBinaryCapable = false,
+            declared = DeclaredCapabilities(
+                compactBinaryCapable = false,
+            ),
         )
         assertThat(harness.peerDao.peers[BOB]!!.compactBinaryCapable).isTrue()
+        // Monotonic for the newest bit too: a stale declaration
+        // (flags3 zero) never clears WebRTC extras capable.
+        assertThat(harness.peerDao.peers[BOB]!!.webrtcExtrasCapable).isTrue()
     }
 
     @Test
     fun `announce back request fires even when fully announced`() = runTest {
         val harness = Harness()
         harness.seedPeer(
-            mediaAnnounced = true, groupAnnounced = true, groupMediaAnnounced = true,
-            chunkRecoveryAnnounced = true, editDeleteAnnounced = true,
-            mediaDeleteAnnounced = true, avatarMmsAnnounced = true,
-            groupLeaveAnnounced = true, groupRejoinAnnounced = true,
-            transferKeyAnnounced = true, compactMediaKeyAnnounced = true,
-            compactBinaryAnnounced = true, compactBinaryCapable = true,
-            slimTransferAnnounced = true, slimTransferCapable = true,
-            disappearingAnnounced = true, disappearingCapable = true,
+            mediaAnnounced = true,
+            groupAnnounced = true,
+            groupMediaAnnounced = true,
+            chunkRecoveryAnnounced = true,
+            editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true,
+            avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true,
+            groupRejoinAnnounced = true,
+            transferKeyAnnounced = true,
+            compactMediaKeyAnnounced = true,
+            compactBinaryAnnounced = true,
+            compactBinaryCapable = true,
+            slimTransferAnnounced = true,
+            slimTransferCapable = true,
             handshakeChannel = "DATA_SMS",
+            latest = Harness.LatestCapabilitySeed(
+                disappearingAnnounced = true,
+                disappearingCapable = true,
+                webrtcExtrasAnnounced = true,
+                webrtcExtrasCapable = true,
+            ),
         )
         harness.manager.onDeclarationReceived(
             BOB,
             SUB_ID,
             NOW,
-            compactBinaryCapable = true,
+            declared = DeclaredCapabilities(
+                compactBinaryCapable = true,
+            ),
             announceBackRequested = true,
         )
         assertThat(harness.sender.sent).hasSize(1)
@@ -373,6 +442,7 @@ class E2eMediaCapabilityManagerTest {
 
         assertThat(sent).isFalse()
         assertThat(harness.peerDao.peers[BOB]!!.mediaAnnounced).isFalse()
+        assertThat(harness.peerDao.peers[BOB]!!.webrtcExtrasAnnounced).isFalse()
         verify(exactly = 1) {
             harness.recorder.recordEvent(
                 "e2e-capability-send-failed",
@@ -438,9 +508,11 @@ class E2eMediaCapabilityManagerTest {
             BOB,
             SUB_ID,
             NOW,
-            mediaCapable = true,
-            groupCapable = true,
-            groupMediaCapable = true,
+            declared = DeclaredCapabilities(
+                mediaCapable = true,
+                groupCapable = true,
+                groupMediaCapable = true,
+            ),
         )
 
         assertThat(harness.peerDao.peers[BOB]!!.mediaCapable).isTrue()
@@ -482,8 +554,12 @@ class E2eMediaCapabilityManagerTest {
             transferKeyAnnounced = true,
             compactMediaKeyAnnounced = true,
             compactBinaryAnnounced = true,
-            slimTransferAnnounced = true, disappearingAnnounced = true,
+            slimTransferAnnounced = true,
             handshakeChannel = "DATA_SMS",
+            latest = Harness.LatestCapabilitySeed(
+                disappearingAnnounced = true,
+                webrtcExtrasAnnounced = true,
+            ),
         )
 
         harness.manager.onDeclarationReceived(BOB, SUB_ID, NOW)
@@ -535,10 +611,12 @@ class E2eMediaCapabilityManagerTest {
             BOB,
             SUB_ID,
             NOW,
-            mediaCapable = true,
-            groupCapable = true,
-            groupMediaCapable = true,
-            chunkRecoveryCapable = true,
+            declared = DeclaredCapabilities(
+                mediaCapable = true,
+                groupCapable = true,
+                groupMediaCapable = true,
+                chunkRecoveryCapable = true,
+            ),
         )
 
         assertThat(harness.peerDao.peers[BOB]!!.chunkRecoveryCapable).isTrue()
@@ -573,11 +651,13 @@ class E2eMediaCapabilityManagerTest {
             BOB,
             SUB_ID,
             NOW,
-            mediaCapable = true,
-            groupCapable = true,
-            groupMediaCapable = true,
-            chunkRecoveryCapable = true,
-            editDeleteCapable = true,
+            declared = DeclaredCapabilities(
+                mediaCapable = true,
+                groupCapable = true,
+                groupMediaCapable = true,
+                chunkRecoveryCapable = true,
+                editDeleteCapable = true,
+            ),
         )
 
         assertThat(harness.peerDao.peers[BOB]!!.editDeleteCapable).isTrue()
@@ -613,13 +693,15 @@ class E2eMediaCapabilityManagerTest {
             BOB,
             SUB_ID,
             NOW,
-            mediaCapable = true,
-            groupCapable = true,
-            groupMediaCapable = true,
-            chunkRecoveryCapable = true,
-            editDeleteCapable = true,
-            mediaDeleteCapable = true,
-            avatarMmsCapable = true,
+            declared = DeclaredCapabilities(
+                mediaCapable = true,
+                groupCapable = true,
+                groupMediaCapable = true,
+                chunkRecoveryCapable = true,
+                editDeleteCapable = true,
+                mediaDeleteCapable = true,
+                avatarMmsCapable = true,
+            ),
         )
 
         assertThat(harness.peerDao.peers[BOB]!!.mediaDeleteCapable).isTrue()
@@ -666,5 +748,61 @@ class E2eMediaCapabilityManagerTest {
             .isEqualTo("TEXT_SMS")
         assertThat(harness.sender.sent).isEmpty()
         assertThat(harness.sender.sentTexts).hasSize(1)
+    }
+
+    @Test
+    fun `announceIfNeeded re-fires for a peer announced before webrtc extras`() = runTest {
+        val harness = Harness()
+        harness.seedPeer(
+            mediaAnnounced = true,
+            groupAnnounced = true,
+            groupMediaAnnounced = true,
+            chunkRecoveryAnnounced = true,
+            editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true,
+            avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true,
+            groupRejoinAnnounced = true,
+            transferKeyAnnounced = true,
+            compactMediaKeyAnnounced = true,
+            compactBinaryAnnounced = true,
+            slimTransferAnnounced = true,
+            handshakeChannel = "DATA_SMS",
+            latest = Harness.LatestCapabilitySeed(
+                disappearingAnnounced = true,
+                webrtcExtrasAnnounced = false,
+            ),
+        )
+
+        val sent = harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)
+
+        assertThat(sent).isTrue()
+        assertThat(harness.sender.sent).hasSize(1)
+        val decoded = E2eHandshake.decode(harness.sender.sent[0].data)
+            as E2eHandshake.HandshakePacket.Capability
+        assertThat(decoded.webrtcExtrasCapable).isTrue()
+        // Announced marks only after the accepted send above.
+        assertThat(harness.peerDao.peers[BOB]!!.webrtcExtrasAnnounced).isTrue()
+    }
+
+    @Test
+    fun `onDeclarationReceived records a webrtc extras declaration`() = runTest {
+        val harness = Harness()
+        harness.seedPeer(handshakeChannel = "TEXT_SMS")
+
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            declared = DeclaredCapabilities(
+                mediaCapable = true,
+                webrtcExtrasCapable = true,
+            ),
+        )
+
+        assertThat(harness.peerDao.peers[BOB]!!.webrtcExtrasCapable).isTrue()
+        // The announce-back carries flags3 and marks announced.
+        assertThat(harness.sender.sentTexts).hasSize(1)
+        assertThat(harness.peerDao.peers[BOB]!!.webrtcExtrasAnnounced).isTrue()
     }
 }

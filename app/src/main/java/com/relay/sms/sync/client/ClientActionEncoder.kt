@@ -72,6 +72,13 @@ class ClientActionEncoder @Inject constructor(
         is ClientAction.SetMuted -> flagAction(action.localConversationId, action.value, ACTION_SET_MUTED) { id, v ->
             ClientFrames.encodeSetMuted(SyncProtocol.SetMuted(id, v))
         }
+        is ClientAction.SetVault -> flagAction(
+            action.localConversationId,
+            action.value,
+            ACTION_SET_VAULT,
+        ) { id, v ->
+            ClientFrames.encodeSetVault(SyncProtocol.SetVault(id, v))
+        }
         is ClientAction.SetBlocked -> flagAction(
             action.localConversationId,
             action.value,
@@ -267,6 +274,7 @@ class ClientActionEncoder @Inject constructor(
         const val ACTION_SET_ARCHIVED = "set_archived"
         const val ACTION_SET_MUTED = "set_muted"
         const val ACTION_SET_BLOCKED = "set_blocked"
+        const val ACTION_SET_VAULT = "set_vault"
         const val ACTION_LEAVE_GROUP = "leave_group"
         const val ACTION_LEAVE_PLAIN_GROUP = "leave_plain_group"
         const val ACTION_SET_CHAT_COLOR = "set_chat_color"

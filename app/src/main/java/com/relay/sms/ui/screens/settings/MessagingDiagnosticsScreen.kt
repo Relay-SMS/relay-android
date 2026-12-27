@@ -136,6 +136,54 @@ fun MessagingDiagnosticsContent(
             )
         }
     }
+    DiagnosticsBreakdownGroup(
+        snapshot = snapshot,
+        numberFormat = numberFormat,
+        dateFormat = dateFormat,
+        onResetDayClick = { resetDayPickerOpen = true },
+        onResetClick = { viewModel.reset() },
+    )
+    if (resetDayPickerOpen) {
+        RelayPickerDialog(
+            title = stringResource(R.string.diagnostics_reset_day),
+            options = (1..31).map { day ->
+                RelayPickerOption(
+                    label = stringResource(R.string.diagnostics_reset_day_value, day),
+                    selected = snapshot.resetDay == day,
+                    onClick = {
+                        viewModel.setResetDay(day)
+                        resetDayPickerOpen = false
+                    },
+                )
+            },
+            onDismiss = { resetDayPickerOpen = false },
+        )
+    }
+    BatteryDiagnosticsGroups(battery, numberFormat, dateTimeFormat)
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = stringResource(R.string.diagnostics_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 20.dp),
+    )
+}
+
+/**
+ * The audit breakdown under the stat card (see
+ * [MessagingDiagnosticsContent]): plain / encrypted
+ * message / automatic by signal kind / media-key and
+ * encrypted-media rows, the direct-extras measurement,
+ * repair activity, and the cycle rows with reset.
+ */
+@Composable
+private fun DiagnosticsBreakdownGroup(
+    snapshot: com.relay.sms.data.carrier.EncryptedSmsSnapshot,
+    numberFormat: NumberFormat,
+    dateFormat: DateTimeFormatter,
+    onResetDayClick: () -> Unit,
+    onResetClick: () -> Unit,
+) {
     Spacer(Modifier.height(16.dp))
     RelaySettingsGroup {
         item {
@@ -202,6 +250,8 @@ fun MessagingDiagnosticsContent(
                                 R.string.diagnostics_automatic_bundles
                             com.relay.sms.data.carrier.InternalSignalBucket.CAPABILITY ->
                                 R.string.diagnostics_automatic_capability
+                            com.relay.sms.data.carrier.InternalSignalBucket.DIRECT_SETUP ->
+                                R.string.diagnostics_automatic_direct_setup
                             com.relay.sms.data.carrier.InternalSignalBucket.GROUP_KEYS ->
                                 R.string.diagnostics_automatic_group_keys
                             com.relay.sms.data.carrier.InternalSignalBucket.KEY_REQUESTS ->
@@ -273,6 +323,68 @@ fun MessagingDiagnosticsContent(
                 modifier = Modifier.padding(start = 16.dp),
             )
         }
+        // Direct-extras measurement (2026-12-26): what the
+        // direct connection cost in setup SMS, what it
+        // carried for free, how long it stayed connected,
+        // and what the SMS fallback spent or skipped. Setup
+        // and fallback segments are attribution subsets of
+        // the automatic total above, never additions; every
+        // row shows, zeroes included, so an unused direct
+        // path is visibly at zero.
+        item {
+            RelaySettingRow(
+                title = stringResource(R.string.diagnostics_direct_title),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(
+                    R.string.diagnostics_direct_setup_segments,
+                ),
+                subtitle = numberFormat.format(snapshot.directSetupSmsSegments),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(
+                    R.string.diagnostics_direct_extras_carried,
+                ),
+                subtitle = numberFormat.format(snapshot.directExtrasCarried),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(
+                    R.string.diagnostics_direct_connected_minutes,
+                ),
+                subtitle = numberFormat.format(snapshot.directConnectedMinutes),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(
+                    R.string.diagnostics_fallback_extras_sms_segments,
+                ),
+                subtitle = numberFormat.format(
+                    snapshot.fallbackExtrasSmsSegments,
+                ),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(
+                    R.string.diagnostics_fallback_extras_suppressed,
+                ),
+                subtitle = numberFormat.format(
+                    snapshot.fallbackExtrasSuppressed,
+                ),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
         // Missed-encrypted repair activity (2026-12-17):
         // repair is local decrypt only, so the last row must
         // stay 0 — it is shown always, zeroes included, so a
@@ -323,7 +435,7 @@ fun MessagingDiagnosticsContent(
                 subtitle = snapshot.nextReset.format(dateFormat),
             )
         }
-        item(onClick = { resetDayPickerOpen = true }) {
+        item(onClick = onResetDayClick) {
             RelaySettingRow(
                 title = stringResource(R.string.diagnostics_reset_day),
                 subtitle = stringResource(
@@ -333,37 +445,13 @@ fun MessagingDiagnosticsContent(
                 chevron = true,
             )
         }
-        item(onClick = { viewModel.reset() }) {
+        item(onClick = onResetClick) {
             RelaySettingRow(
                 title = stringResource(R.string.diagnostics_reset_now),
                 subtitle = stringResource(R.string.diagnostics_reset_now_subtitle),
             )
         }
     }
-    if (resetDayPickerOpen) {
-        RelayPickerDialog(
-            title = stringResource(R.string.diagnostics_reset_day),
-            options = (1..31).map { day ->
-                RelayPickerOption(
-                    label = stringResource(R.string.diagnostics_reset_day_value, day),
-                    selected = snapshot.resetDay == day,
-                    onClick = {
-                        viewModel.setResetDay(day)
-                        resetDayPickerOpen = false
-                    },
-                )
-            },
-            onDismiss = { resetDayPickerOpen = false },
-        )
-    }
-    BatteryDiagnosticsGroups(battery, numberFormat, dateTimeFormat)
-    Spacer(Modifier.height(12.dp))
-    Text(
-        text = stringResource(R.string.diagnostics_note),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 20.dp),
-    )
 }
 
 /** Battery + Relay activity groups (see [MessagingDiagnosticsContent]). */

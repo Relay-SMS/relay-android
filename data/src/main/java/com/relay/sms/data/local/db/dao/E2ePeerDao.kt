@@ -339,6 +339,18 @@ interface E2ePeerDao {
     )
     suspend fun setDisappearingAnnounced(address: String, announced: Boolean, updatedAt: Long)
 
+    @Query(
+        "UPDATE e2e_peers SET webrtc_extras_capable = :capable, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setWebrtcExtrasCapable(address: String, capable: Boolean, updatedAt: Long)
+
+    @Query(
+        "UPDATE e2e_peers SET webrtc_extras_announced = :announced, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setWebrtcExtrasAnnounced(address: String, announced: Boolean, updatedAt: Long)
+
     /**
      * Round 48 — records the channel our outbound handshake
      * packets provably used for this peer (`DATA_SMS` /

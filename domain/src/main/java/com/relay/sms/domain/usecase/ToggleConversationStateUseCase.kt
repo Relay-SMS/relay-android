@@ -70,6 +70,20 @@ class ToggleConversationStateUseCase @Inject constructor(
     suspend fun setMuted(id: Long, muted: Boolean) = repo.setMuted(id, muted)
 
     /**
+     * Disappearing messages on a linked device — the pick goes
+     * to the hub (`set_disappearing_timer`, [timerMs] `0` = off)
+     * and the hub runs the phone UI's own path; nothing is
+     * applied locally first, and the hub's
+     * `conversation_updated` carries the new timer back. The
+     * outcome is the hub's verdict, so the thread can show the
+     * same refusal dialogs the phone shows. Hub mode never
+     * calls this (the phone applies through its E2E setting
+     * manager / repository instead).
+     */
+    suspend fun setDisappearingTimerClient(id: Long, timerMs: Long): Outcome<Unit> =
+        clientActions.setDisappearingTimer(id, timerMs)
+
+    /**
      * Long-press "Mark unread / Mark read" (desktop parity).
      * `unread = true` re-opens the latest incoming message
      * ([ConversationRepository.markUnread]); `false` is the
@@ -198,6 +212,18 @@ class ToggleConversationStateUseCase @Inject constructor(
      * SORTIE du coffre exige une session coffre déjà déverrouillée).
      */
     suspend fun requestMoveToVault(id: Long, intoVault: Boolean): Outcome<Unit> {
+        // Vault conversation sync — client mode: the local
+        // guarded move is the optimistic half (this device's
+        // app-lock / decoy / Vault-session / Pro guards, the
+        // PIN gate the user just passed here), then the
+        // `set_vault` frame tells the hub, which applies its
+        // own guards and is authoritative: a refusal reverts
+        // the local move (group members included), exactly
+        // like `set_note_vault`. The hub's
+        // `conversation_updated` then confirms the flag.
+        if (runCatching { clientActions.isClientMode() }.getOrDefault(false)) {
+            return requestMoveToVaultClient(id, intoVault)
+        }
         val outcome = vault.requestMoveToVault(id, intoVault)
         if (intoVault && outcome is Outcome.Success) {
             runCatching { shortcutRemover.removeConversationShortcut(id) }
@@ -206,10 +232,82 @@ class ToggleConversationStateUseCase @Inject constructor(
     }
 
     /**
+     * Hub mode, linked-device origin: a declaring linked
+     * device asked to move [id] OUT of the Vault. Applies
+     * [VaultMover.requestMoveOutOfVaultFromLinkedDevice]
+     * (app-lock / decoy guards, no Pro, no phone
+     * Vault-session requirement — see there).
+     */
+    suspend fun requestMoveOutOfVaultFromLinkedDevice(id: Long): Outcome<Unit> =
+        vault.requestMoveOutOfVaultFromLinkedDevice(id)
+
+    /** The client-mode half of [requestMoveToVault] — see there. */
+    private suspend fun requestMoveToVaultClient(
+        id: Long,
+        intoVault: Boolean,
+    ): Outcome<Unit> {
+        // Capture the pre-move placement of the conversation
+        // and, for a group, its members' 1:1 conversations —
+        // the guarded move takes them along, so the revert
+        // must put every one back where it was, not just the
+        // named row. `findOrCreate` mirrors the mover's own
+        // member resolution (a member with no 1:1 yet gets
+        // one, in the Vault with the group).
+        val previous = vaultPlacements(id)
+        val outcome = vault.requestMoveToVault(id, intoVault)
+        if (outcome !is Outcome.Success) return outcome
+        if (intoVault) {
+            runCatching { shortcutRemover.removeConversationShortcut(id) }
+        }
+        val sent = clientActions.sendAction(ClientAction.SetVault(id, intoVault)) {
+            restoreVaultPlacements(previous)
+        }
+        return if (sent) {
+            Outcome.Success(Unit)
+        } else {
+            Outcome.Failure(AppError.ClientOffline)
+        }
+    }
+
+    /** Pre-move `inVault` of [id] and its group members' 1:1 rows, by local id. */
+    private suspend fun vaultPlacements(id: Long): Map<Long, Boolean> {
+        val conversation = repo.findById(id) ?: return emptyMap()
+        val placements = mutableMapOf(id to conversation.inVault)
+        if (conversation.isGroup) {
+            for (address in conversation.addresses) {
+                val member = repo.findOrCreate(listOf(address))
+                if (member is Outcome.Success) {
+                    placements[member.value.id] = member.value.inVault
+                }
+            }
+        }
+        return placements
+    }
+
+    /** Puts every captured row back to its pre-move placement (the refusal revert). */
+    private suspend fun restoreVaultPlacements(previous: Map<Long, Boolean>) {
+        val intoVault = previous.filterValues { it }.keys.toList()
+        val outOfVault = previous.filterValues { !it }.keys.toList()
+        if (intoVault.isNotEmpty()) repo.bulkMoveToVault(intoVault, inVault = true)
+        if (outOfVault.isNotEmpty()) repo.bulkMoveToVault(outOfVault, inVault = false)
+    }
+
+    /**
      * v1.14.8 R8 — Bulk move atomique. Wrap [com.relay.sms.security.VaultManager.requestBulkMoveToVault] qui
      * délègue à [ConversationRepository.bulkMoveToVault] (transaction Room).
      */
     suspend fun requestBulkMoveToVault(ids: List<Long>, intoVault: Boolean): Outcome<Int> {
+        // Client mode: one `set_vault` per conversation (the
+        // wire has no bulk frame), each optimistic + reverting
+        // on its own refusal — the count is how many moves
+        // were accepted locally and sent.
+        if (runCatching { clientActions.isClientMode() }.getOrDefault(false)) {
+            var moved = 0
+            for (id in ids) {
+                if (requestMoveToVaultClient(id, intoVault) is Outcome.Success) moved++
+            }
+            return Outcome.Success(moved)
+        }
         val outcome = vault.requestBulkMoveToVault(ids, intoVault)
         if (intoVault && outcome is Outcome.Success) {
             ids.forEach { id ->

@@ -115,6 +115,11 @@ class RepositorySyncMessageSourceCustomCategoriesTest {
             listOf(conversation(id = 123L), conversation(id = 456L)),
         )
         every { repository.observeAll(true) } returns flowOf(emptyList<Conversation>())
+        // Vault conversation sync — the Vault half of the list;
+        // conversation 789 is the Vault row (see findById below).
+        every { repository.observeVaultForSync() } returns flowOf(
+            listOf(conversation(id = 789L, inVault = true)),
+        )
         coEvery { repository.findById(123L) } returns conversation(id = 123L)
         coEvery { repository.findById(456L) } returns conversation(id = 456L)
         coEvery { repository.findById(789L) } returns conversation(id = 789L, inVault = true)
@@ -247,17 +252,29 @@ class RepositorySyncMessageSourceCustomCategoriesTest {
         )
     }
 
-    @Test fun `setConversationCategories refuses an unknown or vault conversation`() = runTest {
-        for (conversationId in listOf(999L, 789L)) {
-            val result = source.setConversationCategories(
-                conversationId,
-                listOf("builtin:otp", "custom:12"),
-            )
-            assertThat(result.ok).isFalse()
-            assertThat(result.code).isEqualTo("unknown_conversation")
-        }
+    @Test fun `setConversationCategories refuses an unknown conversation`() = runTest {
+        val result = source.setConversationCategories(
+            999L,
+            listOf("builtin:otp", "custom:12"),
+        )
+        assertThat(result.ok).isFalse()
+        assertThat(result.code).isEqualTo("unknown_conversation")
         assertThat(categoryRepo.explicitAssignments).isEmpty()
     }
+
+    @Test fun `setConversationCategories applies to a vault conversation at the source`() =
+        runTest {
+            // Vault conversation sync — 789 is the Vault row; the
+            // engine gates it per session, the source applies.
+            val result = source.setConversationCategories(
+                789L,
+                listOf("builtin:otp", "custom:12"),
+            )
+            assertThat(result.ok).isTrue()
+            assertThat(categoryRepo.explicitAssignments).containsExactly(
+                Triple(789L, setOf(MessageCategory.OTP), listOf(12L)),
+            )
+        }
 
     @Test fun `setConversationCategories refuses bad keys and applies nothing`() = runTest {
         val before = source.customCategories()

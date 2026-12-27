@@ -197,6 +197,20 @@ class WireMappersTest {
         assertThat(data!!.readAt).isNull()
     }
 
+    @Test fun `conversation toData carries the vault placement`() {
+        // Vault conversation sync — the mirror row files behind
+        // this device's Vault gate.
+        val data = sampleConversation().copy(inVault = true).toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.inVault).isTrue()
+    }
+
+    @Test fun `conversation toData defaults the vault placement to out`() {
+        val data = sampleConversation().toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.inVault).isFalse()
+    }
+
     @Test fun `conversation toData carries the E2E flag`() {
         val data = sampleConversation().copy(encrypted = true).toData()
         assertThat(data).isNotNull()
@@ -258,6 +272,28 @@ class WireMappersTest {
         val data = sampleConversation().copy(chatGradient = "rainbow").toData()
         assertThat(data).isNotNull()
         assertThat(data!!.bubbleGradientId).isNull()
+    }
+
+    // -- Disappearing messages: the hub timer rides the wire → mirror mapping --
+
+    @Test fun `conversation toData carries the disappearing timer`() {
+        val data = sampleConversation().copy(disappearingTimerMs = 3_600_000L).toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.disappearingTimerMs).isEqualTo(3_600_000L)
+    }
+
+    @Test fun `conversation toData defaults the disappearing timer to off`() {
+        // An older hub omits the field (and the hub omits it
+        // while off) — the mirror row stores no timer.
+        val data = sampleConversation().toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.disappearingTimerMs).isNull()
+    }
+
+    @Test fun `conversation toData reads a non-positive timer as off instead of dropping the row`() {
+        val data = sampleConversation().copy(disappearingTimerMs = -5L).toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.disappearingTimerMs).isNull()
     }
 
     private fun sampleMessage(

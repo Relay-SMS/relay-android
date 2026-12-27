@@ -248,6 +248,34 @@ class VaultManager @Inject constructor(
         }
 
     /**
+     * Vault conversation sync — move-out asked by a linked
+     * device that declared `supports_vault_conversations`.
+     * The app-lock / panic-decoy guards are
+     * [requestMoveToVault]'s, word for word (pre-check plus
+     * the anti-race decoy re-check), and the group members'
+     * 1:1 conversations move out with the group. Two phone
+     * rules deliberately do NOT apply: no Pro check (moving
+     * out is always allowed on the phone too) and no
+     * Vault-session unlock — the linked device's own Vault
+     * PIN gate is the second factor, exactly as for Vault
+     * notes, and the hub already streams the Vault content
+     * to that device behind that gate.
+     */
+    override suspend fun requestMoveOutOfVaultFromLinkedDevice(
+        conversationId: Long,
+    ): Outcome<Unit> = withContext(io) {
+        val lockState = appLock.state.value
+        if (!appLock.isOpenForUi(lockState) || lockState is AppLockManager.LockState.PanicDecoy) {
+            return@withContext Outcome.Failure(AppError.Locked())
+        }
+        val postCheck = appLock.state.value
+        if (postCheck is AppLockManager.LockState.PanicDecoy) {
+            return@withContext Outcome.Failure(AppError.Locked())
+        }
+        deplacerSousLaBarriere(listOf(conversationId), intoVault = false).map { }
+    }
+
+    /**
      * v1.14.8 audit R8 — Bulk move atomique. Replace l'ancienne boucle itérative dans
      * `VaultScreen.bulkMoveSelectedOut` qui appelait `requestMoveToVault` N fois :
      *  - non atomique (process-kill au milieu = état partiel non-récupérable)

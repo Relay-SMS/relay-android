@@ -67,6 +67,7 @@ class ImageGroupingTest {
         body: String = "",
         attachments: List<Attachment> = listOf(attachment(id * 10, id)),
         replyToMessageId: Long? = null,
+        status: Message.Status = Message.Status.RECEIVED,
     ) = Message(
         id = id,
         conversationId = 1L,
@@ -78,7 +79,7 @@ class ImageGroupingTest {
         dateSent = null,
         read = true,
         starred = false,
-        status = Message.Status.RECEIVED,
+        status = status,
         errorCode = null,
         attachmentsCount = attachments.size,
         subId = null,
@@ -423,6 +424,70 @@ class ImageGroupingTest {
         )
         assertThat(groups.keys).containsExactly(1L, 4L)
         assertThat(groups.getValue(1L).imageCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `a lone in-flight photo stays out of a finished stack until done`() {
+        // Kristin 2026-12-26: a new photo joining an already
+        // sent group while still sending reads as done. It
+        // stays separate, then joins once finished.
+        val finished = listOf(
+            msg(1, at(10), outgoing = true, status = Message.Status.SENT),
+            msg(2, at(10), outgoing = true, status = Message.Status.SENT),
+        )
+        val sending = msg(
+            3,
+            at(11),
+            outgoing = true,
+            status = Message.Status.PENDING,
+        )
+        val whileSending = computeImageGroups(finished + sending)
+        assertThat(whileSending.keys).containsExactly(1L, 2L)
+        assertThat(whileSending.getValue(1L).imageCount).isEqualTo(2)
+
+        val done = sending.copy(status = Message.Status.SENT)
+        val after = computeImageGroups(finished + done)
+        assertThat(after.keys).containsExactly(1L, 2L, 3L)
+        assertThat(after.getValue(1L).imageCount).isEqualTo(3)
+    }
+
+    @Test
+    fun `photos sent together stack while in flight, apart from older stack`() {
+        // A multi-photo send shows together (count + bar) even
+        // below an older finished stack, and stays together
+        // as its members finish one by one.
+        val older = listOf(
+            msg(1, at(10), outgoing = true, status = Message.Status.SENT),
+            msg(2, at(10), outgoing = true, status = Message.Status.SENT),
+        )
+        val batch = listOf(
+            msg(3, at(11), outgoing = true, status = Message.Status.PENDING),
+            msg(4, at(11) + 20_000, outgoing = true, status = Message.Status.PENDING),
+        )
+        val groups = computeImageGroups(older + batch)
+        assertThat(groups.getValue(1L).members.map { it.id })
+            .containsExactly(1L, 2L).inOrder()
+        assertThat(groups.getValue(3L).members.map { it.id })
+            .containsExactly(3L, 4L).inOrder()
+
+        val firstDone = batch[0].copy(status = Message.Status.SENT)
+        val stillTogether = computeImageGroups(older + firstDone + batch[1])
+        assertThat(stillTogether.getValue(3L).members.map { it.id })
+            .containsExactly(3L, 4L).inOrder()
+    }
+
+    @Test
+    fun `a listed in-flight chunked photo stays out of a finished stack`() {
+        // Chunked HD: the anchor's own status can read SENT
+        // (last present chunk dispatched) while later chunks
+        // have not been created yet, so the caller lists it.
+        val messages = listOf(
+            msg(1, at(10), outgoing = true, status = Message.Status.SENT),
+            msg(2, at(10), outgoing = true, status = Message.Status.SENT),
+            msg(3, at(11), outgoing = true, status = Message.Status.SENT),
+        )
+        val groups = computeImageGroups(messages, inFlightIds = setOf(3L))
+        assertThat(groups.keys).containsExactly(1L, 2L)
     }
 
     @Test

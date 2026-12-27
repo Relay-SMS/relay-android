@@ -24,6 +24,19 @@ interface ConversationRepository {
     fun observeVault(): Flow<List<Conversation>>
 
     /**
+     * Vault conversation sync — the Vault list for the sync
+     * source, WITHOUT the [observeVault] session gate: a
+     * declaring linked device holds Vault conversations
+     * behind its own PIN gate, so the hub must stream them
+     * whether or not the phone's Vault session is unlocked
+     * (and never in a panic-decoy session's UI — this flow
+     * feeds only the sync engine, which filters per session).
+     * The default delegates to [observeVault] so test fakes
+     * keep compiling; the real implementation overrides it.
+     */
+    fun observeVaultForSync(): Flow<List<Conversation>> = observeVault()
+
+    /**
      * Round 67 — the number of conversations in the Vault, as a
      * Flow. Unlike [observeVault] (which carries content and is
      * gated on the Vault session AND the panic-decoy state), this
@@ -342,6 +355,19 @@ interface ConversationRepository {
     suspend fun findMessageById(id: Long): Message?
 
     /**
+     * Vault conversation sync — [findMessageById] without the
+     * Vault-session mask, for the sync source only: a
+     * declaring linked device acting on a Vault message
+     * (react, pin, edit, delete, attachment fetch) must not
+     * depend on the phone's Vault session being unlocked —
+     * its own PIN gate is the second factor, and the engine
+     * refuses Vault targets for a non-declaring session
+     * before any of these lookups. Never use from UI paths.
+     * The default delegates so test fakes keep compiling.
+     */
+    suspend fun findMessageByIdForSync(id: Long): Message? = findMessageById(id)
+
+    /**
      * Lookup PRIMARY KEY d'un message pour un **re-dispatch** (retry d'envoi), SANS la garde
      * `inVault` de [findMessageById]. Renvoyer ici un message d'une conversation coffre est
      * légitime : l'appelant ([com.relay.sms.domain.usecase.RetrySendUseCase]) ré-émet vers
@@ -437,8 +463,10 @@ interface ConversationRepository {
     /**
      * Slice 2 — one page of one conversation, newest first: ids
      * strictly below [beforeId] (0 = newest), at most [limit] rows.
-     * Reaction sentinels (`hidden = 1`) never appear; a vault
-     * conversation yields nothing. Attachments are joined.
+     * Reaction sentinels (`hidden = 1`) never appear. A Vault
+     * conversation pages like any other (vault conversation
+     * sync — the engine gates it per session). Attachments are
+     * joined.
      */
     suspend fun messagesBefore(conversationId: Long, beforeId: Long, limit: Int): List<Message>
 
@@ -449,14 +477,26 @@ interface ConversationRepository {
      */
     suspend fun messagesAfter(conversationId: Long, afterId: Long): List<Message>
 
-    /** Slice 2 — total message count over all non-vault conversations (sentinels excluded). */
+    /** Slice 2 — total message count over all conversations, Vault included (sentinels excluded). */
     suspend fun totalMessageCount(): Long
 
     /** Slice 2 — per-conversation message counts, same scope as [totalMessageCount]. */
     suspend fun messageCountsByConversation(): Map<Long, Int>
 
-    /** Slice 2 — current max message id (0 when the mirror is empty). */
+    /**
+     * Slice 2 — current max message id over non-Vault
+     * conversations (0 when the mirror is empty): the cursor
+     * scope of a session that did not declare Vault support.
+     */
     suspend fun maxMessageId(): Long
+
+    /**
+     * Vault conversation sync — [maxMessageId] counting Vault
+     * messages too: a declaring session's cursor. The default
+     * delegates so test fakes keep compiling; the real
+     * implementation overrides it.
+     */
+    suspend fun maxMessageIdIncludingVault(): Long = maxMessageId()
 
     /**
      * Slice 2 — live states for a bounded id set, re-emitted on

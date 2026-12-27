@@ -110,6 +110,15 @@ sealed interface ClientAction {
     data class SetNoteVault(val localNoteId: Long, val value: Boolean) : ClientAction
 
     /**
+     * Moves a conversation into / out of the Vault
+     * (`set_vault`) — the conversation twin of [SetNoteVault].
+     * The local move is optimistic; the sender reverts it
+     * when the hub refuses (`ok: false`) or the frame cannot
+     * go out, like every other flag action.
+     */
+    data class SetVault(val localConversationId: Long, val value: Boolean) : ClientAction
+
+    /**
      * Moves a note to a category (`set_note_category`): a built-in
      * [category] OR a [customCategoryId] (hub category ids land
      * verbatim on a tablet, so the local id IS the wire id); both
@@ -238,6 +247,29 @@ interface ClientActionGateway {
     suspend fun deleteMessages(
         localMessageIds: List<Long>,
         scope: MessageDeleteScope,
+    ): Outcome<Unit> =
+        Outcome.Failure(AppError.Validation("client action gateway not provided"))
+
+    /**
+     * Disappearing messages — sends `set_disappearing_timer`
+     * ([timerMs] `0` = off) and awaits the hub's answer. Awaited,
+     * not optimistic, like [editMessage]: the hub runs the phone
+     * UI's own path (an encrypted change dispatches to the peer /
+     * every group member first and only then moves the hub timer;
+     * a not-encrypted change is local-only on the hub), so nothing
+     * is applied on this device first — on success the hub's
+     * `conversation_updated` carries the new timer back. A refusal
+     * fails with [AppError.Validation] carrying the hub's
+     * `action_result` code (`peer_not_capable` when everyone has
+     * not updated Relay yet, `send_failed` / `invalid_request` /
+     * `unknown_conversation` otherwise), so the caller can show
+     * the same dialogs the phone shows. Offline →
+     * [AppError.ClientOffline]. The default keeps existing fakes
+     * compiling; the real sender overrides it.
+     */
+    suspend fun setDisappearingTimer(
+        localConversationId: Long,
+        timerMs: Long,
     ): Outcome<Unit> =
         Outcome.Failure(AppError.Validation("client action gateway not provided"))
 }

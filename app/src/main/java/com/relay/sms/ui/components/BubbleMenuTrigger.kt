@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PushPin
@@ -246,6 +247,25 @@ fun BubbleMenu(
                 onClick = {
                     onDismissRequest()
                     toggles.onTogglePin()
+                },
+            )
+        }
+        // Multi-select (Kristin 2026-12-26): Select enters
+        // selection mode with this bubble checked; circles
+        // appear beside every bubble and the bottom menu
+        // carries Copy / Forward / Delete for the set.
+        toggles?.onSelect?.let { onSelect ->
+            DropdownMenuItem(
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                    )
+                },
+                text = { Text(stringResource(R.string.action_select)) },
+                onClick = {
+                    onDismissRequest()
+                    onSelect()
                 },
             )
         }

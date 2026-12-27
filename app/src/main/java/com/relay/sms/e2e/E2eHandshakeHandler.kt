@@ -403,26 +403,30 @@ class E2eHandshakeHandler @Inject constructor(
                         "compact media key=${packet.compactMediaKeyCapable}; " +
                         "compact binary=${packet.compactBinaryCapable}; " +
                         "slim transfer=${packet.slimTransferCapable}; " +
-                        "disappearing=${packet.disappearingCapable}.",
+                        "disappearing=${packet.disappearingCapable}; " +
+                        "webrtc extras=${packet.webrtcExtrasCapable}.",
                 )
                 mediaCapability.onDeclarationReceived(
                     address,
                     subId,
                     now,
-                    mediaCapable = packet.mediaCapable,
-                    groupCapable = packet.groupCapable,
-                    groupMediaCapable = packet.groupMediaCapable,
-                    chunkRecoveryCapable = packet.chunkRecoveryCapable,
-                    editDeleteCapable = packet.editDeleteCapable,
-                    mediaDeleteCapable = packet.mediaDeleteCapable,
-                    avatarMmsCapable = packet.avatarMmsCapable,
-                    groupLeaveCapable = packet.groupLeaveCapable,
-                    groupRejoinCapable = packet.groupRejoinCapable,
-                    transferKeyCapable = packet.transferKeyCapable,
-                    compactMediaKeyCapable = packet.compactMediaKeyCapable,
-                    compactBinaryCapable = packet.compactBinaryCapable,
-                    slimTransferCapable = packet.slimTransferCapable,
-                    disappearingCapable = packet.disappearingCapable,
+                    declared = DeclaredCapabilities(
+                        mediaCapable = packet.mediaCapable,
+                        groupCapable = packet.groupCapable,
+                        groupMediaCapable = packet.groupMediaCapable,
+                        chunkRecoveryCapable = packet.chunkRecoveryCapable,
+                        editDeleteCapable = packet.editDeleteCapable,
+                        mediaDeleteCapable = packet.mediaDeleteCapable,
+                        avatarMmsCapable = packet.avatarMmsCapable,
+                        groupLeaveCapable = packet.groupLeaveCapable,
+                        groupRejoinCapable = packet.groupRejoinCapable,
+                        transferKeyCapable = packet.transferKeyCapable,
+                        compactMediaKeyCapable = packet.compactMediaKeyCapable,
+                        compactBinaryCapable = packet.compactBinaryCapable,
+                        slimTransferCapable = packet.slimTransferCapable,
+                        disappearingCapable = packet.disappearingCapable,
+                        webrtcExtrasCapable = packet.webrtcExtrasCapable,
+                    ),
                     announceBackRequested = packet.announceBackRequested,
                     channel = channel,
                 )

@@ -327,6 +327,16 @@ object E2eWireFormat {
          * declared flags2 bit 7.
          */
         GROUP_DISAPPEARING_SETTING(0x15),
+
+        /**
+         * Direct-extras WebRTC signaling, 1:1 over the
+         * pairwise session (flags3 bit 0 only): one compact
+         * offer/answer carrying ICE candidates and the DTLS
+         * fingerprint, encrypted so IP addresses never travel
+         * in clear SMS. Never a message row; an old build
+         * never receives it (capability gate).
+         */
+        WEBRTC_SIGNAL(0x16),
     }
 
     /** One parsed ciphertext fragment. */

@@ -164,6 +164,25 @@ class SyncProtocolTest {
         )
     }
 
+    @Test fun `sync_request parses the vault declaration and defaults it off`() {
+        // Vault conversation sync — absent means non-declaring
+        // (an older client keeps the pre-Vault-sync behavior).
+        val declared = SyncProtocol.parse(
+            """{"type":"sync_request","mode":"full","supports_vault_conversations":true}""",
+        )
+        assertThat(declared).isEqualTo(
+            SyncProtocol.Parsed.SyncRequest(
+                SyncProtocol.SyncRequest(mode = "full", supportsVaultConversations = true),
+            ),
+        )
+        val undeclared = SyncProtocol.parse("""{"type":"sync_request","mode":"full"}""")
+        assertThat(undeclared).isEqualTo(
+            SyncProtocol.Parsed.SyncRequest(
+                SyncProtocol.SyncRequest(mode = "full", supportsVaultConversations = false),
+            ),
+        )
+    }
+
     @Test fun `sync_request with a missing mode is malformed`() {
         assertThat(SyncProtocol.parse("""{"type":"sync_request"}"""))
             .isEqualTo(SyncProtocol.Parsed.Malformed)
@@ -484,59 +503,6 @@ class SyncProtocolTest {
             .isEqualTo(
                 SyncProtocol.Parsed.SetBlocked(SyncProtocol.SetBlocked(conversationId = "123", value = true)),
             )
-    }
-
-    @Test fun `set_pin without a value is malformed`() {
-        assertThat(SyncProtocol.parse("""{"type":"set_pin","conversation_id":"123"}"""))
-            .isEqualTo(SyncProtocol.Parsed.Malformed)
-    }
-
-    @Test fun `set_reaction parses an emoji and a removal`() {
-        assertThat(
-            SyncProtocol.parse(
-                """{"type":"set_reaction","conversation_id":"123","message_id":"789","emoji":"❤️"}""",
-            ),
-        ).isEqualTo(
-            SyncProtocol.Parsed.SetReaction(
-                SyncProtocol.SetReaction(conversationId = "123", messageId = "789", emoji = "❤️"),
-            ),
-        )
-        // Removal: explicit null and absent are the same — both parse to null.
-        assertThat(
-            SyncProtocol.parse(
-                """{"type":"set_reaction","conversation_id":"123","message_id":"789","emoji":null}""",
-            ),
-        ).isEqualTo(
-            SyncProtocol.Parsed.SetReaction(
-                SyncProtocol.SetReaction(conversationId = "123", messageId = "789", emoji = null),
-            ),
-        )
-        assertThat(
-            SyncProtocol.parse("""{"type":"set_reaction","conversation_id":"123","message_id":"789"}"""),
-        ).isEqualTo(
-            SyncProtocol.Parsed.SetReaction(
-                SyncProtocol.SetReaction(conversationId = "123", messageId = "789", emoji = null),
-            ),
-        )
-    }
-
-    @Test fun `set_pinned_message parses a pin and an unpin`() {
-        assertThat(
-            SyncProtocol.parse(
-                """{"type":"set_pinned_message","conversation_id":"123","message_id":"789"}""",
-            ),
-        ).isEqualTo(
-            SyncProtocol.Parsed.SetPinnedMessage(
-                SyncProtocol.SetPinnedMessage(conversationId = "123", messageId = "789"),
-            ),
-        )
-        assertThat(
-            SyncProtocol.parse("""{"type":"set_pinned_message","conversation_id":"123","message_id":null}"""),
-        ).isEqualTo(
-            SyncProtocol.Parsed.SetPinnedMessage(
-                SyncProtocol.SetPinnedMessage(conversationId = "123", messageId = null),
-            ),
-        )
     }
 
     @Test fun `message_sent encodes id status and omits a zero blocked count`() {

@@ -137,6 +137,23 @@ class ConversationMirrorSyncTest {
         assertThat(db.conversationDao().findById(first.localId)?.bubbleGradientId).isNull()
     }
 
+    @Test fun `a re-sync applies the hub disappearing timer and clears it when off`() = runTest {
+        // Disappearing messages — the hub's timer lands on the
+        // mirror row for the Details subtitle; a null on the
+        // re-sync (off) clears it. The change boundary stays
+        // null either way, so nothing stamps or expires from
+        // the mirrored timer on this device.
+        val first = mirror.upsertSyncedConversation(
+            convData(7, disappearingTimerMs = 3_600_000L),
+        )
+        val row = db.conversationDao().findById(first.localId)
+        assertThat(row?.disappearingTimerMs).isEqualTo(3_600_000L)
+        assertThat(row?.disappearingChangedAt).isNull()
+        val second = mirror.upsertSyncedConversation(convData(7, disappearingTimerMs = null))
+        assertThat(second.localId).isEqualTo(first.localId)
+        assertThat(db.conversationDao().findById(first.localId)?.disappearingTimerMs).isNull()
+    }
+
     @Test fun `upserting the same message twice keeps one row`() = runTest {
         val conv = mirror.upsertSyncedConversation(convData(7))
         val first = mirror.upsertSyncedMessage(msgData(50, 7))
@@ -504,6 +521,7 @@ class ConversationMirrorSyncTest {
         pinnedAt: Long? = null,
         bubbleColorArgb: Int? = null,
         bubbleGradientId: String? = null,
+        disappearingTimerMs: Long? = null,
     ) = SyncedConversationData(
         hubConversationId = hubId,
         title = "Alice",
@@ -520,6 +538,7 @@ class ConversationMirrorSyncTest {
         pinnedMessageAt = pinnedAt,
         bubbleColorArgb = bubbleColorArgb,
         bubbleGradientId = bubbleGradientId,
+        disappearingTimerMs = disappearingTimerMs,
     )
 
     private fun msgData(

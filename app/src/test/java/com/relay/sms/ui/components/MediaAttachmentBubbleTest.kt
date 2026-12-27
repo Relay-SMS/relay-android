@@ -460,6 +460,45 @@ class MediaAttachmentBubbleTest {
     }
 
     /**
+     * Kristin 2026-12-26 — an HD video completing flashed
+     * the solid bubble colour for a split second between
+     * the Sending card's thumbnail and the sent bubble's
+     * thumbnail: the video bubble keyed its frame by file
+     * length+mtime, missing the transfer-key entry the
+     * Sending card decoded. A reassembled HD video keys
+     * memory and disk by transfer id, like the photo tile;
+     * a plain video keeps its source+size frame key and a
+     * decrypted override caches nothing.
+     */
+    @Test
+    fun `hd video frame keys by transfer like the sending card`() {
+        val tid = "0123456789abcdef0123456789abcdef"
+        fun video(uri: String) = Attachment(
+            id = 7L,
+            messageId = 1L,
+            mimeType = "video/mp4",
+            fileName = "clip.mp4",
+            sizeBytes = 3_200_000L,
+            localUri = uri,
+            width = null,
+            height = null,
+            durationMs = null,
+        )
+        val hd = video("/data/cache/chunked_media/$tid.mp4")
+        assertThat(videoPreviewMemoryCacheKey(false, hd))
+            .isEqualTo("relay-hd-tile-$tid")
+        assertThat(videoPreviewDiskCacheKey(false, hd))
+            .isEqualTo("relay-hd-tile-$tid")
+        val plain = video("content://mms/part/7")
+        assertThat(videoPreviewMemoryCacheKey(false, plain))
+            .isEqualTo(videoFrameCacheKey(plain))
+        assertThat(videoPreviewDiskCacheKey(false, plain))
+            .isEqualTo(videoFrameCacheKey(plain))
+        assertThat(videoPreviewMemoryCacheKey(true, hd)).isNull()
+        assertThat(videoPreviewDiskCacheKey(true, hd)).isNull()
+    }
+
+    /**
      * The stack-tap preload warms the shared cache under the
      * exact key the expanded members read (URI + size), skips
      * attachments without bytes on disk, and caps how many

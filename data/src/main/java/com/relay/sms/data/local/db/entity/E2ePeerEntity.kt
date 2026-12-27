@@ -346,6 +346,17 @@ data class E2ePeerEntity(
     /** True once WE sent our declaration carrying flags2 bit 7. */
     @ColumnInfo(name = "disappearing_announced", defaultValue = "0")
     val disappearingAnnounced: Boolean = false,
+    /**
+     * WebRTC extras transport: peer declared flags3 bit 0.
+     * False by default: an older build leaves flags3 zero and
+     * never receives WebRTC extras signalling, so its extras
+     * stay on the SMS path.
+     */
+    @ColumnInfo(name = "webrtc_extras_capable", defaultValue = "0")
+    val webrtcExtrasCapable: Boolean = false,
+    /** True once WE sent our declaration carrying flags3 bit 0. */
+    @ColumnInfo(name = "webrtc_extras_announced", defaultValue = "0")
+    val webrtcExtrasAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**
