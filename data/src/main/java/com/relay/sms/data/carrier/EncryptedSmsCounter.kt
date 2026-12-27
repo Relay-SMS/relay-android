@@ -293,6 +293,7 @@ class EncryptedSmsCounter internal constructor(
     private var repairSmsSegments = 0L
     private var repairFeedDepth = 0
     private var directExtrasCarried = 0L
+
     // Milliseconds, so short connections still accumulate;
     // the snapshot exposes whole minutes.
     private var directConnectedMs = 0L
@@ -509,7 +510,7 @@ class EncryptedSmsCounter internal constructor(
             repairFailed = repairFailed,
             repairSmsSegments = repairSmsSegments,
             directSetupSmsSegments =
-                internalByBucket[InternalSignalBucket.DIRECT_SETUP] ?: 0L,
+            internalByBucket[InternalSignalBucket.DIRECT_SETUP] ?: 0L,
             directExtrasCarried = directExtrasCarried,
             directConnectedMinutes = directConnectedMs / 60_000L,
             fallbackExtrasSmsSegments = fallbackExtrasSmsSegments,
