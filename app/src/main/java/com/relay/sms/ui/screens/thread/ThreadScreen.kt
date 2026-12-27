@@ -3801,936 +3801,950 @@ fun ThreadScreen(
         }
     }
 
-    // Pack sending, receiving side: a Signal pack link in this
-    // thread offers the install dialog. A custom pack file offers
-    // its install in the pack bubble itself (see StickerPackBubble).
-    StickerPackOfferHost(messages = state.messages)
+    // Dialogs/overlays extracted into a local composable (2026-12-27):
+    // CI :app:compileDebugKotlin died with an internal compiler error
+    // on runs 290-293 through heap, file-split, serial-compile and
+    // incremental-off changes. The dialog tail was ~930 lines inline in
+    // this ~4,500-line composable; as its own composable it lowers as a
+    // separate method. It captures ThreadScreen state directly, so
+    // behavior and slot order are unchanged. Cause is a guess until CI
+    // on this head compiles.
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
+    @Composable
+    fun ThreadScreenDialogs() {
+        // Pack sending, receiving side: a Signal pack link in this
+        // thread offers the install dialog. A custom pack file offers
+        // its install in the pack bubble itself (see StickerPackBubble).
+        StickerPackOfferHost(messages = state.messages)
 
-    // Audit R3 (v1.14.8) — Dialog confirmation retry WATCHDOG_TIMEOUT (risque doublon).
-    pendingRetryWatchdog?.let { msg ->
-        RelayDialog(
-            onDismissRequest = { pendingRetryWatchdog = null },
-            title = stringResource(R.string.thread_retry_watchdog_title),
-            content = { Text(stringResource(R.string.thread_retry_watchdog_body)) },
-            confirmButton = {
-                RelayPillButton(
-                    text = stringResource(R.string.thread_retry_watchdog_confirm),
-                    onClick = {
-                    val id = msg.id
-                    pendingRetryWatchdog = null
-                    viewModel.retry(id)
+        // Audit R3 (v1.14.8) — Dialog confirmation retry WATCHDOG_TIMEOUT (risque doublon).
+        pendingRetryWatchdog?.let { msg ->
+            RelayDialog(
+                onDismissRequest = { pendingRetryWatchdog = null },
+                title = stringResource(R.string.thread_retry_watchdog_title),
+                content = { Text(stringResource(R.string.thread_retry_watchdog_body)) },
+                confirmButton = {
+                    RelayPillButton(
+                        text = stringResource(R.string.thread_retry_watchdog_confirm),
+                        onClick = {
+                        val id = msg.id
+                        pendingRetryWatchdog = null
+                        viewModel.retry(id)
+                    },
+                    )
                 },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.thread_retry_watchdog_cancel),
-                    onClick = { pendingRetryWatchdog = null },
-                )
-            },
-        )
-    }
+                dismissButton = {
+                    RelayTextButton(
+                        text = stringResource(R.string.thread_retry_watchdog_cancel),
+                        onClick = { pendingRetryWatchdog = null },
+                    )
+                },
+            )
+        }
 
-    // v1.15.1 — DatePicker pour programmer un message. Date d'aujourd'hui min, pas de cap max.
-    // Round 32 — message step: the panel's Schedule row lands here when the
-    // composer draft is empty, so scheduling never needs a draft. The typed
-    // text becomes the body override for `scheduleSend`; dismissing clears
-    // it, like every other exit of this flow.
-    if (scheduleStep == "message") {
-        com.relay.sms.ui.components.ScheduleMessageDialog(
-            allowEmpty = state.pendingAttachments.isNotEmpty(),
-            onDismiss = {
-                scheduleStep = null
-                scheduledBodyOverride = null
-                scheduledRecurrence = null
-            },
-            onConfirm = { text ->
-                scheduledBodyOverride = text
-                scheduleStep = "presets"
-            },
-        )
-    }
-    // Round 33 — preset step (the desktop popup's radio list): four
-    // quick times, or "Pick a date and time" for the pickers below. A
-    // preset schedules straight away through the existing `scheduleSend`
-    // path, with the message step's body override when there is one.
-    if (scheduleStep == "presets") {
-        com.relay.sms.ui.components.SchedulePresetDialog(
-            onPresetSelected = { epoch, recurrence ->
-                scheduleStep = null
-                viewModel.scheduleSend(epoch, scheduledBodyOverride, recurrence)
-                scheduledBodyOverride = null
-                scheduledRecurrence = null
-            },
-            onPickCustom = { recurrence ->
-                scheduledRecurrence = recurrence
-                scheduleStep = "date"
-            },
-            onDismiss = {
-                scheduleStep = null
-                scheduledBodyOverride = null
-                scheduledRecurrence = null
-            },
-        )
-    }
-    if (scheduleStep == "date") {
-        val datePickerState = androidx.compose.material3.rememberDatePickerState(
-            initialSelectedDateMillis = System.currentTimeMillis(),
-        )
-        androidx.compose.material3.DatePickerDialog(
-            onDismissRequest = {
-                scheduleStep = null
-                scheduledBodyOverride = null
-                scheduledRecurrence = null
-            },
-            confirmButton = {
-                RelayPillButton(text = stringResource(R.string.action_continue), onClick = {
-                    val selected = datePickerState.selectedDateMillis
-                    if (selected != null) {
-                        scheduledEpochMidnight = selected
-                        scheduleStep = "time"
-                    } else {
+        // v1.15.1 — DatePicker pour programmer un message. Date d'aujourd'hui min, pas de cap max.
+        // Round 32 — message step: the panel's Schedule row lands here when the
+        // composer draft is empty, so scheduling never needs a draft. The typed
+        // text becomes the body override for `scheduleSend`; dismissing clears
+        // it, like every other exit of this flow.
+        if (scheduleStep == "message") {
+            com.relay.sms.ui.components.ScheduleMessageDialog(
+                allowEmpty = state.pendingAttachments.isNotEmpty(),
+                onDismiss = {
+                    scheduleStep = null
+                    scheduledBodyOverride = null
+                    scheduledRecurrence = null
+                },
+                onConfirm = { text ->
+                    scheduledBodyOverride = text
+                    scheduleStep = "presets"
+                },
+            )
+        }
+        // Round 33 — preset step (the desktop popup's radio list): four
+        // quick times, or "Pick a date and time" for the pickers below. A
+        // preset schedules straight away through the existing `scheduleSend`
+        // path, with the message step's body override when there is one.
+        if (scheduleStep == "presets") {
+            com.relay.sms.ui.components.SchedulePresetDialog(
+                onPresetSelected = { epoch, recurrence ->
+                    scheduleStep = null
+                    viewModel.scheduleSend(epoch, scheduledBodyOverride, recurrence)
+                    scheduledBodyOverride = null
+                    scheduledRecurrence = null
+                },
+                onPickCustom = { recurrence ->
+                    scheduledRecurrence = recurrence
+                    scheduleStep = "date"
+                },
+                onDismiss = {
+                    scheduleStep = null
+                    scheduledBodyOverride = null
+                    scheduledRecurrence = null
+                },
+            )
+        }
+        if (scheduleStep == "date") {
+            val datePickerState = androidx.compose.material3.rememberDatePickerState(
+                initialSelectedDateMillis = System.currentTimeMillis(),
+            )
+            androidx.compose.material3.DatePickerDialog(
+                onDismissRequest = {
+                    scheduleStep = null
+                    scheduledBodyOverride = null
+                    scheduledRecurrence = null
+                },
+                confirmButton = {
+                    RelayPillButton(text = stringResource(R.string.action_continue), onClick = {
+                        val selected = datePickerState.selectedDateMillis
+                        if (selected != null) {
+                            scheduledEpochMidnight = selected
+                            scheduleStep = "time"
+                        } else {
+                            scheduleStep = null
+                            scheduledBodyOverride = null
+                            scheduledRecurrence = null
+                        }
+                    })
+                },
+                dismissButton = {
+                    RelayTextButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = {
                         scheduleStep = null
                         scheduledBodyOverride = null
                         scheduledRecurrence = null
-                    }
-                })
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = {
-                    scheduleStep = null
-                    scheduledBodyOverride = null
-                    scheduledRecurrence = null
+                    },
+                    )
                 },
-                )
-            },
-            shape = RoundedCornerShape(28.dp),
-            tonalElevation = 0.dp,
-            colors = androidx.compose.material3.DatePickerDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ),
-        ) {
-            androidx.compose.material3.DatePicker(
-                state = datePickerState,
+                shape = RoundedCornerShape(28.dp),
+                tonalElevation = 0.dp,
                 colors = androidx.compose.material3.DatePickerDefaults.colors(
                     containerColor = MaterialTheme.colorScheme.surface,
-                    selectedDayContainerColor = brandBlue(),
-                    selectedDayContentColor = androidx.compose.ui.graphics.Color.White,
-                    todayDateBorderColor = brandBlue(),
-                    todayContentColor = brandBlue(),
-                    selectedYearContainerColor = brandBlue(),
-                    selectedYearContentColor = androidx.compose.ui.graphics.Color.White,
                 ),
-                title = {
-                    Text(
-                        stringResource(R.string.thread_schedule_date_title),
-                        modifier = Modifier.padding(start = 24.dp, top = 16.dp),
-                    )
-                },
-            )
-        }
-    }
-    // v1.15.1 — TimePicker (étape 2) : compose la date choisie + l'heure pour obtenir l'epoch.
-    // Round 33 — 12-hour with the AM/PM selector, not 24-hour: the
-    // schedule flow must offer AM/PM, like the desktop popup.
-    if (scheduleStep == "time") {
-        val timePickerState = androidx.compose.material3.rememberTimePickerState(
-            initialHour = 9,
-            initialMinute = 0,
-            is24Hour = false,
-        )
-        RelayDialog(
-            onDismissRequest = {
-                scheduleStep = null
-                scheduledBodyOverride = null
-                scheduledRecurrence = null
-            },
-            title = stringResource(R.string.thread_schedule_time_title),
-            content = {
-                androidx.compose.material3.TimePicker(
-                    state = timePickerState,
-                    colors = androidx.compose.material3.TimePickerDefaults.colors(
+            ) {
+                androidx.compose.material3.DatePicker(
+                    state = datePickerState,
+                    colors = androidx.compose.material3.DatePickerDefaults.colors(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        selectorColor = brandBlue(),
-                        clockDialSelectedContentColor = androidx.compose.ui.graphics.Color.White,
-                        periodSelectorSelectedContainerColor = brandBlue(),
-                        periodSelectorSelectedContentColor = androidx.compose.ui.graphics.Color.White,
+                        selectedDayContainerColor = brandBlue(),
+                        selectedDayContentColor = androidx.compose.ui.graphics.Color.White,
+                        todayDateBorderColor = brandBlue(),
+                        todayContentColor = brandBlue(),
+                        selectedYearContainerColor = brandBlue(),
+                        selectedYearContentColor = androidx.compose.ui.graphics.Color.White,
                     ),
-                )
-            },
-            confirmButton = {
-                RelayTextButton(text = stringResource(R.string.action_schedule), onClick = {
-                    // Combine date (millis at midnight UTC selon DatePicker) + heure/minute locales.
-                    // DatePicker retourne l'epoch UTC à 00:00 — on rajoute le décalage local pour
-                    // que l'heure choisie soit interprétée dans le fuseau de l'user.
-                    val cal = java.util.Calendar.getInstance()
-                    cal.timeInMillis = scheduledEpochMidnight
-                    cal.timeZone = java.util.TimeZone.getTimeZone("UTC")
-                    val year = cal.get(java.util.Calendar.YEAR)
-                    val month = cal.get(java.util.Calendar.MONTH)
-                    val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
-                    val localCal = java.util.Calendar.getInstance().apply {
-                        clear()
-                        set(year, month, day, timePickerState.hour, timePickerState.minute, 0)
-                        set(java.util.Calendar.MILLISECOND, 0)
-                    }
-                    val epochMs = localCal.timeInMillis
-                    scheduleStep = null
-                    // Round 32 — the override is consumed here (null on
-                    // the composer path, where the draft is scheduled)
-                    // and cleared, so a later flow never reuses it.
-                    viewModel.scheduleSend(epochMs, scheduledBodyOverride, scheduledRecurrence)
-                    scheduledBodyOverride = null
-                    scheduledRecurrence = null
-                    // v1.25.3 (audit L10) — « Programmer » et non « Continuer » : c'est l'étape
-                    // finale du sélecteur, elle valide l'envoi différé. `action_schedule`
-                    // existait déjà en FR et EN, simplement jamais référencée.
-                })
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = {
-                    scheduleStep = null
-                    scheduledBodyOverride = null
-                    scheduledRecurrence = null
-                },
-                )
-            },
-        )
-    }
-
-    // v1.3.11 (F4) — phone number actions dialog. Triggered from any bubble's
-    // [MessageTextWithLinks] (text body or attachment caption) through the
-    // [onPhoneClick] lambda built above.
-    pickingPhoneNumber?.let { number ->
-        com.relay.sms.ui.components.PhoneActionsDialog(
-            number = number,
-            onDismiss = { pickingPhoneNumber = null },
-            onSnack = { msg -> scope.launch { snackbarHost.showSnackbar(msg) } },
-        )
-    }
-
-    // v1.3.11 (F5) — forward bottom-sheet. The order of operations matters:
-    //   1. stageForward() posts the payload to IncomingShareHolder FIRST so it is in
-    //      place by the time the destination ThreadViewModel hydrates.
-    //   2. forwardingMessage is cleared BEFORE navigation so the sheet dismisses
-    //      cleanly even if the user backs out of the dest screen.
-    //   3. The caller's onForwardToConversation does pop+navigate so we don't stack a
-    //      new thread on top of the source thread (cleaner back behaviour).
-    forwardingMessages?.let { msgs ->
-        com.relay.sms.ui.components.ForwardMessageSheet(
-            currentConversationId = conversationId,
-            onDismiss = { forwardingMessages = null },
-            onPickConversation = { destId ->
-                // stageForward is suspend (HD reassembly / decrypt):
-                // await it BEFORE navigating so the destination
-                // thread consumes the real media, not an empty holder.
-                scope.launch {
-                    viewModel.stageForward(msgs)
-                    forwardingMessages = null
-                    selectedMessageIds = null
-                    onForwardToConversation(destId)
-                }
-            },
-            onPickNewContact = {
-                scope.launch {
-                    viewModel.stageForward(msgs)
-                    forwardingMessages = null
-                    selectedMessageIds = null
-                    onForwardToNewContact()
-                }
-            },
-        )
-    }
-
-    // Round 24 — the "+" reaction picker: the full emoji grid (all 484
-    // emojis, titled sections, search at the top) instead of the old
-    // 24-emoji quick-pick sheet with its "Other emoji" button and
-    // validate step. Tap reacts immediately; tapping the applied emoji
-    // again removes the reaction (the sheet applies [toggleReaction]
-    // and passes `null` for a removal — same toggle as the
-    // quick-reaction row and the desktop picker). Round 54 — only
-    // when the reaction is ours: tapping someone else's emoji is a
-    // no-op, and the sheet's header names the reactor.
-    pickingReactionFor?.let { msgId ->
-        val pickedMessage = state.messages.firstOrNull { it.id == msgId }
-        val existingReaction = pickedMessage?.reactionEmoji
-        // Round 54 — who reacted, for the sheet's header line: our own
-        // reaction reads "you"; a peer's reads their contact name when
-        // known (memberNames, else the 1:1 thread's display name), else
-        // the number. Unknown owner → no header line.
-        val reactedByLabel = pickedMessage?.reactionEmoji?.let { emoji ->
-            val name = when {
-                pickedMessage.reactionIsOwn -> stringResource(R.string.chat_you)
-                pickedMessage.reactionByAddress != null ->
-                    state.memberNames[pickedMessage.reactionByAddress]
-                        ?: if (state.conversation?.isGroup == false) {
-                            state.conversation?.displayName
-                        } else {
-                            null
-                        }
-                        ?: pickedMessage.reactionByAddress
-                else -> null
-            }
-            name?.let { stringResource(R.string.reaction_picker_reacted_by, emoji, it) }
-        }
-        com.relay.sms.ui.components.ReactionEmojiPickerSheet(
-            currentReaction = existingReaction,
-            isOwnReaction = pickedMessage?.reactionIsOwn == true,
-            reactedByLabel = reactedByLabel,
-            onPicked = { emoji ->
-                viewModel.setReaction(msgId, emoji)
-                pickingReactionFor = null
-            },
-            onDismiss = { pickingReactionFor = null },
-        )
-    }
-    pendingDelete?.let { msg ->
-        // E2E edit/delete — Delete opens the scope choice:
-        // Delete for me always, Delete for everyone only on an
-        // eligible message (never a disabled teaser). The dialog
-        // is the confirmation, as the old confirm dialog was.
-        MessageDeleteDialog(
-            canDeleteForEveryone = if (pendingDeleteGroup.isEmpty()) {
-                msg.isE2eDeleteForEveryoneEligible()
-            } else {
-                // Grouped HD: every member transfer must be
-                // eligible, or the group keeps Delete for me.
-                pendingDeleteGroup.all { (memberId, _) ->
-                    state.messages.firstOrNull { it.id == memberId }
-                        ?.isE2eDeleteForEveryoneEligible() == true
-                }
-            },
-            onDeleteForMe = {
-                if (pendingDeleteGroup.isNotEmpty()) {
-                    viewModel.deleteChunkedGroup(pendingDeleteGroup)
-                } else {
-                    viewModel.deleteMessage(msg.id, pendingDeleteTransferIds)
-                }
-                pendingDelete = null
-                pendingDeleteTransferIds = emptySet()
-                pendingDeleteGroup = emptyList()
-                selectedMessageIds = null
-            },
-            onDeleteForEveryone = {
-                if (pendingDeleteGroup.isNotEmpty()) {
-                    viewModel.deleteChunkedGroupForEveryone(
-                        pendingDeleteGroup.map { it.first },
-                        pendingDeleteGroup.flatMap { it.second }.toSet(),
-                    )
-                } else {
-                    viewModel.deleteMessageForEveryone(msg.id, pendingDeleteTransferIds)
-                }
-                pendingDelete = null
-                pendingDeleteTransferIds = emptySet()
-                pendingDeleteGroup = emptyList()
-                selectedMessageIds = null
-            },
-            onDismiss = {
-                pendingDelete = null
-                pendingDeleteTransferIds = emptySet()
-                pendingDeleteGroup = emptyList()
-            },
-        )
-    }
-    // Round 17 — unpin confirmation (menu Unpin + banner X): a stray tap
-    // must not drop the pin. Orange, not red — unpinning undoes with one
-    // tap (re-pin), like blocking.
-    pendingUnpin?.let { msg ->
-        DestructiveConfirmDialog(
-            title = stringResource(R.string.action_unpin),
-            message = stringResource(R.string.thread_confirm_unpin_message),
-            confirmLabel = stringResource(R.string.action_unpin),
-            confirmColor = com.relay.sms.ui.theme.BrandBlocked,
-            onConfirm = {
-                viewModel.togglePin(msg.id)
-                pendingUnpin = null
-            },
-            onDismiss = { pendingUnpin = null },
-        )
-    }
-
-    if (attachmentSheetOpen) {
-        AttachmentPickerSheet(
-            onDismiss = { attachmentSheetOpen = false },
-            onAttachmentPicked = { uri, kind ->
-                viewModel.onAttachmentPicked(uri, kind)
-            },
-            onPhotosPicked = { uris -> viewModel.onAttachmentsPicked(uris) },
-        )
-    }
-
-    // Attachment confirmation dialog — v1.2.1 UX fix. The picker drops the file into the
-    // staging slot, and the user explicitly validates here before any MMS dispatch. Cancel
-    // deletes the cached copy.
-    // v1.3.4 — le dialog modal `pendingAttachment` (v1.2.1) est SUPPRIMÉ au profit
-    // d'une bande staging dans le composer (cf. `PendingAttachmentsBar` ci-dessous,
-    // affichée dans `bottomBar` au-dessus du champ texte). L'utilisateur empile autant
-    // de PJ qu'il veut, écrit éventuellement du texte, et tape Envoyer une seule fois
-    // pour tout dispatcher en 1 MMS multipart.
-
-    // Details side panel (replaces the old stats dialog): big avatar,
-    // action rows, group members, and the Photos / Videos / Files tabs.
-    // The panel keeps its own media ViewModel; everything else here is
-    // the same flows the old overflow menu wired.
-    if (detailsPanelOpen) {
-        val detailsConversation = state.conversation
-        if (detailsConversation != null) {
-            com.relay.sms.ui.screens.details.ConversationDetailsPanel(
-                conversation = detailsConversation,
-                title = title,
-                subtitleNumber = headerSubtitleNumber,
-                // Round 43 — the panel's 96dp header avatar gets the
-                // best available photo (full-size when the contact
-                // has one — the thumbnail pixelates at that size).
-                contactPhotoUri = state.contactPhotoLargeUri,
-                // E2E — the encryption row: 1:1 threads only
-                // (groups have no single peer). Gap 7 — the state
-                // is the hub-synced one from the mirrored peer
-                // store, so a linked device shows it too: the
-                // tablet never probes or holds identity keys
-                // (display-only). Null = no row. Round 49: the
-                // GROUP encryption row rides the actions bundle
-                // below (the panel is at the 20-parameter cap).
-                e2ePeerState = state.e2ePeerState.takeIf {
-                    !detailsConversation.isGroup
-                },
-                e2eVerified = state.e2eVerified,
-                onOpenE2eVerification = {
-                    e2ePeerAddress?.let { e2eVerificationTarget = it to title }
-                },
-                // Round 41 — manual probe retry from the Details
-                // panel: one probe now, bypassing the budget.
-                onRetryE2eProbe = { viewModel.retryE2eProbe() },
-                isUnknownContact = !detailsConversation.isGroup &&
-                    detailsConversation.displayName == null &&
-                    state.peerDisplayName == null,
-                memberNames = state.memberNames,
-                memberPhotos = state.memberPhotos,
-                showAddToContacts = !detailsConversation.isGroup &&
-                    !state.hasContact && !state.isClientMode,
-                showEditContact = !detailsConversation.isGroup &&
-                    state.hasContact && !state.isClientMode,
-                // Round 32 — Schedule is always available from the
-                // panel: with an empty draft the flow opens its
-                // message step first, so there is never "nothing to
-                // schedule". (The composer's own button keeps its
-                // draft-or-attachment gate — it has no message step.)
-                canSchedule = true,
-                canExport = state.messages.isNotEmpty(),
-                isExporting = state.isExporting,
-                actions = com.relay.sms.ui.screens.details.ConversationDetailsActions(
-                    onSchedule = {
-                        // Draft non-blank: straight to the preset
-                        // times. Blank: type the message first, then
-                        // the presets (a preset schedules it, "Pick a
-                        // date and time" opens the pickers).
-                        scheduleStep = if (state.draft.isNotBlank()) "presets" else "message"
-                    },
-                    onExportPdf = { viewModel.exportToPdf() },
-                    onChatColors = { appearanceOpen = true },
-                    onToggleMute = { viewModel.toggleMute() },
-                    onBlock = {
-                        if (state.conversation?.groupBlockedAt != null) {
-                            detailsPanelOpen = false
-                            viewModel.unblockPlainGroup()
-                        } else {
-                            askBlock = true
-                        }
-                    },
-                    // Client mode C3 — Schedule and Block are wired
-                    // on a linked device (wire frames); Delete stays
-                    // hidden (no delete frame at all). Round 72 —
-                    // Rename is wired too now (the
-                    // `rename_conversation` frame).
-                    onDelete = if (state.isClientMode) {
-                        null
-                    } else {
-                        { askDelete = true }
-                    },
-                    onRename = { renameOpen = true },
-                    onCreateContact = { viewModel.requestCreateContact() },
-                    onAddContact = { viewModel.requestAddContact() },
-                    onEditContact = { viewModel.requestEditContact() },
-                    onMemberClick = { addr -> viewModel.openMemberContact(addr) },
-                    // v1.12.0 — vault row, hidden in PanicDecoy.
-                    onMoveVault = if (state.isPanicDecoy) {
-                        null
-                    } else {
-                        {
-                            viewModel.moveCurrentConversationToVault(
-                                intoVault = state.conversation?.inVault != true,
-                            )
-                        }
-                    },
-                    // The panel only changes the avatar — the bubble
-                    // colour AND gradient pass through untouched.
-                    onSetAvatar = { uri ->
-                        viewModel.setAppearance(
-                            state.conversation?.bubbleColorArgb,
-                            uri,
-                            state.conversation?.bubbleGradientId,
+                    title = {
+                        Text(
+                            stringResource(R.string.thread_schedule_date_title),
+                            modifier = Modifier.padding(start = 24.dp, top = 16.dp),
                         )
                     },
-                    // Round 45 — the regular-SMS handshake retry,
-                    // in the encryption box's expanded area.
-                    onRetryE2eProbeViaSms = { viewModel.retryE2eProbeViaSms() },
-                    hasDecryptFailed = state.messages.any { it.decryptFailed },
-                    // Round 49 — the group encryption row (design
-                    // §13): group threads only (1:1 threads use
-                    // the peer-state row above). Gap 7 — the state
-                    // is the hub-synced one from the mirrored group
+                )
+            }
+        }
+        // v1.15.1 — TimePicker (étape 2) : compose la date choisie + l'heure pour obtenir l'epoch.
+        // Round 33 — 12-hour with the AM/PM selector, not 24-hour: the
+        // schedule flow must offer AM/PM, like the desktop popup.
+        if (scheduleStep == "time") {
+            val timePickerState = androidx.compose.material3.rememberTimePickerState(
+                initialHour = 9,
+                initialMinute = 0,
+                is24Hour = false,
+            )
+            RelayDialog(
+                onDismissRequest = {
+                    scheduleStep = null
+                    scheduledBodyOverride = null
+                    scheduledRecurrence = null
+                },
+                title = stringResource(R.string.thread_schedule_time_title),
+                content = {
+                    androidx.compose.material3.TimePicker(
+                        state = timePickerState,
+                        colors = androidx.compose.material3.TimePickerDefaults.colors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            selectorColor = brandBlue(),
+                            clockDialSelectedContentColor = androidx.compose.ui.graphics.Color.White,
+                            periodSelectorSelectedContainerColor = brandBlue(),
+                            periodSelectorSelectedContentColor = androidx.compose.ui.graphics.Color.White,
+                        ),
+                    )
+                },
+                confirmButton = {
+                    RelayTextButton(text = stringResource(R.string.action_schedule), onClick = {
+                        // Combine date (millis at midnight UTC selon DatePicker) + heure/minute locales.
+                        // DatePicker retourne l'epoch UTC à 00:00 — on rajoute le décalage local pour
+                        // que l'heure choisie soit interprétée dans le fuseau de l'user.
+                        val cal = java.util.Calendar.getInstance()
+                        cal.timeInMillis = scheduledEpochMidnight
+                        cal.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        val year = cal.get(java.util.Calendar.YEAR)
+                        val month = cal.get(java.util.Calendar.MONTH)
+                        val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
+                        val localCal = java.util.Calendar.getInstance().apply {
+                            clear()
+                            set(year, month, day, timePickerState.hour, timePickerState.minute, 0)
+                            set(java.util.Calendar.MILLISECOND, 0)
+                        }
+                        val epochMs = localCal.timeInMillis
+                        scheduleStep = null
+                        // Round 32 — the override is consumed here (null on
+                        // the composer path, where the draft is scheduled)
+                        // and cleared, so a later flow never reuses it.
+                        viewModel.scheduleSend(epochMs, scheduledBodyOverride, scheduledRecurrence)
+                        scheduledBodyOverride = null
+                        scheduledRecurrence = null
+                        // v1.25.3 (audit L10) — « Programmer » et non « Continuer » : c'est l'étape
+                        // finale du sélecteur, elle valide l'envoi différé. `action_schedule`
+                        // existait déjà en FR et EN, simplement jamais référencée.
+                    })
+                },
+                dismissButton = {
+                    RelayTextButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = {
+                        scheduleStep = null
+                        scheduledBodyOverride = null
+                        scheduledRecurrence = null
+                    },
+                    )
+                },
+            )
+        }
+
+        // v1.3.11 (F4) — phone number actions dialog. Triggered from any bubble's
+        // [MessageTextWithLinks] (text body or attachment caption) through the
+        // [onPhoneClick] lambda built above.
+        pickingPhoneNumber?.let { number ->
+            com.relay.sms.ui.components.PhoneActionsDialog(
+                number = number,
+                onDismiss = { pickingPhoneNumber = null },
+                onSnack = { msg -> scope.launch { snackbarHost.showSnackbar(msg) } },
+            )
+        }
+
+        // v1.3.11 (F5) — forward bottom-sheet. The order of operations matters:
+        //   1. stageForward() posts the payload to IncomingShareHolder FIRST so it is in
+        //      place by the time the destination ThreadViewModel hydrates.
+        //   2. forwardingMessage is cleared BEFORE navigation so the sheet dismisses
+        //      cleanly even if the user backs out of the dest screen.
+        //   3. The caller's onForwardToConversation does pop+navigate so we don't stack a
+        //      new thread on top of the source thread (cleaner back behaviour).
+        forwardingMessages?.let { msgs ->
+            com.relay.sms.ui.components.ForwardMessageSheet(
+                currentConversationId = conversationId,
+                onDismiss = { forwardingMessages = null },
+                onPickConversation = { destId ->
+                    // stageForward is suspend (HD reassembly / decrypt):
+                    // await it BEFORE navigating so the destination
+                    // thread consumes the real media, not an empty holder.
+                    scope.launch {
+                        viewModel.stageForward(msgs)
+                        forwardingMessages = null
+                        selectedMessageIds = null
+                        onForwardToConversation(destId)
+                    }
+                },
+                onPickNewContact = {
+                    scope.launch {
+                        viewModel.stageForward(msgs)
+                        forwardingMessages = null
+                        selectedMessageIds = null
+                        onForwardToNewContact()
+                    }
+                },
+            )
+        }
+
+        // Round 24 — the "+" reaction picker: the full emoji grid (all 484
+        // emojis, titled sections, search at the top) instead of the old
+        // 24-emoji quick-pick sheet with its "Other emoji" button and
+        // validate step. Tap reacts immediately; tapping the applied emoji
+        // again removes the reaction (the sheet applies [toggleReaction]
+        // and passes `null` for a removal — same toggle as the
+        // quick-reaction row and the desktop picker). Round 54 — only
+        // when the reaction is ours: tapping someone else's emoji is a
+        // no-op, and the sheet's header names the reactor.
+        pickingReactionFor?.let { msgId ->
+            val pickedMessage = state.messages.firstOrNull { it.id == msgId }
+            val existingReaction = pickedMessage?.reactionEmoji
+            // Round 54 — who reacted, for the sheet's header line: our own
+            // reaction reads "you"; a peer's reads their contact name when
+            // known (memberNames, else the 1:1 thread's display name), else
+            // the number. Unknown owner → no header line.
+            val reactedByLabel = pickedMessage?.reactionEmoji?.let { emoji ->
+                val name = when {
+                    pickedMessage.reactionIsOwn -> stringResource(R.string.chat_you)
+                    pickedMessage.reactionByAddress != null ->
+                        state.memberNames[pickedMessage.reactionByAddress]
+                            ?: if (state.conversation?.isGroup == false) {
+                                state.conversation?.displayName
+                            } else {
+                                null
+                            }
+                            ?: pickedMessage.reactionByAddress
+                    else -> null
+                }
+                name?.let { stringResource(R.string.reaction_picker_reacted_by, emoji, it) }
+            }
+            com.relay.sms.ui.components.ReactionEmojiPickerSheet(
+                currentReaction = existingReaction,
+                isOwnReaction = pickedMessage?.reactionIsOwn == true,
+                reactedByLabel = reactedByLabel,
+                onPicked = { emoji ->
+                    viewModel.setReaction(msgId, emoji)
+                    pickingReactionFor = null
+                },
+                onDismiss = { pickingReactionFor = null },
+            )
+        }
+        pendingDelete?.let { msg ->
+            // E2E edit/delete — Delete opens the scope choice:
+            // Delete for me always, Delete for everyone only on an
+            // eligible message (never a disabled teaser). The dialog
+            // is the confirmation, as the old confirm dialog was.
+            MessageDeleteDialog(
+                canDeleteForEveryone = if (pendingDeleteGroup.isEmpty()) {
+                    msg.isE2eDeleteForEveryoneEligible()
+                } else {
+                    // Grouped HD: every member transfer must be
+                    // eligible, or the group keeps Delete for me.
+                    pendingDeleteGroup.all { (memberId, _) ->
+                        state.messages.firstOrNull { it.id == memberId }
+                            ?.isE2eDeleteForEveryoneEligible() == true
+                    }
+                },
+                onDeleteForMe = {
+                    if (pendingDeleteGroup.isNotEmpty()) {
+                        viewModel.deleteChunkedGroup(pendingDeleteGroup)
+                    } else {
+                        viewModel.deleteMessage(msg.id, pendingDeleteTransferIds)
+                    }
+                    pendingDelete = null
+                    pendingDeleteTransferIds = emptySet()
+                    pendingDeleteGroup = emptyList()
+                    selectedMessageIds = null
+                },
+                onDeleteForEveryone = {
+                    if (pendingDeleteGroup.isNotEmpty()) {
+                        viewModel.deleteChunkedGroupForEveryone(
+                            pendingDeleteGroup.map { it.first },
+                            pendingDeleteGroup.flatMap { it.second }.toSet(),
+                        )
+                    } else {
+                        viewModel.deleteMessageForEveryone(msg.id, pendingDeleteTransferIds)
+                    }
+                    pendingDelete = null
+                    pendingDeleteTransferIds = emptySet()
+                    pendingDeleteGroup = emptyList()
+                    selectedMessageIds = null
+                },
+                onDismiss = {
+                    pendingDelete = null
+                    pendingDeleteTransferIds = emptySet()
+                    pendingDeleteGroup = emptyList()
+                },
+            )
+        }
+        // Round 17 — unpin confirmation (menu Unpin + banner X): a stray tap
+        // must not drop the pin. Orange, not red — unpinning undoes with one
+        // tap (re-pin), like blocking.
+        pendingUnpin?.let { msg ->
+            DestructiveConfirmDialog(
+                title = stringResource(R.string.action_unpin),
+                message = stringResource(R.string.thread_confirm_unpin_message),
+                confirmLabel = stringResource(R.string.action_unpin),
+                confirmColor = com.relay.sms.ui.theme.BrandBlocked,
+                onConfirm = {
+                    viewModel.togglePin(msg.id)
+                    pendingUnpin = null
+                },
+                onDismiss = { pendingUnpin = null },
+            )
+        }
+
+        if (attachmentSheetOpen) {
+            AttachmentPickerSheet(
+                onDismiss = { attachmentSheetOpen = false },
+                onAttachmentPicked = { uri, kind ->
+                    viewModel.onAttachmentPicked(uri, kind)
+                },
+                onPhotosPicked = { uris -> viewModel.onAttachmentsPicked(uris) },
+            )
+        }
+
+        // Attachment confirmation dialog — v1.2.1 UX fix. The picker drops the file into the
+        // staging slot, and the user explicitly validates here before any MMS dispatch. Cancel
+        // deletes the cached copy.
+        // v1.3.4 — le dialog modal `pendingAttachment` (v1.2.1) est SUPPRIMÉ au profit
+        // d'une bande staging dans le composer (cf. `PendingAttachmentsBar` ci-dessous,
+        // affichée dans `bottomBar` au-dessus du champ texte). L'utilisateur empile autant
+        // de PJ qu'il veut, écrit éventuellement du texte, et tape Envoyer une seule fois
+        // pour tout dispatcher en 1 MMS multipart.
+
+        // Details side panel (replaces the old stats dialog): big avatar,
+        // action rows, group members, and the Photos / Videos / Files tabs.
+        // The panel keeps its own media ViewModel; everything else here is
+        // the same flows the old overflow menu wired.
+        if (detailsPanelOpen) {
+            val detailsConversation = state.conversation
+            if (detailsConversation != null) {
+                com.relay.sms.ui.screens.details.ConversationDetailsPanel(
+                    conversation = detailsConversation,
+                    title = title,
+                    subtitleNumber = headerSubtitleNumber,
+                    // Round 43 — the panel's 96dp header avatar gets the
+                    // best available photo (full-size when the contact
+                    // has one — the thumbnail pixelates at that size).
+                    contactPhotoUri = state.contactPhotoLargeUri,
+                    // E2E — the encryption row: 1:1 threads only
+                    // (groups have no single peer). Gap 7 — the state
+                    // is the hub-synced one from the mirrored peer
                     // store, so a linked device shows it too: the
                     // tablet never probes or holds identity keys
-                    // (display-only). Null = no row.
-                    e2eGroupState = state.e2eGroupState.takeIf {
-                        detailsConversation.isGroup
+                    // (display-only). Null = no row. Round 49: the
+                    // GROUP encryption row rides the actions bundle
+                    // below (the panel is at the 20-parameter cap).
+                    e2ePeerState = state.e2ePeerState.takeIf {
+                        !detailsConversation.isGroup
                     },
-                    // E2E groups — the per-member labels + safety
-                    // tap for the Members rows (hub peer rows, or
-                    // the hub mirror on a linked device).
-                    memberE2eLabels = state.e2eMemberLabels,
-                    onMemberSafetyClick = { addr ->
-                        e2eVerificationTarget = addr to (
-                            state.memberNames[addr]
-                                ?: addr.formatPhoneNumberForDisplay()
-                            )
+                    e2eVerified = state.e2eVerified,
+                    onOpenE2eVerification = {
+                        e2ePeerAddress?.let { e2eVerificationTarget = it to title }
                     },
-                    // Details action row: Email only with an
-                    // address; Call reuses the header path;
-                    // Share hands over the vCard; Add starts a
-                    // new group with this thread's participant(s)
-                    // preselected (SMS cannot add to a thread).
-                    contactEmail = state.contactEmails.firstOrNull(),
-                    onCall = callCurrentContact,
-                    onEmail = {
-                        val email = state.contactEmails.firstOrNull()
-                        val opened = email != null && runCatching {
-                            context.startActivity(SmartActionIntents.emailIntent(email))
-                            true
-                        }.getOrDefault(false)
-                        if (!opened) {
-                            scope.launch { snackbarHost.showSnackbar(noAppLabel) }
-                        }
-                    },
-                    onShareContact = {
-                        val number = state.conversation?.addresses
-                            ?.firstOrNull()?.raw.orEmpty()
-                        scope.launch {
-                            val shared = com.relay.sms.ui.screens.details.shareContact(
-                                context = context,
-                                displayName = state.contactName ?: title,
-                                number = number,
-                                emails = state.contactEmails,
-                                contactId = state.contactId
-                                    .takeIf { !state.isClientMode },
-                                chooserTitle = detailsShareLabel,
-                            )
-                            if (!shared) {
-                                snackbarHost.showSnackbar(detailsShareFailedLabel)
+                    // Round 41 — manual probe retry from the Details
+                    // panel: one probe now, bypassing the budget.
+                    onRetryE2eProbe = { viewModel.retryE2eProbe() },
+                    isUnknownContact = !detailsConversation.isGroup &&
+                        detailsConversation.displayName == null &&
+                        state.peerDisplayName == null,
+                    memberNames = state.memberNames,
+                    memberPhotos = state.memberPhotos,
+                    showAddToContacts = !detailsConversation.isGroup &&
+                        !state.hasContact && !state.isClientMode,
+                    showEditContact = !detailsConversation.isGroup &&
+                        state.hasContact && !state.isClientMode,
+                    // Round 32 — Schedule is always available from the
+                    // panel: with an empty draft the flow opens its
+                    // message step first, so there is never "nothing to
+                    // schedule". (The composer's own button keeps its
+                    // draft-or-attachment gate — it has no message step.)
+                    canSchedule = true,
+                    canExport = state.messages.isNotEmpty(),
+                    isExporting = state.isExporting,
+                    actions = com.relay.sms.ui.screens.details.ConversationDetailsActions(
+                        onSchedule = {
+                            // Draft non-blank: straight to the preset
+                            // times. Blank: type the message first, then
+                            // the presets (a preset schedules it, "Pick a
+                            // date and time" opens the pickers).
+                            scheduleStep = if (state.draft.isNotBlank()) "presets" else "message"
+                        },
+                        onExportPdf = { viewModel.exportToPdf() },
+                        onChatColors = { appearanceOpen = true },
+                        onToggleMute = { viewModel.toggleMute() },
+                        onBlock = {
+                            if (state.conversation?.groupBlockedAt != null) {
+                                detailsPanelOpen = false
+                                viewModel.unblockPlainGroup()
+                            } else {
+                                askBlock = true
                             }
-                        }
-                    },
-                    onAddToGroup = {
-                        val participants = state.conversation?.addresses
-                            ?.map { it.raw }?.distinct().orEmpty()
-                        if (participants.isNotEmpty()) {
+                        },
+                        // Client mode C3 — Schedule and Block are wired
+                        // on a linked device (wire frames); Delete stays
+                        // hidden (no delete frame at all). Round 72 —
+                        // Rename is wired too now (the
+                        // `rename_conversation` frame).
+                        onDelete = if (state.isClientMode) {
+                            null
+                        } else {
+                            { askDelete = true }
+                        },
+                        onRename = { renameOpen = true },
+                        onCreateContact = { viewModel.requestCreateContact() },
+                        onAddContact = { viewModel.requestAddContact() },
+                        onEditContact = { viewModel.requestEditContact() },
+                        onMemberClick = { addr -> viewModel.openMemberContact(addr) },
+                        // v1.12.0 — vault row, hidden in PanicDecoy.
+                        onMoveVault = if (state.isPanicDecoy) {
+                            null
+                        } else {
+                            {
+                                viewModel.moveCurrentConversationToVault(
+                                    intoVault = state.conversation?.inVault != true,
+                                )
+                            }
+                        },
+                        // The panel only changes the avatar — the bubble
+                        // colour AND gradient pass through untouched.
+                        onSetAvatar = { uri ->
+                            viewModel.setAppearance(
+                                state.conversation?.bubbleColorArgb,
+                                uri,
+                                state.conversation?.bubbleGradientId,
+                            )
+                        },
+                        // Round 45 — the regular-SMS handshake retry,
+                        // in the encryption box's expanded area.
+                        onRetryE2eProbeViaSms = { viewModel.retryE2eProbeViaSms() },
+                        hasDecryptFailed = state.messages.any { it.decryptFailed },
+                        // Round 49 — the group encryption row (design
+                        // §13): group threads only (1:1 threads use
+                        // the peer-state row above). Gap 7 — the state
+                        // is the hub-synced one from the mirrored group
+                        // store, so a linked device shows it too: the
+                        // tablet never probes or holds identity keys
+                        // (display-only). Null = no row.
+                        e2eGroupState = state.e2eGroupState.takeIf {
+                            detailsConversation.isGroup
+                        },
+                        // E2E groups — the per-member labels + safety
+                        // tap for the Members rows (hub peer rows, or
+                        // the hub mirror on a linked device).
+                        memberE2eLabels = state.e2eMemberLabels,
+                        onMemberSafetyClick = { addr ->
+                            e2eVerificationTarget = addr to (
+                                state.memberNames[addr]
+                                    ?: addr.formatPhoneNumberForDisplay()
+                                )
+                        },
+                        // Details action row: Email only with an
+                        // address; Call reuses the header path;
+                        // Share hands over the vCard; Add starts a
+                        // new group with this thread's participant(s)
+                        // preselected (SMS cannot add to a thread).
+                        contactEmail = state.contactEmails.firstOrNull(),
+                        onCall = callCurrentContact,
+                        onEmail = {
+                            val email = state.contactEmails.firstOrNull()
+                            val opened = email != null && runCatching {
+                                context.startActivity(SmartActionIntents.emailIntent(email))
+                                true
+                            }.getOrDefault(false)
+                            if (!opened) {
+                                scope.launch { snackbarHost.showSnackbar(noAppLabel) }
+                            }
+                        },
+                        onShareContact = {
+                            val number = state.conversation?.addresses
+                                ?.firstOrNull()?.raw.orEmpty()
+                            scope.launch {
+                                val shared = com.relay.sms.ui.screens.details.shareContact(
+                                    context = context,
+                                    displayName = state.contactName ?: title,
+                                    number = number,
+                                    emails = state.contactEmails,
+                                    contactId = state.contactId
+                                        .takeIf { !state.isClientMode },
+                                    chooserTitle = detailsShareLabel,
+                                )
+                                if (!shared) {
+                                    snackbarHost.showSnackbar(detailsShareFailedLabel)
+                                }
+                            }
+                        },
+                        onAddToGroup = {
+                            val participants = state.conversation?.addresses
+                                ?.map { it.raw }?.distinct().orEmpty()
+                            if (participants.isNotEmpty()) {
+                                detailsPanelOpen = false
+                                onAddToGroup(participants)
+                            }
+                        },
+                        onInviteGroup = {
                             detailsPanelOpen = false
-                            onAddToGroup(participants)
-                        }
-                    },
-                    onInviteGroup = {
-                        detailsPanelOpen = false
-                        viewModel.stageGroupInviteInComposer()
-                        scope.launch {
-                            delay(250)
-                            runCatching { composerFocusRequester.requestFocus() }
-                        }
-                    },
-                    onLeaveGroup = {
-                        detailsPanelOpen = false
-                        askLeave = true
-                    },
-                    // Disappearing messages — the row above
-                    // Schedule, subtitle = the current timer.
-                    // Shown on a linked device too (the subtitle
-                    // is the hub's synced timer and the picker
-                    // sends the pick to the hub); hidden only
-                    // in an ended group (read-only).
-                    disappearingDurationMs = detailsConversation.disappearingTimerMs,
-                    onDisappearingMessages = if (groupEnded) {
-                        null
+                            viewModel.stageGroupInviteInComposer()
+                            scope.launch {
+                                delay(250)
+                                runCatching { composerFocusRequester.requestFocus() }
+                            }
+                        },
+                        onLeaveGroup = {
+                            detailsPanelOpen = false
+                            askLeave = true
+                        },
+                        // Disappearing messages — the row above
+                        // Schedule, subtitle = the current timer.
+                        // Shown on a linked device too (the subtitle
+                        // is the hub's synced timer and the picker
+                        // sends the pick to the hub); hidden only
+                        // in an ended group (read-only).
+                        disappearingDurationMs = detailsConversation.disappearingTimerMs,
+                        onDisappearingMessages = if (groupEnded) {
+                            null
+                        } else {
+                            { disappearingPickerOpen = true }
+                        },
+                    ),
+                    onDismiss = { detailsPanelOpen = false },
+                )
+            }
+        }
+        // E2E — the safety-number verification sheet: opened from the
+        // details-panel encryption row, a key-change notice, or an
+        // encrypted group member's label. The target carries whose
+        // number it is (the 1:1 peer or that member).
+        e2eVerificationTarget?.let { (e2eAddress, e2eName) ->
+            E2eVerificationSheet(
+                address = e2eAddress,
+                contactName = e2eName,
+                onDismissRequest = { e2eVerificationTarget = null },
+            )
+        }
+        // Round 55 — the first-map-tap sheet: choosing a provider saves it
+        // and opens the pending map with it; dismissing opens the pending
+        // map with the current provider and never re-prompts.
+        val pendingMapRequest = pendingMapOpen
+        if (pendingMapRequest != null) {
+            MapProviderSheet(
+                current = state.mapsProvider,
+                onSelect = { provider ->
+                    viewModel.setMapsProvider(provider)
+                    pendingMapOpen = null
+                    if (!executeMapOpen(pendingMapRequest, provider)) {
+                        scope.launch { snackbarHost.showSnackbar(noAppLabel) }
+                    }
+                },
+                onDismiss = {
+                    viewModel.markMapsProviderAsked()
+                    pendingMapOpen = null
+                    if (!executeMapOpen(pendingMapRequest, state.mapsProvider)) {
+                        scope.launch { snackbarHost.showSnackbar(noAppLabel) }
+                    }
+                },
+            )
+        }
+        // Disappearing messages — the duration picker from the
+        // Details row. Off applies at once; a duration applies at
+        // once in an encrypted conversation (both sides move
+        // together), and warns first in a not-encrypted one (local
+        // deletion only — the warning below). On a linked device
+        // the same picker and warning run here, and the confirmed
+        // pick goes to the hub instead of applying locally.
+        if (disappearingPickerOpen) {
+            DisappearingMessagesDialog(
+                currentTimerMs = state.conversation?.disappearingTimerMs,
+                onPick = { pickedMs ->
+                    disappearingPickerOpen = false
+                    if (disappearingWarningNeeded(pickedMs, disappearingEncrypted)) {
+                        pendingDisappearingWarningMs = pickedMs
                     } else {
-                        { disappearingPickerOpen = true }
-                    },
-                ),
-                onDismiss = { detailsPanelOpen = false },
+                        viewModel.setDisappearingDuration(pickedMs, disappearingEncrypted)
+                    }
+                },
+                onDismiss = { disappearingPickerOpen = false },
+            )
+        }
+        // Disappearing messages — the not-encrypted warning: turning
+        // a timer on here only deletes on this device, their copies
+        // stay. Confirm applies it locally (on a linked device the
+        // confirmed pick goes to the hub, which applies it
+        // local-only there); cancel keeps the old timer untouched.
+        pendingDisappearingWarningMs?.let { pickedMs ->
+            RelayDialog(
+                onDismissRequest = { pendingDisappearingWarningMs = null },
+                title = stringResource(R.string.details_disappearing_warning_title),
+                content = {
+                    Text(
+                        stringResource(
+                            if (state.conversation?.isGroup == true) {
+                                R.string.details_disappearing_warning_group_body
+                            } else {
+                                R.string.details_disappearing_warning_body
+                            },
+                        ),
+                    )
+                },
+                confirmButton = {
+                    RelayPillButton(
+                        text = stringResource(R.string.details_disappearing_turn_on),
+                        onClick = {
+                            pendingDisappearingWarningMs = null
+                            viewModel.setDisappearingDuration(pickedMs, encrypted = false)
+                        },
+                    )
+                },
+                dismissButton = {
+                    RelayTextButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = { pendingDisappearingWarningMs = null },
+                    )
+                },
+            )
+        }
+        // Disappearing messages — the encrypted change was refused
+        // because the peer (or a member) has not updated yet. Nothing
+        // changed locally; the dialog says so.
+        if (disappearingUpdateNeededOpen) {
+            RelayDialog(
+                onDismissRequest = { disappearingUpdateNeededOpen = false },
+                title = stringResource(R.string.details_disappearing_update_needed_title),
+                content = {
+                    Text(stringResource(R.string.details_disappearing_update_needed_body))
+                },
+                confirmButton = {
+                    RelayPillButton(
+                        text = stringResource(R.string.action_close),
+                        onClick = { disappearingUpdateNeededOpen = false },
+                    )
+                },
+            )
+        }
+        // Disappearing messages — the encrypted change could not be
+        // sent. Nothing changed locally; the dialog says so.
+        if (disappearingFailedOpen) {
+            RelayDialog(
+                onDismissRequest = { disappearingFailedOpen = false },
+                title = stringResource(R.string.details_disappearing_messages),
+                content = {
+                    Text(stringResource(R.string.details_disappearing_failed_body))
+                },
+                confirmButton = {
+                    RelayPillButton(
+                        text = stringResource(R.string.action_close),
+                        onClick = { disappearingFailedOpen = false },
+                    )
+                },
+            )
+        }
+        // v1.11.0 — Sujet 5 apparence : dialog couleur bulle (Chat colors and background).
+        if (appearanceOpen) {
+            com.relay.sms.ui.components.AppearanceDialog(
+                currentBubbleColorArgb = state.conversation?.bubbleColorArgb,
+                onDismiss = { appearanceOpen = false },
+                onConfirm = { color, gradient ->
+                    // The dialog only changes the colour / gradient —
+                    // the avatar passes through untouched.
+                    viewModel.setAppearance(color, state.conversation?.avatarUri, gradient)
+                    appearanceOpen = false
+                },
+                currentBubbleGradientId = state.conversation?.bubbleGradientId,
+                // Round 71 (item 15) — the Background section: the
+                // choice applies through the ViewModel (image file +
+                // Room write, local-only) and closes the picker.
+                currentBackground = threadBackground,
+                currentBackgroundImageFile = backgroundImageFile,
+                onBackgroundConfirm = { choice ->
+                    viewModel.applyBackgroundChoice(choice)
+                    appearanceOpen = false
+                },
+            )
+        }
+        // v1.28.3 — nommer le groupe.
+        if (renameOpen) {
+            com.relay.sms.ui.components.RenameGroupDialog(
+                current = state.conversation?.customName,
+                onDismiss = { renameOpen = false },
+                onConfirm = { nom ->
+                    viewModel.renameGroup(nom)
+                    renameOpen = false
+                },
+            )
+        }
+        if (askBlock) {
+            // v1.25.3 (audit M18) — le corps du dialogue reprenait le titre de la conversation (un
+            // nom ou un numéro) en guise d'explication : l'utilisateur confirmait un geste
+            // irréversible sans jamais lire ce qu'il allait déclencher. Les ressources explicatives
+            // existaient déjà et n'étaient utilisées nulle part.
+            DestructiveConfirmDialog(
+                title = stringResource(R.string.conversation_block_confirm_title),
+                message = stringResource(R.string.conversation_block_confirm_body),
+                confirmLabel = stringResource(R.string.action_block),
+                confirmColor = com.relay.sms.ui.theme.BrandBlocked,
+                onConfirm = {
+                    askBlock = false
+                    // v1.2.5: block-from-detail now also removes the conversation so the user is
+                    // not left staring at the very thread they just blocked. List-level Block
+                    // (bottom sheet) keeps the block-only behaviour for users wanting to keep
+                    // the history.
+                    viewModel.blockSenders { onBack() }
+                },
+                onDismiss = { askBlock = false },
+            )
+        }
+        if (askDelete) {
+            DestructiveConfirmDialog(
+                title = stringResource(R.string.conversations_delete_confirm_title),
+                message = stringResource(R.string.conversations_delete_confirm_body),
+                confirmLabel = stringResource(R.string.action_delete),
+                onConfirm = {
+                    askDelete = false
+                    viewModel.deleteThisConversation { onBack() }
+                },
+                onDismiss = { askDelete = false },
+            )
+        }
+        // v1.2.1: the "Confirm before broadcast" setting (Réglages → Envoi) drives every
+        // outgoing path — SMS text, MMS voice, and MMS attachments. Toggle OFF → instant send
+        // everywhere. Toggle ON → this dialog (for text), the voice confirm below, and the
+        // attachment confirm below it. Three dialogs, one setting, consistent.
+        //
+        // ⚠️ v1.28.3 (F30) — ce commentaire a ÉTÉ FAUX de la v1.3.4 à la v1.28.2. Il renvoyait à un
+        // « attachment confirm at the bottom of the file » qui n'existait plus : la v1.3.4 avait
+        // retiré le dialogue de confirmation des pièces jointes au profit de la bande de staging du
+        // composeur. Le remplacement était juste pour ce que faisait ce dialogue-là — valider un
+        // fichier au moment du choix — mais il a emporté avec lui la confirmation d'ENVOI, sans que
+        // personne le remarque, ce commentaire continuant d'affirmer le contraire. Le chemin média
+        // est de nouveau couvert, par le dialogue ajouté plus bas.
+        if (askLeave) {
+            RelayDialog(
+                onDismissRequest = { askLeave = false },
+                title = stringResource(R.string.group_leave_confirm_title),
+                content = {
+                    Text(
+                        stringResource(
+                            if (isThreadEncrypted) {
+                                R.string.group_leave_confirm_body
+                            } else {
+                                R.string.plain_group_leave_confirm_body
+                            },
+                        ),
+                    )
+                },
+                confirmButton = {
+                    RelayPillButton(
+                        text = stringResource(R.string.details_action_leave),
+                        onClick = {
+                            askLeave = false
+                            viewModel.leaveGroup { ok ->
+                                if (!ok) {
+                                    scope.launch {
+                                        snackbarHost.showSnackbar(groupLeaveFailedLabel)
+                                    }
+                                }
+                            }
+                        },
+                    )
+                },
+                dismissButton = {
+                    RelayTextButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = { askLeave = false },
+                    )
+                },
+            )
+        }
+
+        state.pendingSend?.let { body ->
+            // v1.2.3 audit U10: Send is the positive primary action — autofocus + Button (heavier
+            // weight) instead of two ambiguous TextButtons. Material 3 confirm-flow guideline.
+            val sendFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                runCatching { sendFocus.requestFocus() }
+            }
+            RelayDialog(
+                onDismissRequest = { viewModel.cancelPendingSend() },
+                title = stringResource(R.string.settings_confirm_send_title),
+                content = { Text(body) },
+                confirmButton = {
+                    RelayPillButton(
+                        text = stringResource(R.string.action_send),
+                        modifier = Modifier.focusRequester(sendFocus),
+                        onClick = { viewModel.confirmPendingSend() },
+                    )
+                },
+                dismissButton = {
+                    RelayTextButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = { viewModel.cancelPendingSend() },
+                    )
+                },
+            )
+        }
+
+        if (state.pendingVoiceConfirm) {
+            val sendFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                runCatching { sendFocus.requestFocus() }
+            }
+            RelayDialog(
+                onDismissRequest = { viewModel.cancelPendingVoice() },
+                title = stringResource(R.string.voice_confirm_title),
+                content = { Text(stringResource(R.string.voice_confirm_body)) },
+                confirmButton = {
+                    RelayPillButton(
+                        text = stringResource(R.string.action_send),
+                        modifier = Modifier.focusRequester(sendFocus),
+                        onClick = { viewModel.confirmPendingVoice() },
+                    )
+                },
+                dismissButton = {
+                    RelayTextButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = { viewModel.cancelPendingVoice() },
+                    )
+                },
+            )
+        }
+
+        // v1.28.3 (F30) — troisième dialogue, celui que le commentaire du haut promettait déjà.
+        // Annuler ne supprime AUCUN fichier : les pièces jointes restent dans la bande de staging,
+        // exactement comme après un échec d'envoi, pour que refuser ne coûte pas de les rechoisir.
+        // Kristin 2026-12-08 — a picked file over 64 MB warns
+        // instead of refusing: Cancel drops it, Proceed stages it
+        // and the usual compression/transcode fits it to the caps.
+        if (state.pendingLargeAttachmentSize != null) {
+            RelayDialog(
+                onDismissRequest = { viewModel.cancelLargeAttachment() },
+                title = stringResource(R.string.large_file_warning_title),
+                content = { Text(stringResource(R.string.large_file_warning_body)) },
+                confirmButton = {
+                    RelayPillButton(
+                        text = stringResource(R.string.large_file_proceed),
+                        onClick = { viewModel.confirmLargeAttachment() },
+                    )
+                },
+                dismissButton = {
+                    RelayTextButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = { viewModel.cancelLargeAttachment() },
+                    )
+                },
+            )
+        }
+
+        if (state.pendingAttachmentSend) {
+            val sendFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                runCatching { sendFocus.requestFocus() }
+            }
+            RelayDialog(
+                onDismissRequest = { viewModel.cancelPendingAttachmentSend() },
+                title = stringResource(R.string.settings_confirm_send_title),
+                content = {
+                    // A tapped sticker held for confirmation is not in
+                    // pendingAttachments — counting that list read
+                    // "0 attachments…" (Kristin, 2026-12-14).
+                    if (state.pendingStickerSend) {
+                        Text(stringResource(R.string.thread_confirm_sticker_body))
+                    } else {
+                        Text(
+                            pluralStringResource(
+                                R.plurals.thread_confirm_attachments_body,
+                                state.pendingAttachments.size,
+                                state.pendingAttachments.size,
+                            ),
+                        )
+                    }
+                },
+                confirmButton = {
+                    RelayPillButton(
+                        text = stringResource(R.string.action_send),
+                        modifier = Modifier.focusRequester(sendFocus),
+                        onClick = { viewModel.confirmPendingAttachmentSend() },
+                    )
+                },
+                dismissButton = {
+                    RelayTextButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = { viewModel.cancelPendingAttachmentSend() },
+                    )
+                },
             )
         }
     }
-    // E2E — the safety-number verification sheet: opened from the
-    // details-panel encryption row, a key-change notice, or an
-    // encrypted group member's label. The target carries whose
-    // number it is (the 1:1 peer or that member).
-    e2eVerificationTarget?.let { (e2eAddress, e2eName) ->
-        E2eVerificationSheet(
-            address = e2eAddress,
-            contactName = e2eName,
-            onDismissRequest = { e2eVerificationTarget = null },
-        )
-    }
-    // Round 55 — the first-map-tap sheet: choosing a provider saves it
-    // and opens the pending map with it; dismissing opens the pending
-    // map with the current provider and never re-prompts.
-    val pendingMapRequest = pendingMapOpen
-    if (pendingMapRequest != null) {
-        MapProviderSheet(
-            current = state.mapsProvider,
-            onSelect = { provider ->
-                viewModel.setMapsProvider(provider)
-                pendingMapOpen = null
-                if (!executeMapOpen(pendingMapRequest, provider)) {
-                    scope.launch { snackbarHost.showSnackbar(noAppLabel) }
-                }
-            },
-            onDismiss = {
-                viewModel.markMapsProviderAsked()
-                pendingMapOpen = null
-                if (!executeMapOpen(pendingMapRequest, state.mapsProvider)) {
-                    scope.launch { snackbarHost.showSnackbar(noAppLabel) }
-                }
-            },
-        )
-    }
-    // Disappearing messages — the duration picker from the
-    // Details row. Off applies at once; a duration applies at
-    // once in an encrypted conversation (both sides move
-    // together), and warns first in a not-encrypted one (local
-    // deletion only — the warning below). On a linked device
-    // the same picker and warning run here, and the confirmed
-    // pick goes to the hub instead of applying locally.
-    if (disappearingPickerOpen) {
-        DisappearingMessagesDialog(
-            currentTimerMs = state.conversation?.disappearingTimerMs,
-            onPick = { pickedMs ->
-                disappearingPickerOpen = false
-                if (disappearingWarningNeeded(pickedMs, disappearingEncrypted)) {
-                    pendingDisappearingWarningMs = pickedMs
-                } else {
-                    viewModel.setDisappearingDuration(pickedMs, disappearingEncrypted)
-                }
-            },
-            onDismiss = { disappearingPickerOpen = false },
-        )
-    }
-    // Disappearing messages — the not-encrypted warning: turning
-    // a timer on here only deletes on this device, their copies
-    // stay. Confirm applies it locally (on a linked device the
-    // confirmed pick goes to the hub, which applies it
-    // local-only there); cancel keeps the old timer untouched.
-    pendingDisappearingWarningMs?.let { pickedMs ->
-        RelayDialog(
-            onDismissRequest = { pendingDisappearingWarningMs = null },
-            title = stringResource(R.string.details_disappearing_warning_title),
-            content = {
-                Text(
-                    stringResource(
-                        if (state.conversation?.isGroup == true) {
-                            R.string.details_disappearing_warning_group_body
-                        } else {
-                            R.string.details_disappearing_warning_body
-                        },
-                    ),
-                )
-            },
-            confirmButton = {
-                RelayPillButton(
-                    text = stringResource(R.string.details_disappearing_turn_on),
-                    onClick = {
-                        pendingDisappearingWarningMs = null
-                        viewModel.setDisappearingDuration(pickedMs, encrypted = false)
-                    },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { pendingDisappearingWarningMs = null },
-                )
-            },
-        )
-    }
-    // Disappearing messages — the encrypted change was refused
-    // because the peer (or a member) has not updated yet. Nothing
-    // changed locally; the dialog says so.
-    if (disappearingUpdateNeededOpen) {
-        RelayDialog(
-            onDismissRequest = { disappearingUpdateNeededOpen = false },
-            title = stringResource(R.string.details_disappearing_update_needed_title),
-            content = {
-                Text(stringResource(R.string.details_disappearing_update_needed_body))
-            },
-            confirmButton = {
-                RelayPillButton(
-                    text = stringResource(R.string.action_close),
-                    onClick = { disappearingUpdateNeededOpen = false },
-                )
-            },
-        )
-    }
-    // Disappearing messages — the encrypted change could not be
-    // sent. Nothing changed locally; the dialog says so.
-    if (disappearingFailedOpen) {
-        RelayDialog(
-            onDismissRequest = { disappearingFailedOpen = false },
-            title = stringResource(R.string.details_disappearing_messages),
-            content = {
-                Text(stringResource(R.string.details_disappearing_failed_body))
-            },
-            confirmButton = {
-                RelayPillButton(
-                    text = stringResource(R.string.action_close),
-                    onClick = { disappearingFailedOpen = false },
-                )
-            },
-        )
-    }
-    // v1.11.0 — Sujet 5 apparence : dialog couleur bulle (Chat colors and background).
-    if (appearanceOpen) {
-        com.relay.sms.ui.components.AppearanceDialog(
-            currentBubbleColorArgb = state.conversation?.bubbleColorArgb,
-            onDismiss = { appearanceOpen = false },
-            onConfirm = { color, gradient ->
-                // The dialog only changes the colour / gradient —
-                // the avatar passes through untouched.
-                viewModel.setAppearance(color, state.conversation?.avatarUri, gradient)
-                appearanceOpen = false
-            },
-            currentBubbleGradientId = state.conversation?.bubbleGradientId,
-            // Round 71 (item 15) — the Background section: the
-            // choice applies through the ViewModel (image file +
-            // Room write, local-only) and closes the picker.
-            currentBackground = threadBackground,
-            currentBackgroundImageFile = backgroundImageFile,
-            onBackgroundConfirm = { choice ->
-                viewModel.applyBackgroundChoice(choice)
-                appearanceOpen = false
-            },
-        )
-    }
-    // v1.28.3 — nommer le groupe.
-    if (renameOpen) {
-        com.relay.sms.ui.components.RenameGroupDialog(
-            current = state.conversation?.customName,
-            onDismiss = { renameOpen = false },
-            onConfirm = { nom ->
-                viewModel.renameGroup(nom)
-                renameOpen = false
-            },
-        )
-    }
-    if (askBlock) {
-        // v1.25.3 (audit M18) — le corps du dialogue reprenait le titre de la conversation (un
-        // nom ou un numéro) en guise d'explication : l'utilisateur confirmait un geste
-        // irréversible sans jamais lire ce qu'il allait déclencher. Les ressources explicatives
-        // existaient déjà et n'étaient utilisées nulle part.
-        DestructiveConfirmDialog(
-            title = stringResource(R.string.conversation_block_confirm_title),
-            message = stringResource(R.string.conversation_block_confirm_body),
-            confirmLabel = stringResource(R.string.action_block),
-            confirmColor = com.relay.sms.ui.theme.BrandBlocked,
-            onConfirm = {
-                askBlock = false
-                // v1.2.5: block-from-detail now also removes the conversation so the user is
-                // not left staring at the very thread they just blocked. List-level Block
-                // (bottom sheet) keeps the block-only behaviour for users wanting to keep
-                // the history.
-                viewModel.blockSenders { onBack() }
-            },
-            onDismiss = { askBlock = false },
-        )
-    }
-    if (askDelete) {
-        DestructiveConfirmDialog(
-            title = stringResource(R.string.conversations_delete_confirm_title),
-            message = stringResource(R.string.conversations_delete_confirm_body),
-            confirmLabel = stringResource(R.string.action_delete),
-            onConfirm = {
-                askDelete = false
-                viewModel.deleteThisConversation { onBack() }
-            },
-            onDismiss = { askDelete = false },
-        )
-    }
-    // v1.2.1: the "Confirm before broadcast" setting (Réglages → Envoi) drives every
-    // outgoing path — SMS text, MMS voice, and MMS attachments. Toggle OFF → instant send
-    // everywhere. Toggle ON → this dialog (for text), the voice confirm below, and the
-    // attachment confirm below it. Three dialogs, one setting, consistent.
-    //
-    // ⚠️ v1.28.3 (F30) — ce commentaire a ÉTÉ FAUX de la v1.3.4 à la v1.28.2. Il renvoyait à un
-    // « attachment confirm at the bottom of the file » qui n'existait plus : la v1.3.4 avait
-    // retiré le dialogue de confirmation des pièces jointes au profit de la bande de staging du
-    // composeur. Le remplacement était juste pour ce que faisait ce dialogue-là — valider un
-    // fichier au moment du choix — mais il a emporté avec lui la confirmation d'ENVOI, sans que
-    // personne le remarque, ce commentaire continuant d'affirmer le contraire. Le chemin média
-    // est de nouveau couvert, par le dialogue ajouté plus bas.
-    if (askLeave) {
-        RelayDialog(
-            onDismissRequest = { askLeave = false },
-            title = stringResource(R.string.group_leave_confirm_title),
-            content = {
-                Text(
-                    stringResource(
-                        if (isThreadEncrypted) {
-                            R.string.group_leave_confirm_body
-                        } else {
-                            R.string.plain_group_leave_confirm_body
-                        },
-                    ),
-                )
-            },
-            confirmButton = {
-                RelayPillButton(
-                    text = stringResource(R.string.details_action_leave),
-                    onClick = {
-                        askLeave = false
-                        viewModel.leaveGroup { ok ->
-                            if (!ok) {
-                                scope.launch {
-                                    snackbarHost.showSnackbar(groupLeaveFailedLabel)
-                                }
-                            }
-                        }
-                    },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { askLeave = false },
-                )
-            },
-        )
-    }
 
-    state.pendingSend?.let { body ->
-        // v1.2.3 audit U10: Send is the positive primary action — autofocus + Button (heavier
-        // weight) instead of two ambiguous TextButtons. Material 3 confirm-flow guideline.
-        val sendFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-        androidx.compose.runtime.LaunchedEffect(Unit) {
-            runCatching { sendFocus.requestFocus() }
-        }
-        RelayDialog(
-            onDismissRequest = { viewModel.cancelPendingSend() },
-            title = stringResource(R.string.settings_confirm_send_title),
-            content = { Text(body) },
-            confirmButton = {
-                RelayPillButton(
-                    text = stringResource(R.string.action_send),
-                    modifier = Modifier.focusRequester(sendFocus),
-                    onClick = { viewModel.confirmPendingSend() },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { viewModel.cancelPendingSend() },
-                )
-            },
-        )
-    }
-
-    if (state.pendingVoiceConfirm) {
-        val sendFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-        androidx.compose.runtime.LaunchedEffect(Unit) {
-            runCatching { sendFocus.requestFocus() }
-        }
-        RelayDialog(
-            onDismissRequest = { viewModel.cancelPendingVoice() },
-            title = stringResource(R.string.voice_confirm_title),
-            content = { Text(stringResource(R.string.voice_confirm_body)) },
-            confirmButton = {
-                RelayPillButton(
-                    text = stringResource(R.string.action_send),
-                    modifier = Modifier.focusRequester(sendFocus),
-                    onClick = { viewModel.confirmPendingVoice() },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { viewModel.cancelPendingVoice() },
-                )
-            },
-        )
-    }
-
-    // v1.28.3 (F30) — troisième dialogue, celui que le commentaire du haut promettait déjà.
-    // Annuler ne supprime AUCUN fichier : les pièces jointes restent dans la bande de staging,
-    // exactement comme après un échec d'envoi, pour que refuser ne coûte pas de les rechoisir.
-    // Kristin 2026-12-08 — a picked file over 64 MB warns
-    // instead of refusing: Cancel drops it, Proceed stages it
-    // and the usual compression/transcode fits it to the caps.
-    if (state.pendingLargeAttachmentSize != null) {
-        RelayDialog(
-            onDismissRequest = { viewModel.cancelLargeAttachment() },
-            title = stringResource(R.string.large_file_warning_title),
-            content = { Text(stringResource(R.string.large_file_warning_body)) },
-            confirmButton = {
-                RelayPillButton(
-                    text = stringResource(R.string.large_file_proceed),
-                    onClick = { viewModel.confirmLargeAttachment() },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { viewModel.cancelLargeAttachment() },
-                )
-            },
-        )
-    }
-
-    if (state.pendingAttachmentSend) {
-        val sendFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-        androidx.compose.runtime.LaunchedEffect(Unit) {
-            runCatching { sendFocus.requestFocus() }
-        }
-        RelayDialog(
-            onDismissRequest = { viewModel.cancelPendingAttachmentSend() },
-            title = stringResource(R.string.settings_confirm_send_title),
-            content = {
-                // A tapped sticker held for confirmation is not in
-                // pendingAttachments — counting that list read
-                // "0 attachments…" (Kristin, 2026-12-14).
-                if (state.pendingStickerSend) {
-                    Text(stringResource(R.string.thread_confirm_sticker_body))
-                } else {
-                    Text(
-                        pluralStringResource(
-                            R.plurals.thread_confirm_attachments_body,
-                            state.pendingAttachments.size,
-                            state.pendingAttachments.size,
-                        ),
-                    )
-                }
-            },
-            confirmButton = {
-                RelayPillButton(
-                    text = stringResource(R.string.action_send),
-                    modifier = Modifier.focusRequester(sendFocus),
-                    onClick = { viewModel.confirmPendingAttachmentSend() },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { viewModel.cancelPendingAttachmentSend() },
-                )
-            },
-        )
-    }
+    ThreadScreenDialogs()
 }
