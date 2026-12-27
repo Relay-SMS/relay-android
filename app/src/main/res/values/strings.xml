@@ -106,6 +106,7 @@
     <string name="action_backspace">Backspace</string>
     <string name="action_copy">Copy</string>
     <string name="action_forward">Forward</string>
+    <string name="action_select">Select</string>
     <string name="action_retry">Retry</string>
     <string name="action_resume">Resume</string>
     <string name="action_close">Close</string>
@@ -299,6 +300,12 @@
     <string name="e2e_settings_avatar_sms_title">Send profile photos by SMS if needed</string>
     <string name="e2e_settings_avatar_sms_subtitle">Off by default. Profile photos normally send by MMS. If MMS is unavailable, sending by SMS can use about 27 text segments per person.</string>
     <string name="e2e_settings_avatar_sms_info">Profile photos normally go by MMS, which does not use text-message segments. If MMS cannot be used, Relay can split a small profile photo into many SMS pieces — typically about 27 segments for each person, and sometimes more. That can use up a carrier text limit quickly. Leave this off to skip the SMS pieces; your name still updates, profile photos still send by MMS when possible, and you still receive other people\'s profile photos.</string>
+    <string name="e2e_settings_direct_extras_title">Send extras directly phone-to-phone</string>
+    <string name="e2e_settings_direct_extras_subtitle">Typing, presence and read receipts travel over a direct internet connection between phones when possible, instead of SMS. Your contact can see your IP address, or your VPN\'s exit address.</string>
+    <string name="e2e_settings_direct_extras_info">When both phones support it, Relay connects them directly over the internet for typing, presence and read receipts, so those extras do not use SMS segments. Setting up the connection can still use some SMS segments. Because the connection is direct, your contact can see the IP address it comes from. If you use a VPN, they see the VPN\'s exit address instead of your home or mobile address. Turn this off to never connect directly for extras. Messages themselves still go by SMS/MMS either way.</string>
+    <string name="e2e_settings_sms_fallback_extras_title">Send extras by SMS if direct fails</string>
+    <string name="e2e_settings_sms_fallback_extras_subtitle">Off by default. If no direct connection is available, typing, presence and read receipts can still go by SMS, but each extra uses text segments from your carrier plan.</string>
+    <string name="e2e_settings_sms_fallback_extras_info">With this on, extras that cannot travel over a direct connection are sent by SMS instead, like they were before direct connections. Each one uses text segments from your carrier plan, so they add up against a text limit. With this off, those extras are skipped until a direct connection works again. Your messages are never skipped either way.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -309,6 +316,7 @@
     <!-- Round 67 — the last-active / presence header status ("Active now" / "Last seen …"),
          shown instead of the phone number on a Relay-to-Relay conversation. -->
     <string name="presence_active_now">Active now</string>
+    <string name="direct_extras_indicator">Direct</string>
     <string name="presence_last_seen_just_now">Last seen just now</string>
     <string name="presence_last_seen_minutes">Last seen %1$d mins ago</string>
     <string name="presence_last_seen_hour">Last seen an hour ago</string>
@@ -2113,6 +2121,7 @@
     <string name="diagnostics_automatic_probes">Probes</string>
     <string name="diagnostics_automatic_bundles">Bundle replies</string>
     <string name="diagnostics_automatic_capability">Capability declarations</string>
+    <string name="diagnostics_automatic_direct_setup">Direct connection setup</string>
     <string name="diagnostics_automatic_group_keys">Group keys</string>
     <string name="diagnostics_automatic_key_requests">Key &amp; chunk requests</string>
     <string name="diagnostics_automatic_status_requests">Status requests</string>
@@ -2127,6 +2136,12 @@
     <string name="diagnostics_media_stickers">Stickers</string>
     <string name="diagnostics_media_other">Other media</string>
     <string name="diagnostics_avatar_mms">Avatar MMS sent</string>
+    <string name="diagnostics_direct_title">Direct extras</string>
+    <string name="diagnostics_direct_setup_segments">Direct setup SMS segments</string>
+    <string name="diagnostics_direct_extras_carried">Extras carried directly</string>
+    <string name="diagnostics_direct_connected_minutes">Direct connected minutes</string>
+    <string name="diagnostics_fallback_extras_sms_segments">Fallback extras SMS segments</string>
+    <string name="diagnostics_fallback_extras_suppressed">Extras skipped instead of SMS</string>
     <string name="diagnostics_month">Month</string>
     <string name="diagnostics_note">Counts every SMS segment Relay handed to the radio this cycle: plain SMS, encrypted messages, automatic signals, and media keys. MMS is shown separately and is not added to the SMS total. Stored only on this device.</string>
     <string name="settings_relay_only">Relay only</string>

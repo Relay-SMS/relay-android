@@ -106,6 +106,7 @@
     <string name="action_backspace">Backspace</string>
     <string name="action_copy">Copia</string>
     <string name="action_forward">Inoltra</string>
+    <string name="action_select">Seleziona</string>
     <string name="action_retry">Riprova</string>
     <string name="action_resume">Riprendi</string>
     <string name="action_close">Chiudi</string>
@@ -301,6 +302,12 @@
     <string name="e2e_settings_avatar_sms_title">Invia le foto del profilo via SMS se necessario</string>
     <string name="e2e_settings_avatar_sms_subtitle">Disattivato per impostazione predefinita. Le foto del profilo normalmente vengono inviate via MMS. Se MMS non è disponibile, l’invio via SMS può usare circa 27 segmenti di testo per persona.</string>
     <string name="e2e_settings_avatar_sms_info">Le foto del profilo normalmente vengono inviate via MMS, che non usa segmenti di messaggi di testo. Se MMS non può essere usato, Relay può dividere una piccola foto del profilo in molte parti SMS: in genere circa 27 segmenti per persona, a volte di più. Questo può esaurire rapidamente un limite di SMS dell’operatore. Lascia questa opzione disattivata per saltare le parti SMS; il tuo nome continuerà ad aggiornarsi, le foto del profilo continueranno a essere inviate via MMS quando possibile e continuerai a ricevere quelle degli altri.</string>
+    <string name="e2e_settings_direct_extras_title">Invia gli extra direttamente da telefono a telefono</string>
+    <string name="e2e_settings_direct_extras_subtitle">Indicatori di digitazione, presenza e conferme di lettura viaggiano su una connessione internet diretta tra telefoni quando possibile, invece che via SMS. Il tuo contatto può vedere il tuo indirizzo IP, o l’indirizzo di uscita della tua VPN.</string>
+    <string name="e2e_settings_direct_extras_info">Quando entrambi i telefoni lo supportano, Relay li collega direttamente via internet per indicatori di digitazione, presenza e conferme di lettura, così questi extra non usano segmenti SMS. Stabilire la connessione può comunque usare alcuni segmenti SMS. Poiché la connessione è diretta, il tuo contatto può vedere l’indirizzo IP da cui proviene. Se usi una VPN, vede l’indirizzo di uscita della VPN invece di quello di casa o del cellulare. Disattiva questa opzione per non collegarti mai direttamente per gli extra. I messaggi in sé vanno comunque via SMS/MMS.</string>
+    <string name="e2e_settings_sms_fallback_extras_title">Invia gli extra via SMS se la connessione diretta fallisce</string>
+    <string name="e2e_settings_sms_fallback_extras_subtitle">Disattivato per impostazione predefinita. Se nessuna connessione diretta è disponibile, indicatori di digitazione, presenza e conferme di lettura possono comunque andare via SMS, ma ogni extra usa segmenti di testo del tuo piano dell’operatore.</string>
+    <string name="e2e_settings_sms_fallback_extras_info">Con questa opzione attiva, gli extra che non possono viaggiare su una connessione diretta vengono inviati via SMS, come prima delle connessioni dirette. Ognuno usa segmenti di testo del tuo piano dell’operatore, quindi si sommano a un limite di messaggi. Con questa opzione disattivata, quegli extra vengono saltati finché una connessione diretta non torna a funzionare. I tuoi messaggi non vengono mai saltati in nessun caso.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -311,6 +318,7 @@
     <!-- Round 67 — the last-active / presence header status ("Active now" / "Last seen …"),
          shown instead of the phone number on a Relay-to-Relay conversation. -->
     <string name="presence_active_now">Attivo ora</string>
+    <string name="direct_extras_indicator">Diretto</string>
     <string name="presence_last_seen_just_now">Ultimo accesso proprio ora</string>
     <string name="presence_last_seen_minutes">Ultimo accesso %1$d min fa</string>
     <string name="presence_last_seen_hour">Ultimo accesso un\'ora fa</string>
@@ -2121,6 +2129,7 @@
     <string name="diagnostics_automatic_probes">Probe</string>
     <string name="diagnostics_automatic_bundles">Risposte bundle</string>
     <string name="diagnostics_automatic_capability">Dichiarazioni di capacità</string>
+    <string name="diagnostics_automatic_direct_setup">Stabilimento connessione diretta</string>
     <string name="diagnostics_automatic_group_keys">Chiavi di gruppo</string>
     <string name="diagnostics_automatic_key_requests">Richieste chiave e chunk</string>
     <string name="diagnostics_automatic_status_requests">Richieste di stato</string>
@@ -2135,6 +2144,12 @@
     <string name="diagnostics_media_stickers">Adesivi</string>
     <string name="diagnostics_media_other">Altri media</string>
     <string name="diagnostics_avatar_mms">MMS avatar inviati</string>
+    <string name="diagnostics_direct_title">Extra diretti</string>
+    <string name="diagnostics_direct_setup_segments">Segmenti SMS di stabilimento diretto</string>
+    <string name="diagnostics_direct_extras_carried">Extra trasportati direttamente</string>
+    <string name="diagnostics_direct_connected_minutes">Minuti collegato direttamente</string>
+    <string name="diagnostics_fallback_extras_sms_segments">Segmenti SMS extra di riserva</string>
+    <string name="diagnostics_fallback_extras_suppressed">Extra saltati invece di SMS</string>
     <string name="diagnostics_month">Mese</string>
     <string name="diagnostics_note">Conta ogni segmento SMS passato alla radio in questo ciclo: SMS normali, messaggi cifrati, segnali automatici e chiavi media. Gli MMS sono mostrati separatamente e non vengono aggiunti al totale SMS. Salvato solo su questo dispositivo.</string>
     <string name="settings_relay_only">Solo Relay</string>

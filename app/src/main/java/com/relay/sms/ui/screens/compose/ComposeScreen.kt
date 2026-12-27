@@ -9,7 +9,6 @@
 package com.relay.sms.ui.screens.compose
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -88,6 +87,7 @@ import com.relay.sms.ui.components.ContactIntents
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySnackbarHost
+import com.relay.sms.ui.components.SelectionCircle
 import com.relay.sms.ui.components.isVideoPreview
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.theme.RelayColors
@@ -949,42 +949,6 @@ private fun ContactRow(
         if (showSelection) {
             Spacer(Modifier.width(12.dp))
             SelectionCircle(selected = selected)
-        }
-    }
-}
-
-/**
- * Group-picking selection circle: a 24dp ring when unselected, Kristin's
- * check-mark disc when selected. The disc is tinted from the surface
- * luminance (like [RecipientChip]): dark mode gets a WHITE disc, so the
- * check cutout shows the dark row background through it — exactly her
- * reference screenshot; light mode flips to a BRAND-PRIMARY disc, so the
- * cutout shows the light background as a white check. Display-only — the
- * row tap toggles it (see [ComposeViewModel.toggleRecipient]).
- */
-@Composable
-private fun SelectionCircle(selected: Boolean, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    Box(
-        modifier = modifier.size(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) {
-            val surface = cs.surface
-            val surfaceLuma = 0.2126f * surface.red + 0.7152f * surface.green +
-                0.0722f * surface.blue
-            Icon(
-                painterResource(R.drawable.ic_check_circle),
-                contentDescription = null,
-                tint = if (surfaceLuma < 0.5f) Color.White else cs.primary,
-                modifier = Modifier.size(24.dp),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .border(2.dp, cs.onSurfaceVariant, CircleShape),
-            )
         }
     }
 }
