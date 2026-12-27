@@ -15,6 +15,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1315,14 +1316,16 @@ fun ChunkedGroupCard(
     val cs = MaterialTheme.colorScheme
     var menuExpanded by remember { mutableStateOf(false) }
     // Arrival: the joining photo's peek card rises into the
-    // deck (standard motion), mirroring the completed stack.
+    // deck (standard motion, slow spatial so the join does
+    // not read as a snap — Kristin 2026-12-26), mirroring
+    // the completed stack.
     val arrivalProgress = remember { Animatable(1f) }
     LaunchedEffect(arrivalKey) {
         if (arrivalKey > 0) {
             arrivalProgress.snapTo(0f)
             arrivalProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = RelayMotion.defaultSpatial(),
+                animationSpec = RelayMotion.slowSpatial(),
             )
         }
     }
@@ -1651,22 +1654,42 @@ private fun ChunkedCompletePlaceholder(
                 } else {
                     null
                 }
-                coil.compose.AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(preview)
-                        .size(HD_TILE_DECODE_PX)
-                        .crossfade(false)
-                        .memoryCacheKey(tileCacheKey)
-                        .diskCacheKey(tileCacheKey)
-                        .build(),
-                    imageLoader = videoImageLoader,
-                    contentDescription = null,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    placeholder = tilePainter,
-                    error = tilePainter,
-                    fallback = tilePainter,
-                    modifier = Modifier.fillMaxSize(),
+                // Paint the Sending card's decoded frame
+                // synchronously when cached: AsyncImage
+                // resolves even a memory hit behind its
+                // placeholder, flashing the solid tile at
+                // completion before the thumbnail returns
+                // (Kristin 2026-12-26, HD video). GIFs keep
+                // the AsyncImage path so they stay animated.
+                val cachedTileBitmap = rememberMediaTileBitmap(
+                    videoImageLoader,
+                    if (ext == "gif") null else tileCacheKey,
                 )
+                if (cachedTileBitmap != null) {
+                    Image(
+                        bitmap = cachedTileBitmap,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    coil.compose.AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(preview)
+                            .size(HD_TILE_DECODE_PX)
+                            .crossfade(false)
+                            .memoryCacheKey(tileCacheKey)
+                            .diskCacheKey(tileCacheKey)
+                            .build(),
+                        imageLoader = videoImageLoader,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        placeholder = tilePainter,
+                        error = tilePainter,
+                        fallback = tilePainter,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 // Full-opacity image behind; only the dim
                 // scrim fades out on completion.
                 HdCompletionScrim(fadeFromDimmed)

@@ -225,6 +225,16 @@ class E2eReceiveManager @Inject constructor(
     // real manager. A null manager drops setting packets
     // silently (never a placeholder, never a bubble).
     private val disappearingSettingManager: DisappearingSettingManager? = null,
+    // Direct-extras WebRTC signaling (flags3 bit 0): the
+    // WEBRTC_SIGNAL branch hands the decrypted compact
+    // offer/answer here. Lazy because the direct manager
+    // depends back on the send/handshake managers. Nullable
+    // with a null default, same reason as
+    // [disappearingSettingManager]; Hilt provides the real
+    // manager. A null manager drops signals silently.
+    private val directExtrasManager: dagger.Lazy<
+        com.relay.sms.direct.DirectExtrasManager
+        >? = null,
     // Chunk recovery — the missing-chunk responder rides in
     // [activityDeps] (it was this constructor's 20th parameter;
     // see PeerActivityDeps.chunkRequestHandler).
@@ -440,150 +450,17 @@ class E2eReceiveManager @Inject constructor(
                     // a no-op once every bit is announced.
                     mediaCapability.announceIfNeeded(address, subId, now)
                 }
-                when (payload.payloadType) {
-                    E2eWireFormat.PayloadType.TEXT ->
-                        insertDecryptedText(address, plaintext, telephonyUri, dateMs, subId, result.newSession, now)
-                    // Item 7 — a 1:1 reply: the plaintext is the
-                    // reply envelope, not the body. A malformed
-                    // envelope falls back to the raw plaintext (a
-                    // visible body is better than a lost message).
-                    E2eWireFormat.PayloadType.TEXT_REPLY -> {
-                        val envelope = E2eReplyEnvelope.decodeBytes(result.plaintext)
-                        if (envelope != null) {
-                            insertDecryptedText(
-                                address,
-                                envelope.body,
-                                telephonyUri,
-                                dateMs,
-                                subId,
-                                result.newSession,
-                                now,
-                                replyQuote = envelope.quote,
-                                e2eMessageId = envelope.e2eMessageId,
-                            )
-                        } else {
-                            insertDecryptedText(
-                                address,
-                                plaintext,
-                                telephonyUri,
-                                dateMs,
-                                subId,
-                                result.newSession,
-                                now,
-                            )
-                        }
-                    }
-                    // Edit/delete — an identified text: the
-                    // plaintext is the strict UUID envelope, not
-                    // the body. A malformed envelope is dropped
-                    // (never displayed as raw JSON); a valid one
-                    // inserts like a text and stores its UUID.
-                    E2eWireFormat.PayloadType.IDENTIFIED_TEXT -> {
-                        val identified = E2eMessageMutationCodec.decodeIdentifiedBytes(result.plaintext)
-                        if (identified != null) {
-                            insertDecryptedText(
-                                address,
-                                identified.body,
-                                telephonyUri,
-                                dateMs,
-                                subId,
-                                result.newSession,
-                                now,
-                                e2eMessageId = identified.id,
-                            )
-                        } else {
-                            Timber.i("E2E: malformed identified text dropped")
-                        }
-                    }
-                    // Edit/delete — one authenticated mutation:
-                    // hand off to the applier, silently. The
-                    // session decrypt above is the authentication;
-                    // the applier checks the target row itself.
-                    E2eWireFormat.PayloadType.MESSAGE_EDIT ->
-                        handleReceivedMutation(address, result.plaintext, isDelete = false, now)
-                    E2eWireFormat.PayloadType.MESSAGE_DELETE ->
-                        handleReceivedMutation(address, result.plaintext, isDelete = true, now)
-                    E2eWireFormat.PayloadType.REACTION ->
-                        handleDecryptedReaction(address, plaintext, telephonyUri, dateMs, subId, result.newSession, now)
-                    // Round 48 — a media key message: store the
-                    // key, nothing else. This branch is
-                    // functionally required: without it a key
-                    // message would decrypt and fall through
-                    // silently, and its part would stay pending.
-                    E2eWireFormat.PayloadType.MEDIA_KEY ->
-                        handleDecryptedMediaKey(result.plaintext, now)
-                    // Round 49 — a sender-key distribution or a
-                    // key request: hand off to the group session
-                    // manager, silently, like a media key. A
-                    // malformed distribution / request is dropped
-                    // there — it is not a message.
-                    E2eWireFormat.PayloadType.SENDER_KEY ->
-                        groupSessions.onSenderKeyReceivedBytes(
-                            address,
-                            result.plaintext,
-                            subId,
-                            now,
-                            announceBack = !fromRepair,
-                        )
-                    // Request payloads are never ANSWERED from
-                    // repair (zero SMS): the requester re-asks
-                    // on its next live message.
-                    E2eWireFormat.PayloadType.GROUP_KEY_REQUEST ->
-                        if (!fromRepair) {
-                            groupSessions.onKeyRequestReceivedBytes(address, result.plaintext, subId, now)
-                        }
-                    E2eWireFormat.PayloadType.GROUP_LEAVE -> if (fromRepair) {
-                        // Applying a leave rotates + distributes
-                        // a fresh sender key (SMS) — never from
-                        // repair. The live re-send applies it.
-                        Unit
-                    } else {
-                        val manager = groupLeaveManager
-                        val handled = manager?.onLeaveReceivedBytes(address, result.plaintext, subId, now)
-                        if (handled != true) {
-                            manager?.onRejoinReceivedBytes(address, result.plaintext, subId, now)
-                        }
-                        handled
-                    }
-                    // Round 67 — a 1:1 media-key request: hand off
-                    // to the requester, silently, like a media key.
-                    // A malformed request or an unknown file id is
-                    // dropped there — it is not a message.
-                    E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST ->
-                        if (!fromRepair) {
-                            mediaKeyRequester?.onMediaKeyRequestReceived(address, plaintext, subId, now)
-                        }
-                    // Chunk recovery — a missing-chunk request:
-                    // decode + hand off to the responder,
-                    // silently, like a media key. A malformed
-                    // request is dropped here — it is not a
-                    // message.
-                    E2eWireFormat.PayloadType.CHUNK_REQUEST ->
-                        if (!fromRepair) {
-                            handleChunkRequest(address, result.plaintext, subId, now)
-                        }
-                    // Disappearing setting (flags2 bit 7): one
-                    // authenticated timer change, applied
-                    // last-writer-wins by the manager —
-                    // silently, like a mutation. Safe from
-                    // repair (local-only, idempotent, no
-                    // traffic emitted), so no fromRepair gate.
-                    E2eWireFormat.PayloadType.DISAPPEARING_SETTING ->
-                        handleReceivedDisappearingSetting(address, result.plaintext, now)
-                    // Round 49 — GROUP payloads never reach the
-                    // 1:1 decryptor: GROUP messages branch off
-                    // above (handleGroupMessage). Listed so the
-                    // `when` stays exhaustive.
-                    E2eWireFormat.PayloadType.GROUP_TEXT,
-                    E2eWireFormat.PayloadType.GROUP_REACTION,
-                    E2eWireFormat.PayloadType.GROUP_MEDIA_KEY,
-                    E2eWireFormat.PayloadType.GROUP_TEXT_REPLY,
-                    E2eWireFormat.PayloadType.GROUP_IDENTIFIED_TEXT,
-                    E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT,
-                    E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE,
-                    E2eWireFormat.PayloadType.GROUP_DISAPPEARING_SETTING,
-                    -> Unit
-                }
+                dispatchDecryptedPayload(
+                    address,
+                    payload,
+                    result,
+                    plaintext,
+                    telephonyUri,
+                    dateMs,
+                    subId,
+                    now,
+                    fromRepair,
+                )
                 if (result.newSession) {
                     handshakeHandler.retryDecryptFailed(address)
                 }
@@ -614,6 +491,185 @@ class E2eReceiveManager @Inject constructor(
                     reprobeIfFresh(address, subId, dateMs, now)
                 }
             }
+        }
+    }
+
+    /**
+     * One decrypted 1:1 payload, dispatched by type: texts
+     * insert, internal payloads (reactions, keys, requests,
+     * mutations, settings, direct-extras signalling) hand
+     * off silently to their managers. Split out of
+     * [handleFragmentHub] so the fragment pipeline and the
+     * payload dispatch each stay readable — the session
+     * decrypt above is the authentication for every branch.
+     */
+    private suspend fun dispatchDecryptedPayload(
+        address: String,
+        payload: E2eWireFormat.DecodedPayload,
+        result: E2eSessionDecryptor.Outcome.Decrypted,
+        plaintext: String,
+        telephonyUri: String?,
+        dateMs: Long,
+        subId: Int?,
+        now: Long,
+        fromRepair: Boolean,
+    ) {
+        when (payload.payloadType) {
+            E2eWireFormat.PayloadType.TEXT ->
+                insertDecryptedText(address, plaintext, telephonyUri, dateMs, subId, result.newSession, now)
+            // Item 7 — a 1:1 reply: the plaintext is the
+            // reply envelope, not the body. A malformed
+            // envelope falls back to the raw plaintext (a
+            // visible body is better than a lost message).
+            E2eWireFormat.PayloadType.TEXT_REPLY -> {
+                val envelope = E2eReplyEnvelope.decodeBytes(result.plaintext)
+                if (envelope != null) {
+                    insertDecryptedText(
+                        address,
+                        envelope.body,
+                        telephonyUri,
+                        dateMs,
+                        subId,
+                        result.newSession,
+                        now,
+                        replyQuote = envelope.quote,
+                        e2eMessageId = envelope.e2eMessageId,
+                    )
+                } else {
+                    insertDecryptedText(
+                        address,
+                        plaintext,
+                        telephonyUri,
+                        dateMs,
+                        subId,
+                        result.newSession,
+                        now,
+                    )
+                }
+            }
+            // Edit/delete — an identified text: the
+            // plaintext is the strict UUID envelope, not
+            // the body. A malformed envelope is dropped
+            // (never displayed as raw JSON); a valid one
+            // inserts like a text and stores its UUID.
+            E2eWireFormat.PayloadType.IDENTIFIED_TEXT -> {
+                val identified = E2eMessageMutationCodec.decodeIdentifiedBytes(result.plaintext)
+                if (identified != null) {
+                    insertDecryptedText(
+                        address,
+                        identified.body,
+                        telephonyUri,
+                        dateMs,
+                        subId,
+                        result.newSession,
+                        now,
+                        e2eMessageId = identified.id,
+                    )
+                } else {
+                    Timber.i("E2E: malformed identified text dropped")
+                }
+            }
+            // Edit/delete — one authenticated mutation:
+            // hand off to the applier, silently. The
+            // session decrypt above is the authentication;
+            // the applier checks the target row itself.
+            E2eWireFormat.PayloadType.MESSAGE_EDIT ->
+                handleReceivedMutation(address, result.plaintext, isDelete = false, now)
+            E2eWireFormat.PayloadType.MESSAGE_DELETE ->
+                handleReceivedMutation(address, result.plaintext, isDelete = true, now)
+            E2eWireFormat.PayloadType.REACTION ->
+                handleDecryptedReaction(address, plaintext, telephonyUri, dateMs, subId, result.newSession, now)
+            // Round 48 — a media key message: store the
+            // key, nothing else. This branch is
+            // functionally required: without it a key
+            // message would decrypt and fall through
+            // silently, and its part would stay pending.
+            E2eWireFormat.PayloadType.MEDIA_KEY ->
+                handleDecryptedMediaKey(result.plaintext, now)
+            // Round 49 — a sender-key distribution or a
+            // key request: hand off to the group session
+            // manager, silently, like a media key. A
+            // malformed distribution / request is dropped
+            // there — it is not a message.
+            E2eWireFormat.PayloadType.SENDER_KEY ->
+                groupSessions.onSenderKeyReceivedBytes(
+                    address,
+                    result.plaintext,
+                    subId,
+                    now,
+                    announceBack = !fromRepair,
+                )
+            // Request payloads are never ANSWERED from
+            // repair (zero SMS): the requester re-asks
+            // on its next live message.
+            E2eWireFormat.PayloadType.GROUP_KEY_REQUEST ->
+                if (!fromRepair) {
+                    groupSessions.onKeyRequestReceivedBytes(address, result.plaintext, subId, now)
+                }
+            E2eWireFormat.PayloadType.GROUP_LEAVE -> if (fromRepair) {
+                // Applying a leave rotates + distributes
+                // a fresh sender key (SMS) — never from
+                // repair. The live re-send applies it.
+                Unit
+            } else {
+                val manager = groupLeaveManager
+                val handled = manager?.onLeaveReceivedBytes(address, result.plaintext, subId, now)
+                if (handled != true) {
+                    manager?.onRejoinReceivedBytes(address, result.plaintext, subId, now)
+                }
+                handled
+            }
+            // Round 67 — a 1:1 media-key request: hand off
+            // to the requester, silently, like a media key.
+            // A malformed request or an unknown file id is
+            // dropped there — it is not a message.
+            E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST ->
+                if (!fromRepair) {
+                    mediaKeyRequester?.onMediaKeyRequestReceived(address, plaintext, subId, now)
+                }
+            // Chunk recovery — a missing-chunk request:
+            // decode + hand off to the responder,
+            // silently, like a media key. A malformed
+            // request is dropped here — it is not a
+            // message.
+            E2eWireFormat.PayloadType.CHUNK_REQUEST ->
+                if (!fromRepair) {
+                    handleChunkRequest(address, result.plaintext, subId, now)
+                }
+            // Disappearing setting (flags2 bit 7): one
+            // authenticated timer change, applied
+            // last-writer-wins by the manager —
+            // silently, like a mutation. Safe from
+            // repair (local-only, idempotent, no
+            // traffic emitted), so no fromRepair gate.
+            E2eWireFormat.PayloadType.DISAPPEARING_SETTING ->
+                handleReceivedDisappearingSetting(address, result.plaintext, now)
+            // Direct-extras signaling (flags3 bit 0):
+            // one authenticated compact offer/answer.
+            // Never from repair — a stale offer must
+            // not resurrect a connection or spend an
+            // answer SMS.
+            E2eWireFormat.PayloadType.WEBRTC_SIGNAL ->
+                if (!fromRepair) {
+                    directExtrasManager?.get()?.onSignal(
+                        address,
+                        result.plaintext,
+                        subId ?: -1,
+                    )
+                }
+            // Round 49 — GROUP payloads never reach the
+            // 1:1 decryptor: GROUP messages branch off
+            // above (handleGroupMessage). Listed so the
+            // `when` stays exhaustive.
+            E2eWireFormat.PayloadType.GROUP_TEXT,
+            E2eWireFormat.PayloadType.GROUP_REACTION,
+            E2eWireFormat.PayloadType.GROUP_MEDIA_KEY,
+            E2eWireFormat.PayloadType.GROUP_TEXT_REPLY,
+            E2eWireFormat.PayloadType.GROUP_IDENTIFIED_TEXT,
+            E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT,
+            E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE,
+            E2eWireFormat.PayloadType.GROUP_DISAPPEARING_SETTING,
+            -> Unit
         }
     }
 
@@ -1125,6 +1181,7 @@ class E2eReceiveManager @Inject constructor(
             E2eWireFormat.PayloadType.MESSAGE_DELETE,
             E2eWireFormat.PayloadType.GROUP_LEAVE,
             E2eWireFormat.PayloadType.DISAPPEARING_SETTING,
+            E2eWireFormat.PayloadType.WEBRTC_SIGNAL,
             -> Unit
         }
     }

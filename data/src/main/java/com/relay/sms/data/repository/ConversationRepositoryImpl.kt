@@ -224,6 +224,31 @@ class ConversationRepositoryImpl @Inject constructor(
         }.flowOn(io)
 
     /**
+     * Vault conversation sync — the Vault list for the sync
+     * source, with NO session gate (see the interface): the
+     * engine filters per session, and a declaring device's
+     * PIN gate is the second factor. Same decrypt-failed
+     * preview flag as [observeVault]. This flow must never
+     * feed a UI surface.
+     */
+    override fun observeVaultForSync(): Flow<List<Conversation>> =
+        combine(
+            conversationDao.observeVault(),
+            decryptFailedLatestIds(),
+        ) { list, decryptFailedIds ->
+            list.map { row ->
+                val conv = row.toDomain()
+                if (conv.id in decryptFailedIds &&
+                    conv.lastMessagePreview.isNullOrBlank()
+                ) {
+                    conv.copy(lastMessageDecryptFailed = true)
+                } else {
+                    conv
+                }
+            }
+        }.flowOn(io)
+
+    /**
      * Single conversation row stream. **Hidden when the conversation is in the vault and the
      * session is a panic decoy** — same rationale as [observeVault]: deep-linking to a vault
      * thread (saved nav state, share-target shortcut, future widget) must not bypass the gate.
@@ -1713,14 +1738,22 @@ class ConversationRepositoryImpl @Inject constructor(
         messageDao.findById(id)?.toDomain()
     }
 
-    // Slice 3 — lookup par clé d'idempotence, AVEC la garde `inVault` inconditionnelle des
-    // lectures de synchronisation : une conversation déplacée au coffre après l'envoi ne doit
-    // plus répondre à sa clé (le chemin d'envoi refuse le coffre avant d'arriver ici, donc un
-    // `null` ici ne peut pas provoquer de double envoi — il provoque un refus).
+    // Slice 3 — lookup par clé d'idempotence, SANS garde coffre
+    // (vault conversation sync) : la déduplication d'un envoi
+    // depuis un appareil lié doit répondre aussi dans une
+    // conversation du coffre, sinon un retry après ack perdu
+    // renverrait le message. Le moteur refuse le coffre avant
+    // d'arriver ici pour une session non déclarante, donc
+    // cette lecture ne peut pas exposer le coffre à elle.
     override suspend fun findMessageByClientMessageId(key: String): Message? = withContext(io) {
-        val entity = messageDao.findByClientMessageId(key) ?: return@withContext null
-        if (isVaultConversation(entity.conversationId)) return@withContext null
-        entity.toDomain()
+        messageDao.findByClientMessageId(key)?.toDomain()
+    }
+
+    // Vault conversation sync — lookup sans masque de session,
+    // pour la source de synchronisation uniquement (voir
+    // l'interface). Ne jamais appeler depuis l'UI.
+    override suspend fun findMessageByIdForSync(id: Long): Message? = withContext(io) {
+        messageDao.findById(id)?.toDomain()
     }
 
     // Slice 4 — thin DAO wrapper; the glue owns the membership +
@@ -1744,20 +1777,18 @@ class ConversationRepositoryImpl @Inject constructor(
             attachmentDao.findForMessageEffectiveNames(messageId).map { it.toDomain() }
         }
 
-    // Slice 2 — sync reads. All of them refuse vault conversations
-    // UNCONDITIONALLY: vault content never leaves the phone, even in
-    // an unlocked session (unlike the UI paths, which unmask once the
-    // second factor is passed). The `hidden = 0` filter lives in the
-    // DAO queries themselves.
+    // Slice 2 — sync reads. Vault conversations read like any
+    // other (vault conversation sync): the engine filters per
+    // session declaration, and the phone's Vault-session state
+    // plays no part. The `hidden = 0` filter lives in the DAO
+    // queries themselves.
     override suspend fun messagesBefore(conversationId: Long, beforeId: Long, limit: Int): List<Message> =
         withContext(io) {
-            if (isVaultConversation(conversationId)) return@withContext emptyList()
             attachTo(messageDao.findBefore(conversationId, beforeId, limit))
         }
 
     override suspend fun messagesAfter(conversationId: Long, afterId: Long): List<Message> =
         withContext(io) {
-            if (isVaultConversation(conversationId)) return@withContext emptyList()
             attachTo(messageDao.findAfter(conversationId, afterId))
         }
 
@@ -1773,15 +1804,16 @@ class ConversationRepositoryImpl @Inject constructor(
         messageDao.maxId() ?: 0L
     }
 
+    override suspend fun maxMessageIdIncludingVault(): Long = withContext(io) {
+        messageDao.maxIdIncludingVault() ?: 0L
+    }
+
     override fun observeMessageStates(ids: List<Long>): Flow<List<MessageState>> {
         if (ids.isEmpty()) return flowOf(emptyList())
         return messageDao.observeStates(ids)
             .map { rows -> rows.map { it.toDomain() } }
             .flowOn(io)
     }
-
-    private suspend fun isVaultConversation(conversationId: Long): Boolean =
-        conversationDao.findById(conversationId)?.inVault == true
 
     /**
      * Slice 2 — joins attachments onto a page of message rows, the

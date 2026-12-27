@@ -566,6 +566,12 @@ class SettingsRepository(
                 // Avatar SMS fallback: absent reads as false
                 // (off by default, Kristin 2026-12-15).
                 avatarSmsFallback = p[K.avatarSmsFallback] ?: false,
+                // Direct extras: absent reads as true (on by
+                // default, 2026-12-26); SMS fallback for extras
+                // absent reads as false (off by default), so
+                // extras stop spending SMS once direct lands.
+                directExtras = p[K.directExtras] ?: true,
+                smsFallbackExtras = p[K.smsFallbackExtras] ?: false,
             ),
             blocking = BlockingSettings(
                 blockUnknown = p[K.blockUnknown] ?: false,
@@ -735,6 +741,8 @@ class SettingsRepository(
         this[K.presenceIndicators] = s.encryption.presenceIndicators
         this[K.readReceipts] = s.encryption.readReceipts
         this[K.avatarSmsFallback] = s.encryption.avatarSmsFallback
+        this[K.directExtras] = s.encryption.directExtras
+        this[K.smsFallbackExtras] = s.encryption.smsFallbackExtras
         // v1.9.0 — Safety call. La config est éclatée en 5 clés flat (cf.
         // doc [SecuritySettings.safetyCall]). Seuls [contacts] passent par un
         // codec pipe-separated, le reste est trivialement scalaire.
@@ -1057,6 +1065,12 @@ class SettingsRepository(
         val presenceIndicators = booleanPreferencesKey("e2e.presenceIndicators")
         val readReceipts = booleanPreferencesKey("e2e.readReceipts")
         val avatarSmsFallback = booleanPreferencesKey("e2e.avatarSmsFallback")
+
+        // Direct extras (2026-12-26): direct phone-to-phone
+        // extras on by default (absent reads true); their SMS
+        // fallback off by default (absent reads false).
+        val directExtras = booleanPreferencesKey("e2e.directExtras")
+        val smsFallbackExtras = booleanPreferencesKey("e2e.smsFallbackExtras")
         val blockUnknown = booleanPreferencesKey("block.unknown")
         val blockShort = booleanPreferencesKey("block.short")
 

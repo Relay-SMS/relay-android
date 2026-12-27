@@ -528,6 +528,11 @@ object ClientFrames {
      * with the stored cursor when this is a delta). A null cursor is
      * omitted, which the hub reads as `"0"` (first sync). Round 36
      * phase 2 — [sinceNoteMessageId] is the note cursor, same rule.
+     *
+     * Vault conversation sync — the tablet always declares
+     * `supports_vault_conversations`: Vault conversations
+     * mirror into this device's Vault behind the synced PIN,
+     * exactly like Vault notes.
      */
     fun encodeSyncRequest(
         mode: String,
@@ -535,7 +540,12 @@ object ClientFrames {
         sinceNoteMessageId: String? = null,
     ): String =
         withType(
-            SyncProtocol.SyncRequest(mode, sinceMessageId, sinceNoteMessageId),
+            SyncProtocol.SyncRequest(
+                mode = mode,
+                sinceMessageId = sinceMessageId,
+                sinceNoteMessageId = sinceNoteMessageId,
+                supportsVaultConversations = true,
+            ),
             "sync_request",
         ).toString()
 
@@ -577,6 +587,22 @@ object ClientFrames {
     /** Client mode C3 — encodes a `set_muted`. */
     fun encodeSetMuted(value: SyncProtocol.SetMuted): String =
         withType(value, "set_muted").toString()
+
+    /**
+     * Disappearing messages — encodes a
+     * `set_disappearing_timer` (`timer_ms` `0` = off, always
+     * present on the wire).
+     */
+    fun encodeSetDisappearingTimer(value: SyncProtocol.SetDisappearingTimer): String =
+        withType(value, "set_disappearing_timer").toString()
+
+    /**
+     * Vault conversation sync — encodes a `set_vault`
+     * (move a conversation into or out of the Vault on the
+     * hub; both directions).
+     */
+    fun encodeSetVault(value: SyncProtocol.SetVault): String =
+        withType(value, "set_vault").toString()
 
     /** Client mode C3 — encodes a `set_blocked`. */
     fun encodeSetBlocked(value: SyncProtocol.SetBlocked): String =

@@ -40,6 +40,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import timber.log.Timber
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -545,13 +549,56 @@ class SyncServer @Inject constructor(
         contactsSeedJob = scope.launch { recheckContacts(seedOnly = true) }
     }
 
-    /** Sends one frame to every authenticated session; a dead socket just skips. */
+    /**
+     * Sends one frame to every authenticated session that may
+     * see it; a dead socket just skips.
+     *
+     * Vault conversation sync — a frame naming a Vault
+     * conversation (typing, presence, a scheduled body, a
+     * chat background, a message edit/delete, a batch
+     * deletion) goes ONLY to sessions that declared
+     * `supports_vault_conversations`. Before Vault sync these
+     * broadcasts could carry Vault content to every session;
+     * the filter closes that for non-declaring sessions while
+     * declaring sessions keep the live frames. A frame with
+     * no conversation id (hub status, contacts, a scheduled
+     * cancellation by row id alone) broadcasts as before. A
+     * lookup failure fails closed: the frame is withheld
+     * from non-declaring sessions rather than risked.
+     */
     private suspend fun broadcast(frame: String) {
+        val conversationIds = broadcastConversationIds(frame)
+        val vaultOnly = conversationIds.isNotEmpty() && conversationIds.any { id ->
+            runCatching { messageSource.isVaultConversation(id) }.getOrDefault(true)
+        }
         for (handler in sessions.keys) {
-            if (handler.isAuthenticated) {
+            val maySee = handler.isAuthenticated &&
+                !(vaultOnly && !handler.supportsVaultConversations)
+            if (maySee) {
                 runCatching { handler.sendText(frame) }
             }
         }
+    }
+
+    /**
+     * The conversation ids a broadcast [frame] names: the
+     * top-level `conversation_id`, plus every row of a batch
+     * frame's `messages` array. Empty for a frame that names
+     * none (or does not parse — such a frame is not one of
+     * ours and broadcasts as before).
+     */
+    private fun broadcastConversationIds(frame: String): Set<Long> {
+        val root = runCatching {
+            SyncProtocol.json.parseToJsonElement(frame) as? JsonObject
+        }.getOrNull() ?: return emptySet()
+        val ids = mutableSetOf<Long>()
+        (root["conversation_id"] as? JsonPrimitive)?.contentOrNull
+            ?.toLongOrNull()?.let { ids += it }
+        (root["messages"] as? JsonArray)?.forEach { row ->
+            ((row as? JsonObject)?.get("conversation_id") as? JsonPrimitive)
+                ?.contentOrNull?.toLongOrNull()?.let { ids += it }
+        }
+        return ids
     }
 
     /**

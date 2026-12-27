@@ -296,15 +296,26 @@ fun MessageBubble(
     var quickBarExpanded by remember { mutableStateOf(false) }
 
     // Feedback round 6 — press-down feedback: while the finger is down the
-    // bubble sinks 2dp, so a long-press feels like pressing the bubble itself.
-    // The ripple stays (LocalIndication); the translation rides on top of it.
+    // bubble sinks, so a long-press feels like pressing the bubble itself.
+    // Kristin 2026-12-26 saw no difference from the original 2dp sink alone:
+    // it sat under her finger and finished before a tap could register it.
+    // The bubble now also scales to 97%, moving its edges where they stay
+    // visible around the finger, on Material standard's default spatial
+    // spring (damping 0.9, minimal overshoot — not expressive bounce).
+    // The ripple stays (LocalIndication); both transforms ride on top of it
+    // in the graphics layer, so layout never shifts.
     val pressSource = remember { MutableInteractionSource() }
     val pressed by pressSource.collectIsPressedAsState()
     val density = LocalDensity.current
     val pressOffsetY by animateFloatAsState(
-        targetValue = if (pressed) with(density) { 2.dp.toPx() } else 0f,
-        animationSpec = RelayMotion.fastSpatial(),
+        targetValue = if (pressed) with(density) { BUBBLE_PRESS_SINK_DP.dp.toPx() } else 0f,
+        animationSpec = RelayMotion.defaultSpatial(),
         label = "bubblePressOffsetY",
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) BUBBLE_PRESS_SCALE else 1f,
+        animationSpec = RelayMotion.defaultSpatial(),
+        label = "bubblePressScale",
     )
 
     Row(
@@ -364,12 +375,16 @@ fun MessageBubble(
                 Box(
                     modifier = Modifier
                         .widthIn(min = 32.dp, max = 320.dp)
-                        // Feedback round 7 — the press translation must wrap the
-                        // WHOLE bubble: it used to sit after the background in
+                        // Feedback round 7 — the press transforms must wrap the
+                        // WHOLE bubble: they used to sit after the background in
                         // the chain, so only the text inside the layer moved and
                         // the fill stayed put. First in the chain, the fill,
-                        // the clip and the content all sink 2dp together.
-                        .graphicsLayer { translationY = pressOffsetY }
+                        // the clip and the content sink and scale together.
+                        .graphicsLayer {
+                            translationY = pressOffsetY
+                            scaleX = pressScale
+                            scaleY = pressScale
+                        }
                         .clip(shape)
                         // Round 17 — le gros emoji n'a pas de fond de bulle.
                         .then(
@@ -414,8 +429,8 @@ fun MessageBubble(
                             },
                             onLongClick = { menuExpanded = true },
                         )
-                        // Feedback round 6 — the bubble sinks 2dp while pressed
-                        // (see pressOffsetY above). Feedback round 7 — the
+                        // Feedback round 6 — the bubble sinks while pressed
+                        // (see pressOffsetY/pressScale above). Feedback round 7 — the
                         // graphicsLayer moved to the START of the chain (before
                         // the clip/background): it used to sit here, after the
                         // background, so only the text moved and the fill stayed.
@@ -534,47 +549,16 @@ fun MessageBubble(
                                 modifier = Modifier.padding(top = 12.dp).align(Alignment.Start),
                             )
                         }
-                        // Round 55 — smart-action pills under the text, in
-                        // the OTP pill's style (bordered capsule, icon on
-                        // the left, label text). Same FAILED skip as the
-                        // linkify: on a failed message the whole-bubble
-                        // tap retries, so no pill competes with it. A
-                        // restored MMS without its parts shows no body,
-                        // so no pills either. A pill tap performs the
-                        // action (phone → the call dialog, the rest →
-                        // onSmartAction), exactly like tapping the span.
-                        if (message.status !=
-                            com.relay.sms.domain.model.Message.Status.FAILED &&
-                            !message.estUnMmsSansContenu() &&
-                            smartPills.isNotEmpty()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .padding(top = if (otpCode != null) 8.dp else 12.dp)
-                                    .align(Alignment.Start),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                horizontalAlignment = Alignment.Start,
-                            ) {
-                                for (pill in smartPills) {
-                                    SmartActionPill(
-                                        icon = pill.icon,
-                                        labelRes = pill.labelRes,
-                                        labelArg = pill.labelArg,
-                                        contentColor = textColor,
-                                        onClick = {
-                                            val number = pill.phoneNumber
-                                            if (number != null) {
-                                                onPhoneClick(number)
-                                            } else {
-                                                pill.action?.let { action ->
-                                                    toggles?.onSmartAction?.invoke(action)
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
-                            }
-                        }
+                        BubbleSmartPills(
+                            message = message,
+                            smartPills = smartPills,
+                            textColor = textColor,
+                            onPhoneClick = onPhoneClick,
+                            onSmartAction = toggles?.onSmartAction,
+                            modifier = Modifier
+                                .padding(top = if (otpCode != null) 8.dp else 12.dp)
+                                .align(Alignment.Start),
+                        )
                         // Round 62 — the "Retry sending" pill on a failed
                         // send: the whole-bubble tap already retries (see
                         // [onTap]), but nothing on the bubble said so — the
@@ -696,6 +680,65 @@ fun MessageBubble(
 }
 
 /**
+ * Round 55 — the smart-action pills under a bubble's text
+ * (see [MessageBubble]): bordered capsules in the OTP
+ * pill's style, skipped on FAILED (the whole-bubble tap
+ * retries, so no pill competes) and on a restored MMS
+ * without its parts (no body, no pills). A pill tap
+ * performs the action — phone numbers go to the call
+ * dialog, the rest to [onSmartAction].
+ */
+@Composable
+private fun BubbleSmartPills(
+    message: Message,
+    smartPills: List<SmartActionPillData>,
+    textColor: androidx.compose.ui.graphics.Color,
+    onPhoneClick: (String) -> Unit,
+    onSmartAction: ((com.relay.sms.domain.smartactions.SmartAction) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    // Round 55 — smart-action pills under the text, in
+    // the OTP pill's style (bordered capsule, icon on
+    // the left, label text). Same FAILED skip as the
+    // linkify: on a failed message the whole-bubble
+    // tap retries, so no pill competes with it. A
+    // restored MMS without its parts shows no body,
+    // so no pills either. A pill tap performs the
+    // action (phone → the call dialog, the rest →
+    // onSmartAction), exactly like tapping the span.
+    if (message.status !=
+        com.relay.sms.domain.model.Message.Status.FAILED &&
+        !message.estUnMmsSansContenu() &&
+        smartPills.isNotEmpty()
+    ) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            for (pill in smartPills) {
+                SmartActionPill(
+                    icon = pill.icon,
+                    labelRes = pill.labelRes,
+                    labelArg = pill.labelArg,
+                    contentColor = textColor,
+                    onClick = {
+                        val number = pill.phoneNumber
+                        if (number != null) {
+                            onPhoneClick(number)
+                        } else {
+                            pill.action?.let { action ->
+                                onSmartAction?.invoke(action)
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
  * Feedback round 5 — one-tap copy for a detected login/authentication code:
  * the code as a rounded pill under the message text, with a copy glyph.
  *
@@ -812,6 +855,16 @@ private object OtpCodeCache {
 
 /** Round 17 — font size of a big-emoji message (body text is 16sp). */
 private const val BIG_EMOJI_FONT_SIZE_SP = 64
+
+/**
+ * Press feedback amplitude (Kristin 2026-12-26): a 2dp sink alone was
+ * invisible under the finger, so the bubble also scales to 97% — on a
+ * typical bubble that moves each edge several dp, clear of the fingertip —
+ * and sinks 3dp. Internal so a test can pin the values against drifting
+ * back to invisibility.
+ */
+internal const val BUBBLE_PRESS_SCALE = 0.97f
+internal const val BUBBLE_PRESS_SINK_DP = 3
 
 /**
  * Builds the rounded-corner shape that matches the bubble's position in a burst. Solo and first

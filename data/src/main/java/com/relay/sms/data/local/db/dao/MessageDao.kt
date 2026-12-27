@@ -2184,14 +2184,15 @@ interface MessageDao {
 
     /**
      * Slice 2 — per-conversation message counts over the syncable
-     * scope: visible messages of non-vault conversations.
-     * Conversations with no visible message produce no row.
+     * scope: visible messages of every conversation, Vault
+     * included (vault conversation sync — the engine filters
+     * per session). Conversations with no visible message
+     * produce no row.
      */
     @Query(
         """
         SELECT conversation_id, COUNT(*) AS message_count FROM messages
         WHERE hidden = 0
-          AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
         GROUP BY conversation_id
         """,
     )
@@ -2212,10 +2213,13 @@ interface MessageDao {
     suspend fun maxId(): Long?
 
     /**
-     * Slice 2 — live states for a bounded id set. Vault conversations
-     * are excluded at the SQL level: a message whose conversation
-     * moved to the vault mid-session simply stops emitting. The
-     * caller never passes an empty list (see the repository guard).
+     * Slice 2 — live states for a bounded id set, Vault
+     * conversations included (vault conversation sync): the
+     * engine drops Vault states for a session that did not
+     * declare support, which reads there as the message
+     * leaving the watch (the `message_deleted` that purges a
+     * moved-in conversation's copy). The caller never passes
+     * an empty list (see the repository guard).
      */
     @Query(
         """
@@ -2223,8 +2227,15 @@ interface MessageDao {
           reaction_by_address, reaction_is_own, read, starred, read_at,
           body, edited_at, edit_revision, e2e_message_id, error_code FROM messages
         WHERE id IN (:ids)
-          AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
         """,
     )
     fun observeStates(ids: List<Long>): Flow<List<MessageStateRow>>
+
+    /**
+     * Vault conversation sync — [maxId] counting Vault
+     * messages too: a declaring session's cursor, so its
+     * reconnect delta never replays Vault history.
+     */
+    @Query("SELECT MAX(id) FROM messages WHERE hidden = 0")
+    suspend fun maxIdIncludingVault(): Long?
 }

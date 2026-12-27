@@ -1735,6 +1735,27 @@ object Migrations {
         }
     }
 
+    /**
+     * v55 -> v56 (WebRTC extras capability) — strictly additive:
+     * `e2e_peers.webrtc_extras_capable` + `webrtc_extras_announced`
+     * (`INTEGER NOT NULL DEFAULT 0`, the flags3 bit 0 pair).
+     * Existing rows project 0 / 0: the peer has not declared
+     * WebRTC extras and our declaration carrying flags3 has not
+     * gone out yet, so the next announce trigger re-declares.
+     */
+    val MIGRATION_55_56: Migration = object : Migration(55, 56) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `webrtc_extras_capable` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `webrtc_extras_announced` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1790,5 +1811,6 @@ object Migrations {
         MIGRATION_52_53,
         MIGRATION_53_54,
         MIGRATION_54_55,
+        MIGRATION_55_56,
     )
 }

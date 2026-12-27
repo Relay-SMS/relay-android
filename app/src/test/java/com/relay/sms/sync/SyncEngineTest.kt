@@ -423,6 +423,43 @@ class SyncEngineTest {
         }
     }
 
+    @Test fun `live push re-sends conversation_updated when the disappearing timer changes`() =
+        runTest {
+            // Disappearing messages — the timer rides the DTO, so
+            // the whole-DTO diff re-sends the row on a timer
+            // change alone (picked on the phone, received from
+            // the peer, or applied from a linked device), and
+            // again when it turns off (the field drops away).
+            val source = FakeSyncMessageSource()
+            val conv = sampleConversation(id = 2, lastMessageAt = 1000, messageCount = 1)
+            assertThat(source.conversationsFlow.tryEmit(listOf(conv))).isTrue()
+            runEngine(source) { engine, sent ->
+                engine.start()
+                advanceUntilIdle()
+                assertThat(sent).isEmpty()
+
+                assertThat(
+                    source.conversationsFlow.tryEmit(
+                        listOf(conv.copy(disappearingTimerMs = 3_600_000L)),
+                    ),
+                ).isTrue()
+                advanceUntilIdle()
+                assertThat(sent.map { it.frameType() })
+                    .containsExactly("conversation_updated")
+                val row = sent.single().asObject()["conversation"]!!.jsonObject
+                assertThat(row["disappearing_timer_ms"]?.jsonPrimitive?.content)
+                    .isEqualTo("3600000")
+
+                sent.clear()
+                assertThat(source.conversationsFlow.tryEmit(listOf(conv))).isTrue()
+                advanceUntilIdle()
+                assertThat(sent.map { it.frameType() })
+                    .containsExactly("conversation_updated").inOrder()
+                val offRow = sent.single().asObject()["conversation"]!!.jsonObject
+                assertThat(offRow.containsKey("disappearing_timer_ms")).isFalse()
+            }
+        }
+
     @Test fun `live push sends conversation_deleted when a conversation disappears`() = runTest {
         val source = FakeSyncMessageSource()
         val convA = sampleConversation(id = 1, lastMessageAt = 2000)
@@ -912,6 +949,307 @@ class SyncEngineTest {
         }
     }
 
+    @Test fun `set_vault dispatches the value and answers ok`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.onSetVault(SyncProtocol.SetVault(conversationId = "123", value = true))
+            advanceUntilIdle()
+            assertThat(source.actions).containsExactly(
+                ActionCall("set_vault", 123L, value = true),
+            )
+            val result = sent.first { it.frameType() == "action_result" }.asObject()
+            assertThat(result["action"]?.jsonPrimitive?.content).isEqualTo("set_vault")
+            assertThat(result["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+        }
+    }
+
+    // -- Vault conversation sync -------------------------------------
+    // The declaration gate: a session that did not declare
+    // `supports_vault_conversations` sees exactly the
+    // pre-Vault-sync world; a declaring session receives the
+    // Vault rows flagged, with their messages and schedules.
+
+    private fun vaultSource(): FakeSyncMessageSource {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(
+            sampleConversation(id = 1, lastMessageAt = 2000, messageCount = 1),
+            sampleConversation(
+                id = 2,
+                lastMessageAt = 1000,
+                lastMessagePreview = "vault secret",
+                messageCount = 1,
+                title = "Vaulty",
+                inVault = true,
+            ),
+        )
+        source.store(sampleMessage(id = 11, conversationId = 1))
+        source.store(sampleMessage(id = 21, conversationId = 2, body = "vault secret"))
+        source.pendingScheduled = listOf(
+            SyncProtocol.ScheduledMessageEntry("41", "1", "hi", 1_800_000_000_000L, "pending"),
+            SyncProtocol.ScheduledMessageEntry(
+                "42",
+                "2",
+                "scheduled secret",
+                1_800_000_000_000L,
+                "pending",
+            ),
+        )
+        source.customCategoriesSnapshot = SyncProtocol.CustomCategories(
+            categories = listOf(
+                SyncProtocol.SyncedCustomCategory(
+                    id = "12",
+                    name = "Family",
+                    sortOrder = 0,
+                    excludedConversationIds = listOf("2"),
+                ),
+            ),
+            assignments = listOf(
+                SyncProtocol.SyncedCategoryAssignment("1", listOf("custom:12")),
+                SyncProtocol.SyncedCategoryAssignment("2", listOf("custom:12")),
+            ),
+        )
+        source.chatBackgroundEntries = listOf(
+            ChatBackgroundEntry(1L, null, 0xFF112233.toInt(), null),
+            ChatBackgroundEntry(2L, null, 0xFF445566.toInt(), null),
+        )
+        source.tombstones = listOf(
+            SyncProtocol.MessageDeleted("31", "1"),
+            SyncProtocol.MessageDeleted("32", "2"),
+        )
+        return source
+    }
+
+    @Test fun `a non-declaring session sees no vault rows messages or totals`() = runTest {
+        val source = vaultSource()
+        runEngine(source) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+
+            val started = sent.first { it.frameType() == "sync_started" }.asObject()
+            assertThat(started["total_conversations"]?.jsonPrimitive?.content).isEqualTo("1")
+            assertThat(started["total_messages"]?.jsonPrimitive?.content).isEqualTo("1")
+            assertThat(started["cursor_message_id"]?.jsonPrimitive?.content).isEqualTo("11")
+
+            val conversations = sent.first { it.frameType() == "conversations" }.asObject()
+            val ids = conversations["conversations"]!!.jsonArray
+                .map { it.jsonObject["id"]?.jsonPrimitive?.content }
+            assertThat(ids).containsExactly("1")
+
+            val batches = sent.filter { it.frameType() == "messages_batch" }
+                .map { it.asObject()["conversation_id"]?.jsonPrimitive?.content }
+            assertThat(batches).containsExactly("1")
+
+            val scheduled = sent.first { it.frameType() == "scheduled_messages" }.asObject()
+            val scheduledIds = scheduled["entries"]!!.jsonArray
+                .map { it.jsonObject["message_id"]?.jsonPrimitive?.content }
+            assertThat(scheduledIds).containsExactly("41")
+
+            val categories = sent.first { it.frameType() == "custom_categories" }.asObject()
+            val assignmentIds = categories["assignments"]!!.jsonArray
+                .map { it.jsonObject["conversation_id"]?.jsonPrimitive?.content }
+            assertThat(assignmentIds).containsExactly("1")
+            // The Vault id filtered out leaves the list empty,
+            // and encodeDefaults=false omits an empty list.
+            val excluded = categories["categories"]!!.jsonArray[0].jsonObject[
+                "excluded_conversation_ids",
+            ]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
+            assertThat(excluded).isEmpty()
+
+            val backgrounds = sent.filter { it.frameType() == "set_chat_background" }
+                .map { it.asObject()["conversation_id"]?.jsonPrimitive?.content }
+            assertThat(backgrounds).containsExactly("1")
+
+            val deleted = sent.filter { it.frameType() == "message_deleted" }
+                .map { it.asObject()["message_id"]?.jsonPrimitive?.content }
+            assertThat(deleted).containsExactly("31")
+
+            // Nothing Vault-shaped crossed in any frame.
+            assertThat(sent.none { it.contains("Vaulty") || it.contains("secret") }).isTrue()
+        }
+    }
+
+    @Test fun `a declaring session receives vault rows flagged with messages`() = runTest {
+        val source = vaultSource()
+        runEngine(source) { engine, sent ->
+            engine.onSyncRequest(
+                SyncProtocol.SyncRequest(mode = "full", supportsVaultConversations = true),
+            )
+            advanceUntilIdle()
+
+            val started = sent.first { it.frameType() == "sync_started" }.asObject()
+            assertThat(started["total_conversations"]?.jsonPrimitive?.content).isEqualTo("2")
+            assertThat(started["total_messages"]?.jsonPrimitive?.content).isEqualTo("2")
+            assertThat(started["cursor_message_id"]?.jsonPrimitive?.content).isEqualTo("21")
+
+            val conversations = sent.first { it.frameType() == "conversations" }.asObject()
+            val rows = conversations["conversations"]!!.jsonArray.map { it.jsonObject }
+            assertThat(rows.map { it["id"]?.jsonPrimitive?.content })
+                .containsExactly("1", "2").inOrder()
+            assertThat(rows[0].containsKey("in_vault")).isFalse()
+            assertThat(rows[1]["in_vault"]?.jsonPrimitive?.content).isEqualTo("true")
+
+            val batches = sent.filter { it.frameType() == "messages_batch" }
+                .map { it.asObject()["conversation_id"]?.jsonPrimitive?.content }
+            assertThat(batches).containsExactly("1", "2").inOrder()
+
+            val scheduled = sent.first { it.frameType() == "scheduled_messages" }.asObject()
+            val scheduledIds = scheduled["entries"]!!.jsonArray
+                .map { it.jsonObject["message_id"]?.jsonPrimitive?.content }
+            assertThat(scheduledIds).containsExactly("41", "42").inOrder()
+        }
+    }
+
+    @Test fun `a vault-only phone answers mirror-empty to a non-declaring session`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(
+            sampleConversation(id = 2, messageCount = 1, inVault = true),
+        )
+        source.store(sampleMessage(id = 21, conversationId = 2))
+        runEngine(source) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() })
+                .containsExactly("hub_status", "sync_error").inOrder()
+            val error = sent.last().asObject()
+            assertThat(error["code"]?.jsonPrimitive?.content)
+                .isEqualTo(SyncProtocol.SyncError.HUB_MIRROR_EMPTY)
+        }
+    }
+
+    @Test fun `live move-in deletes for non-declaring and updates flagged for declaring`() =
+        runTest {
+            val plain = sampleConversation(id = 1, lastMessageAt = 1000, messageCount = 1)
+
+            val oldSource = FakeSyncMessageSource()
+            oldSource.store(sampleMessage(id = 11, conversationId = 1))
+            assertThat(oldSource.conversationsFlow.tryEmit(listOf(plain))).isTrue()
+            runEngine(oldSource) { engine, sent ->
+                engine.start()
+                advanceUntilIdle()
+                assertThat(sent).isEmpty()
+                val moved = plain.copy(inVault = true)
+                oldSource.snapshot = listOf(moved)
+                assertThat(oldSource.conversationsFlow.tryEmit(listOf(moved))).isTrue()
+                advanceUntilIdle()
+                assertThat(sent.map { it.frameType() })
+                    .containsExactly("conversation_deleted").inOrder()
+                assertThat(sent.first().asObject()["conversation_id"]?.jsonPrimitive?.content)
+                    .isEqualTo("1")
+                // And the move back out is a fresh row, unflagged.
+                sent.clear()
+                oldSource.snapshot = listOf(plain)
+                assertThat(oldSource.conversationsFlow.tryEmit(listOf(plain))).isTrue()
+                advanceUntilIdle()
+                assertThat(sent.map { it.frameType() })
+                    .containsExactly("conversation_updated").inOrder()
+                val row = sent.first().asObject()["conversation"]!!.jsonObject
+                assertThat(row.containsKey("in_vault")).isFalse()
+            }
+
+            val newSource = FakeSyncMessageSource()
+            newSource.store(sampleMessage(id = 11, conversationId = 1))
+            assertThat(newSource.conversationsFlow.tryEmit(listOf(plain))).isTrue()
+            runEngine(newSource) { engine, sent ->
+                engine.start()
+                engine.onSyncRequest(
+                    SyncProtocol.SyncRequest(mode = "new_only", supportsVaultConversations = true),
+                )
+                advanceUntilIdle()
+                sent.clear()
+                val moved = plain.copy(inVault = true)
+                newSource.snapshot = listOf(moved)
+                assertThat(newSource.conversationsFlow.tryEmit(listOf(moved))).isTrue()
+                advanceUntilIdle()
+                assertThat(sent.map { it.frameType() })
+                    .containsExactly("conversation_updated").inOrder()
+                val row = sent.first().asObject()["conversation"]!!.jsonObject
+                assertThat(row["in_vault"]?.jsonPrimitive?.content).isEqualTo("true")
+            }
+        }
+
+    @Test fun `a non-declaring session cannot address a vault conversation`() = runTest {
+        val source = vaultSource()
+        runEngine(source) { engine, sent ->
+            engine.onMarkRead(SyncProtocol.MarkRead(conversationId = "2"))
+            engine.onSetVault(SyncProtocol.SetVault(conversationId = "2", value = false))
+            engine.onSetVault(SyncProtocol.SetVault(conversationId = "2", value = true))
+            engine.onSendMessage(
+                SyncProtocol.SendMessage(
+                    clientMessageId = CLIENT_KEY,
+                    conversationId = "2",
+                    body = "hi",
+                ),
+            )
+            engine.onMessagesRequest(SyncProtocol.MessagesRequest(conversationId = "2"))
+            engine.onScheduleMessage(
+                SyncProtocol.ScheduleMessage(
+                    clientMessageId = CLIENT_KEY,
+                    conversationId = "2",
+                    body = "hi",
+                    sendAt = 1_800_000_000_000L,
+                ),
+            )
+            engine.onAttachmentRequest(
+                SyncProtocol.AttachmentRequest(attachmentId = "9", messageId = "21"),
+            )
+            advanceUntilIdle()
+
+            // Nothing reached the source.
+            assertThat(source.actions).isEmpty()
+            assertThat(source.sends).isEmpty()
+            assertThat(source.schedules).isEmpty()
+            assertThat(source.attachmentRequests).isEmpty()
+
+            val results = sent.filter { it.frameType() == "action_result" }.map { it.asObject() }
+            assertThat(results).hasSize(3)
+            assertThat(results.map { it["code"]?.jsonPrimitive?.content })
+                .containsExactly(
+                    SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                    SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                    SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                )
+            val failed = sent.filter { it.frameType() == "message_failed" }.map { it.asObject() }
+            assertThat(failed).hasSize(2)
+            assertThat(failed.map { it["code"]?.jsonPrimitive?.content })
+                .containsExactly(
+                    SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                    SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                )
+            assertThat(sent.any { it.frameType() == "error" }).isTrue()
+            val attachmentError = sent.first { it.frameType() == "attachment_error" }.asObject()
+            assertThat(attachmentError["code"]?.jsonPrimitive?.content)
+                .isEqualTo(SyncProtocol.AttachmentError.UNKNOWN_ATTACHMENT)
+        }
+    }
+
+    @Test fun `move-in stays available and move-out dispatches for a declaring session`() =
+        runTest {
+            val source = vaultSource()
+            runEngine(source) { engine, sent ->
+                // Move-in of a plain row works without any declaration.
+                engine.onSetVault(SyncProtocol.SetVault(conversationId = "1", value = true))
+                advanceUntilIdle()
+                assertThat(source.actions).containsExactly(
+                    ActionCall("set_vault", 1L, value = true),
+                )
+                // After declaring, move-out of the Vault row dispatches.
+                engine.onSyncRequest(
+                    SyncProtocol.SyncRequest(mode = "new_only", supportsVaultConversations = true),
+                )
+                advanceUntilIdle()
+                engine.onSetVault(SyncProtocol.SetVault(conversationId = "2", value = false))
+                engine.onMarkRead(SyncProtocol.MarkRead(conversationId = "2"))
+                advanceUntilIdle()
+                assertThat(source.actions).containsExactly(
+                    ActionCall("set_vault", 1L, value = true),
+                    ActionCall("set_vault", 2L, value = false),
+                    ActionCall("mark_read", 2L),
+                ).inOrder()
+                assertThat(sent.filter { it.frameType() == "action_result" }).hasSize(3)
+            }
+        }
+
     @Test fun `set_chat_color dispatches the color and answers ok`() = runTest {
         val source = FakeSyncMessageSource()
         runEngine(source) { engine, sent ->
@@ -928,6 +1266,31 @@ class SyncEngineTest {
                 .containsExactly("set_chat_color", "set_chat_color").inOrder()
             assertThat(results.map { it["ok"]?.jsonPrimitive?.content })
                 .containsExactly("true", "true")
+        }
+    }
+
+    @Test fun `set_disappearing_timer dispatches the timer and answers ok`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.onSetDisappearingTimer(
+                SyncProtocol.SetDisappearingTimer(conversationId = "123", timerMs = 3_600_000L),
+            )
+            engine.onSetDisappearingTimer(
+                SyncProtocol.SetDisappearingTimer(conversationId = "456", timerMs = 0L),
+            )
+            advanceUntilIdle()
+            assertThat(source.actions).containsExactly(
+                ActionCall("set_disappearing_timer", 123L, timerMs = 3_600_000L),
+                ActionCall("set_disappearing_timer", 456L, timerMs = 0L),
+            ).inOrder()
+            val results = sent.filter { it.frameType() == "action_result" }.map { it.asObject() }
+            assertThat(results).hasSize(2)
+            assertThat(results.map { it["action"]?.jsonPrimitive?.content })
+                .containsExactly("set_disappearing_timer", "set_disappearing_timer")
+            assertThat(results.map { it["conversation_id"]?.jsonPrimitive?.content })
+                .containsExactly("123", "456")
+            assertThat(results.map { it["ok"]?.jsonPrimitive?.content })
+                .containsExactly("true", "true").inOrder()
         }
     }
 

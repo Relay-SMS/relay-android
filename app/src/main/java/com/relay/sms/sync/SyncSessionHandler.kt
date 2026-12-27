@@ -72,7 +72,11 @@ import java.util.Base64
  * The display-settings sync adds the display-setting frame
  * (`set_display_setting`) to the E2E group the same way,
  * answered with `action_result` (see
- * [SyncEngine.onSetDisplaySetting]). Sticker Round B adds the
+ * [SyncEngine.onSetDisplaySetting]). Disappearing-messages
+ * sync adds the timer write-back frame
+ * (`set_disappearing_timer`) to the E2E group the same way,
+ * answered with `action_result` (see
+ * [SyncEngine.onSetDisappearingTimer]). Sticker Round B adds the
  * pack-file request frame (`sticker_pack_file_request`),
  * dispatched through the session engine's sticker-pack engine
  * the same way. Tablet pack upload adds the pack write-back
@@ -104,6 +108,15 @@ class SyncSessionHandler(
 
     val isAuthenticated: Boolean
         get() = deviceId != null
+
+    /**
+     * Vault conversation sync — whether this session declared
+     * `supports_vault_conversations` on its latest
+     * `sync_request`. The server's broadcast filter withholds
+     * Vault-conversation frames from a session that did not.
+     */
+    val supportsVaultConversations: Boolean
+        get() = engine?.supportsVaultConversations ?: false
 
     /** Unix ms of the last frame received (any kind); the silence watchdog reads it. */
     @Volatile
@@ -179,6 +192,7 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SendTyping -> onSendTyping(parsed.value)
             is SyncProtocol.Parsed.SendPresence -> onSendPresence(parsed.value)
             is SyncProtocol.Parsed.RenameConversation -> onRenameConversation(parsed.value)
+            is SyncProtocol.Parsed.SetDisappearingTimer -> onSetDisappearingTimer(parsed.value)
             is SyncProtocol.Parsed.SetEncryptionSetting -> onSetEncryptionSetting(parsed.value)
             is SyncProtocol.Parsed.SetDisplaySetting -> onSetDisplaySetting(parsed.value)
             is SyncProtocol.Parsed.SetProfile -> onSetProfile(parsed.value)
@@ -337,6 +351,8 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.LeaveGroup -> withEngine { it.onLeaveGroup(parsed.value) }
             is SyncProtocol.Parsed.LeavePlainGroup ->
                 withEngine { it.onLeavePlainGroup(parsed.value) }
+            is SyncProtocol.Parsed.SetVault ->
+                withEngine { it.onSetVault(parsed.value) }
         }
     }
 
@@ -814,6 +830,18 @@ class SyncSessionHandler(
      */
     private suspend fun onRenameConversation(request: SyncProtocol.RenameConversation) {
         withEngine { it.onRenameConversation(request) }
+    }
+
+    /**
+     * Disappearing messages — the timer write-back frame needs
+     * auth too: an unauthenticated frame is a protocol
+     * violation, like an unauthenticated send. The engine runs
+     * it in its own job, never on the frame loop — and answers
+     * with `action_result` (see
+     * [SyncEngine.onSetDisappearingTimer]).
+     */
+    private suspend fun onSetDisappearingTimer(request: SyncProtocol.SetDisappearingTimer) {
+        withEngine { it.onSetDisappearingTimer(request) }
     }
 
     /**

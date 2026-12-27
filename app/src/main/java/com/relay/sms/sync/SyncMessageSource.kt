@@ -77,7 +77,16 @@ import java.io.InputStream
  */
 @Suppress("TooManyFunctions")
 interface SyncMessageSource {
-    /** One-shot snapshot of every non-vault conversation (archived included), most recent first. */
+    /**
+     * One-shot snapshot of every conversation (archived and
+     * Vault included), most recent first. Vault rows carry
+     * [SyncedConversation.inVault]; the ENGINE filters them out
+     * for a session that did not declare
+     * `supports_vault_conversations` — the source itself never
+     * hides a Vault row from a declaring session, and the
+     * phone's own Vault-session unlock state plays no part
+     * (the linked device's PIN gate is the second factor).
+     */
     suspend fun conversations(): List<SyncedConversation>
 
     /** Live conversation list (same content as [conversations], as a Flow). */
@@ -92,14 +101,45 @@ interface SyncMessageSource {
     /** Messages with id strictly above [afterId], oldest first — the live path. */
     suspend fun messagesAfter(conversationId: Long, afterId: Long): List<SyncedMessage>
 
-    /** Total message count (all non-vault conversations) — the progress total. */
+    /** Total message count (all conversations, Vault included) — the progress total. */
     suspend fun totalMessageCount(): Long
 
     /** Per-conversation message counts — the `message_count` field. */
     suspend fun messageCountsByConversation(): Map<Long, Int>
 
-    /** Current max message id — the "now" cursor for `new_only` mode. */
+    /**
+     * Current max message id over non-Vault conversations —
+     * the "now" cursor for `new_only` mode and for a session
+     * that did not declare Vault support.
+     */
     suspend fun maxMessageId(): Long
+
+    /**
+     * [maxMessageId] over the session's visible scope:
+     * [includeVault] `true` (a declaring session) counts Vault
+     * messages too, so its cursor never replays them as a
+     * delta; `false` is [maxMessageId]. The default delegates
+     * (test fakes); the real glue overrides it.
+     */
+    suspend fun maxMessageId(includeVault: Boolean): Long = maxMessageId()
+
+    /**
+     * Whether [conversationId] exists and is in the Vault.
+     * The engine's per-session gate reads this before letting
+     * a non-declaring session address a conversation. The
+     * default answers `false` (test fakes override it when
+     * they carry Vault rows); the real glue overrides it.
+     */
+    suspend fun isVaultConversation(conversationId: Long): Boolean = false
+
+    /**
+     * The conversation [messageId] belongs to, or null when
+     * the message does not exist. The engine's gate for the
+     * message-addressed frames (`edit_message`,
+     * `delete_message`, `attachment_request`). The default
+     * answers null (test fakes); the real glue overrides it.
+     */
+    suspend fun conversationIdForMessage(messageId: Long): Long? = null
 
     /** Live states (status / reaction / read / starred) for a bounded id set. */
     fun observeMessageStates(ids: List<Long>): Flow<List<MessageState>>
@@ -137,7 +177,9 @@ interface SyncMessageSource {
      * existing row). The key is stamped on the message row at insert
      * time, before the radio dispatch, so the dedup survives a phone
      * restart. The implementation resolves the recipients from the
-     * conversation itself and refuses vault conversations.
+     * conversation itself. A Vault conversation sends like any
+     * other here — the engine refuses it first for a session
+     * that did not declare Vault support.
      *
      * Slice 4 — [attachments] carries the media of the send (upload
      * references and/or stickers); null for a text send. The dedup
@@ -158,9 +200,10 @@ interface SyncMessageSource {
 
     /**
      * Opens one attachment's bytes for download. [Unknown] when the
-     * attachment doesn't exist, doesn't belong to [messageId], or
-     * its message is in a vault conversation (all three look the
-     * same to the caller — ids can't be probed); [Unreadable] when
+     * attachment doesn't exist or doesn't belong to [messageId]
+     * (both look the same to the caller — ids can't be probed;
+     * a Vault message is refused by the engine first, for a
+     * non-declaring session); [Unreadable] when
      * the row exists but the bytes don't (file gone, part URI won't
      * open). The [AttachmentData.stream] must be closed by the
      * caller; [AttachmentData.sizeBytes] is the stored size (the
@@ -229,6 +272,33 @@ interface SyncMessageSource {
     suspend fun setMuted(conversationId: Long, muted: Boolean): ActionResult
     suspend fun setBlocked(conversationId: Long, blocked: Boolean): ActionResult
 
+    /**
+     * Disappearing messages — applies a `set_disappearing_timer`
+     * write-back ([timerMs] `0` = off) through the phone UI's
+     * own path: an encrypted conversation dispatches the change
+     * to the peer / every group member first (one SMS segment
+     * each) and the hub timer moves only when every dispatch
+     * was accepted; a not-encrypted conversation applies
+     * local-only on the hub (the picking device showed the
+     * not-encrypted warning before turning a timer on). A
+     * refusal answers `ok: false` with a code
+     * (`peer_not_capable` when the peer / a member has not
+     * updated Relay yet, `send_failed`, `invalid_request` for
+     * a timer outside the offered durations,
+     * `unknown_conversation`) and a user-facing message the
+     * sender toasts — nothing changed on the hub. The applied
+     * timer rides back to every session on the
+     * `conversation_updated` the row change emits. The default
+     * answers a generic failure so test fakes keep compiling;
+     * the real glue overrides it.
+     */
+    suspend fun setDisappearingTimer(conversationId: Long, timerMs: Long): ActionResult =
+        ActionResult(
+            ok = false,
+            code = "internal",
+            message = "Couldn't change disappearing messages. Nothing was changed. Try again.",
+        )
+
     suspend fun leaveGroup(conversationId: Long): ActionResult =
         ActionResult(ok = false, code = "internal", message = "Couldn't leave the group.")
 
@@ -236,11 +306,36 @@ interface SyncMessageSource {
         ActionResult(ok = false, code = "internal", message = "Couldn't leave the group.")
 
     /**
+     * Applies a `set_vault` write-back, both directions.
+     * Move-in goes through the phone UI's own guarded path
+     * (Pro, app-lock and panic-decoy checks; a group's members'
+     * 1:1 conversations move with it). Move-out mirrors the
+     * phone's Pro rule (always allowed) and the app-lock /
+     * panic-decoy guards, but not the phone's Vault-session
+     * unlock — the linked device's PIN gate is the second
+     * factor (see [SyncProtocol.SetVault]). An unknown id
+     * answers `unknown_conversation`; already in the
+     * requested state answers `ok: true` (idempotent). The
+     * engine refuses a Vault target first for a non-declaring
+     * session, so move-out never reaches here from one. The
+     * default answers a generic failure so test fakes keep
+     * compiling; the real glue overrides it.
+     */
+    suspend fun setVault(conversationId: Long, inVault: Boolean): ActionResult =
+        ActionResult(
+            ok = false,
+            code = "internal",
+            message = "Couldn't move this conversation to the Vault.",
+        )
+
+    /**
      * Round 62 — applies a `set_chat_color` write-back: sets the
      * conversation's per-chat accent from the wire `"#RRGGBB"`
      * ([color] null clears it back to the default accent). A
      * malformed color answers `ok: false` code `invalid_request`;
-     * an unknown or vault conversation answers `unknown_conversation`.
+     * an unknown conversation answers `unknown_conversation`
+     * (a Vault conversation too, for a non-declaring session —
+     * the engine gates it before this is called).
      * Round 71 item 14 — [gradient] is the preset id from the
      * frame's `gradient` field (`null` clears the gradient); an
      * unknown id is `invalid_request` too. Colour and gradient are
@@ -259,10 +354,11 @@ interface SyncMessageSource {
      * through the background store; [brightness] is the local
      * 0.0–1.0 dimming (null = the per-theme default) and rides
      * only on an image. A non-JPEG or oversized image answers
-     * `ok: false` code `invalid_request`; an unknown or vault
-     * conversation answers `unknown_conversation`. The image file
-     * is deleted when a colour or a clear replaces it, so no
-     * orphaned file lingers.
+     * `ok: false` code `invalid_request`; an unknown
+     * conversation answers `unknown_conversation` (a Vault
+     * one too, for a non-declaring session — engine-gated).
+     * The image file is deleted when a colour or a clear
+     * replaces it, so no orphaned file lingers.
      */
     suspend fun setChatBackground(
         conversationId: Long,
@@ -274,10 +370,10 @@ interface SyncMessageSource {
     /**
      * Round 72 — the hub's current chat backgrounds, as the
      * `set_chat_background` snapshot entries (one per
-     * conversation with a non-default background, most recent
-     * first). The read is vault-masked exactly like the
-     * conversation snapshot (a vault conversation's background
-     * never crosses), and it THROWS on a read failure — the
+     * conversation with a non-default background, Vault
+     * included, most recent first; the engine drops Vault
+     * entries for a non-declaring session). It THROWS on a
+     * read failure — the
      * engine skips the frames then, never sending a partial
      * snapshot. A conversation whose image row names a file
      * that can no longer be read is skipped, not advertised as
@@ -301,7 +397,9 @@ interface SyncMessageSource {
      * stamped on the message row at fire time, so the dedup survives
      * a phone restart and the desktop reconciles when `message_new`
      * arrives carrying it. The implementation resolves the recipients
-     * from the conversation itself and refuses vault conversations.
+     * from the conversation itself (a Vault conversation
+     * schedules like any other; the engine gates it for a
+     * non-declaring session).
      *
      * The phone's own scheduler refuses nothing about the default-SMS
      * role at schedule time — a scheduled send is accepted while
@@ -350,10 +448,11 @@ interface SyncMessageSource {
     /**
      * Round 71 — the phone's pending scheduled messages, as the
      * `scheduled_messages` snapshot entries (one per pending row,
-     * earliest-send first). The read is vault-masked exactly like
-     * the phone's own Scheduled Messages screen (a vault
-     * conversation's schedule stays hidden while the vault is
-     * locked in this session), and it THROWS on a read failure —
+     * earliest-send first), Vault-masked like the phone's own
+     * Scheduled Messages screen. The engine reads the
+     * [pendingScheduledMessages] overload with the session's
+     * Vault declaration instead; this no-arg form stays the
+     * masked read. It THROWS on a read failure —
      * the engine skips the frame then, never sending an empty
      * snapshot that would wrongly clear the desktop's list. An
      * empty list is a real state (nothing pending) and still
@@ -367,19 +466,44 @@ interface SyncMessageSource {
     suspend fun pendingScheduledMessages(): List<SyncProtocol.ScheduledMessageEntry>
 
     /**
+     * [pendingScheduledMessages] for one session's Vault
+     * declaration: [includeVault] `true` lists a Vault
+     * conversation's schedules too (the receiving device
+     * masks them behind its own Vault gate, keyed off the
+     * mirrored `in_vault` flag — the tablet's Scheduled
+     * screen and the desktop's Vault list both do), `false`
+     * is the masked read. The default delegates (test fakes);
+     * the real glue overrides it.
+     */
+    suspend fun pendingScheduledMessages(
+        includeVault: Boolean,
+    ): List<SyncProtocol.ScheduledMessageEntry> = pendingScheduledMessages()
+
+    /**
      * Round 71 — cancels the scheduled message with the phone's
      * row id ([messageId]), through the phone's EXISTING delete
      * path (cancel the scheduled work + delete the row) — the
      * same path [cancelScheduledMessage] uses. IDEMPOTENT: an
-     * unknown id (already cancelled, deleted, or never scheduled),
-     * an id whose message already fired, and an id in a vault
-     * conversation (the desktop must never address vault content
-     * — it is ignored, like an unknown id, so the answer reveals
-     * nothing about the row) all ack as [CancelResult.Cancelled].
-     * Only a genuine internal failure (the lookup or the delete
-     * itself throwing) answers [CancelResult.Failed].
+     * unknown id (already cancelled, deleted, or never scheduled)
+     * and an id whose message already fired ack as
+     * [CancelResult.Cancelled]. Only a genuine internal failure
+     * (the lookup or the delete itself throwing) answers
+     * [CancelResult.Failed].
      */
     suspend fun cancelScheduledMessageById(messageId: Long): CancelResult
+
+    /**
+     * [cancelScheduledMessageById] for one session's Vault
+     * declaration: with [includeVault] `false` a Vault
+     * conversation's schedule is ignored like an unknown id
+     * (the ack reveals nothing about the row); with `true` it
+     * cancels for real. The default delegates (test fakes);
+     * the real glue overrides it.
+     */
+    suspend fun cancelScheduledMessageById(
+        messageId: Long,
+        includeVault: Boolean,
+    ): CancelResult = cancelScheduledMessageById(messageId)
 
     // -- Create conversation from the desktop --------------------------
 
@@ -418,8 +542,9 @@ interface SyncMessageSource {
     // other slices keep compiling; the real glue overrides all
     // three. The hub validates eligibility itself (own
     // SENT/DELIVERED encrypted text carrying an E2E message id);
-    // an unknown / vault / ineligible id fails without revealing
-    // which.
+    // an unknown / ineligible id fails without revealing which
+    // (a Vault message is engine-gated for a non-declaring
+    // session before this is called).
 
     /**
      * Edits one message's body (E2E edit). On success the result
@@ -609,7 +734,7 @@ interface SyncMessageSource {
      * as the phone's own assignment picker saves them. An empty
      * list clears the explicit assignment — the conversation
      * falls back to its classifier category. The whole set is
-     * validated BEFORE anything is applied: an unknown or vault
+     * validated BEFORE anything is applied: an unknown
      * conversation answers `ok: false` with
      * `unknown_conversation`, and a malformed key or an unknown
      * built-in / custom category answers `invalid_request` —
@@ -863,14 +988,14 @@ sealed interface CreateConversationResult {
  * Slice 4 — what [SyncMessageSource.openAttachment] found. The two
  * failure flavors exist so the engine picks the right
  * `attachment_error` code: [Unknown] for a missing row / wrong
- * message / vault conversation (all one answer, so ids can't be
- * probed), [Unreadable] for a row whose bytes are gone.
+ * message (one answer, so ids can't be probed), [Unreadable]
+ * for a row whose bytes are gone.
  */
 sealed interface AttachmentOpenResult {
     /** The bytes are open; [AttachmentData.stream] must be closed by the caller. */
     data class Opened(val data: AttachmentData) : AttachmentOpenResult
 
-    /** No such row, wrong message, or a vault conversation. */
+    /** No such row, or the wrong message. */
     data object Unknown : AttachmentOpenResult
 
     /** The row exists, but the bytes don't. */
@@ -923,7 +1048,9 @@ sealed interface UploadResult {
  * One conversation on the wire (§3.3 CONVERSATION). Plain data — not
  * the domain model. [title] is the phone's computed title (custom
  * name > display name > numbers) and is authoritative for display.
- * Never carries a vault conversation, a draft, or appearance data.
+ * Never carries a draft or appearance data. A Vault conversation
+ * carries [inVault] and is only sent to a session that declared
+ * `supports_vault_conversations`.
  *
  * The nullable fields have no defaults, so they are always encoded
  * (as explicit JSON nulls) — the wire shape of §3.3, not the
@@ -959,6 +1086,29 @@ sealed interface UploadResult {
  * wins. An unknown id parses to "no gradient" on the client
  * (the mirror mapper drops it, like a malformed colour) — a
  * corrupt gradient must never drop the conversation.
+ *
+ * Disappearing messages — [disappearingTimerMs] is the
+ * conversation's current timer in milliseconds, `0` when off.
+ * Like [encrypted] it has a default, so it is omitted on the
+ * wire while off (absent reads as off) and a frame from an
+ * older hub still parses. The hub recomputes it from the
+ * conversation row on every `toSynced`, so a timer change —
+ * picked on the phone, received from the peer, or applied
+ * from a linked device's `set_disappearing_timer` — re-emits
+ * the conversation list and the engine pushes a
+ * `conversation_updated` carrying the new timer to every
+ * session (desktop and client-mode tablets alike).
+ *
+ * Vault conversation sync — [inVault] is true when the
+ * conversation lives in the Vault. Like [encrypted] it has a
+ * default, so it is omitted on the wire while false (absent
+ * reads as not-in-Vault) and a frame from an older hub still
+ * parses. A move in or out re-emits the conversation list, so
+ * a declaring session receives a `conversation_updated`
+ * carrying the new flag; a non-declaring session never sees
+ * the row at all (move-in reaches it as
+ * `conversation_deleted`, move-out as a fresh
+ * `conversation_updated` with the flag absent).
  */
 @Serializable
 data class SyncedConversation(
@@ -984,6 +1134,8 @@ data class SyncedConversation(
     @SerialName("group_left_at") val groupLeftAt: Long? = null,
     @SerialName("group_blocked_at") val groupBlockedAt: Long? = null,
     @SerialName("plain_group_left") val plainGroupLeft: Boolean = false,
+    @SerialName("disappearing_timer_ms") val disappearingTimerMs: Long = 0L,
+    @SerialName("in_vault") val inVault: Boolean = false,
 )
 
 /**
@@ -1158,10 +1310,10 @@ data class SyncedNote(
     @SerialName("pinned_message_id") val pinnedMessageId: String? = null,
     @SerialName("pinned_message_at") val pinnedMessageAt: Long? = null,
     /**
-     * Note category/Vault — the note lives in the Vault. Unlike a
-     * vault conversation (excluded from sync entirely), a vault note
-     * syncs WITH this flag: the tablet lists it in its Vault screen,
-     * the desktop (no Vault view) hides it from the list. Defaults
+     * Note category/Vault — the note lives in the Vault. A vault
+     * note syncs WITH this flag, like a vault conversation now
+     * does for a declaring session: the tablet lists it in its
+     * Vault screen, the desktop files it in its Vault list. Defaults
      * false so a frame from an older hub still parses, but always
      * encoded: with `encodeDefaults = false` a moved-out note
      * otherwise arrives with no key, and a receiver keeping a

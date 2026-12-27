@@ -134,7 +134,7 @@ class RepositorySyncMessageSourceSlice4Test {
     @Test fun `openAttachment opens a file-backed attachment and returns its bytes`() = runTest {
         val file = File(tempDir, "photo.jpg").apply { writeBytes(PHOTO_BYTES) }
         coEvery { repository.findAttachmentById(12L) } returns attachment(localUri = file.absolutePath)
-        coEvery { repository.findMessageById(789L) } returns message()
+        coEvery { repository.findMessageByIdForSync(789L) } returns message()
         coEvery { repository.findById(123L) } returns conversation()
 
         val opened = source.openAttachment(12L, 789L)
@@ -150,7 +150,7 @@ class RepositorySyncMessageSourceSlice4Test {
 
         assertThat(source.openAttachment(12L, 789L))
             .isEqualTo(AttachmentOpenResult.Unknown)
-        coVerify(exactly = 0) { repository.findMessageById(any()) }
+        coVerify(exactly = 0) { repository.findMessageByIdForSync(any()) }
     }
 
     @Test fun `openAttachment answers Unknown when the attachment belongs to another message`() = runTest {
@@ -159,33 +159,38 @@ class RepositorySyncMessageSourceSlice4Test {
 
         assertThat(source.openAttachment(12L, 789L))
             .isEqualTo(AttachmentOpenResult.Unknown)
-        coVerify(exactly = 0) { repository.findMessageById(any()) }
+        coVerify(exactly = 0) { repository.findMessageByIdForSync(any()) }
     }
 
     @Test fun `openAttachment answers Unknown when the message is gone`() = runTest {
         coEvery { repository.findAttachmentById(12L) } returns
             attachment(localUri = "/tmp/photo.jpg")
-        coEvery { repository.findMessageById(789L) } returns null
+        coEvery { repository.findMessageByIdForSync(789L) } returns null
 
         assertThat(source.openAttachment(12L, 789L))
             .isEqualTo(AttachmentOpenResult.Unknown)
         coVerify(exactly = 0) { repository.findById(any()) }
     }
 
-    @Test fun `openAttachment answers Unknown for a vault conversation`() = runTest {
-        coEvery { repository.findAttachmentById(12L) } returns
-            attachment(localUri = "/tmp/photo.jpg")
-        coEvery { repository.findMessageById(789L) } returns message()
-        coEvery { repository.findById(123L) } returns conversation(inVault = true)
+    @Test fun `openAttachment passes membership for a vault conversation at the source`() =
+        runTest {
+            // Vault conversation sync — the engine refuses the
+            // fetch for a non-declaring session; at the source the
+            // membership guard passes and the missing file answers
+            // Unreadable, not Unknown.
+            coEvery { repository.findAttachmentById(12L) } returns
+                attachment(localUri = File(tempDir, "missing.jpg").absolutePath)
+            coEvery { repository.findMessageByIdForSync(789L) } returns message()
+            coEvery { repository.findById(123L) } returns conversation(inVault = true)
 
-        assertThat(source.openAttachment(12L, 789L))
-            .isEqualTo(AttachmentOpenResult.Unknown)
-    }
+            assertThat(source.openAttachment(12L, 789L))
+                .isEqualTo(AttachmentOpenResult.Unreadable)
+        }
 
     @Test fun `openAttachment answers Unreadable when the file is gone`() = runTest {
         coEvery { repository.findAttachmentById(12L) } returns
             attachment(localUri = File(tempDir, "missing.jpg").absolutePath)
-        coEvery { repository.findMessageById(789L) } returns message()
+        coEvery { repository.findMessageByIdForSync(789L) } returns message()
         coEvery { repository.findById(123L) } returns conversation()
 
         assertThat(source.openAttachment(12L, 789L))
@@ -436,7 +441,7 @@ class RepositorySyncMessageSourceSlice4Test {
         assertThat(stageUpload()).isEqualTo(UploadResult.Ok)
         coEvery { repository.findById(123L) } returns conversation()
         coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
-        coEvery { repository.findMessageById(789L) } returns message(status = Message.Status.PENDING)
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(status = Message.Status.PENDING)
         stubRouter(Outcome.Success(report()))
 
         val result = source.sendMessage(
@@ -538,7 +543,7 @@ class RepositorySyncMessageSourceSlice4Test {
         assertThat(stageUpload()).isEqualTo(UploadResult.Ok)
         coEvery { repository.findById(123L) } returns conversation()
         coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
-        coEvery { repository.findMessageById(789L) } returns message(status = Message.Status.PENDING)
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(status = Message.Status.PENDING)
         stubRouter(Outcome.Success(report()))
 
         val result = source.sendMessage(
@@ -616,7 +621,7 @@ class RepositorySyncMessageSourceSlice4Test {
         ).isEqualTo(UploadResult.Ok)
         coEvery { repository.findById(123L) } returns conversation()
         coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
-        coEvery { repository.findMessageById(789L) } returns message(status = Message.Status.PENDING)
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(status = Message.Status.PENDING)
         stubRouter(Outcome.Success(report()))
 
         val result = source.sendMessage(
@@ -667,7 +672,7 @@ class RepositorySyncMessageSourceSlice4Test {
         ).isEqualTo(UploadResult.Ok)
         coEvery { repository.findById(123L) } returns conversation()
         coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
-        coEvery { repository.findMessageById(789L) } returns message(status = Message.Status.PENDING)
+        coEvery { repository.findMessageByIdForSync(789L) } returns message(status = Message.Status.PENDING)
         stubRouter(Outcome.Success(report()))
         // The conversation peer (+15551234567) is encrypted:
         // canonical form strips the leading 1.

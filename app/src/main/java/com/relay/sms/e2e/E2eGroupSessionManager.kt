@@ -446,6 +446,9 @@ class E2eGroupSessionManager @Inject constructor(
             E2ePayloadType.MESSAGE_DELETE,
             E2ePayloadType.GROUP_LEAVE,
             E2ePayloadType.DISAPPEARING_SETTING,
+            // Direct extras are 1:1 only in this slice; group
+            // signaling would be a mesh design, never sender-key.
+            E2ePayloadType.WEBRTC_SIGNAL,
             -> return Outcome.Failure(
                 AppError.Validation("this payload type cannot be a group message"),
             )

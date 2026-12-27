@@ -716,6 +716,29 @@ data class EncryptionSettings(
      * chunk fallback. Toggled on the Encryption settings screen.
      */
     val avatarSmsFallback: Boolean = false,
+    /**
+     * Direct extras (WebRTC measurement slice, 2026-12-26), ON
+     * by default: typing, presence and read receipts may travel
+     * over a direct phone-to-phone internet connection instead
+     * of SMS when both phones support it. The connection is
+     * direct, so the contact can see the IP address it comes
+     * from — with a VPN, the VPN's exit address. OFF means
+     * never connect directly for extras. Toggled in Settings
+     * → Sending → Relay only, next to typing/presence/read.
+     * Messages themselves are unaffected either way.
+     */
+    val directExtras: Boolean = true,
+    /**
+     * SMS fallback for extras (2026-12-26), OFF by default:
+     * when no direct connection is available (or
+     * [directExtras] is off), typing/presence/read extras are
+     * skipped instead of spending carrier SMS segments. ON
+     * restores the historical behaviour — extras go by SMS
+     * and each one consumes text segments. Toggled in
+     * Settings → Sending → Relay only, below [directExtras].
+     * User messages are never skipped either way.
+     */
+    val smsFallbackExtras: Boolean = false,
 )
 
 enum class LockMode { OFF, PIN, PATTERN, BIOMETRIC }

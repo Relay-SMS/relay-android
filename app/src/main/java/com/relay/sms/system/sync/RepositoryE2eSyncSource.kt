@@ -643,6 +643,20 @@ class RepositoryE2eSyncSource @Inject constructor(
                         sending = current.sending.copy(chunkedHdSending = value),
                     )
                 }
+            SyncProtocol.SetEncryptionSetting.SETTING_DIRECT_EXTRAS ->
+                { current ->
+                    current.copy(
+                        encryption = current.encryption.copy(directExtras = value),
+                    )
+                }
+            SyncProtocol.SetEncryptionSetting.SETTING_SMS_FALLBACK_EXTRAS ->
+                { current ->
+                    current.copy(
+                        encryption = current.encryption.copy(
+                            smsFallbackExtras = value,
+                        ),
+                    )
+                }
             else -> null
         }
         val fn = update ?: return ActionResult(
@@ -1129,6 +1143,8 @@ private fun AppSettings.toSynced(): SyncProtocol.EncryptionSettings =
         carrierSafeMode = sending.carrierSafeMode,
         avatarSmsFallback = encryption.avatarSmsFallback,
         hdPhotosVideos = sending.chunkedHdSending,
+        directExtras = encryption.directExtras,
+        smsFallbackExtras = encryption.smsFallbackExtras,
     )
 
 /** Display-settings sync — the phone's display values → their wire DTO. */
