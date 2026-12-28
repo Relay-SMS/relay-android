@@ -7,14 +7,12 @@
 
 package com.relay.sms.ui.components
 
-import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -27,7 +25,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
 import kotlin.math.PI
 import kotlin.math.sin
@@ -38,15 +35,17 @@ import kotlin.random.Random
  * when a message is sent or received containing one of the trigger
  * keywords/phrases from the effect she supplied ("Happy Thanksgiving",
  * "Thanksgiving", "Turkey Day", "thankful", "grateful", "autumn",
- * "fall leaves"), ported from that canvas effect to native Compose
- * drawing: swirling maple and oak leaves, mini pumpkins and acorns,
+ * "fall leaves", plus "happy fall" / "happy autumn" she asked for
+ * the same day; bare "fall" deliberately does not trigger), ported
+ * from that canvas effect to native Compose drawing: swirling maple
+ * and oak leaves, mini pumpkins and acorns,
  * golden harvest sparkles, and a soft copper-amber glow.
  *
  * Same rules as the other keyword effects: purely decorative, never
  * intercepts touches, carries no semantics, respects the system
  * reduce-motion switch and the Appearance message-effects toggle, and
- * plays only for a message that arrives while the thread is open —
- * opening a thread whose last message matches does not replay it.
+ * plays for a message sent or received while the thread is open,
+ * and once on opening for an unread match — never a replay.
  */
 private val THANKSGIVING_TRIGGERS = listOf(
     "happy thanksgiving",
@@ -56,6 +55,8 @@ private val THANKSGIVING_TRIGGERS = listOf(
     "grateful",
     "autumn",
     "fall leaves",
+    "happy fall",
+    "happy autumn",
 )
 
 /** True when [body] contains a Thanksgiving trigger as whole words. */
@@ -173,39 +174,21 @@ private fun makeThanksgivingScene(seed: Long): ThanksgivingScene {
 }
 
 /**
- * Full-screen Thanksgiving autumn leaves for the newest message in a
- * thread. [messageKey] identifies the newest message (conversation +
- * id); [body] is its text. The first message seen after entering the
- * thread never plays.
+ * Full-screen effect overlay. [MessageEffectsHost] decides
+ * when it plays; each new non-zero [playToken] plays it
+ * once and seeds the scene.
  */
 @Composable
-fun ThanksgivingOverlay(messageKey: String?, body: String?) {
-    val context = LocalContext.current
-    val reduceMotion = remember(context) {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    }
-    var seenKey by remember { mutableStateOf<String?>(null) }
-    var initialized by remember { mutableStateOf(false) }
+fun ThanksgivingOverlay(playToken: Long) {
     var playSeed by remember { mutableLongStateOf(0L) }
     var elapsedMs by remember { mutableLongStateOf(THANKSGIVING_EFFECT_MS) }
 
-    LaunchedEffect(messageKey, body) {
-        when {
-            !initialized -> {
-                initialized = true
-                seenKey = messageKey
-            }
-            messageKey != null && messageKey != seenKey -> {
-                seenKey = messageKey
-                if (!reduceMotion && body != null && thanksgivingTrigger(body)) {
-                    playSeed = messageKey.hashCode().toLong()
-                    elapsedMs = 0L
-                }
-            }
+    // The host decides when this plays (live arrival or an
+    // unread match on opening); a new token restarts it.
+    LaunchedEffect(playToken) {
+        if (playToken != 0L && playToken != playSeed) {
+            playSeed = playToken
+            elapsedMs = 0L
         }
     }
     LaunchedEffect(playSeed) {

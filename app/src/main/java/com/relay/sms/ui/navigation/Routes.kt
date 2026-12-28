@@ -52,6 +52,9 @@ import kotlinx.serialization.Serializable
 @Serializable data object SafetyCallSetup : Route
 @Serializable data object Emergency : Route
 @Serializable data object EmergencySetup : Route
+
+// Lost phone (Pro) setup — secret phrase + location permission.
+@Serializable data object LostPhoneSetup : Route
 @Serializable data class Thread(
     val conversationId: Long,
     /** List-search hit to open at + flash (0 = bottom). */

@@ -72,6 +72,7 @@ fun proFeatureName(feature: ProFeature): String = stringResource(
         ProFeature.STICKER_COLLECTIONS -> R.string.pro_feature_sticker_collections
         ProFeature.RECURRING_SCHEDULED -> R.string.pro_feature_recurring_scheduled
         ProFeature.AUTO_DELETE_24H -> R.string.pro_feature_auto_delete_24h
+        ProFeature.LOST_PHONE -> R.string.pro_feature_lost_phone
     },
 )
 

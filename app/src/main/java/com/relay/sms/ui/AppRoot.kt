@@ -61,6 +61,7 @@ import com.relay.sms.ui.navigation.Help
 import com.relay.sms.ui.navigation.License
 import com.relay.sms.ui.navigation.LinkedDevices
 import com.relay.sms.ui.navigation.Lock
+import com.relay.sms.ui.navigation.LostPhoneSetup
 import com.relay.sms.ui.navigation.MediaGallery
 import com.relay.sms.ui.navigation.Migration
 import com.relay.sms.ui.navigation.NoteThread
@@ -148,28 +149,7 @@ fun AppRoot() {
     LaunchedEffect(isPanicDecoy, nav.currentDestination?.route) {
         if (!isPanicDecoy) return@LaunchedEffect
         val route = nav.currentDestination?.route ?: return@LaunchedEffect
-        when {
-            // Plain pop: the current destination IS the Vault route,
-            // and its reopen argument must not defeat the match.
-            route.contains("Vault") -> nav.popBackStack()
-            // v1.26.1 (audit M4) — Safety call manquait, alors que les Réglages masquent sa
-            // section avec EXACTEMENT la même garde que celle du Mode urgence (même motif :
-            // ne pas révéler à un agresseur l'existence des fonctions de sécurité
-            // personnelle). Seule l'urgence avait ce second filet ; l'argument qui le
-            // justifie — état de navigation restauré, raccourci, lien — vaut à l'identique
-            // pour l'écran Safety call, qui affiche les contacts de confiance et le délai.
-            route.contains("SafetyCallSetup") ->
-                nav.popBackStack(route = SafetyCallSetup, inclusive = true)
-            route.contains("EmergencySetup") ->
-                nav.popBackStack(route = EmergencySetup, inclusive = true)
-            route.contains("Emergency") ->
-                nav.popBackStack(route = Emergency, inclusive = true)
-            // Slice 1 — same guard for Linked devices: the screen names
-            // the user's other devices, which a decoy session must not
-            // reveal (Settings hides the entry with the same guard).
-            route.contains("LinkedDevices") ->
-                nav.popBackStack(route = LinkedDevices, inclusive = true)
-        }
+        popDecoyRoute(nav, route)
     }
 
     // v1.4.1 — auto-route share-target arrivals to the contact picker. Without this,
@@ -516,6 +496,7 @@ fun AppRoot() {
                 onOpenSafetyCall = { nav.navigate(SafetyCallSetup) },
                 onOpenEmergency = { nav.navigate(Emergency) },
                 onOpenEmergencySetup = { nav.navigate(EmergencySetup) },
+                onOpenLostPhoneSetup = { nav.navigate(LostPhoneSetup) },
                 onOpenProLicense = { nav.navigate(ProLicense) },
                 // Slice 1 — Linked devices (LAN server + QR pairing).
                 onOpenLinkedDevices = { nav.navigate(LinkedDevices) },
@@ -923,6 +904,39 @@ private fun TrackSessionMarkerScreen(nav: NavController) {
  * helper, not inline in [AppRoot], so AppRoot stays under the
  * Detekt method-length threshold.
  */
+/**
+ * Panic-decoy route guard body, extracted from [AppRoot] so the
+ * branch count stays under the Detekt complexity threshold.
+ */
+private fun popDecoyRoute(nav: NavController, route: String) {
+    when {
+        // Plain pop: the current destination IS the Vault route,
+        // and its reopen argument must not defeat the match.
+        route.contains("Vault") -> nav.popBackStack()
+        // v1.26.1 (audit M4) — Safety call manquait, alors que les Réglages masquent sa
+        // section avec EXACTEMENT la même garde que celle du Mode urgence (même motif :
+        // ne pas révéler à un agresseur l'existence des fonctions de sécurité
+        // personnelle). Seule l'urgence avait ce second filet ; l'argument qui le
+        // justifie — état de navigation restauré, raccourci, lien — vaut à l'identique
+        // pour l'écran Safety call, qui affiche les contacts de confiance et le délai.
+        route.contains("SafetyCallSetup") ->
+            nav.popBackStack(route = SafetyCallSetup, inclusive = true)
+        route.contains("EmergencySetup") ->
+            nav.popBackStack(route = EmergencySetup, inclusive = true)
+        // Lost phone — same decoy rule: the setup screen reveals
+        // the feature exists and whether a phrase is set.
+        route.contains("LostPhoneSetup") ->
+            nav.popBackStack(route = LostPhoneSetup, inclusive = true)
+        route.contains("Emergency") ->
+            nav.popBackStack(route = Emergency, inclusive = true)
+        // Slice 1 — same guard for Linked devices: the screen names
+        // the user's other devices, which a decoy session must not
+        // reveal (Settings hides the entry with the same guard).
+        route.contains("LinkedDevices") ->
+            nav.popBackStack(route = LinkedDevices, inclusive = true)
+    }
+}
+
 @Composable
 private fun LockScreenNavEffect(nav: NavController, showLock: Boolean) {
     LaunchedEffect(showLock) {
@@ -1141,6 +1155,21 @@ private fun NavGraphBuilder.safetyEmergencyBackupDestinations(
         com.relay.sms.ui.screens.emergency.EmergencySetupScreen(
             onBack = { nav.popBackStack() },
             onOpenSafetyCallSetup = { nav.navigate(SafetyCallSetup) },
+        )
+    }
+    composable<LostPhoneSetup>(
+        enterTransition = { zoomFromCenterEnter },
+        exitTransition = {
+            underThirdLevelExit(targetState.destination.route, fadeExit)
+        },
+        popEnterTransition = {
+            underThirdLevelPopEnter(initialState.destination.route, fadeEnter)
+        },
+        popExitTransition = { zoomToCenterPopExit },
+    ) {
+        com.relay.sms.ui.screens.lostphone.LostPhoneSetupScreen(
+            onBack = { nav.popBackStack() },
+            onOpenProLicense = { nav.navigate(ProLicense) },
         )
     }
     composable<Backup>(

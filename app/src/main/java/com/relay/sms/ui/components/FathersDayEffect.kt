@@ -7,14 +7,12 @@
 
 package com.relay.sms.ui.components
 
-import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -29,7 +27,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
 import kotlin.math.PI
 import kotlin.math.cos
@@ -50,8 +47,8 @@ import kotlin.random.Random
  * Same rules as the other keyword effects: purely decorative, never
  * intercepts touches, carries no semantics, respects the system
  * reduce-motion switch and the Appearance message-effects toggle, and
- * plays only for a message that arrives while the thread is open —
- * opening a thread whose last message matches does not replay it.
+ * plays for a message sent or received while the thread is open,
+ * and once on opening for an unread match — never a replay.
  * Note "love you dad" also matches the Valentine effect; both play.
  */
 private val FATHERS_DAY_TRIGGERS = listOf(
@@ -199,39 +196,21 @@ private fun makeFathersScene(seed: Long): FathersScene {
 }
 
 /**
- * Full-screen Father's Day navy/gold icons for the newest message in a
- * thread. [messageKey] identifies the newest message (conversation +
- * id); [body] is its text. The first message seen after entering the
- * thread never plays.
+ * Full-screen effect overlay. [MessageEffectsHost] decides
+ * when it plays; each new non-zero [playToken] plays it
+ * once and seeds the scene.
  */
 @Composable
-fun FathersDayOverlay(messageKey: String?, body: String?) {
-    val context = LocalContext.current
-    val reduceMotion = remember(context) {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    }
-    var seenKey by remember { mutableStateOf<String?>(null) }
-    var initialized by remember { mutableStateOf(false) }
+fun FathersDayOverlay(playToken: Long) {
     var playSeed by remember { mutableLongStateOf(0L) }
     var elapsedMs by remember { mutableLongStateOf(FATHERS_EFFECT_MS) }
 
-    LaunchedEffect(messageKey, body) {
-        when {
-            !initialized -> {
-                initialized = true
-                seenKey = messageKey
-            }
-            messageKey != null && messageKey != seenKey -> {
-                seenKey = messageKey
-                if (!reduceMotion && body != null && fathersDayTrigger(body)) {
-                    playSeed = messageKey.hashCode().toLong()
-                    elapsedMs = 0L
-                }
-            }
+    // The host decides when this plays (live arrival or an
+    // unread match on opening); a new token restarts it.
+    LaunchedEffect(playToken) {
+        if (playToken != 0L && playToken != playSeed) {
+            playSeed = playToken
+            elapsedMs = 0L
         }
     }
     LaunchedEffect(playSeed) {

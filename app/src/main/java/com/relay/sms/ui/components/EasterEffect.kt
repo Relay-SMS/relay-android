@@ -7,14 +7,12 @@
 
 package com.relay.sms.ui.components
 
-import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -30,7 +28,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
 import kotlin.math.PI
 import kotlin.math.abs
@@ -40,30 +37,27 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Kristin 2026-12-28 — Easter / Resurrection Day screen effect in the
- * conversation when a message is sent or received containing one of the
- * trigger keywords/phrases from the effect she supplied ("Happy Easter",
- * "Resurrection Day", "He is risen", "He has risen", "Easter Sunday",
- * "risen", "spring"), ported from that canvas effect to native Compose
+ * Kristin 2026-12-28 — Easter screen effect in the conversation when
+ * a message is sent or received containing one of its trigger
+ * keywords/phrases ("Happy Easter", "Easter Sunday", "easter",
+ * "spring"), ported from that canvas effect to native Compose.
+ * Resurrection Day is a separate effect at her request, so the
+ * resurrection/risen phrases live there and no longer trigger this
+ * one; the two never both fire for one phrase.
  * drawing: blooming white Easter lilies, pastel tulips, cherry blossoms
  * and daisies drifting up, fluttering petals, golden light motes, and a
  * soft dawn wash. No bunnies or eggs, per her file.
  *
  * Same rules as the other keyword effects: purely decorative, never
  * intercepts touches, carries no semantics, respects the system
- * reduce-motion switch, and plays only for a message that arrives while
- * the thread is open — opening a thread whose last message matches does
- * not replay it.
+ * reduce-motion switch, and plays for a message sent or received while
+ * the thread is open, and once on opening for an unread match —
+ * never a replay.
  */
 private val EASTER_TRIGGERS = listOf(
-    "happy resurrection day",
-    "resurrection day",
     "happy easter",
     "easter sunday",
     "easter",
-    "he is risen",
-    "he has risen",
-    "risen",
     "spring",
 )
 
@@ -209,39 +203,21 @@ private fun makeEasterScene(seed: Long): EasterScene {
 }
 
 /**
- * Full-screen Easter flowers/dawn for the newest message in a thread.
- * [messageKey] identifies the newest message (conversation + id); [body]
- * is its text. The first message seen after entering the thread never
- * plays.
+ * Full-screen effect overlay. [MessageEffectsHost] decides
+ * when it plays; each new non-zero [playToken] plays it
+ * once and seeds the scene.
  */
 @Composable
-fun EasterOverlay(messageKey: String?, body: String?) {
-    val context = LocalContext.current
-    val reduceMotion = remember(context) {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    }
-    var seenKey by remember { mutableStateOf<String?>(null) }
-    var initialized by remember { mutableStateOf(false) }
+fun EasterOverlay(playToken: Long) {
     var playSeed by remember { mutableLongStateOf(0L) }
     var elapsedMs by remember { mutableLongStateOf(EASTER_EFFECT_MS) }
 
-    LaunchedEffect(messageKey, body) {
-        when {
-            !initialized -> {
-                initialized = true
-                seenKey = messageKey
-            }
-            messageKey != null && messageKey != seenKey -> {
-                seenKey = messageKey
-                if (!reduceMotion && body != null && easterTrigger(body)) {
-                    playSeed = messageKey.hashCode().toLong()
-                    elapsedMs = 0L
-                }
-            }
+    // The host decides when this plays (live arrival or an
+    // unread match on opening); a new token restarts it.
+    LaunchedEffect(playToken) {
+        if (playToken != 0L && playToken != playSeed) {
+            playSeed = playToken
+            elapsedMs = 0L
         }
     }
     LaunchedEffect(playSeed) {

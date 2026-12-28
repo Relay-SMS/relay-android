@@ -8,14 +8,12 @@
 package com.relay.sms.ui.components
 
 import android.graphics.Paint
-import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -36,7 +34,6 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
 import kotlin.math.PI
 import kotlin.math.abs
@@ -50,15 +47,19 @@ import kotlin.random.Random
  * phrases from the effect she supplied ("Good night", "Goodnight",
  * "GN", "Sweet dreams", "Nighty night", "Sleep tight", "Sleep well",
  * or the sleepy emoji), ported from that canvas effect to native
- * Compose drawing: a glowing crescent moon, twinkling stars, shooting
- * stars, fluffy night clouds, leaping sheep, and drifting "Zzz"
- * letters.
+ * Compose drawing: a translucent night-sky gradient, a glowing
+ * crescent moon, twinkling stars, shooting stars, small dark navy
+ * night clouds, leaping sheep, and drifting "Zzz" letters. Kristin
+ * reported the first port's clouds rendered as huge pale circles on
+ * her phone with no gradient, unlike her preview; the scene now
+ * scales by a smaller unit, caps cloud width, and fills each cloud
+ * as one path so overlapping puffs cannot compound into pale discs.
  *
  * Same rules as the fireworks effect: purely decorative, never
  * intercepts touches, carries no semantics, respects the system
- * reduce-motion switch, and plays only for a message that arrives
- * while the thread is open — opening a thread whose last message
- * matches does not replay it.
+ * reduce-motion switch, and plays for a message sent or received
+ * while the thread is open, and once on opening for an unread
+ * match — never a replay.
  */
 private val GOOD_NIGHT_TRIGGERS = listOf(
     "good night",
@@ -81,7 +82,7 @@ fun goodNightTrigger(body: String): Boolean {
     return GOOD_NIGHT_TRIGGERS.any { padded.contains(" $it ") }
 }
 
-private const val STAR_COUNT = 70
+private const val STAR_COUNT = 48
 private const val CLOUD_COUNT = 6
 private const val ZZZ_COUNT = 7
 private const val FIREFLY_COUNT = 20
@@ -231,39 +232,21 @@ private fun makeNightScene(seed: Long): NightScene {
 }
 
 /**
- * Full-screen good night sky for the newest message in a thread.
- * [messageKey] identifies the newest message (conversation + id);
- * [body] is its text. The first message seen after entering the thread
- * never plays.
+ * Full-screen effect overlay. [MessageEffectsHost] decides
+ * when it plays; each new non-zero [playToken] plays it
+ * once and seeds the scene.
  */
 @Composable
-fun GoodNightOverlay(messageKey: String?, body: String?) {
-    val context = LocalContext.current
-    val reduceMotion = remember(context) {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    }
-    var seenKey by remember { mutableStateOf<String?>(null) }
-    var initialized by remember { mutableStateOf(false) }
+fun GoodNightOverlay(playToken: Long) {
     var playSeed by remember { mutableLongStateOf(0L) }
     var elapsedMs by remember { mutableLongStateOf(EFFECT_MS) }
 
-    LaunchedEffect(messageKey, body) {
-        when {
-            !initialized -> {
-                initialized = true
-                seenKey = messageKey
-            }
-            messageKey != null && messageKey != seenKey -> {
-                seenKey = messageKey
-                if (!reduceMotion && body != null && goodNightTrigger(body)) {
-                    playSeed = messageKey.hashCode().toLong()
-                    elapsedMs = 0L
-                }
-            }
+    // The host decides when this plays (live arrival or an
+    // unread match on opening); a new token restarts it.
+    LaunchedEffect(playToken) {
+        if (playToken != 0L && playToken != playSeed) {
+            playSeed = playToken
+            elapsedMs = 0L
         }
     }
     LaunchedEffect(playSeed) {
@@ -290,16 +273,48 @@ fun GoodNightOverlay(messageKey: String?, body: String?) {
                 1f - (elapsedMs - (EFFECT_MS - FADE_OUT_MS)).toFloat() / FADE_OUT_MS
             else -> 1f
         }.coerceIn(0f, 1f)
-        val unit = size.minDimension / 400f
+        // Scale by a larger divisor than the other effects: the
+        // HTML sizes are CSS pixels on a wide preview stage, and
+        // minDimension / 400 made clouds, sheep and Z letters
+        // balloon on a narrow portrait phone.
+        val unit = size.minDimension / 560f
 
+        drawNightGradient(globalAlpha)
         scene.stars.forEach { drawNightStar(it, frames, globalAlpha, unit) }
-        drawCrescentMoon(frames, globalAlpha)
         scene.shooting.forEach { drawShootingStar(it, frames, globalAlpha, unit) }
         scene.clouds.forEach { drawNightCloud(it, frames, globalAlpha, unit) }
+        // Moon after the clouds so the crescent is never buried
+        // behind a cloud puff, as Kristin saw on her phone.
+        drawCrescentMoon(frames, globalAlpha)
         scene.sheep.forEach { drawDreamSheep(it, frames, globalAlpha, unit) }
         scene.zzz.forEach { drawFloatingZzz(it, frames, globalAlpha, unit) }
         scene.fireflies.forEach { drawDreamFirefly(it, frames, globalAlpha, unit) }
     }
+}
+
+private fun DrawScope.drawNightGradient(globalAlpha: Float) {
+    // The HTML preview sits on a dark stage; on the phone the
+    // overlay itself carries a translucent night gradient so the
+    // scene reads as night sky while messages stay readable.
+    drawRect(
+        brush = Brush.verticalGradient(
+            0f to Color(0xFF1E1B4B).copy(alpha = 0.34f),
+            0.45f to Color(0xFF1E293B).copy(alpha = 0.24f),
+            1f to Color(0xFF0F172A).copy(alpha = 0.14f),
+            startY = 0f,
+            endY = size.height,
+        ),
+        alpha = globalAlpha,
+    )
+    drawRect(
+        brush = Brush.radialGradient(
+            0f to Color(0xFF6366F1).copy(alpha = 0.16f),
+            1f to Color.Transparent,
+            center = Offset(size.width * 0.8f, size.height * 0.2f),
+            radius = size.maxDimension * 0.55f,
+        ),
+        alpha = globalAlpha,
+    )
 }
 
 private fun DrawScope.drawNightStar(star: NightStar, frames: Float, globalAlpha: Float, unit: Float) {
@@ -414,33 +429,71 @@ private fun DrawScope.drawNightCloud(
     globalAlpha: Float,
     unit: Float,
 ) {
-    val w = 128f * cloud.scale * unit
-    val h = 44f * cloud.scale * unit
+    // Cap the width against the screen so a cloud can never span
+    // half a portrait thread, whatever the aspect ratio.
+    val w = minOf(128f * cloud.scale * unit, size.width * 0.36f)
+    val h = w * 44f / 128f
     val span = size.width + w * 2.4f
     var x = cloud.startX * size.width + cloud.vx * frames * unit
     x = ((x + w * 1.2f) % span + span) % span - w * 1.2f
     val y = cloud.y * size.height
     val brush = Brush.verticalGradient(
-        0f to Color(0xFFA5B4FC).copy(alpha = 0.58f),
-        0.55f to Color(0xFF475569).copy(alpha = 0.55f),
-        1f to Color(0xFF1E293B).copy(alpha = 0.55f),
+        0f to Color(0xFF6366F1).copy(alpha = 0.5f),
+        0.55f to Color(0xFF334155).copy(alpha = 0.62f),
+        1f to Color(0xFF0F172A).copy(alpha = 0.68f),
         startY = y - h * 0.75f,
         endY = y + h * 0.65f,
     )
-    val alpha = globalAlpha * cloud.alpha
-    translate(left = x, top = y) {
-        drawCircle(brush, radius = h * 0.56f, center = Offset(-w * 0.28f, h * 0.12f), alpha = alpha)
-        drawCircle(brush, radius = h * 0.7f, center = Offset(-w * 0.05f, -h * 0.18f), alpha = alpha)
-        drawCircle(brush, radius = h * 0.6f, center = Offset(w * 0.22f, -h * 0.02f), alpha = alpha)
-        drawCircle(brush, radius = h * 0.45f, center = Offset(w * 0.38f, h * 0.18f), alpha = alpha)
-        drawRoundRect(
-            brush = brush,
-            topLeft = Offset(-w * 0.38f, h * 0.05f),
-            size = Size(w * 0.82f, h * 0.56f),
-            cornerRadius = CornerRadius(h * 0.28f, h * 0.28f),
-            alpha = alpha,
+    val alpha = globalAlpha * (0.35f + cloud.alpha * 0.7f)
+    // One filled path for the whole cloud, like the HTML canvas:
+    // drawing each puff separately compounds the alpha where they
+    // overlap and turns the cloud into pale stacked discs.
+    val path = Path().apply {
+        addOval(
+            Rect(
+                x - w * 0.28f - h * 0.56f,
+                y + h * 0.12f - h * 0.56f,
+                x - w * 0.28f + h * 0.56f,
+                y + h * 0.12f + h * 0.56f,
+            ),
+        )
+        addOval(
+            Rect(
+                x - w * 0.05f - h * 0.7f,
+                y - h * 0.18f - h * 0.7f,
+                x - w * 0.05f + h * 0.7f,
+                y - h * 0.18f + h * 0.7f,
+            ),
+        )
+        addOval(
+            Rect(
+                x + w * 0.22f - h * 0.6f,
+                y - h * 0.02f - h * 0.6f,
+                x + w * 0.22f + h * 0.6f,
+                y - h * 0.02f + h * 0.6f,
+            ),
+        )
+        addOval(
+            Rect(
+                x + w * 0.38f - h * 0.45f,
+                y + h * 0.18f - h * 0.45f,
+                x + w * 0.38f + h * 0.45f,
+                y + h * 0.18f + h * 0.45f,
+            ),
+        )
+        addRoundRect(
+            androidx.compose.ui.geometry.RoundRect(
+                rect = Rect(
+                    x - w * 0.38f,
+                    y + h * 0.05f,
+                    x - w * 0.38f + w * 0.82f,
+                    y + h * 0.05f + h * 0.56f,
+                ),
+                cornerRadius = CornerRadius(h * 0.28f, h * 0.28f),
+            ),
         )
     }
+    drawPath(path, brush, alpha = alpha)
 }
 
 private fun DrawScope.drawDreamSheep(

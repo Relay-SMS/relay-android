@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Label
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Map
@@ -174,6 +175,8 @@ fun SettingsScreen(
     onOpenSafetyCall: () -> Unit,
     onOpenEmergency: () -> Unit,
     onOpenEmergencySetup: () -> Unit,
+    // Lost phone (Pro) setup screen.
+    onOpenLostPhoneSetup: () -> Unit = {},
     // Barebones licensing — Relay Pro license screen.
     onOpenProLicense: () -> Unit = {},
     // Slice 1 — Linked devices (LAN server toggle, linked devices, QR pairing).
@@ -531,6 +534,7 @@ fun SettingsScreen(
                         onSafetyCallImOk = onSafetyCallImOk,
                         onOpenEmergencySetup = onOpenEmergencySetup,
                         onOpenEmergency = onOpenEmergency,
+                        onOpenLostPhoneSetup = onOpenLostPhoneSetup,
                     )
                 }
                 SettingsSection.BACKUP -> SettingsPageColumn(padding) {
@@ -3163,6 +3167,7 @@ private fun SecuritySection(
     onSafetyCallImOk: () -> Unit,
     onOpenEmergencySetup: () -> Unit,
     onOpenEmergency: () -> Unit,
+    onOpenLostPhoneSetup: () -> Unit = {},
 ) {
     // Round 40 — hoisted above the group: the group content lambda is
     // plain (not @Composable), so @Composable calls cannot live inside it.
@@ -3475,6 +3480,29 @@ private fun SecuritySection(
             }
             // Emergency settings (shortcut, local number, I-am-OK SMS, GPS)
             // live on the Emergency mode setup screen, not here.
+        }
+        // Lost phone (Pro, 2026-12-28) — secret-phrase location reply.
+        // Hidden in a panic decoy like Safety/Emergency (the holder
+        // must not learn the feature exists); shown in client mode so
+        // the setup screen can explain it lives on the hub phone.
+        // Free users see the PRO pill; the setup screen is view-only
+        // for them and cannot enable (Kristin 2026-12-20 pattern).
+        if (!isPanicDecoy) {
+            item(onClick = onOpenLostPhoneSetup) {
+                RelaySettingRow(
+                    icon = Icons.Outlined.LocationOn,
+                    title = stringResource(R.string.settings_lost_phone_title),
+                    subtitle = stringResource(
+                        if (security.lostPhoneEnabled) {
+                            R.string.settings_lost_phone_on
+                        } else {
+                            R.string.settings_lost_phone_off
+                        },
+                    ),
+                    chevron = true,
+                    trailing = if (isPro) null else ({ ProPill() }),
+                )
+            }
         }
         // Blocking — an ordinary feature, visible in a decoy session like
         // the rest of this card.

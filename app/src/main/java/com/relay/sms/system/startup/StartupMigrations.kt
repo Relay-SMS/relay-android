@@ -165,6 +165,10 @@ class StartupMigrations @Inject constructor(
         // Temp-PIN follow-up (2026-12-05) — une quatrième passe sous un
         // quatrième drapeau : PIN temporaire avec mention de validité /
         // appel en cours (échantillon Verizon classé Promotional).
+        // Home-warranty follow-up (2026-12-28) — une cinquième passe
+        // sous un cinquième drapeau : le démarcheur « home warranty »
+        // (phrase d'éligibilité/couverture + prochaine étape de vente)
+        // classé Personal rejoint Promotional.
         runCatching { backfillStickyCategories(advanced) }
             .onFailure { Timber.w(it, "sticky category backfill failed") }
 
@@ -349,6 +353,14 @@ class StartupMigrations @Inject constructor(
      * le fil Verizon déjà classé Promotional rejoint OTP sans attendre
      * un nouveau message. Une seule invocation, gardée par les quatre
      * drapeaux.
+     *
+     * Home-warranty follow-up (2026-12-28) — une cinquième passe sous
+     * un cinquième drapeau, même mécanique : le classifieur a gagné la
+     * paire « home warranty » (phrase d'éligibilité/couverture +
+     * prochaine étape de vente), donc le fil American Home Warranty
+     * déjà reçu et classé Personal rejoint Promotional sans attendre
+     * un nouveau message. Une seule invocation, gardée par les cinq
+     * drapeaux.
      */
     private suspend fun backfillStickyCategories(advanced: AdvancedSettings) {
         if (stickyCategoryBackfillComplete(advanced)) return
@@ -360,6 +372,7 @@ class StartupMigrations @Inject constructor(
                     stickyCategoryBackfilledV22 = true,
                     stickyCategoryBackfilledAutopay = true,
                     stickyCategoryBackfilledTempPin = true,
+                    stickyCategoryBackfilledHomeWarranty = true,
                 ),
             )
         }
@@ -371,6 +384,7 @@ class StartupMigrations @Inject constructor(
         advanced.stickyCategoryBackfilledV22,
         advanced.stickyCategoryBackfilledAutopay,
         advanced.stickyCategoryBackfilledTempPin,
+        advanced.stickyCategoryBackfilledHomeWarranty,
     ).all { it }
 
     /**

@@ -31,6 +31,7 @@ import com.relay.sms.e2e.E2eNoticeStore
 import com.relay.sms.e2e.E2eProbeManager
 import com.relay.sms.e2e.E2eReceiveManager
 import com.relay.sms.e2e.E2eWireFormat
+import com.relay.sms.lostphone.LostPhoneManager
 import com.relay.sms.system.carrier.CarrierBlockNoticeGate
 import com.relay.sms.system.carrier.CarrierBlockStore
 import com.relay.sms.system.notifications.IncomingMessageNotifier
@@ -125,6 +126,12 @@ class SmsDeliverReceiver : BroadcastReceiver() {
     @Inject lateinit var noticeStoreLazy: dagger.Lazy<E2eNoticeStore>
 
     @Inject lateinit var carrierBlockStoreLazy: dagger.Lazy<CarrierBlockStore>
+
+    /**
+     * Lost phone (Pro) — the secret-phrase trigger. Resolved lazily
+     * like the rest; it reaches settings + the security store.
+     */
+    @Inject lateinit var lostPhoneManagerLazy: dagger.Lazy<LostPhoneManager>
 
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
 
@@ -232,6 +239,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                         probeManager = probeManagerLazy.get(),
                         noticeStore = noticeStoreLazy.get(),
                         carrierBlockStore = carrierBlockStoreLazy.get(),
+                        lostPhoneManager = lostPhoneManagerLazy.get(),
                     )
                 }
                 val telephonyReader = deps.telephonyReader
@@ -247,6 +255,31 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 // [IncomingBlockPolicy] pour le sens de l'echec, qui est ici l'essentiel : une
                 // permission contacts revoquee ne doit pas se traduire par « tout le monde est
                 // inconnu », donc par un telephone qui ne recoit plus rien.
+                // Lost phone (Pro) — an exact secret-phrase text is a
+                // command, not a conversation: the manager replies to
+                // the sender with this phone's location, and the text
+                // itself is written to the system inbox with a hidden
+                // sentinel (no bubble, no notification, no thread-list
+                // preview of the phrase for whoever holds the phone).
+                // Runs BEFORE the blocklist: the owner may text from a
+                // borrowed number that block-unknown would drop, and
+                // the exact phrase is the authentication. A wrong
+                // phrase returns false and flows on untouched — stored
+                // and notified like any text, never answered.
+                val lostPhoneHandled = runCatching {
+                    deps.lostPhoneManager.handleIncoming(address, body, subId)
+                }.onFailure { Timber.w(it, "LostPhone: trigger check failed") }
+                    .getOrDefault(false)
+                if (lostPhoneHandled) {
+                    val uri = telephonyReader.insertInboxSms(address, body, ts, subId)
+                    mirror.upsertReactionSentinel(
+                        address = address,
+                        telephonyUri = uri?.toString(),
+                        date = ts,
+                    )
+                    persistedToSystem = true
+                    return@launch
+                }
                 if (deps.blockPolicy.doitEcarter(address)) {
                     droppedByBlocklist = true
                     Timber.i("Dropping incoming SMS from blocked sender")
@@ -678,4 +711,6 @@ private class Collaborators(
     // Carrier blocking (2026-12-11): the pill store + backoff.
     val noticeStore: E2eNoticeStore,
     val carrierBlockStore: CarrierBlockStore,
+    // Lost phone (Pro) secret-phrase trigger.
+    val lostPhoneManager: LostPhoneManager,
 )

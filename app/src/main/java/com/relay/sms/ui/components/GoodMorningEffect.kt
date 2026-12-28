@@ -7,21 +7,20 @@
 
 package com.relay.sms.ui.components
 
-import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -29,9 +28,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
 import kotlin.math.PI
 import kotlin.math.abs
@@ -44,15 +40,16 @@ import kotlin.random.Random
  * phrases from the effect she supplied ("Good morning", "GM",
  * "Morning", "Rise and shine", "Top of the morning", "Wake up",
  * "Have a great day", "Good day"), ported from that canvas effect to
- * native Compose drawing: a golden sunrise with rotating sunbeams,
+ * native Compose drawing: a golden sunrise with a smooth, seamless
+ * radial glow (her updated file drops the rotating sunbeam rays),
  * peach-lit drifting clouds, gliding birds, warm light motes, and dew
  * bokeh orbs.
  *
  * Same rules as the fireworks effect: purely decorative, never
  * intercepts touches, carries no semantics, respects the system
- * reduce-motion switch, and plays only for a message that arrives
- * while the thread is open — opening a thread whose last message
- * matches does not replay it.
+ * reduce-motion switch, and plays for a message sent or received
+ * while the thread is open, and once on opening for an unread
+ * match — never a replay.
  */
 private val GOOD_MORNING_TRIGGERS = listOf(
     "good morning",
@@ -182,39 +179,21 @@ private fun makeMorningScene(seed: Long): MorningScene {
 }
 
 /**
- * Full-screen good morning sunrise for the newest message in a thread.
- * [messageKey] identifies the newest message (conversation + id);
- * [body] is its text. The first message seen after entering the thread
- * never plays.
+ * Full-screen effect overlay. [MessageEffectsHost] decides
+ * when it plays; each new non-zero [playToken] plays it
+ * once and seeds the scene.
  */
 @Composable
-fun GoodMorningOverlay(messageKey: String?, body: String?) {
-    val context = LocalContext.current
-    val reduceMotion = remember(context) {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    }
-    var seenKey by remember { mutableStateOf<String?>(null) }
-    var initialized by remember { mutableStateOf(false) }
+fun GoodMorningOverlay(playToken: Long) {
     var playSeed by remember { mutableLongStateOf(0L) }
     var elapsedMs by remember { mutableLongStateOf(EFFECT_MS) }
 
-    LaunchedEffect(messageKey, body) {
-        when {
-            !initialized -> {
-                initialized = true
-                seenKey = messageKey
-            }
-            messageKey != null && messageKey != seenKey -> {
-                seenKey = messageKey
-                if (!reduceMotion && body != null && goodMorningTrigger(body)) {
-                    playSeed = messageKey.hashCode().toLong()
-                    elapsedMs = 0L
-                }
-            }
+    // The host decides when this plays (live arrival or an
+    // unread match on opening); a new token restarts it.
+    LaunchedEffect(playToken) {
+        if (playToken != 0L && playToken != playSeed) {
+            playSeed = playToken
+            elapsedMs = 0L
         }
     }
     LaunchedEffect(playSeed) {
@@ -257,13 +236,15 @@ private fun DrawScope.drawSunrise(frames: Float, globalAlpha: Float) {
     val sun = Offset(size.width * 0.5f, size.height * (0.98f - eased * 0.34f))
     val sunRadius = size.minDimension * 0.115f
 
+    val pulse = 0.96f + sin(frames * 0.025f) * 0.04f
+
     // Wide ambient golden-peach glow.
-    val ambientR = size.maxDimension * 0.68f
+    val ambientR = size.maxDimension * 0.72f * pulse
     drawCircle(
         brush = Brush.radialGradient(
             0f to Color(0xFFFFE078).copy(alpha = 0.42f * SUN_INTENSITY * globalAlpha),
-            0.35f to Color(0xFFFB923C).copy(alpha = 0.22f * SUN_INTENSITY * globalAlpha),
-            0.7f to Color(0xFFF472B6).copy(alpha = 0.08f * SUN_INTENSITY * globalAlpha),
+            0.32f to Color(0xFFFB923C).copy(alpha = 0.22f * SUN_INTENSITY * globalAlpha),
+            0.65f to Color(0xFFF472B6).copy(alpha = 0.09f * SUN_INTENSITY * globalAlpha),
             1f to Color.Transparent,
             center = sun,
             radius = ambientR,
@@ -273,39 +254,27 @@ private fun DrawScope.drawSunrise(frames: Float, globalAlpha: Float) {
         blendMode = BlendMode.Plus,
     )
 
-    // Rotating translucent sunbeams.
-    val rayLen = size.maxDimension * 0.85f
-    rotate(degrees = frames * 0.004f * 180f / PI.toFloat(), pivot = sun) {
-        repeat(12) { i ->
-            rotate(degrees = i * 30f, pivot = sun) {
-                val ray = Path().apply {
-                    moveTo(sun.x - sunRadius * 0.14f, sun.y)
-                    lineTo(sun.x - rayLen * 0.095f, sun.y - rayLen)
-                    lineTo(sun.x + rayLen * 0.095f, sun.y - rayLen)
-                    lineTo(sun.x + sunRadius * 0.14f, sun.y)
-                    close()
-                }
-                drawPath(
-                    path = ray,
-                    brush = Brush.linearGradient(
-                        0f to Color(0xFFFFE58F).copy(alpha = 0.18f * SUN_INTENSITY * globalAlpha),
-                        0.65f to Color(0xFFFB923C).copy(alpha = 0.04f * SUN_INTENSITY * globalAlpha),
-                        1f to Color.Transparent,
-                        start = sun,
-                        end = Offset(sun.x, sun.y - rayLen),
-                    ),
-                    blendMode = BlendMode.Plus,
-                )
-            }
-        }
-    }
+    // Secondary inner corona halo for atmospheric softness.
+    val coronaR = sunRadius * 2.6f * pulse
+    drawCircle(
+        brush = Brush.radialGradient(
+            0f to Color(0xFFFFEEAA).copy(alpha = 0.38f * SUN_INTENSITY * globalAlpha),
+            0.5f to Color(0xFFFBA848).copy(alpha = 0.14f * SUN_INTENSITY * globalAlpha),
+            1f to Color.Transparent,
+            center = sun,
+            radius = coronaR,
+        ),
+        radius = coronaR,
+        center = sun,
+        blendMode = BlendMode.Plus,
+    )
 
     // Rising golden sun disc.
     drawCircle(
         brush = Brush.radialGradient(
-            0f to Color(0xFFFFFBDC).copy(alpha = 0.95f * SUN_INTENSITY * globalAlpha),
-            0.55f to Color(0xFFFFD166).copy(alpha = 0.82f * SUN_INTENSITY * globalAlpha),
-            0.88f to Color(0xFFFB923C).copy(alpha = 0.35f * SUN_INTENSITY * globalAlpha),
+            0f to Color(0xFFFFFCE6).copy(alpha = 0.98f * SUN_INTENSITY * globalAlpha),
+            0.58f to Color(0xFFFFD666).copy(alpha = 0.88f * SUN_INTENSITY * globalAlpha),
+            0.88f to Color(0xFFFB923C).copy(alpha = 0.38f * SUN_INTENSITY * globalAlpha),
             1f to Color.Transparent,
             center = sun,
             radius = sunRadius * 1.15f,
@@ -322,8 +291,13 @@ private fun DrawScope.drawMorningCloud(
     globalAlpha: Float,
     unit: Float,
 ) {
-    val w = 130f * cloud.scale * unit
-    val h = 46f * cloud.scale * unit
+    // Cap the width against the screen so a cloud can never span
+    // half a portrait thread, whatever the aspect ratio. Kristin
+    // reported the same transparent-circles look here as Good
+    // Night: each puff was drawn separately, so the alpha
+    // compounded where they overlapped.
+    val w = minOf(130f * cloud.scale * unit, size.width * 0.36f)
+    val h = w * 46f / 130f
     val span = size.width + w * 2.4f
     var x = cloud.startX * size.width + cloud.vx * frames * unit
     x = ((x + w * 1.2f) % span + span) % span - w * 1.2f
@@ -336,19 +310,53 @@ private fun DrawScope.drawMorningCloud(
         endY = y + h * 0.65f,
     )
     val alpha = globalAlpha * cloud.alpha
-    translate(left = x, top = y) {
-        drawCircle(brush, radius = h * 0.56f, center = Offset(-w * 0.28f, h * 0.12f), alpha = alpha)
-        drawCircle(brush, radius = h * 0.72f, center = Offset(-w * 0.05f, -h * 0.18f), alpha = alpha)
-        drawCircle(brush, radius = h * 0.62f, center = Offset(w * 0.22f, -h * 0.02f), alpha = alpha)
-        drawCircle(brush, radius = h * 0.46f, center = Offset(w * 0.38f, h * 0.18f), alpha = alpha)
-        drawRoundRect(
-            brush = brush,
-            topLeft = Offset(-w * 0.38f, h * 0.05f),
-            size = Size(w * 0.82f, h * 0.58f),
-            cornerRadius = CornerRadius(h * 0.28f, h * 0.28f),
-            alpha = alpha,
+    // One filled path for the whole cloud, like the HTML canvas.
+    val path = Path().apply {
+        addOval(
+            Rect(
+                x - w * 0.28f - h * 0.56f,
+                y + h * 0.12f - h * 0.56f,
+                x - w * 0.28f + h * 0.56f,
+                y + h * 0.12f + h * 0.56f,
+            ),
+        )
+        addOval(
+            Rect(
+                x - w * 0.05f - h * 0.72f,
+                y - h * 0.18f - h * 0.72f,
+                x - w * 0.05f + h * 0.72f,
+                y - h * 0.18f + h * 0.72f,
+            ),
+        )
+        addOval(
+            Rect(
+                x + w * 0.22f - h * 0.62f,
+                y - h * 0.02f - h * 0.62f,
+                x + w * 0.22f + h * 0.62f,
+                y - h * 0.02f + h * 0.62f,
+            ),
+        )
+        addOval(
+            Rect(
+                x + w * 0.38f - h * 0.46f,
+                y + h * 0.18f - h * 0.46f,
+                x + w * 0.38f + h * 0.46f,
+                y + h * 0.18f + h * 0.46f,
+            ),
+        )
+        addRoundRect(
+            RoundRect(
+                rect = Rect(
+                    x - w * 0.38f,
+                    y + h * 0.05f,
+                    x - w * 0.38f + w * 0.82f,
+                    y + h * 0.05f + h * 0.56f,
+                ),
+                cornerRadius = CornerRadius(h * 0.28f, h * 0.28f),
+            ),
         )
     }
+    drawPath(path, brush, alpha = alpha)
 }
 
 private fun DrawScope.drawSkyBird(bird: SkyBird, frames: Float, globalAlpha: Float, unit: Float) {

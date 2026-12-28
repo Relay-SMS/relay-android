@@ -120,27 +120,21 @@ import com.relay.sms.sync.client.ClientCallState
 import com.relay.sms.ui.appearance.ChatBackgroundStore
 import com.relay.sms.ui.components.AttachmentKind
 import com.relay.sms.ui.components.AttachmentPickerSheet
-import com.relay.sms.ui.components.BirthdayOverlay
 import com.relay.sms.ui.components.CarrierCooldownBanner
 import com.relay.sms.ui.components.ComposerReplyChip
 import com.relay.sms.ui.components.ContactIntents
 import com.relay.sms.ui.components.DisappearingMessagesDialog
 import com.relay.sms.ui.components.E2eNoticeRow
 import com.relay.sms.ui.components.E2eVerificationSheet
-import com.relay.sms.ui.components.EasterOverlay
 import com.relay.sms.ui.components.EmojiPickerButton
 import com.relay.sms.ui.components.EmojiPickerTab
 import com.relay.sms.ui.components.EmojiPickerTabStore
-import com.relay.sms.ui.components.FathersDayOverlay
-import com.relay.sms.ui.components.FireworksOverlay
 import com.relay.sms.ui.components.GlassBarBackground
 import com.relay.sms.ui.components.GlassBarEdge
-import com.relay.sms.ui.components.GoodMorningOverlay
-import com.relay.sms.ui.components.GoodNightOverlay
 import com.relay.sms.ui.components.MapOpenRequest
 import com.relay.sms.ui.components.MapProviderSheet
+import com.relay.sms.ui.components.MessageEffectsHost
 import com.relay.sms.ui.components.MessageSelectionBar
-import com.relay.sms.ui.components.MothersDayOverlay
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelaySnackbarHost
@@ -150,9 +144,7 @@ import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.RescueFailedBanner
 import com.relay.sms.ui.components.ScheduleMenuActions
 import com.relay.sms.ui.components.SearchHighlight
-import com.relay.sms.ui.components.ThanksgivingOverlay
 import com.relay.sms.ui.components.ThreadBackground
-import com.relay.sms.ui.components.ValentineOverlay
 import com.relay.sms.ui.components.disappearingWarningNeeded
 import com.relay.sms.ui.components.groupSenderAvatar
 import com.relay.sms.ui.components.messageOrLeaderMatchesTarget
@@ -4087,7 +4079,7 @@ fun ThreadScreen(
             )
         }
 
-        // Round 24 — the "+" reaction picker: the full emoji grid (all 484
+        // Round 24 — the "+" reaction picker: the full emoji grid (all 880
         // emojis, titled sections, search at the top) instead of the old
         // 24-emoji quick-pick sheet with its "Other emoji" button and
         // validate step. Tap reacts immediately; tapping the applied emoji
@@ -4799,47 +4791,18 @@ fun ThreadScreen(
         }
     }
 
-    // Kristin 2026-12-28 — fireworks when a trigger phrase is sent or
-    // received in this conversation; decorative, touch-transparent.
-    val newestForEffect = state.messages.lastOrNull()
-    if (LocalMessageEffectsEnabled.current) {
-        FireworksOverlay(
-            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
-            body = newestForEffect?.body,
-        )
-        BirthdayOverlay(
-            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
-            body = newestForEffect?.body,
-        )
-        ValentineOverlay(
-            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
-            body = newestForEffect?.body,
-        )
-        GoodMorningOverlay(
-            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
-            body = newestForEffect?.body,
-        )
-        GoodNightOverlay(
-            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
-            body = newestForEffect?.body,
-        )
-        EasterOverlay(
-            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
-            body = newestForEffect?.body,
-        )
-        MothersDayOverlay(
-            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
-            body = newestForEffect?.body,
-        )
-        FathersDayOverlay(
-            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
-            body = newestForEffect?.body,
-        )
-        ThanksgivingOverlay(
-            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
-            body = newestForEffect?.body,
-        )
-    }
+    // Kristin 2026-12-28 — keyword message effects: a trigger phrase
+    // sent or received while this thread is open plays live, and
+    // opening plays once for a matching message not yet read; no
+    // replays. Decorative, touch-transparent. The host stays
+    // composed with the toggle off so a suppressed play is still
+    // recorded and cannot surface later.
+    MessageEffectsHost(
+        conversationId = conversationId,
+        messages = state.messages,
+        messagesLoaded = !state.isLoading,
+        enabled = LocalMessageEffectsEnabled.current,
+    )
 
     ThreadScreenDialogs()
 }

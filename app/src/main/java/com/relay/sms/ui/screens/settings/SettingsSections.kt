@@ -227,6 +227,9 @@ enum class SettingsItem(
     SECURITY_BLOCK_UNKNOWN("blocking.blockUnknown", SettingsSection.SECURITY_PRIVACY),
     SECURITY_MANAGE_BLOCKED("action.openBlockedNumbers", SettingsSection.SECURITY_PRIVACY),
 
+    // Lost phone (Pro, 2026-12-28) — secret-phrase location reply row.
+    SECURITY_LOST_PHONE("security.lostPhoneEnabled", SettingsSection.SECURITY_PRIVACY),
+
     // E2E — round 74: Encryption moved OUT of Security &
     // privacy to its own top-level section (the landing's
     // Group 1, next to Linked devices). The row opens the
