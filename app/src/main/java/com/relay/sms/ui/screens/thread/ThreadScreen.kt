@@ -776,7 +776,12 @@ fun ThreadScreen(
     val stickerPackTransferState =
         rememberStickerPackTransferState(state.messages)
     val stickerPackTransfers = stickerPackTransferState.transfers
-    val imageGroups = remember(state.messages, e2eNoticePlacement, stickerPackTransfers) {
+    val imageGroups = remember(
+        state.messages,
+        e2eNoticePlacement,
+        stickerPackTransfers,
+        stickerPackTransferState.keyNames,
+    ) {
         // Chunked HD images group like gallery photos on send
         // and receive (Kristin): the leader's effective form
         // carries the cache photo (sender preview / reassembled)
@@ -879,13 +884,27 @@ fun ThreadScreen(
             }
             .map { it.transfer.anchorMessageId }
             .toSet()
+        // Received encrypted single-file photos stack like
+        // the sender's copies: their effective form comes
+        // from the landed key's original name (Kristin
+        // 2026-12-27). Chunk anchors already have an
+        // effective form above and win.
+        val effectiveAll = effective + state.messages
+            .filter { it.id !in effective && it.id !in hiddenIds }
+            .mapNotNull { message ->
+                encryptedPhotoEffectiveMessage(
+                    message,
+                    stickerPackTransferState.keyNames,
+                )?.let { message.id to it }
+            }
+            .toMap()
         computeImageGroups(
             state.messages,
             breakBeforeIndices = e2eNoticePlacement.before
                 .mapIndexedNotNull { index, notices -> index.takeIf { notices.isNotEmpty() } }
                 .toSet(),
             hiddenIds = hiddenIds,
-            effectiveMessages = effective,
+            effectiveMessages = effectiveAll,
             inFlightIds = inFlightIds,
         )
     }
@@ -4378,6 +4397,8 @@ fun ThreadScreen(
                         } else {
                             { disappearingPickerOpen = true }
                         },
+                        directDiagnosticStatus = state.directDiagnosticStatus
+                            .takeIf { !detailsConversation.isGroup },
                     ),
                     onDismiss = { detailsPanelOpen = false },
                 )

@@ -186,8 +186,14 @@ class PresenceSender @Inject constructor(
         }
     }
 
-    private fun isCoalescedViewing(key: String, linkedOrigin: Boolean): Boolean {
-        val windowMs = if (linkedOrigin) {
+    private fun isCoalescedViewing(
+        key: String,
+        linkedOrigin: Boolean,
+        directFast: Boolean = false,
+    ): Boolean {
+        val windowMs = if (directFast) {
+            PresencePolicy.DIRECT_COALESCE_MS
+        } else if (linkedOrigin) {
             PresencePolicy.LINKED_VIEWING_COALESCE_MS
         } else {
             PresencePolicy.VIEWING_COALESCE_MS
@@ -196,9 +202,14 @@ class PresenceSender @Inject constructor(
         return nowMs() - last < windowMs
     }
 
-    private fun isDuplicateStop(key: String): Boolean {
+    private fun isDuplicateStop(key: String, directFast: Boolean = false): Boolean {
         val last = clock.get("presence-stop:$key")?.atMs ?: return false
-        return nowMs() - last < PresencePolicy.STOP_GRACE_MS
+        val window = if (directFast) {
+            PresencePolicy.DIRECT_COALESCE_MS
+        } else {
+            PresencePolicy.STOP_GRACE_MS
+        }
+        return nowMs() - last < window
     }
 
     /** Explicit Carrier-safe-off override for signals only. */
@@ -296,6 +307,7 @@ class PresenceSender @Inject constructor(
         stopGrace: Boolean,
         bootAnswer: Boolean,
         cancelledHeldStop: Boolean,
+        directFast: Boolean = false,
     ): Decision {
         if (bootAnswer) {
             // Answering "away" while anyone here views is a
@@ -323,7 +335,7 @@ class PresenceSender @Inject constructor(
             val lastSent = lastSentSignal(key)
             val sameState = effective.state == lastSent?.state
             val coalesced = sameState && (
-                isCoalescedViewing(key, linkedOrigin) ||
+                isCoalescedViewing(key, linkedOrigin, directFast) ||
                     (cancelledHeldStop && peerHoldsActive(key))
                 )
             // A remaining origin in the same state the peer
@@ -340,7 +352,7 @@ class PresenceSender @Inject constructor(
                 // desktop origin, then Away when it left).
                 // Expiry re-decides: still viewing -> one
                 // transition packet; gone -> one away.
-                !signal.viewing && stopGrace -> Decision.Hold(
+                !signal.viewing && stopGrace && !directFast -> Decision.Hold(
                     maxClaim(listOfNotNull(signal, departing?.signal))
                         .copy(state = PresenceState.Away),
                 )
@@ -350,18 +362,19 @@ class PresenceSender @Inject constructor(
         val away = maxClaim(
             listOfNotNull(signal, departing?.signal),
         ).copy(state = PresenceState.Away)
-        return awayDecision(key, away, stopGrace)
+        return awayDecision(key, away, stopGrace, directFast)
     }
 
     private fun awayDecision(
         key: String,
         away: PresenceSignal,
         stopGrace: Boolean,
+        directFast: Boolean = false,
     ): Decision {
-        if (stopGrace) return Decision.Hold(away)
+        if (stopGrace && !directFast) return Decision.Hold(away)
         val lastSent = lastSentSignal(key)
         val duplicate = lastSent?.state == PresenceState.Away &&
-            isDuplicateStop(key) &&
+            isDuplicateStop(key, directFast) &&
             away.readUpToMs <= lastSent.readUpToMs
         return if (duplicate) Decision.Suppress else Decision.Send(away)
     }
@@ -457,6 +470,7 @@ class PresenceSender @Inject constructor(
         ) {
             return false
         }
+        val directFast = directExtras?.get()?.isConnected(address) == true
         val key = "peer:${address.canonicalPhone()}"
         var incoming = signal
         var cancelledHeldStop = false
@@ -473,6 +487,7 @@ class PresenceSender @Inject constructor(
                 stopGrace,
                 bootAnswer,
                 cancelledHeldStop,
+                directFast,
             )
         ) {
             Decision.Suppress -> true

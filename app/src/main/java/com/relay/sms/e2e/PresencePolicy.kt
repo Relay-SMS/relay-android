@@ -143,6 +143,9 @@ object PresencePolicy {
      */
     const val STOP_GRACE_MS: Long = 30_000L
 
+    /** Direct WebRTC presence: no flap grace, only duplicate guard. */
+    const val DIRECT_COALESCE_MS: Long = 1_000L
+
     /**
      * Gate-restart (2026-12-14): whether a settings snapshot
      * should (re)start presence for an already-open thread.

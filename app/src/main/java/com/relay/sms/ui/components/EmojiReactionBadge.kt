@@ -165,7 +165,7 @@ fun BubbleReactionOverlay(
     // Round 71 — the avatar is incoming-only (see the KDoc above).
     val avatar = senderAvatar?.takeIf { !isOutgoing }
     // Kristin 2026-12-26 — reaction landing animation (arc + pop + bubble
-    // pulse, heart burst / thumbs tilt / laugh shake). Tracked BEFORE the
+    // pulse, all-direction burst on landing). Tracked BEFORE the
     // early return so the first reaction on a bare bubble registers as a
     // change and animates; a reaction already present at first composition
     // (thread entry, scroll-in) never does.
@@ -215,9 +215,10 @@ fun BubbleReactionOverlay(
                         y = 20.dp,
                     ),
             )
-            // Kristin 2026-12-26 — tiny hearts burst from the badge as a
-            // heart reaction lands; same corner anchor as the badge.
-            ReactionHeartBurst(
+            // Kristin 2026-12-27 — particles burst out of the badge in
+            // all directions as the reaction lands (hearts, thumbs,
+            // laughs, sparkles); same corner anchor as the badge.
+            ReactionLandBurst(
                 state = land,
                 modifier = Modifier
                     .align(if (isOutgoing) Alignment.BottomStart else Alignment.BottomEnd)

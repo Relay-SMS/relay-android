@@ -245,6 +245,8 @@ data class ConversationDetailsActions(
      * timer and sends its pick to the hub.
      */
     val onDisappearingMessages: (() -> Unit)? = null,
+    /** Direct extras success/error output, 1:1 only; null hides it. */
+    val directDiagnosticStatus: com.relay.sms.direct.DirectExtrasManager.DiagnosticStatus? = null,
 )
 
 /** One action in the Details rounded-square row, in display order. */
@@ -853,11 +855,74 @@ private fun DetailsPanelContent(
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
                 )
             }
+            actions.directDiagnosticStatus?.let { status ->
+                item(key = "direct-status") {
+                    DirectDiagnosticStatusText(status)
+                }
+            }
             item(key = "bottom-spacing") {
                 Spacer(Modifier.height(32.dp))
             }
         }
     }
+}
+
+/**
+ * Direct extras output at the very bottom of Details. This is
+ * deliberately plain diagnostic text: Kristin needs to see
+ * whether direct connected, why extras paused, and the last
+ * success/error without guessing from Diagnostics totals.
+ */
+@Composable
+private fun DirectDiagnosticStatusText(
+    status: com.relay.sms.direct.DirectExtrasManager.DiagnosticStatus,
+) {
+    val cs = MaterialTheme.colorScheme
+    fun time(ms: Long): String = if (ms <= 0L) {
+        "never"
+    } else {
+        java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+            .format(java.util.Date(ms))
+    }
+    fun onOff(value: Boolean): String = if (value) "On" else "Off"
+    val lines = buildList {
+        add("Direct extras")
+        add("Status: ${status.state.name.lowercase().replaceFirstChar { it.titlecase() }}")
+        add(
+            "Peer supports direct: " + when (status.peerCapable) {
+                true -> "Yes"
+                false -> "No"
+                null -> "Not checked yet"
+            },
+        )
+        add("Direct setting: ${onOff(status.directEnabled)}")
+        add("SMS fallback for extras: ${onOff(status.smsFallbackEnabled)}")
+        if (status.clientMode) add("Client mode: On (hub phone owns direct)")
+        if (status.carrierSafeMode) add("Carrier-safe mode: On")
+        add(
+            "Last extras route: " + when (status.lastRoute) {
+                com.relay.sms.direct.DirectExtrasPolicy.Route.DIRECT -> "Direct"
+                com.relay.sms.direct.DirectExtrasPolicy.Route.SMS_FALLBACK -> "SMS fallback"
+                com.relay.sms.direct.DirectExtrasPolicy.Route.PAUSED ->
+                    "Paused (not sent)"
+                null -> "None yet"
+            },
+        )
+        add("Last event: ${status.lastEvent} (${time(status.lastEventAtMs)})")
+        val lastError = status.lastError?.let {
+            "$it (${time(status.lastErrorAtMs)})"
+        } ?: "None"
+        add("Last error: $lastError")
+        if (status.retryAfterMs > System.currentTimeMillis()) {
+            add("Direct retry after: ${time(status.retryAfterMs)}")
+        }
+    }
+    Text(
+        text = lines.joinToString("\n"),
+        style = MaterialTheme.typography.bodySmall,
+        color = cs.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+    )
 }
 
 /**

@@ -276,6 +276,14 @@ data class StickerPackTransferState(
      * emits, a genuinely keyless part shows its card.
      */
     val classificationPending: Boolean = false,
+    /**
+     * Original file names from landed media keys, by file id.
+     * Photo stacking reads these to recognise a received
+     * encrypted photo (its stored MIME is octet-stream, so
+     * without the key name it never stacked like the sender's
+     * copy — Kristin 2026-12-27).
+     */
+    val keyNames: Map<String, String?> = emptyMap(),
 )
 
 /**
@@ -418,6 +426,7 @@ fun rememberStickerPackTransferState(
                 transfers = emptyMap(),
                 pendingEncryptedMediaIds = pendingEncryptedMediaIds,
                 classificationPending = classificationPending,
+                keyNames = keyNames,
             )
         }
         val messagesById = messages.associateBy { it.id }
@@ -561,6 +570,7 @@ fun rememberStickerPackTransferState(
             transfers = transfersByMessageId,
             pendingEncryptedMediaIds = pendingEncryptedMediaIds,
             classificationPending = classificationPending,
+            keyNames = keyNames,
         )
     }
     // A completed HD media transfer reassembles to its cache file

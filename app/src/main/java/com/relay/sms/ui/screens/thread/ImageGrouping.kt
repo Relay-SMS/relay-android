@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.ui.components.isStickerAttachment
@@ -97,13 +98,15 @@ internal fun imageGroupCaptionedMembers(members: List<Message>): List<Message> =
  *   and save-all could not save it),
  * - an undecryptable placeholder.
  *
- * Incoming ENCRYPTED media is out by construction: its stored
- * MIME is `application/octet-stream` until the key lands and the
- * effective type is resolved inside the bubble, so the thread
- * list cannot know it is a photo. Those bubbles still get the
- * per-image save button; they just never stack. Outgoing
- * encrypted media renders from the plaintext original, whose
- * MIME is the photo's, so it stacks like a plain photo.
+ * Incoming ENCRYPTED media's stored MIME is
+ * `application/octet-stream`; the caller resolves its effective
+ * form from the landed media key's original file name
+ * ([encryptedPhotoEffectiveMessage]) so a received photo stacks
+ * exactly like the sender's copy (Kristin 2026-12-27: two sent
+ * photos stacked for the sender, separate for the partner).
+ * Until the key lands it cannot stack — nobody knows it is a
+ * photo yet. Outgoing encrypted media renders from the
+ * plaintext original, whose MIME is the photo's.
  */
 internal fun isGroupableImageMessage(message: Message): Boolean =
     !message.decryptFailed &&
@@ -115,6 +118,50 @@ internal fun isGroupableImageMessage(message: Message): Boolean =
                 attachment.localUri.isNotBlank() &&
                 !attachment.isStickerAttachment()
         }
+
+/**
+ * The effective (grouping) form of an incoming encrypted
+ * single-file photo message, or null when it is not one: every
+ * attachment is a relay-media ciphertext part whose landed key
+ * names a photo file. The copy carries the photo MIME but
+ * keeps the stored relay-media name, so decryption still
+ * resolves its key; the stored attachment (ciphertext URI) is
+ * untouched, and the stack renders decrypted models through
+ * preview overrides, never that URI. Stickers (key name
+ * `sticker-…`), GIFs, chunk parts (`.part`) and keyless parts
+ * return null and never stack.
+ */
+internal fun encryptedPhotoEffectiveMessage(
+    message: Message,
+    keyNames: Map<String, String?>,
+): Message? {
+    if (!message.isIncoming || !message.encrypted ||
+        message.attachments.isEmpty()
+    ) {
+        return null
+    }
+    val effective = message.attachments.map { attachment ->
+        val keyName = RelayMediaFilename.parse(attachment.fileName)
+            ?.let { keyNames[it] }
+        val mime = when (keyName?.substringAfterLast('.', "")?.lowercase()) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "heic" -> "image/heic"
+            "heif" -> "image/heif"
+            else -> null
+        }
+        if (mime == null ||
+            keyName?.contains("sticker", ignoreCase = true) == true
+        ) {
+            null
+        } else {
+            attachment.copy(mimeType = mime)
+        }
+    }
+    if (effective.any { it == null }) return null
+    return message.copy(attachments = effective.filterNotNull())
+}
 
 /**
  * Groups consecutive photo messages in [messages] (chronological)

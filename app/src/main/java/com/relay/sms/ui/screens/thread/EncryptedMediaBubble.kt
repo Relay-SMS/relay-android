@@ -697,3 +697,58 @@ private fun PendingMediaCaption(
         )
     }
 }
+
+/**
+ * Decrypted preview overrides for a collapsed stack of received
+ * encrypted single-file photos (Kristin 2026-12-27: they stack
+ * like the sender's copies now). Null when the stack is not
+ * incoming encrypted relay-media — plain/outgoing/HD stacks
+ * load from their own files as before. Front + peek photos
+ * decrypt to memory; save fetches decrypted bytes on tap, so
+ * the stack's save disc never copies ciphertext to the gallery.
+ */
+@Composable
+internal fun rememberEncryptedStackOverrides(
+    members: List<Message>,
+): MediaPreviewOverrides? {
+    val attachments = members.flatMap { it.attachments }
+    val encrypted = members.all { it.isIncoming && it.encrypted } &&
+        attachments.isNotEmpty() &&
+        attachments.all {
+            RelayMediaFilename.parse(it.fileName) != null
+        }
+    val context = LocalContext.current
+    val resolver = remember(context) {
+        EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            E2eMediaResolverEntryPoint::class.java,
+        ).mediaResolver()
+    }
+    val models = remember { mutableStateMapOf<Long, Any?>() }
+    val visible = attachments.take(3)
+    LaunchedEffect(visible.map { it.id }) {
+        if (!encrypted) return@LaunchedEffect
+        for (attachment in visible) {
+            if (models.containsKey(attachment.id)) continue
+            models[attachment.id] = when (
+                val res = resolver.decryptToMemory(attachment)
+            ) {
+                is Outcome.Success -> res.value
+                is Outcome.Failure -> null
+            }
+        }
+    }
+    if (!encrypted) return null
+    return remember(resolver, attachments) {
+        MediaPreviewOverrides(
+            imageModel = { attachment -> models[attachment.id] },
+            onOpen = {},
+            saveBytes = { attachment ->
+                when (val res = resolver.decryptToMemory(attachment)) {
+                    is Outcome.Success -> res.value
+                    is Outcome.Failure -> null
+                }
+            },
+        )
+    }
+}

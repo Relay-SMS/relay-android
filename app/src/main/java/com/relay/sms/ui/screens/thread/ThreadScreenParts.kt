@@ -2465,6 +2465,11 @@ internal fun CollapsedImageGroupBranch(
                 toggles = gatedToggles,
                 onPhoneClick = actions.onPhoneClick,
                 arrivalKey = stackArrivalKey,
+                // Received encrypted photos: decrypted models,
+                // never the ciphertext URI (Kristin 2026-12-27).
+                previewOverrides = rememberEncryptedStackOverrides(
+                    imageGroup.members,
+                ),
             )
         }
     }

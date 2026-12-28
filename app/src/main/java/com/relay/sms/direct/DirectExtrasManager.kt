@@ -26,19 +26,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import livekit.org.webrtc.DataChannel
-import livekit.org.webrtc.IceCandidate
-import livekit.org.webrtc.MediaConstraints
-import livekit.org.webrtc.MediaStream
 import livekit.org.webrtc.PeerConnection
 import livekit.org.webrtc.PeerConnectionFactory
-import livekit.org.webrtc.RtpReceiver
-import livekit.org.webrtc.SdpObserver
 import livekit.org.webrtc.SessionDescription
-import timber.log.Timber
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 import javax.inject.Inject
@@ -67,17 +59,34 @@ import javax.inject.Singleton
  */
 @Singleton
 class DirectExtrasManager @Inject constructor(
-    @ApplicationContext private val context: Context,
-    @ApplicationScope private val appScope: CoroutineScope,
-    private val settings: SettingsRepository,
+    @ApplicationContext internal val context: Context,
+    @ApplicationScope internal val appScope: CoroutineScope,
+    internal val settings: SettingsRepository,
     private val peers: E2ePeerRepository,
     private val sendManager: dagger.Lazy<E2eSendManager>,
-    private val handshakeHandler: dagger.Lazy<E2eHandshakeHandler>,
+    internal val handshakeHandler: dagger.Lazy<E2eHandshakeHandler>,
     private val blockedRepo: BlockedNumberRepository,
     private val smsCounter: EncryptedSmsCounter?,
-    private val recorder: E2eFailureRecorder,
+    internal val recorder: E2eFailureRecorder,
 ) {
-    private class PeerState {
+    /** Plain diagnostic snapshot for the Details panel bottom. */
+    data class DiagnosticStatus(
+        val state: DirectExtrasPolicy.ConnectionState =
+            DirectExtrasPolicy.ConnectionState.DISCONNECTED,
+        val peerCapable: Boolean? = null,
+        val directEnabled: Boolean = true,
+        val smsFallbackEnabled: Boolean = false,
+        val clientMode: Boolean = false,
+        val carrierSafeMode: Boolean = false,
+        val lastRoute: DirectExtrasPolicy.Route? = null,
+        val lastEvent: String = "No direct attempt yet",
+        val lastEventAtMs: Long = 0L,
+        val lastError: String? = null,
+        val lastErrorAtMs: Long = 0L,
+        val retryAfterMs: Long = 0L,
+    )
+
+    internal class PeerState {
         var connection: PeerConnection? = null
         var channel: DataChannel? = null
         var state: DirectExtrasPolicy.ConnectionState =
@@ -86,6 +95,11 @@ class DirectExtrasManager @Inject constructor(
         var initiator: Boolean = false
         var lastFailureAtMs: Long = 0L
         var connectedAtMs: Long = 0L
+        var lastRoute: DirectExtrasPolicy.Route? = null
+        var lastEvent: String = "No direct attempt yet"
+        var lastEventAtMs: Long = 0L
+        var lastError: String? = null
+        var lastErrorAtMs: Long = 0L
         var latestPresence: ByteArray? = null
         var latestRead: ByteArray? = null
         var timeoutJob: Job? = null
@@ -93,21 +107,28 @@ class DirectExtrasManager @Inject constructor(
         var gathering: CompletableDeferred<Unit>? = null
     }
 
-    private val lock = Any()
-    private val peerStates = mutableMapOf<String, PeerState>()
-    private val capableCache = mutableMapOf<String, Boolean>()
+    internal val lock = Any()
+    internal val peerStates = mutableMapOf<String, PeerState>()
+    internal val capableCache = mutableMapOf<String, Boolean>()
     private val random = SecureRandom()
 
-    private val _states = MutableStateFlow<Map<String, DirectExtrasPolicy.ConnectionState>>(
+    internal val statesState = MutableStateFlow<Map<String, DirectExtrasPolicy.ConnectionState>>(
         emptyMap(),
     )
 
     /** Connection state by canonical peer address, for the thread indicator. */
     val states: StateFlow<Map<String, DirectExtrasPolicy.ConnectionState>> =
-        _states.asStateFlow()
+        statesState.asStateFlow()
+
+    internal val diagnosticsState =
+        MutableStateFlow<Map<String, DiagnosticStatus>>(emptyMap())
+
+    /** Per-peer success/error output for Details; no addresses in text. */
+    val diagnostics: StateFlow<Map<String, DiagnosticStatus>> =
+        diagnosticsState.asStateFlow()
 
     @Volatile
-    private var factory: PeerConnectionFactory? = null
+    internal var factory: PeerConnectionFactory? = null
 
     init {
         // Turning direct off closes live channels immediately;
@@ -119,6 +140,8 @@ class DirectExtrasManager @Inject constructor(
                 ) {
                     closeAll("disabled")
                 }
+                synchronized(lock) { peerStates.keys.toList() }
+                    .forEach { publishState(it) }
             }
         }
     }
@@ -154,6 +177,7 @@ class DirectExtrasManager @Inject constructor(
             if (channel != null && sendOnChannel(channel, packet)) {
                 smsCounter?.recordDirectExtraCarried()
                 touchIdle(canonical)
+                noteRoute(canonical, DirectExtrasPolicy.Route.DIRECT, "Extra sent directly")
                 return DirectExtrasPolicy.Route.DIRECT
             }
             fail(canonical, "channel send refused")
@@ -173,6 +197,17 @@ class DirectExtrasManager @Inject constructor(
         if (route == DirectExtrasPolicy.Route.PAUSED) {
             smsCounter?.recordFallbackExtraSuppressed()
         }
+        noteRoute(
+            canonical,
+            route,
+            when (route) {
+                DirectExtrasPolicy.Route.PAUSED ->
+                    "Extra paused: direct is not connected and SMS fallback is off"
+                DirectExtrasPolicy.Route.SMS_FALLBACK ->
+                    "Extra sent by SMS fallback"
+                DirectExtrasPolicy.Route.DIRECT -> "Extra sent directly"
+            },
+        )
         return route
     }
 
@@ -190,6 +225,13 @@ class DirectExtrasManager @Inject constructor(
         if (capable && encryption.directExtras && encryption.smsFallbackExtras) {
             smsCounter?.recordFallbackExtraAttribution()
         }
+    }
+
+    /** Current diagnostic snapshot, including "no attempt yet". */
+    fun diagnosticStatus(address: String): DiagnosticStatus {
+        val canonical = address.canonicalPhone()
+        publishState(canonical)
+        return diagnosticsState.value[canonical] ?: DiagnosticStatus()
     }
 
     /** True when [address] currently has an open direct channel. */
@@ -211,16 +253,35 @@ class DirectExtrasManager @Inject constructor(
     suspend fun onSignal(address: String, payload: ByteArray, subId: Int) {
         val canonical = address.canonicalPhone()
         if (canonical.isEmpty()) return
-        val signal = DirectSignalCodec.decode(payload) ?: return
+        val signal = DirectSignalCodec.decode(payload) ?: run {
+            noteEvent(canonical, "Direct signal received but could not be read", error = true)
+            return
+        }
         val appSettings = settings.state.value
         if (!appSettings.encryption.directExtras ||
             appSettings.mode == DeviceMode.CLIENT ||
             appSettings.sending.carrierSafeMode
         ) {
+            noteEvent(
+                canonical,
+                "Direct signal ignored: direct off, client mode, or carrier-safe mode",
+                error = true,
+            )
             return
         }
-        if (runCatching { blockedRepo.isBlocked(canonical) }.getOrDefault(true)) return
+        if (runCatching { blockedRepo.isBlocked(canonical) }.getOrDefault(true)) {
+            noteEvent(canonical, "Direct signal ignored: peer is blocked", error = true)
+            return
+        }
         synchronized(lock) { capableCache[canonical] = true }
+        noteEvent(
+            canonical,
+            if (signal.kind == DirectSignalCodec.Kind.OFFER) {
+                "Direct offer received"
+            } else {
+                "Direct answer received"
+            },
+        )
         when (signal.kind) {
             DirectSignalCodec.Kind.OFFER -> onOffer(canonical, signal, subId)
             DirectSignalCodec.Kind.ANSWER -> onAnswer(canonical, signal)
@@ -230,7 +291,14 @@ class DirectExtrasManager @Inject constructor(
     private fun maybeAttempt(canonical: String, subId: Int, capable: Boolean?) {
         appScope.launch {
             val isCapable = capable ?: refreshCapability(canonical)
-            if (!isCapable) return@launch
+            if (!isCapable) {
+                noteEvent(
+                    canonical,
+                    "No direct attempt: peer has not declared direct support",
+                    error = true,
+                )
+                return@launch
+            }
             val peer = synchronized(lock) {
                 peerStates.getOrPut(canonical) { PeerState() }
             }
@@ -243,10 +311,22 @@ class DirectExtrasManager @Inject constructor(
                     nowMs = System.currentTimeMillis(),
                 )
             }
-            if (!due) return@launch
-            if (runCatching { blockedRepo.isBlocked(canonical) }.getOrDefault(true)) {
+            if (!due) {
+                val state = synchronized(lock) { peer.state }
+                if (state == DirectExtrasPolicy.ConnectionState.FAILED) {
+                    noteEvent(
+                        canonical,
+                        "Direct retry waiting for the failure cooldown",
+                        error = true,
+                    )
+                }
                 return@launch
             }
+            if (runCatching { blockedRepo.isBlocked(canonical) }.getOrDefault(true)) {
+                noteEvent(canonical, "No direct attempt: peer is blocked", error = true)
+                return@launch
+            }
+            noteEvent(canonical, "Starting direct connection")
             startOffer(canonical, subId)
         }
     }
@@ -311,6 +391,8 @@ class DirectExtrasManager @Inject constructor(
         )
         if (outcome !is com.relay.sms.core.result.Outcome.Success) {
             fail(canonical, "offer signaling send refused")
+        } else {
+            noteEvent(canonical, "Direct offer sent by encrypted SMS")
         }
     }
 
@@ -386,6 +468,8 @@ class DirectExtrasManager @Inject constructor(
         )
         if (outcome !is com.relay.sms.core.result.Outcome.Success) {
             fail(canonical, "answer signaling send refused")
+        } else {
+            noteEvent(canonical, "Direct answer sent by encrypted SMS")
         }
     }
 
@@ -407,145 +491,7 @@ class DirectExtrasManager @Inject constructor(
         }
     }
 
-    private fun createConnection(canonical: String): PeerConnection? {
-        val peerFactory = ensureFactory() ?: return null
-        val config = PeerConnection.RTCConfiguration(
-            listOf(PeerConnection.IceServer(STUN_URL)),
-        ).apply {
-            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
-            rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
-            tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.DISABLED
-            continualGatheringPolicy =
-                PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
-            iceTransportsType = PeerConnection.IceTransportsType.ALL
-            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            keyType = PeerConnection.KeyType.ECDSA
-        }
-        return runCatching {
-            peerFactory.createPeerConnection(config, observer(canonical))
-        }.onFailure {
-            recorder.record("direct-factory", it)
-        }.getOrNull()
-    }
-
-    private fun ensureFactory(): PeerConnectionFactory? {
-        factory?.let { return it }
-        return synchronized(lock) {
-            factory ?: runCatching {
-                // Preflight: the native library looks its JNI glue up by
-                // class name in JNI_OnLoad and aborts the whole process
-                // (uncatchable SIGABRT) if R8 renamed it. Resolve the
-                // names here first so a keep-rule regression degrades to
-                // no direct extras instead of crashing the app. The
-                // string literals are deliberate: R8 does not rewrite
-                // Class.forName names, which is exactly the point.
-                Class.forName("livekit.org.jni_zero.JniZero")
-                Class.forName("livekit.org.webrtc.PeerConnectionFactory")
-                PeerConnectionFactory.initialize(
-                    PeerConnectionFactory.InitializationOptions.builder(context)
-                        .createInitializationOptions(),
-                )
-                PeerConnectionFactory.builder()
-                    .setOptions(
-                        PeerConnectionFactory.Options().apply {
-                            disableNetworkMonitor = false
-                        },
-                    )
-                    .createPeerConnectionFactory()
-            }.onFailure {
-                recorder.record("direct-native-load", it)
-                Timber.w(it, "Direct extras native library unavailable")
-            }.getOrNull()?.also { factory = it }
-        }
-    }
-
-    private fun observer(canonical: String): PeerConnection.Observer =
-        object : PeerConnection.Observer {
-            override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
-
-            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-                when (state) {
-                    PeerConnection.IceConnectionState.FAILED ->
-                        fail(canonical, "ice failed")
-                    PeerConnection.IceConnectionState.DISCONNECTED ->
-                        appScope.launch {
-                            delay(DISCONNECT_GRACE_MS)
-                            if (!isConnected(canonical)) {
-                                fail(canonical, "ice disconnected")
-                            }
-                        }
-                    else -> Unit
-                }
-            }
-
-            override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-
-            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
-                if (state == PeerConnection.IceGatheringState.COMPLETE) {
-                    synchronized(lock) { peerStates[canonical]?.gathering }
-                        ?.complete(Unit)
-                }
-            }
-
-            override fun onIceCandidate(candidate: IceCandidate?) = Unit
-
-            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) = Unit
-
-            override fun onAddStream(stream: MediaStream?) = Unit
-
-            override fun onRemoveStream(stream: MediaStream?) = Unit
-
-            override fun onDataChannel(channel: DataChannel?) {
-                if (channel == null) return
-                synchronized(lock) {
-                    peerStates[canonical]?.channel = channel
-                }
-                observeChannel(canonical, channel)
-            }
-
-            override fun onRenegotiationNeeded() = Unit
-
-            override fun onAddTrack(
-                receiver: RtpReceiver?,
-                streams: Array<out MediaStream>?,
-            ) = Unit
-        }
-
-    private fun observeChannel(canonical: String, channel: DataChannel) {
-        runCatching {
-            channel.registerObserver(object : DataChannel.Observer {
-                override fun onBufferedAmountChange(amount: Long) = Unit
-
-                override fun onStateChange() {
-                    when (runCatching { channel.state() }.getOrNull()) {
-                        DataChannel.State.OPEN -> onChannelOpen(canonical)
-                        DataChannel.State.CLOSED -> {
-                            if (!isConnected(canonical)) {
-                                closePeer(canonical, "channel closed")
-                            }
-                        }
-                        else -> Unit
-                    }
-                }
-
-                override fun onMessage(buffer: DataChannel.Buffer?) {
-                    val data = buffer?.data ?: return
-                    val bytes = ByteArray(data.remaining()).also { data.get(it) }
-                    if (!DirectExtrasPolicy.isDirectPacket(bytes)) return
-                    touchIdle(canonical)
-                    appScope.launch {
-                        runCatching {
-                            handshakeHandler.get().handleDataSms(canonical, bytes, -1)
-                        }.onFailure {
-                            recorder.record("direct-packet", it)
-                        }
-                    }
-                }
-            })
-        }
-    }
-
-    private fun onChannelOpen(canonical: String) {
+    internal fun onChannelOpen(canonical: String) {
         val resync = synchronized(lock) {
             val peer = peerStates[canonical] ?: return
             peer.state = DirectExtrasPolicy.ConnectionState.CONNECTED
@@ -554,6 +500,7 @@ class DirectExtrasManager @Inject constructor(
             listOfNotNull(peer.latestPresence, peer.latestRead)
         }
         publishState(canonical)
+        noteEvent(canonical, "Direct connection succeeded")
         recorder.recordEvent("direct-connected", "peer=$canonical")
         val channel = synchronized(lock) { peerStates[canonical]?.channel }
         if (channel != null) {
@@ -572,94 +519,6 @@ class DirectExtrasManager @Inject constructor(
                 channel.send(DataChannel.Buffer(ByteBuffer.wrap(packet), true))
         }.getOrDefault(false)
 
-    private fun cacheLatest(peer: PeerState, packet: ByteArray) {
-        when (packet.getOrNull(5)) {
-            0x06.toByte() -> peer.latestPresence = packet.copyOf()
-            0x07.toByte() -> peer.latestRead = packet.copyOf()
-        }
-    }
-
-    private suspend fun awaitGathering(canonical: String) {
-        val deferred = CompletableDeferred<Unit>()
-        synchronized(lock) { peerStates[canonical]?.gathering = deferred }
-        withTimeoutOrNull(DirectExtrasPolicy.GATHER_TIMEOUT_MS) { deferred.await() }
-    }
-
-    private suspend fun createDescription(
-        connection: PeerConnection,
-        answer: Boolean,
-    ): SessionDescription? {
-        val deferred = CompletableDeferred<SessionDescription?>()
-        val observer = object : SdpObserver {
-            override fun onCreateSuccess(description: SessionDescription?) {
-                deferred.complete(description)
-            }
-
-            override fun onSetSuccess() = Unit
-
-            override fun onCreateFailure(error: String?) {
-                deferred.complete(null)
-            }
-
-            override fun onSetFailure(error: String?) = Unit
-        }
-        val constraints = MediaConstraints().apply {
-            mandatory.add(
-                MediaConstraints.KeyValuePair("OfferToReceiveAudio", "false"),
-            )
-            mandatory.add(
-                MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"),
-            )
-        }
-        runCatching {
-            if (answer) {
-                connection.createAnswer(observer, constraints)
-            } else {
-                connection.createOffer(observer, constraints)
-            }
-        }.onFailure { deferred.complete(null) }
-        return withTimeoutOrNull(SDP_TIMEOUT_MS) { deferred.await() }
-    }
-
-    private suspend fun setLocal(
-        connection: PeerConnection,
-        description: SessionDescription,
-    ): Boolean = setDescription(connection, description, local = true)
-
-    private suspend fun setRemote(
-        connection: PeerConnection,
-        description: SessionDescription,
-    ): Boolean = setDescription(connection, description, local = false)
-
-    private suspend fun setDescription(
-        connection: PeerConnection,
-        description: SessionDescription,
-        local: Boolean,
-    ): Boolean {
-        val deferred = CompletableDeferred<Boolean>()
-        val observer = object : SdpObserver {
-            override fun onCreateSuccess(created: SessionDescription?) = Unit
-
-            override fun onSetSuccess() {
-                deferred.complete(true)
-            }
-
-            override fun onCreateFailure(error: String?) = Unit
-
-            override fun onSetFailure(error: String?) {
-                deferred.complete(false)
-            }
-        }
-        runCatching {
-            if (local) {
-                connection.setLocalDescription(observer, description)
-            } else {
-                connection.setRemoteDescription(observer, description)
-            }
-        }.onFailure { deferred.complete(false) }
-        return withTimeoutOrNull(SDP_TIMEOUT_MS) { deferred.await() } == true
-    }
-
     private fun armTimeout(canonical: String) {
         val job = appScope.launch {
             delay(DirectExtrasPolicy.CONNECT_TIMEOUT_MS)
@@ -672,7 +531,7 @@ class DirectExtrasManager @Inject constructor(
         synchronized(lock) { peerStates[canonical]?.timeoutJob = job }
     }
 
-    private fun touchIdle(canonical: String) {
+    internal fun touchIdle(canonical: String) {
         val job = appScope.launch {
             delay(DirectExtrasPolicy.IDLE_TEARDOWN_MS)
             closePeer(canonical, "idle")
@@ -685,7 +544,7 @@ class DirectExtrasManager @Inject constructor(
         }
     }
 
-    private fun fail(canonical: String, reason: String) {
+    internal fun fail(canonical: String, reason: String) {
         closePeer(canonical, reason, failed = true)
     }
 
@@ -697,6 +556,7 @@ class DirectExtrasManager @Inject constructor(
             }
         }
         publishState(canonical)
+        noteEvent(canonical, "Direct connection failed: $reason", error = true)
         recorder.recordEvent("direct-failed", "peer=$canonical reason=$reason")
     }
 
@@ -705,7 +565,7 @@ class DirectExtrasManager @Inject constructor(
         addresses.forEach { closePeer(it, reason) }
     }
 
-    private fun closePeer(canonical: String, reason: String, failed: Boolean = false) {
+    internal fun closePeer(canonical: String, reason: String, failed: Boolean = false) {
         val closing = synchronized(lock) {
             val peer = peerStates[canonical] ?: return
             val channel = peer.channel
@@ -734,21 +594,22 @@ class DirectExtrasManager @Inject constructor(
         runCatching { closing.second?.close() }
         runCatching { closing.second?.dispose() }
         publishState(canonical)
+        noteEvent(
+            canonical,
+            if (failed) {
+                "Direct connection failed: $reason"
+            } else {
+                "Direct connection closed: $reason"
+            },
+            error = failed,
+        )
         recorder.recordEvent(
             if (failed) "direct-failed" else "direct-closed",
             "peer=$canonical reason=$reason",
         )
     }
 
-    private fun publishState(canonical: String) {
-        val state = synchronized(lock) {
-            peerStates[canonical]?.state
-                ?: DirectExtrasPolicy.ConnectionState.DISCONNECTED
-        }
-        _states.update { it + (canonical to state) }
-    }
-
-    private companion object {
+    internal companion object {
         const val CHANNEL_LABEL = "relay-extras"
         const val CHANNEL_PROTOCOL = "relay-extras-v1"
 

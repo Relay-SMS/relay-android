@@ -1261,7 +1261,12 @@ fun ImageGroupStackBubble(
                     if (!isOut) {
                         Spacer(Modifier.width(SAVE_IMAGE_STACK_BUTTON_GAP))
                         SaveImageButton(
-                            images = attachments.map { SaveableImage(it) },
+                            // Overrides = encrypted/note stack:
+                            // save decrypted bytes, never the
+                            // ciphertext file.
+                            images = attachments.mapNotNull {
+                                saveableImageFor(it, false, previewOverrides)
+                            },
                         )
                     }
                 }
