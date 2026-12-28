@@ -68,6 +68,7 @@ class ImageGroupingTest {
         attachments: List<Attachment> = listOf(attachment(id * 10, id)),
         replyToMessageId: Long? = null,
         status: Message.Status = Message.Status.RECEIVED,
+        encrypted: Boolean = false,
     ) = Message(
         id = id,
         conversationId = 1L,
@@ -86,6 +87,7 @@ class ImageGroupingTest {
         scheduledAt = null,
         attachments = attachments,
         replyToMessageId = replyToMessageId,
+        encrypted = encrypted,
     )
 
     private fun text(id: Long, date: Long, outgoing: Boolean = false) =
@@ -424,6 +426,52 @@ class ImageGroupingTest {
         )
         assertThat(groups.keys).containsExactly(1L, 4L)
         assertThat(groups.getValue(1L).imageCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `received encrypted photos stack like the sender copies`() {
+        // Kristin 2026-12-27: two sent photos stacked for the
+        // sender, separate on the partner phone — the stored
+        // MIME is octet-stream until the key name resolves it.
+        fun received(id: Long, fileId: String) = msg(
+            id,
+            at(10),
+            encrypted = true,
+            attachments = listOf(
+                attachment(
+                    id * 10,
+                    id,
+                    mimeType = "application/octet-stream",
+                    fileName = "relay-media-$fileId.bin",
+                ),
+            ),
+        )
+        val messages = listOf(
+            received(1, "0123456789abcdef"),
+            received(2, "fedcba9876543210"),
+        )
+        val keyNames = mapOf(
+            "0123456789abcdef" to "relay-media-0123456789abcdef.jpeg",
+            "fedcba9876543210" to "relay-media-fedcba9876543210.jpeg",
+        )
+        // Keyless: nobody knows they are photos yet.
+        assertThat(computeImageGroups(messages)).isEmpty()
+        val effective = messages.mapNotNull { message ->
+            encryptedPhotoEffectiveMessage(message, keyNames)
+                ?.let { message.id to it }
+        }.toMap()
+        val groups = computeImageGroups(
+            messages,
+            effectiveMessages = effective,
+        )
+        assertThat(groups.keys).containsExactly(1L, 2L)
+        assertThat(groups.getValue(1L).imageCount).isEqualTo(2)
+        // A sticker key name never stacks as a photo.
+        val sticker = encryptedPhotoEffectiveMessage(
+            messages.first(),
+            mapOf("0123456789abcdef" to "sticker-0123456789abcdef.webp"),
+        )
+        assertThat(sticker).isNull()
     }
 
     @Test

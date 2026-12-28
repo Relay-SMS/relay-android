@@ -368,7 +368,7 @@ class EncryptedSmsCounterTest {
         assertThat(
             snapshot.internalSegments(InternalSignalBucket.DIRECT_SETUP),
         ).isEqualTo(2L)
-        assertThat(snapshot.handshakeKeySegments).isEqualTo(2L)
+        assertThat(snapshot.handshakeKeySegments).isEqualTo(0L)
         assertThat(snapshot.internalBreakdown.values.sum())
             .isEqualTo(snapshot.internalSegments)
         assertThat(snapshot.directExtrasCarried).isEqualTo(5L)

@@ -11,11 +11,13 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
 /**
- * Kristin 2026-12-26 asked to try Google-Messages-style reaction motion:
- * the badge arcs in and pops, the bubble pulses, hearts burst, thumbs
- * tilt, laughs shake. These pins keep the flavours mapped to the right
- * emojis and the transforms identity at rest, so a resting badge/bubble
- * is never offset, rotated or scaled.
+ * Kristin 2026-12-26 asked to try Google-Messages-style reaction motion.
+ * 2026-12-27 device videos: too fast, and only the heart burst read —
+ * thumbs/laugh/plain just arced in. The landing is now two slower beats:
+ * arc in, then land with particles bursting out in all directions.
+ * These pins keep the flavours mapped to the right emojis, the burst
+ * after the landing (not during travel), the ring truly all-direction,
+ * and the transforms identity at rest.
  */
 class ReactionLandAnimationTest {
 
@@ -60,6 +62,50 @@ class ReactionLandAnimationTest {
         assertThat(reactionLandScale(0.85f)).isGreaterThan(1.15f)
         assertThat(reactionLandScale(1f)).isEqualTo(1f)
         assertThat(reactionLandRotation(0f, ReactionLandKind.Thumbs)).isAtMost(-24f)
+    }
+
+    @Test
+    fun `landing is slow enough to read and burst waits for it`() {
+        // Kristin 2026-12-27: even the strengthened burst was too fast.
+        assertThat(REACTION_LAND_DURATION_MS).isAtLeast(900)
+        // Badge reaches the corner at the landing, well before the end,
+        // and the burst has not started during travel.
+        assertThat(reactionLandOffsetDp(LAND_AT, isOutgoing = true)).isEqualTo(0f to 0f)
+        assertThat(reactionBurstPhase(LAND_AT)).isEqualTo(0f)
+        assertThat(reactionBurstPhase(LAND_AT / 2f)).isEqualTo(0f)
+        assertThat(reactionBurstPhase(1f)).isEqualTo(1f)
+        // Full size on landing, pop peak during the burst, exact rest.
+        assertThat(reactionLandScale(LAND_AT)).isWithin(0.001f).of(1f)
+        assertThat(reactionLandScale(0.75f)).isGreaterThan(1.15f)
+    }
+
+    @Test
+    fun `every flavour bursts in all directions`() {
+        // Kristin 2026-12-27: things come out of the landed emoji every
+        // way — left, right, up AND down — for thumbs and laugh too,
+        // not just hearts.
+        ReactionLandKind.entries.forEach { kind ->
+            val particles = reactionBurstParticles(kind)
+            assertThat(particles.size).isAtLeast(8)
+            assertThat(particles.minOf { it.dxDp }).isLessThan(-20f)
+            assertThat(particles.maxOf { it.dxDp }).isGreaterThan(20f)
+            assertThat(particles.minOf { it.dyDp }).isLessThan(-20f)
+            assertThat(particles.maxOf { it.dyDp }).isGreaterThan(20f)
+        }
+    }
+
+    @Test
+    fun `burst glyph copies the flavour`() {
+        assertThat(reactionBurstGlyph(ReactionLandState(0.6f, ReactionLandKind.Heart, "💙")))
+            .isEqualTo("❤️")
+        assertThat(reactionBurstGlyph(ReactionLandState(0.6f, ReactionLandKind.Thumbs, "👍")))
+            .isEqualTo("👍")
+        assertThat(reactionBurstGlyph(ReactionLandState(0.6f, ReactionLandKind.Thumbs, "👎")))
+            .isEqualTo("👎")
+        assertThat(reactionBurstGlyph(ReactionLandState(0.6f, ReactionLandKind.Laugh, "😂")))
+            .isEqualTo("😂")
+        assertThat(reactionBurstGlyph(ReactionLandState(0.6f, ReactionLandKind.Plain, "😮")))
+            .isEqualTo("✨")
     }
 
     @Test

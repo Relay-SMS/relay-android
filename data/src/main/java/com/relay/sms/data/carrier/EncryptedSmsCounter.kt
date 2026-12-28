@@ -51,6 +51,15 @@ enum class InternalSignalBucket {
     /** Profile packets and avatar thumbnail chunks. */
     PROFILE_AVATAR,
 
+    /**
+     * Direct-connection setup segments (2026-12-26): the SMS
+     * signaling that establishes a direct phone-to-phone
+     * connection for extras. Its own automatic row, never
+     * part of the Handshake & keys aggregate; also surfaced as
+     * [EncryptedSmsSnapshot.directSetupSmsSegments].
+     */
+    DIRECT_SETUP,
+
     /** Probes and automatic fallback probes. */
     PROBES,
 
@@ -59,15 +68,6 @@ enum class InternalSignalBucket {
 
     /** Capability declarations. */
     CAPABILITY,
-
-    /**
-     * Direct-connection setup segments (2026-12-26): the SMS
-     * signaling that establishes a direct phone-to-phone
-     * connection for extras. A subset of the automatic total,
-     * also surfaced as
-     * [EncryptedSmsSnapshot.directSetupSmsSegments].
-     */
-    DIRECT_SETUP,
 
     /** Group sender-key distributions/requests and group leave. */
     GROUP_KEYS,
@@ -193,7 +193,6 @@ data class EncryptedSmsSnapshot(
             InternalSignalBucket.PROBES,
             InternalSignalBucket.BUNDLES,
             InternalSignalBucket.CAPABILITY,
-            InternalSignalBucket.DIRECT_SETUP,
             InternalSignalBucket.GROUP_KEYS,
             InternalSignalBucket.KEY_REQUESTS,
             InternalSignalBucket.STATUS_REQUESTS,

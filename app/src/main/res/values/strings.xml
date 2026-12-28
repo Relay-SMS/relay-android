@@ -298,13 +298,13 @@
     <string name="e2e_settings_read_receipts_title">Read receipts</string>
     <string name="e2e_settings_read_receipts_subtitle">Let other Relay users see when you\'ve read their messages.</string>
     <string name="e2e_settings_avatar_sms_title">Send profile photos by SMS if needed</string>
-    <string name="e2e_settings_avatar_sms_subtitle">Off by default. Profile photos normally send by MMS. If MMS is unavailable, sending by SMS can use about 27 text segments per person.</string>
+    <string name="e2e_settings_avatar_sms_subtitle">Use SMS for profile photos when MMS is unavailable.</string>
     <string name="e2e_settings_avatar_sms_info">Profile photos normally go by MMS, which does not use text-message segments. If MMS cannot be used, Relay can split a small profile photo into many SMS pieces — typically about 27 segments for each person, and sometimes more. That can use up a carrier text limit quickly. Leave this off to skip the SMS pieces; your name still updates, profile photos still send by MMS when possible, and you still receive other people\'s profile photos.</string>
     <string name="e2e_settings_direct_extras_title">Send extras directly phone-to-phone</string>
-    <string name="e2e_settings_direct_extras_subtitle">Typing, presence and read receipts travel over a direct internet connection between phones when possible, instead of SMS. Your contact can see your IP address, or your VPN\'s exit address.</string>
+    <string name="e2e_settings_direct_extras_subtitle">Use a direct internet connection for extras when possible.</string>
     <string name="e2e_settings_direct_extras_info">When both phones support it, Relay connects them directly over the internet for typing, presence and read receipts, so those extras do not use SMS segments. Setting up the connection can still use some SMS segments. Because the connection is direct, your contact can see the IP address it comes from. If you use a VPN, they see the VPN\'s exit address instead of your home or mobile address. Turn this off to never connect directly for extras. Messages themselves still go by SMS/MMS either way.</string>
     <string name="e2e_settings_sms_fallback_extras_title">Send extras by SMS if direct fails</string>
-    <string name="e2e_settings_sms_fallback_extras_subtitle">Off by default. If no direct connection is available, typing, presence and read receipts can still go by SMS, but each extra uses text segments from your carrier plan.</string>
+    <string name="e2e_settings_sms_fallback_extras_subtitle">Use SMS for extras when a direct connection is unavailable.</string>
     <string name="e2e_settings_sms_fallback_extras_info">With this on, extras that cannot travel over a direct connection are sent by SMS instead, like they were before direct connections. Each one uses text segments from your carrier plan, so they add up against a text limit. With this off, those extras are skipped until a direct connection works again. Your messages are never skipped either way.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
