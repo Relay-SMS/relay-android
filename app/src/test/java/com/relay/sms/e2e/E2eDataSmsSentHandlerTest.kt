@@ -109,6 +109,17 @@ class E2eDataSmsSentHandlerTest {
         assertThat(throwable.captured.message).contains("RESULT_UNKNOWN(99)")
     }
 
+    /** Code 32 names the default-SMS-app role; text kinds never claim the data port. */
+    @Test
+    fun `webrtc signal rejection names code 32 and text channel`() {
+        handler.handle(32, DataSmsKind.WEBRTC_SIGNAL, ADDRESS)
+        val throwable = slot<Throwable>()
+        verify(exactly = 1) { recorder.record("direct-webrtc-signal-send", capture(throwable)) }
+        assertThat(throwable.captured.message).contains("RESULT_NO_DEFAULT_SMS_APP")
+        assertThat(throwable.captured.message).contains("text SMS")
+        assertThat(throwable.captured.message).doesNotContain("47832")
+    }
+
     private companion object {
         const val ADDRESS = "5551234567"
         const val BOB = "+33612345678"

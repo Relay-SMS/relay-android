@@ -163,6 +163,32 @@ class DecryptFailureRecoveryPolicyTest {
         ).isFalse()
     }
 
+    @Test
+    fun `details retry only while failure is latest from peer`() {
+        // No failure: no retry, box taps to safety number.
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsDetailsRetry(null, NOW),
+        ).isFalse()
+        // Failure is the newest incoming encrypted row: retry.
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsDetailsRetry(NOW - 60_000L, null),
+        ).isTrue()
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsDetailsRetry(
+                NOW - 60_000L,
+                NOW - 120_000L,
+            ),
+        ).isTrue()
+        // Readable encrypted message since the failure: session
+        // healthy, old row must not resurrect the retries.
+        assertThat(
+            DecryptFailureRecoveryPolicy.showsDetailsRetry(
+                NOW - 120_000L,
+                NOW - 60_000L,
+            ),
+        ).isFalse()
+    }
+
     private companion object {
         const val NOW: Long = 1_800_000_000_000L
         const val DAY: Long = 24 * 60 * 60 * 1000L

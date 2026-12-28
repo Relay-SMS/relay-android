@@ -2659,6 +2659,20 @@ class ThreadViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Manual direct retry from the Details bottom: one tap
+     * bypasses the automatic failure cooldown so Kristin can
+     * try Wi-Fi/mobile-data/VPN combinations deliberately.
+     * The manager keeps every other guard and starts at most
+     * one offer; status output in Details shows the result.
+     */
+    fun retryDirectConnection() {
+        val address = _state.value.conversation
+            ?.takeIf { !it.isGroup && it.addresses.size == 1 }
+            ?.addresses?.firstOrNull()?.raw ?: return
+        directExtrasManagerOrNull()?.retryDirect(address)
+    }
+
     /** Direct-extras manager via entry point, or null in JVM tests. */
     private fun directExtrasManagerOrNull(): com.relay.sms.direct.DirectExtrasManager? =
         runCatching {

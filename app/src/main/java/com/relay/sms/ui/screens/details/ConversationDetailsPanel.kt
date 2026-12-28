@@ -118,6 +118,7 @@ import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.components.GroupMemberAvatar
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayGroupAvatar
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySwitchRow
@@ -247,6 +248,8 @@ data class ConversationDetailsActions(
     val onDisappearingMessages: (() -> Unit)? = null,
     /** Direct extras success/error output, 1:1 only; null hides it. */
     val directDiagnosticStatus: com.relay.sms.direct.DirectExtrasManager.DiagnosticStatus? = null,
+    /** Manual direct retry, 1:1 only; null hides the button. */
+    val onRetryDirect: (() -> Unit)? = null,
 )
 
 /** One action in the Details rounded-square row, in display order. */
@@ -859,6 +862,11 @@ private fun DetailsPanelContent(
                 item(key = "direct-status") {
                     DirectDiagnosticStatusText(status)
                 }
+                actions.onRetryDirect?.let { onRetryDirect ->
+                    item(key = "direct-retry") {
+                        DirectRetryButton(status, onRetryDirect)
+                    }
+                }
             }
             item(key = "bottom-spacing") {
                 Spacer(Modifier.height(32.dp))
@@ -908,13 +916,87 @@ private fun DirectDiagnosticStatusText(
                 null -> "None yet"
             },
         )
+        add("Network now: ${status.networkNow}")
+        if (status.attemptStartedAtMs > 0L) {
+            add(
+                "Last attempt: ${status.attemptRole ?: "Unknown role"}, " +
+                    "started ${time(status.attemptStartedAtMs)} " +
+                    "on ${status.attemptNetwork ?: "unknown network"}",
+            )
+            if (status.attemptRole == "Responder") {
+                add(
+                    "Offer received: " +
+                        if (status.offerReceivedAtMs > 0L) {
+                            "Yes (${time(status.offerReceivedAtMs)})"
+                        } else {
+                            "No"
+                        },
+                )
+                add(
+                    "Answer sent: " +
+                        if (status.answerSentAtMs > 0L) {
+                            "Yes (${time(status.answerSentAtMs)})"
+                        } else {
+                            "No"
+                        },
+                )
+            } else {
+                add(
+                    "Offer sent: " +
+                        if (status.offerSentAtMs > 0L) {
+                            "Yes (${time(status.offerSentAtMs)})"
+                        } else {
+                            "No"
+                        },
+                )
+                add(
+                    "Answer received: " +
+                        if (status.answerReceivedAtMs > 0L) {
+                            "Yes (${time(status.answerReceivedAtMs)})"
+                        } else {
+                            "No"
+                        },
+                )
+            }
+            if (status.signalResentAtMs > 0L) {
+                add(
+                    "Signal resent after radio rejection: " +
+                        time(status.signalResentAtMs),
+                )
+            }
+            add(
+                "Local candidates sent: " +
+                    (status.localCandidatesSent ?: "None yet"),
+            )
+            add(
+                "Local candidates gathered: " +
+                    (status.localCandidatesGathered ?: "None yet"),
+            )
+            add(
+                "Remote candidates: " +
+                    (status.remoteCandidates ?: "None received"),
+            )
+            add(
+                "ICE: ${status.iceState ?: "not started"} · " +
+                    "Gathering: ${status.iceGatheringState ?: "not started"} · " +
+                    "Signaling: ${status.signalingState ?: "not started"}",
+            )
+            add(
+                "Connection: ${status.connectionState ?: "not started"} · " +
+                    "Channel: ${status.channelState ?: "not started"}",
+            )
+            status.selectedPair?.let { add("Selected pair: $it") }
+            status.lastIceError?.let {
+                add("Last ICE error: $it (${time(status.lastIceErrorAtMs)})")
+            }
+        }
         add("Last event: ${status.lastEvent} (${time(status.lastEventAtMs)})")
         val lastError = status.lastError?.let {
             "$it (${time(status.lastErrorAtMs)})"
         } ?: "None"
         add("Last error: $lastError")
         if (status.retryAfterMs > System.currentTimeMillis()) {
-            add("Direct retry after: ${time(status.retryAfterMs)}")
+            add("Automatic retry after: ${time(status.retryAfterMs)}")
         }
     }
     Text(
@@ -923,6 +1005,45 @@ private fun DirectDiagnosticStatusText(
         color = cs.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
     )
+}
+
+/**
+ * Manual direct retry under the status output. One tap
+ * bypasses only the automatic cooldown; the hint names the
+ * network combinations worth trying and the one-offer SMS
+ * cost up front, so retrying never surprises Kristin with
+ * a burst. Disabled while connecting/connected or when a
+ * guard (direct off, client mode, carrier-safe, peer not
+ * capable) would refuse anyway; the status text above
+ * explains which.
+ */
+@Composable
+private fun DirectRetryButton(
+    status: com.relay.sms.direct.DirectExtrasManager.DiagnosticStatus,
+    onRetryDirect: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val enabled = status.directEnabled &&
+        !status.clientMode &&
+        !status.carrierSafeMode &&
+        status.peerCapable != false &&
+        status.state != com.relay.sms.direct.DirectExtrasPolicy.ConnectionState.CONNECTING &&
+        status.state != com.relay.sms.direct.DirectExtrasPolicy.ConnectionState.CONNECTED
+    Column(
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+    ) {
+        RelayPillButton(
+            text = stringResource(R.string.details_direct_retry),
+            onClick = onRetryDirect,
+            enabled = enabled,
+        )
+        Text(
+            text = stringResource(R.string.details_direct_retry_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
 }
 
 /**

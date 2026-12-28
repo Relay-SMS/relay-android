@@ -39,6 +39,15 @@ internal val LocalUseDynamicColors = compositionLocalOf { false }
 internal val LocalGlassBarsEnabled = compositionLocalOf { true }
 
 /**
+ * Message effects — whether the keyword celebration overlays
+ * (fireworks, birthday, …) may play in a conversation.
+ * Provided by [RelayTheme] from `Appearance.messageEffects`
+ * (Settings → Appearance, local-only, default on); read by
+ * the thread screen's overlay gate.
+ */
+internal val LocalMessageEffectsEnabled = compositionLocalOf { true }
+
+/**
  * Round 20 — the brand blue, dynamic-aware. When dynamic colours are on, the
  * brand surfaces (outgoing bubbles, primary buttons, FAB, send circles,
  * pinned banner, progress bars, radio accents) follow the wallpaper palette

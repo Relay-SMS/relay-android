@@ -126,6 +126,7 @@ enum class SettingsItem(
     APPEARANCE_DYNAMIC_COLORS("appearance.dynamicColors", SettingsSection.APPEARANCE),
     APPEARANCE_AMOLED_TRUE_BLACK("appearance.amoledTrueBlack", SettingsSection.APPEARANCE),
     APPEARANCE_GLASS_BARS("appearance.glassBars", SettingsSection.APPEARANCE),
+    APPEARANCE_MESSAGE_EFFECTS("appearance.messageEffects", SettingsSection.APPEARANCE),
     APPEARANCE_TEXT_SCALE("appearance.textScale", SettingsSection.APPEARANCE),
     APPEARANCE_SHOW_AVATARS("conversations.showAvatars", SettingsSection.APPEARANCE),
     APPEARANCE_USE_ADDRESS_BOOK_PHOTOS(
