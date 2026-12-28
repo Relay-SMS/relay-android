@@ -108,7 +108,7 @@ class TypingIndicatorSender @Inject constructor(
         // direct/paused never touches the carrier, so neither
         // the carrier-block gate nor SMS coalescing applies.
         if (com.relay.sms.direct.DirectExtrasPolicy.isDirectPacket(data)) {
-            when (directExtras?.get()?.route(address, data, subId ?: -1)) {
+            when (directExtras?.get()?.route(address, data, subId)) {
                 com.relay.sms.direct.DirectExtrasPolicy.Route.DIRECT,
                 com.relay.sms.direct.DirectExtrasPolicy.Route.PAUSED,
                 -> return true

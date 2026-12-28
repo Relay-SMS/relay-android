@@ -145,21 +145,55 @@ internal fun DirectExtrasManager.signalCandidateSummary(
 internal fun DirectExtrasManager.currentNetworkLabel(): String = runCatching {
     val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE)
         as? ConnectivityManager ?: return "Unknown"
-    val active = manager.activeNetwork ?: return "No network"
-    val capabilities = manager.getNetworkCapabilities(active)
-        ?: return "Unknown"
-    DirectExtrasPolicy.networkLabel(
-        hasNetwork = true,
-        wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
-        cellular = capabilities.hasTransport(
-            NetworkCapabilities.TRANSPORT_CELLULAR,
-        ),
-        ethernet = capabilities.hasTransport(
-            NetworkCapabilities.TRANSPORT_ETHERNET,
-        ),
-        vpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
-    )
+    val active = manager.activeNetwork
+    if (active != null) {
+        val capabilities = manager.getNetworkCapabilities(active)
+            ?: return "Unknown"
+        return networkLabelFor(capabilities, active = true)
+    }
+    // No active/default network, but a transport may still
+    // exist (cellular attached with data off, or a network
+    // Android has not made default): name it instead of a
+    // bare "No network", which read as a classification bug
+    // next to a live LTE indicator (Kristin, 2026-12-28).
+    // If the app is denied network access entirely, Android
+    // shows no networks here and this stays "No network".
+    val present = manager.allNetworks.firstNotNullOfOrNull { network ->
+        manager.getNetworkCapabilities(network)?.takeIf { capabilities ->
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                capabilities.hasTransport(
+                    NetworkCapabilities.TRANSPORT_CELLULAR,
+                ) ||
+                capabilities.hasTransport(
+                    NetworkCapabilities.TRANSPORT_ETHERNET,
+                )
+        }
+    } ?: return "No network"
+    networkLabelFor(present, active = false)
 }.getOrDefault("Unknown")
+
+/** Label for one network's capabilities; see [currentNetworkLabel]. */
+private fun networkLabelFor(
+    capabilities: NetworkCapabilities,
+    active: Boolean,
+): String = DirectExtrasPolicy.networkLabel(
+    hasNetwork = true,
+    wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+    cellular = capabilities.hasTransport(
+        NetworkCapabilities.TRANSPORT_CELLULAR,
+    ),
+    ethernet = capabilities.hasTransport(
+        NetworkCapabilities.TRANSPORT_ETHERNET,
+    ),
+    vpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+    active = active,
+    internet = capabilities.hasCapability(
+        NetworkCapabilities.NET_CAPABILITY_INTERNET,
+    ),
+    validated = capabilities.hasCapability(
+        NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+    ),
+)
 
 /**
  * One-line attempt summary for the error log, so a shared
@@ -305,8 +339,24 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                 when (runCatching { channel.state() }.getOrNull()) {
                     DataChannel.State.OPEN -> onChannelOpen(canonical)
                     DataChannel.State.CLOSED -> {
-                        if (!isConnected(canonical)) {
-                            closePeer(canonical, "channel closed")
+                        // Only a live channel closing is an
+                        // event. After fail() closes the
+                        // channel, this observer used to run
+                        // closePeer again non-failed, flipping
+                        // FAILED back to DISCONNECTED and
+                        // hiding the cooldown/retry-after line
+                        // (Kristin screenshot, 2026-12-28:
+                        // Status Disconnected, no automatic
+                        // retry line, last error a failure).
+                        val state = synchronized(lock) {
+                            peerStates[canonical]?.state
+                        }
+                        when (state) {
+                            DirectExtrasPolicy.ConnectionState.CONNECTED ->
+                                closePeer(canonical, "channel closed")
+                            DirectExtrasPolicy.ConnectionState.CONNECTING ->
+                                fail(canonical, "channel closed")
+                            else -> Unit
                         }
                     }
                     else -> Unit
@@ -503,7 +553,7 @@ internal fun DirectExtrasManager.publishState(canonical: String) {
 
 internal fun DirectExtrasManager.maybeAttempt(
     canonical: String,
-    subId: Int,
+    subId: Int?,
     capable: Boolean?,
     manual: Boolean = false,
 ) {
@@ -606,7 +656,7 @@ internal suspend fun DirectExtrasManager.refreshCapability(canonical: String): B
     return capable
 }
 
-internal suspend fun DirectExtrasManager.startOffer(canonical: String, subId: Int) {
+internal suspend fun DirectExtrasManager.startOffer(canonical: String, subId: Int?) {
     val sessionId = random.nextLong()
     val connection = createConnection(canonical) ?: run {
         markFailure(canonical, "factory unavailable")
@@ -669,10 +719,25 @@ internal suspend fun DirectExtrasManager.startOffer(canonical: String, subId: In
     if (outcome !is com.relay.sms.core.result.Outcome.Success) {
         fail(canonical, "offer signaling send refused")
     } else {
+        // The fragments dispatched, so the sent stamp is
+        // honest either way — but a radio-rejection verdict
+        // can land during dispatch pacing and fail the
+        // attempt before this returns, and the offer-sent
+        // event must not overwrite that failure in the
+        // readout (Kristin screenshot, 2026-12-28: last
+        // event "offer sent" over a signal-rejected error).
         updateDiagnostics(canonical) {
             it.offerSentAtMs = System.currentTimeMillis()
         }
-        noteEvent(canonical, "Direct offer sent by encrypted SMS")
+        val stillConnecting = synchronized(lock) {
+            peerStates[canonical]?.let {
+                it.state == DirectExtrasPolicy.ConnectionState.CONNECTING &&
+                    it.sessionId == sessionId
+            } ?: false
+        }
+        if (stillConnecting) {
+            noteEvent(canonical, "Direct offer sent by encrypted SMS")
+        }
     }
 }
 
@@ -773,10 +838,21 @@ internal fun DirectExtrasManager.onSignalSendRejected(address: String, resultNam
         if (outcome !is com.relay.sms.core.result.Outcome.Success) {
             fail(canonical, "signal SMS resend refused")
         } else {
+            // Stamp the resend even if a second rejection
+            // verdict already failed the attempt during
+            // dispatch pacing — the readout must show the
+            // one resend happened — but do not overwrite
+            // that failure as the last event.
             updateDiagnostics(canonical) {
                 it.signalResentAtMs = System.currentTimeMillis()
             }
-            noteEvent(canonical, "Direct signal resent by encrypted SMS")
+            val stillConnecting = synchronized(lock) {
+                peerStates[canonical]?.state ==
+                    DirectExtrasPolicy.ConnectionState.CONNECTING
+            }
+            if (stillConnecting) {
+                noteEvent(canonical, "Direct signal resent by encrypted SMS")
+            }
         }
     }
 }

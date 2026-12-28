@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.byteArrayPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -265,6 +266,60 @@ class SecurityStore(private val store: DataStore<Preferences>) {
         )
     }
 
+    /**
+     * Lost phone (Pro) — the secret-phrase verifier: salt + PBKDF2
+     * hash + iterations, same flat scheme as the vault PIN. The
+     * plaintext phrase is never stored, synced, or sent anywhere.
+     * The last-trigger record (time + sender) and the reply-time
+     * list (rate limit) are local only; no location history is kept.
+     */
+    suspend fun setLostPhonePhrase(salt: ByteArray, hash: ByteArray, iterations: Int) {
+        store.edit { p ->
+            p[K.lostPhoneSalt] = salt
+            p[K.lostPhoneHash] = hash
+            p[K.lostPhoneIters] = iterations
+        }
+    }
+
+    suspend fun clearLostPhonePhrase() = store.edit { p ->
+        p.remove(K.lostPhoneSalt); p.remove(K.lostPhoneHash); p.remove(K.lostPhoneIters)
+    }
+
+    suspend fun lostPhoneSnapshot(): PinSnapshot? {
+        val p = store.data.first()
+        val salt = p[K.lostPhoneSalt] ?: return null
+        val hash = p[K.lostPhoneHash] ?: return null
+        val iters = p[K.lostPhoneIters] ?: return null
+        return PinSnapshot(salt, hash, iters)
+    }
+
+    /** Live lost-phone state for the setup screen. */
+    val lostPhoneFlow: Flow<LostPhoneState> = store.data.map { p ->
+        LostPhoneState(
+            phraseSet = p[K.lostPhoneHash] != null,
+            lastTriggeredAtMs = p[K.lostPhoneLastTriggeredAt] ?: 0L,
+            lastSender = p[K.lostPhoneLastSender],
+        )
+    }
+
+    suspend fun recordLostPhoneTrigger(atMs: Long, sender: String, replyTimesMs: List<Long>) {
+        store.edit { p ->
+            p[K.lostPhoneLastTriggeredAt] = atMs
+            p[K.lostPhoneLastSender] = sender
+            p[K.lostPhoneReplyTimes] = replyTimesMs.joinToString(",")
+        }
+    }
+
+    suspend fun lostPhoneReplyTimes(): List<Long> =
+        store.data.first()[K.lostPhoneReplyTimes]
+            ?.split(',')?.mapNotNull { it.toLongOrNull() } ?: emptyList()
+
+    data class LostPhoneState(
+        val phraseSet: Boolean,
+        val lastTriggeredAtMs: Long,
+        val lastSender: String?,
+    )
+
     /** Last time the user successfully unlocked the app. Used by auto-lock. */
     suspend fun setLastUnlock(ts: Long) = store.edit { it[K.lastUnlock] = ts }
     val lastUnlock: Flow<Long> = store.data.map { it[K.lastUnlock] ?: 0L }
@@ -344,6 +399,14 @@ class SecurityStore(private val store: DataStore<Preferences>) {
         val lockoutSetAtElapsed = longPreferencesKey("auth.lockoutSetAtElapsed")
         val lockoutDurationMs = longPreferencesKey("auth.lockoutDurationMs")
         val lastUnlock = longPreferencesKey("auth.lastUnlock")
+
+        // Lost phone (Pro) — phrase verifier + local trigger record.
+        val lostPhoneSalt = byteArrayPreferencesKey("lostphone.salt")
+        val lostPhoneHash = byteArrayPreferencesKey("lostphone.hash")
+        val lostPhoneIters = intPreferencesKey("lostphone.iters")
+        val lostPhoneLastTriggeredAt = longPreferencesKey("lostphone.lastTriggeredAt")
+        val lostPhoneLastSender = stringPreferencesKey("lostphone.lastSender")
+        val lostPhoneReplyTimes = stringPreferencesKey("lostphone.replyTimes")
     }
 
     data class PinSnapshot(val salt: ByteArray, val hash: ByteArray, val iterations: Int) {

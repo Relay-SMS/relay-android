@@ -141,6 +141,23 @@ class LocationResolver @Inject constructor(
     /** `ACCESS_FINE_LOCATION`, seule à ouvrir le GPS. */
     private fun aLaPositionExacte(): Boolean = accordee(Manifest.permission.ACCESS_FINE_LOCATION)
 
+    /** Whether precise (GPS) location is granted, for honest setup wording. */
+    fun hasPreciseLocationPermission(): Boolean = aLaPositionExacte()
+
+    /**
+     * Lost phone — the best last-known fix of ANY age, or null. Unlike
+     * the emergency fallback (bounded to 30 minutes because a stale
+     * position presented as current misleads rescuers), the lost-phone
+     * reply states the fix's age in the SMS itself, so an old fix with
+     * an honest age beats no answer.
+     */
+    fun lastKnownLocation(): Location? {
+        if (!hasLocationPermission()) return null
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return null
+        return bestLastKnown(lm, aLaPositionExacte())
+    }
+
     private fun accordee(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 

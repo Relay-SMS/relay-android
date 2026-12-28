@@ -107,6 +107,7 @@ Lo sviluppatore non li riceve mai.
   disponibile, l'SMS lo dice e parte senza coordinate.
 - **Safety call.** Se lei non usa l'applicazione entro il termine che ha fissato, Relay invia un
   SMS di verifica agli stessi contatti. Non contiene alcuna posizione.
+- **Telefono smarrito (Pro, disattivo finché non lo configura).** Lei sceglie una lunga frase segreta; Relay conserva solo una copia cifrata. Quando un SMS in arrivo corrisponde esattamente alla frase, Relay ottiene **una** posizione (nuova se la posizione in background è consentita, altrimenti l'ultima nota con la sua età, altrimenti nessuna) e risponde via SMS al mittente con coordinate, precisione, ora, batteria e un link OpenStreetMap. Risposte limitate a una ogni 5 minuti e 10 al giorno. Una frase sbagliata non riceve risposta. Ora e numero dell'ultima attivazione restano sul telefono; nessuna cronologia, nessun server. Chi conosce la frase può ottenere la posizione.
 - **Chiamata di emergenza.** I riquadri di chiamata della schermata Emergenza propongono i numeri di
   emergenza del paese in cui il suo telefono è registrato sulla rete (il 112 è sempre presente).
   Quando ne tocca uno, l'applicazione chiede l'autorizzazione alle chiamate (`CALL_PHONE`) e, se lei

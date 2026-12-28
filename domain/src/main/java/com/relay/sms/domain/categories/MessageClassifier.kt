@@ -398,6 +398,38 @@ object MessageClassifier {
     )
 
     /**
+     * Home-warranty pitch (Kristin 2026-12-28) — the lead-gen template
+     * that filed Personal: "Hi, it's Alex from American Home Warranty.
+     * Your home is approved for coverage on A/C, heating, plumbing &
+     * appliances. What's the best email to send your quote?" It carries
+     * no cold-pitch offer marker ("free"/"no cost"), its introduction
+     * uses "from" (deliberately not a business intro — "it's Frank
+     * from the gym" is personal), and it has no "interested" closer,
+     * so [isColdSalesPitch] misses it. The signal is a PAIR, stranger-
+     * gated like every other pitch rule: an eligibility/coverage pitch
+     * phrase ([COVERAGE_PITCH_PHRASES]) together with a sales next
+     * step ([COVERAGE_PITCH_NEXT_STEPS]). Either half alone is
+     * ordinary language — a warranty claim denial, asking where to
+     * send a quote for photos — so bare "warranty", "coverage",
+     * "approved", "email" and "quote" are deliberately NOT signals.
+     */
+    private val COVERAGE_PITCH_PHRASES = listOf(
+        "approved for coverage",
+        "eligible for coverage",
+        "qualify for coverage",
+        "qualifies for coverage",
+        "qualified for coverage",
+        "home warranty",
+    )
+    private val COVERAGE_PITCH_NEXT_STEPS = listOf(
+        "best email",
+        "send your quote",
+        "send you a quote",
+        "send your estimate",
+        "send you an estimate",
+    )
+
+    /**
      * Spam follow-up — the "stop=end" opt-out footer ("Stop=End",
      * "stop = end"), matched on the RAW body: folding turns "=" into
      * a space, so the folded "stop end" would also match "Stop. End
@@ -466,9 +498,11 @@ object MessageClassifier {
      * ([OPT_OUT_FOOTER_PHRASES]), the subscription-scam phrases
      * ([SCAM_PHRASES]) and the "stop=end" footer
      * ([STOP_END_FOOTER_REGEX], matched on the raw body) join the
-     * same guard. The three checks are inlined below rather than
-     * split into one-line helpers: the object sits at Detekt's
-     * TooManyFunctions threshold (20).
+     * same guard. The home-warranty pitch pair
+     * ([COVERAGE_PITCH_PHRASES] + [COVERAGE_PITCH_NEXT_STEPS],
+     * Kristin 2026-12-28) joins it too. These checks are inlined
+     * below rather than split into one-line helpers: the object
+     * sits at Detekt's TooManyFunctions threshold (20).
      */
     private fun isStrangerOnlyPromo(
         paddedBody: String,
@@ -482,6 +516,10 @@ object MessageClassifier {
             isSurveySpam(paddedBody) || isPitchFollowUp(paddedBody) ||
             containsAny(paddedBody, OPT_OUT_FOOTER_PHRASES) ||
             containsAny(paddedBody, SCAM_PHRASES) ||
+            (
+                containsAny(paddedBody, COVERAGE_PITCH_PHRASES) &&
+                    containsAny(paddedBody, COVERAGE_PITCH_NEXT_STEPS)
+                ) ||
             (rawBody != null && STOP_END_FOOTER_REGEX.containsMatchIn(rawBody))
     }
 

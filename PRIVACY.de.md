@@ -105,6 +105,7 @@ Mobilfunkanbieters. Der Entwickler erhält sie nie.
   SMS darauf hin und wird ohne Koordinaten gesendet.
 - **Safety call.** Wenn Sie die App nicht vor Ablauf der von Ihnen festgelegten Frist verwenden,
   sendet Relay eine Kontroll-SMS an dieselben Kontakte. Sie enthält keinen Standort.
+- **Verlorenes Telefon (Pro, aus, bis Sie es einrichten).** Sie wählen eine lange geheime Phrase; Relay speichert nur eine verschlüsselte Kopie. Stimmt eine eingehende SMS genau mit der Phrase überein, bestimmt Relay **einen** Standort (frisch, wenn Hintergrundstandort erlaubt ist, sonst den letzten bekannten mit Alter, sonst keinen) und antwortet dem Absender per SMS mit Koordinaten, Genauigkeit, Zeit, Akkustand und einem OpenStreetMap-Link. Antworten sind auf eine alle 5 Minuten und 10 pro Tag begrenzt. Eine falsche Phrase erhält keine Antwort. Zeit und Nummer der letzten Auslösung bleiben auf dem Telefon; kein Standortverlauf, kein Server. Wer die Phrase kennt, kann den Standort erhalten.
 - **Notruf.** Die Anrufkacheln der Notrufseite bieten die Notrufnummern des Landes an, in dem Ihr
   Telefon im Netz registriert ist (die 112 ist immer dabei). Wenn Sie eine davon antippen, fragt die
   App nach der Anrufberechtigung (`CALL_PHONE`) und führt den Anruf, wenn Sie sie erteilen, selbst

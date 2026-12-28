@@ -570,11 +570,12 @@ class E2eDataSmsSenderImpl @Inject constructor(
      * wrong sender number to the peer.
      */
     private fun subscriptionAwareManager(subId: Int?): SmsManager {
+        val effective = effectiveSmsSubId(subId)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val sm = context.getSystemService(SmsManager::class.java)
-            return if (subId == null) sm else sm.createForSubscriptionId(subId)
+            return if (effective == null) sm else sm.createForSubscriptionId(effective)
         }
-        return if (subId == null) defaultManager() else managerFor(subId)
+        return if (effective == null) defaultManager() else managerFor(effective)
     }
 
     @Suppress("DEPRECATION")
@@ -590,3 +591,19 @@ class E2eDataSmsSenderImpl @Inject constructor(
         return SmsManager.getSmsManagerForSubscriptionId(effectiveSubId)
     }
 }
+
+/**
+ * The subscription a send actually uses: null (system
+ * default) for both "no subscription chosen" and
+ * INVALID_SUBSCRIPTION_ID. The legacy branch always
+ * normalized -1 to the default SMS subscription, but the
+ * API 31+ branch passed it to `createForSubscriptionId`,
+ * binding the manager to an invalid subscription — the
+ * direct-extras offer path flattened its nullable subId
+ * to -1 and its fragments were rejected with
+ * RESULT_NO_DEFAULT_SMS_APP while every null-subId send
+ * (presence, media key, disappearing setting) worked
+ * (Kristin, 2026-12-28). Pure so the rule is testable.
+ */
+internal fun effectiveSmsSubId(subId: Int?): Int? =
+    subId?.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }

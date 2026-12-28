@@ -652,6 +652,17 @@ data class SecuritySettings(
      * survit pas à ce qu'on lui demande de survivre.
      */
     val vaultPurgeFailedOnce: Boolean = false,
+    /**
+     * Lost phone (Pro, Kristin 2026-12-28) — when ON, an incoming
+     * plain SMS whose body exactly matches the secret phrase replies
+     * to the sender with this phone's location. Only the flag lives
+     * here; the phrase verifier (salted PBKDF2 hash, never plaintext)
+     * and the last-trigger record live in `SecurityStore`, are never
+     * synced to a linked device, and never leave the phone. Default
+     * false (strict opt-in). A Pro lapse disables triggering even
+     * while this stays true — see `LostPhonePolicy.decide`.
+     */
+    val lostPhoneEnabled: Boolean = false,
 )
 
 /**
@@ -1053,6 +1064,18 @@ data class AdvancedSettings(
      * [startupDbMigrationsDone], set only after a complete pass.
      */
     val stickyCategoryBackfilledTempPin: Boolean = false,
+    /**
+     * Home-warranty follow-up (2026-12-28) — the fifth one-shot
+     * sticky-category backfill has run. The classifier gained the
+     * home-warranty pitch pair (eligibility/coverage phrase + sales
+     * next step; Kristin's American Home Warranty sample filed
+     * Personal), so already-received threads stored PERSONAL are
+     * re-examined once and move to Promotional without waiting for
+     * another message. Same placement and semantics as
+     * [stickyCategoryBackfilledV20]: independent of
+     * [startupDbMigrationsDone], set only after a complete pass.
+     */
+    val stickyCategoryBackfilledHomeWarranty: Boolean = false,
     /**
      * Round 50 — the post-import sticky-category backfill has run.
      * The startup backfills above run at cold start, BEFORE the

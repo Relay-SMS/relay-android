@@ -101,6 +101,7 @@ never receives them.
   coordinates.
 - **Safety call.** If you do not use the app before the delay you set, Relay sends a check-in
   SMS to the same contacts. It carries no location.
+- **Lost phone (Pro, off until you set it up).** You choose a long secret phrase; Relay stores only a scrambled copy of it. When an incoming SMS exactly matches the phrase, Relay takes **one** position (a fresh fix if background location is allowed, otherwise the last known position with its age, otherwise none) and replies by SMS to that sender with the coordinates, accuracy, time, battery level and an OpenStreetMap link. Replies are limited to one every 5 minutes and 10 per day. A wrong phrase gets no reply. The time and number of the last trigger are kept on the phone so you can see it fired; no location history is stored and nothing goes to a server. Anyone who learns the phrase can get the phone's location, so keep it secret and change it after use.
 - **Emergency call.** The call tiles of the Emergency screen offer the emergency numbers of the
   country where your phone is registered on the network (112 is always there). When you tap one,
   the app asks for the call permission (`CALL_PHONE`) and, if you grant it, places the call itself;

@@ -196,7 +196,7 @@ class ReadReceiptSender @Inject constructor(
         // receipt is recorded as sent by the caller and the
         // direct manager resyncs the latest claim on connect.
         if (com.relay.sms.direct.DirectExtrasPolicy.isDirectPacket(data)) {
-            when (directExtras?.get()?.route(address, data, subId ?: -1)) {
+            when (directExtras?.get()?.route(address, data, subId)) {
                 com.relay.sms.direct.DirectExtrasPolicy.Route.DIRECT,
                 com.relay.sms.direct.DirectExtrasPolicy.Route.PAUSED,
                 -> return true

@@ -53,6 +53,16 @@ internal fun smsTrackingRequestCode(action: String, localId: Long, partIndex: In
  * (`SecurityException: getGroupIdLevel1`, cf. [decouperEnUcs2]) : l'envoi échouait alors pour ce seul
  * texte. Le découpage vient dans ce cas de [decouperEnUcs2] ; toute autre exception reste ce qu'elle était.
  */
+/**
+ * The subscription a send actually uses: null (system
+ * default) for both "no subscription chosen" and
+ * INVALID_SUBSCRIPTION_ID, so -1 never reaches
+ * `createForSubscriptionId`. Pure so the rule is
+ * measurable; mirrors the app module's sender.
+ */
+internal fun effectiveSmsSubId(subId: Int?): Int? =
+    subId?.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+
 internal fun partiesAEnvoyer(text: String, decoupageSysteme: (String) -> ArrayList<String>): ArrayList<String> =
     try {
         decoupageSysteme(text)
@@ -216,19 +226,30 @@ class SmsSenderImpl @Inject constructor(
      * `subId == null` branch also prefers the system-service form when available.
      */
     private fun subscriptionAwareManager(subId: Int?): SmsManager {
+        // INVALID_SUBSCRIPTION_ID means "no subscription
+        // chosen", exactly like null: the API 31+ branch
+        // used to pass -1 to createForSubscriptionId,
+        // binding the manager to an invalid subscription
+        // (the direct-extras offer rejections,
+        // RESULT_NO_DEFAULT_SMS_APP, 2026-12-28).
+        val effective = effectiveSmsSubId(subId)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val sm = context.getSystemService(SmsManager::class.java)
-            return if (subId == null) sm else sm.createForSubscriptionId(subId)
+            return if (effective == null) sm else sm.createForSubscriptionId(effective)
         }
-        return when {
-            subId == null -> @Suppress("DEPRECATION") SmsManager.getDefault()
-            else -> @Suppress("DEPRECATION") SmsManager.getSmsManagerForSubscriptionId(
-                if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
-                    SubscriptionManager.getDefaultSmsSubscriptionId()
-                } else subId,
-            )
+        return if (effective == null) {
+            defaultManager()
+        } else {
+            managerFor(effective)
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun defaultManager(): SmsManager = SmsManager.getDefault()
+
+    @Suppress("DEPRECATION")
+    private fun managerFor(subId: Int): SmsManager =
+        SmsManager.getSmsManagerForSubscriptionId(subId)
 
     private fun buildPendingIntent(
         action: String,

@@ -136,9 +136,9 @@ class DirectExtrasManager @Inject constructor(
         // kept so one radio-rejected fragment can resend the
         // same signal once (see DirectExtrasPolicy.signalRetryDue).
         var lastSignalPayload: ByteArray? = null
-        var lastSignalSubId: Int = 0
+        var lastSignalSubId: Int? = null
         var signalRetryUsed: Boolean = false
-        var lastExtrasSubId: Int = -1
+        var lastExtrasSubId: Int? = null
         var attemptStarting: Boolean = false
 
         // Attempt diagnostics; reset by beginAttemptDiagnostics
@@ -232,8 +232,17 @@ class DirectExtrasManager @Inject constructor(
      * caller treats it as sent (dedupe/coalescing advance)
      * but nothing leaves the phone until direct connects, at
      * which point the latest presence/read state resyncs.
+     *
+     * [subId] stays nullable end to end (null = system
+     * default subscription), exactly like the presence
+     * data SMS and every other control send. It used to be
+     * flattened to -1 here, so the offer went out through
+     * `createForSubscriptionId(-1)` — a manager bound to
+     * INVALID_SUBSCRIPTION_ID, unlike any working send
+     * path — and its fragments were rejected with
+     * RESULT_NO_DEFAULT_SMS_APP (Kristin, 2026-12-28).
      */
-    fun route(address: String, packet: ByteArray, subId: Int): DirectExtrasPolicy.Route {
+    fun route(address: String, packet: ByteArray, subId: Int?): DirectExtrasPolicy.Route {
         val canonical = address.canonicalPhone()
         if (canonical.isEmpty() || !DirectExtrasPolicy.isDirectPacket(packet)) {
             return DirectExtrasPolicy.Route.SMS_FALLBACK
@@ -350,7 +359,7 @@ class DirectExtrasManager @Inject constructor(
             return
         }
         val subId = synchronized(lock) {
-            peerStates[canonical]?.lastExtrasSubId ?: -1
+            peerStates[canonical]?.lastExtrasSubId
         }
         val capable = synchronized(lock) { capableCache[canonical] }
         noteEvent(canonical, "Manual direct retry requested")
@@ -511,10 +520,21 @@ class DirectExtrasManager @Inject constructor(
         if (outcome !is com.relay.sms.core.result.Outcome.Success) {
             fail(canonical, "answer signaling send refused")
         } else {
+            // Same dispatch-verdict race as the offer path:
+            // stamp the dispatch, but never overwrite a
+            // failure that landed during pacing.
             updateDiagnostics(canonical) {
                 it.answerSentAtMs = System.currentTimeMillis()
             }
-            noteEvent(canonical, "Direct answer sent by encrypted SMS")
+            val stillConnecting = synchronized(lock) {
+                peerStates[canonical]?.let {
+                    it.state == DirectExtrasPolicy.ConnectionState.CONNECTING &&
+                        it.sessionId == signal.sessionId
+                } ?: false
+            }
+            if (stillConnecting) {
+                noteEvent(canonical, "Direct answer sent by encrypted SMS")
+            }
         }
     }
 

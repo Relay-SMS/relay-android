@@ -547,6 +547,7 @@ class SettingsRepository(
                     ?: com.relay.sms.domain.settings.EmergencyCallBehavior.DIALER_ONLY,
                 // v1.14.0 — SMS "Je vais bien" sur kill-switch. Default true.
                 sendIAmOkSmsOnReset = p[K.sendIAmOkSmsOnReset] ?: true,
+                lostPhoneEnabled = p[K.lostPhoneEnabled] ?: false,
             ),
             encryption = EncryptionSettings(
                 // Round 63 — default OFF (opt-in): absent reads as
@@ -617,6 +618,8 @@ class SettingsRepository(
                 stickyCategoryBackfilledV22 = p[K.stickyCategoryBackfilledV22] ?: false,
                 stickyCategoryBackfilledAutopay = p[K.stickyCategoryBackfilledAutopay] ?: false,
                 stickyCategoryBackfilledTempPin = p[K.stickyCategoryBackfilledTempPin] ?: false,
+                stickyCategoryBackfilledHomeWarranty =
+                p[K.stickyCategoryBackfilledHomeWarranty] ?: false,
                 stickyCategoryBackfilledPostImport = p[K.stickyCategoryBackfilledPostImport] ?: false,
                 groupConversationsRepairedV26 = p[K.groupConversationsRepairedV26] ?: false,
                 missingMmsRepairedV60 = p[K.missingMmsRepairedV60] ?: false,
@@ -780,6 +783,7 @@ class SettingsRepository(
         this[K.emergencyCallBehavior] = s.security.emergencyCallBehavior.name
         // v1.14.0 — SMS "Je vais bien" opt-in.
         this[K.sendIAmOkSmsOnReset] = s.security.sendIAmOkSmsOnReset
+        this[K.lostPhoneEnabled] = s.security.lostPhoneEnabled
 
         this[K.blockUnknown] = s.blocking.blockUnknown
         // v1.3.5 G6 + audit F3 — `blockShortCodes` retiré (champ fantôme, voir
@@ -828,6 +832,8 @@ class SettingsRepository(
         this[K.stickyCategoryBackfilledV22] = s.advanced.stickyCategoryBackfilledV22
         this[K.stickyCategoryBackfilledAutopay] = s.advanced.stickyCategoryBackfilledAutopay
         this[K.stickyCategoryBackfilledTempPin] = s.advanced.stickyCategoryBackfilledTempPin
+        this[K.stickyCategoryBackfilledHomeWarranty] =
+            s.advanced.stickyCategoryBackfilledHomeWarranty
         this[K.stickyCategoryBackfilledPostImport] = s.advanced.stickyCategoryBackfilledPostImport
         this[K.groupConversationsRepairedV26] = s.advanced.groupConversationsRepairedV26
         this[K.missingMmsRepairedV60] = s.advanced.missingMmsRepairedV60
@@ -1038,6 +1044,9 @@ class SettingsRepository(
         val emergencyCallBehavior = stringPreferencesKey("security.emergencyCallBehavior")
         // v1.14.0 — SMS "Je vais bien" sur kill-switch.
         val sendIAmOkSmsOnReset = booleanPreferencesKey("security.sendIAmOkSmsOnReset")
+
+        // Lost phone (Pro) — enable flag only; the phrase hash lives in SecurityStore.
+        val lostPhoneEnabled = booleanPreferencesKey("security.lostPhoneEnabled")
         val notifEnabled = booleanPreferencesKey("notif.enabled")
         val notifStyle = stringPreferencesKey("notif.style")
         val notifPreview = stringPreferencesKey("notif.preview")
@@ -1173,6 +1182,10 @@ class SettingsRepository(
         /** Temp-PIN follow-up (2026-12-05) — quatrieme passe du backfill one-shot. */
         val stickyCategoryBackfilledTempPin =
             booleanPreferencesKey("advanced.stickyCategoryBackfilledTempPin")
+
+        /** Home-warranty follow-up (2026-12-28) — cinquieme passe du backfill one-shot. */
+        val stickyCategoryBackfilledHomeWarranty =
+            booleanPreferencesKey("advanced.stickyCategoryBackfilledHomeWarranty")
 
         /** Round 50 — backfill one-shot APRES import (voir AppSettings). */
         val stickyCategoryBackfilledPostImport =

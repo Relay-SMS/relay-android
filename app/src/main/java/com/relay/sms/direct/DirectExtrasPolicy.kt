@@ -185,6 +185,20 @@ object DirectExtrasPolicy {
      * Kristin tries combinations (both Wi-Fi, both mobile
      * data, VPN on/off), so the readout names the network
      * at attempt time and the network now.
+     *
+     * The qualifiers separate the cellular cases a bare
+     * "No network" used to collapse (Kristin, 2026-12-28:
+     * LTE showing, readout "No network", STUN host lookup
+     * failing): a cellular network that exists but is not
+     * the active/default network, one without internet
+     * capability, and one whose internet Android has not
+     * validated (captive portal, data off, no DNS) each
+     * read differently, because only the validated case
+     * can carry a direct connection. When the app itself
+     * is denied network access (GrapheneOS network
+     * permission) Android shows the app no networks at
+     * all, which still reads "No network" — the readout
+     * cannot distinguish that from data being off.
      */
     fun networkLabel(
         hasNetwork: Boolean,
@@ -192,6 +206,9 @@ object DirectExtrasPolicy {
         cellular: Boolean,
         ethernet: Boolean,
         vpn: Boolean,
+        active: Boolean = true,
+        internet: Boolean = true,
+        validated: Boolean = true,
     ): String {
         if (!hasNetwork) return "No network"
         val base = when {
@@ -200,7 +217,14 @@ object DirectExtrasPolicy {
             ethernet -> "Ethernet"
             else -> "Other network"
         }
-        return if (vpn) "$base + VPN" else base
+        val withVpn = if (vpn) "$base + VPN" else base
+        val qualifier = when {
+            !active -> " (not the active network)"
+            !internet -> " (no internet)"
+            !validated -> " (internet not validated)"
+            else -> ""
+        }
+        return withVpn + qualifier
     }
 
     /** Only the three 1:1 extras packet types may ride direct. */

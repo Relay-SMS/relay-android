@@ -119,6 +119,10 @@ AUTORISEES = {
     "android.permission.RECORD_AUDIO",
     "android.permission.ACCESS_FINE_LOCATION",
     "android.permission.ACCESS_COARSE_LOCATION",
+    # Lost phone (Pro) — one background fix on an exact secret-phrase
+    # SMS, requested from its setup screen only. Documentee dans
+    # PERMISSIONS.md.
+    "android.permission.ACCESS_BACKGROUND_LOCATION",
     "android.permission.CALL_PHONE",
     # Round 51 — ANSWER_PHONE_CALLS, pour qu'un appareil lie puisse
     # raccrocher un appel en cours (TelecomManager.endCall) sans

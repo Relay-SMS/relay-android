@@ -517,7 +517,7 @@ class PresenceSender @Inject constructor(
                     }
                 }
                 val packet = PresencePacket.encode(outgoing)
-                val route = directExtras?.get()?.route(address, packet, subId ?: -1)
+                val route = directExtras?.get()?.route(address, packet, subId)
                 val sent = when (route) {
                     com.relay.sms.direct.DirectExtrasPolicy.Route.DIRECT,
                     com.relay.sms.direct.DirectExtrasPolicy.Route.PAUSED,

@@ -1,0 +1,265 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.domain.lostphone
+
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Locale
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+/**
+ * Lost phone (Pro) — the pure decision layer.
+ *
+ * The owner sets a long secret phrase on the hub phone. Texting that
+ * exact phrase to the lost phone from any number makes it reply by SMS
+ * with its location. Everything security-shaped lives here, pure and
+ * unit-testable: phrase normalization/strength, salted PBKDF2 hashing
+ * (the plaintext phrase is never stored), the exact-match trigger
+ * decision, the reply rate limit, and the reply text format.
+ *
+ * Deliberate properties:
+ *  - EXACT match only (after trim/case/whitespace normalization). A
+ *    contains/partial match would let a guessed fragment trigger a
+ *    location disclosure, and a wrong phrase gets silence — there is
+ *    no guessing oracle.
+ *  - The phrase must be long: at least [MIN_WORDS] words and
+ *    [MIN_CHARS] characters. The generated phrase is [GENERATED_WORDS]
+ *    words from a [WORDS]-word list (~35 bits from the generator alone,
+ *    before PBKDF2 stretching).
+ *  - Replies are bounded: at most one per [MIN_REPLY_INTERVAL_MS] and
+ *    [MAX_REPLIES_PER_DAY] per rolling 24 hours, so a leaked phrase
+ *    cannot flood the owner or exhaust a carrier plan.
+ */
+object LostPhonePolicy {
+
+    const val MIN_WORDS = 4
+    const val MIN_CHARS = 20
+    const val MAX_CHARS = 160
+    const val GENERATED_WORDS = 5
+
+    /** PBKDF2 iterations for the stored verifier. */
+    const val PBKDF2_ITERATIONS = 60_000
+    const val SALT_BYTES = 16
+    const val HASH_BYTES = 32
+
+    /** At most one location reply per this interval. */
+    const val MIN_REPLY_INTERVAL_MS = 5L * 60L * 1000L
+
+    /** At most this many location replies per rolling 24 hours. */
+    const val MAX_REPLIES_PER_DAY = 10
+    const val DAY_MS = 24L * 60L * 60L * 1000L
+
+    /**
+     * Canonical form for comparison and hashing: trimmed, lowercased,
+     * every run of whitespace collapsed to one space. Punctuation is
+     * kept — "correct horse!" is a different phrase from
+     * "correct horse", which is what exact match means.
+     */
+    fun normalize(phrase: String): String =
+        phrase.trim().lowercase(Locale.ROOT).replace(WHITESPACE, " ")
+
+    /** Why a candidate phrase cannot be saved, or null when it can. */
+    enum class PhraseProblem { TOO_FEW_WORDS, TOO_SHORT, TOO_LONG, REPEATED_WORD }
+
+    fun phraseProblem(phrase: String): PhraseProblem? {
+        val normalized = normalize(phrase)
+        val words = normalized.split(' ').filter { it.isNotEmpty() }
+        return when {
+            words.size < MIN_WORDS -> PhraseProblem.TOO_FEW_WORDS
+            normalized.length < MIN_CHARS -> PhraseProblem.TOO_SHORT
+            normalized.length > MAX_CHARS -> PhraseProblem.TOO_LONG
+            words.distinct().size == 1 -> PhraseProblem.REPEATED_WORD
+            else -> null
+        }
+    }
+
+    fun isAcceptablePhrase(phrase: String): Boolean = phraseProblem(phrase) == null
+
+    /**
+     * Cheap pre-filter before the PBKDF2 verify runs on an incoming
+     * SMS: a body that could not be an acceptable phrase (too few
+     * words, too short, too long) never pays the hashing cost, so
+     * ordinary texts and spam cannot make the receiver burn CPU.
+     */
+    fun couldBePhrase(body: String): Boolean {
+        val normalized = normalize(body)
+        if (normalized.length < MIN_CHARS || normalized.length > MAX_CHARS) return false
+        return normalized.split(' ').count { it.isNotEmpty() } >= MIN_WORDS
+    }
+
+    /** A fresh random phrase, [GENERATED_WORDS] distinct words. */
+    fun generatePhrase(random: SecureRandom = SecureRandom()): String {
+        val picked = LinkedHashSet<String>()
+        while (picked.size < GENERATED_WORDS) {
+            picked += WORDS[random.nextInt(WORDS.size)]
+        }
+        return picked.joinToString(" ")
+    }
+
+    /** Salted PBKDF2 verifier for [phrase]; store salt + hash + iterations. */
+    fun hashPhrase(
+        phrase: String,
+        salt: ByteArray,
+        iterations: Int = PBKDF2_ITERATIONS,
+    ): ByteArray {
+        val spec = PBEKeySpec(
+            normalize(phrase).toCharArray(),
+            salt,
+            iterations,
+            HASH_BYTES * 8,
+        )
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512")
+            .generateSecret(spec).encoded
+    }
+
+    fun newSalt(random: SecureRandom = SecureRandom()): ByteArray =
+        ByteArray(SALT_BYTES).also { random.nextBytes(it) }
+
+    /** Constant-time verify of a candidate body against the stored verifier. */
+    fun matches(
+        candidateBody: String,
+        salt: ByteArray,
+        expectedHash: ByteArray,
+        iterations: Int,
+    ): Boolean {
+        if (!couldBePhrase(candidateBody)) return false
+        val actual = hashPhrase(candidateBody, salt, iterations)
+        return MessageDigest.isEqual(actual, expectedHash)
+    }
+
+    /**
+     * Whether a reply may go out now, given the timestamps of past
+     * replies (epoch ms, any order). Both bounds must pass.
+     */
+    fun replyAllowed(pastReplyTimesMs: List<Long>, nowMs: Long): Boolean {
+        val recent = pastReplyTimesMs.filter { nowMs - it in 0 until DAY_MS }
+        if (recent.size >= MAX_REPLIES_PER_DAY) return false
+        val last = recent.maxOrNull() ?: return true
+        return nowMs - last >= MIN_REPLY_INTERVAL_MS
+    }
+
+    /** Past reply times still inside the rolling day, for persistence pruning. */
+    fun pruneReplyTimes(pastReplyTimesMs: List<Long>, nowMs: Long): List<Long> =
+        pastReplyTimesMs.filter { nowMs - it in 0 until DAY_MS }.sorted()
+
+    /**
+     * The trigger decision, in one place so every gate is pinned by a
+     * test: the feature must be enabled, Pro must be active (a lapse
+     * disables it even though the phrase hash is kept), this device
+     * must be the hub (a client has no SIM and never answers), the
+     * body must match exactly, and the rate limit must allow a reply.
+     */
+    enum class Decision { REPLY, IGNORE }
+
+    fun decide(
+        enabled: Boolean,
+        isPro: Boolean,
+        isClientMode: Boolean,
+        phraseMatches: Boolean,
+        pastReplyTimesMs: List<Long>,
+        nowMs: Long,
+    ): Decision = when {
+        !enabled || !isPro || isClientMode || !phraseMatches -> Decision.IGNORE
+        !replyAllowed(pastReplyTimesMs, nowMs) -> Decision.IGNORE
+        else -> Decision.REPLY
+    }
+
+    private val WHITESPACE = Regex("\\s+")
+
+    // Generator word list: short, unambiguous, easy to type from a
+    // borrowed phone. 128 words, 5 picked distinct.
+    private val WORDS = listOf(
+        "amber", "anchor", "apple", "arrow", "aspen", "atlas", "autumn", "baker",
+        "bamboo", "banjo", "basil", "beacon", "birch", "biscuit", "blanket", "breeze",
+        "bridge", "brook", "butter", "cabin", "cactus", "candle", "canyon", "carpet",
+        "cedar", "chalk", "cherry", "chestnut", "cinder", "clover", "cobalt", "compass",
+        "copper", "coral", "cotton", "cricket", "crystal", "daisy", "dawn", "delta",
+        "desert", "dolphin", "domino", "dragon", "drift", "eagle", "ember", "falcon",
+        "fern", "fiddle", "fjord", "flannel", "flint", "forest", "frost", "garden",
+        "garnet", "ginger", "glacier", "granite", "harbor", "harvest", "hazel", "heron",
+        "hickory", "honey", "horizon", "indigo", "iris", "iron", "ivory", "jasper",
+        "juniper", "karma", "kayak", "kettle", "lagoon", "lantern", "larch", "laurel",
+        "lava", "lemon", "lilac", "linen", "lion", "lotus", "lumber", "magnet",
+        "mango", "maple", "marble", "meadow", "meridian", "mesa", "mint", "mist",
+        "mocha", "moss", "nectar", "north", "oak", "oasis", "ocean", "olive",
+        "onyx", "opal", "orchard", "otter", "paddle", "palm", "paper", "pebble",
+        "pepper", "pine", "pioneer", "plum", "pond", "prairie", "quartz", "quilt",
+        "rain", "raven", "reed", "ridge", "river", "robin", "rocket", "saddle",
+        "sage", "sail", "salmon", "sand", "sapphire", "sequoia", "shadow", "shell",
+        "sierra", "silver", "skylark", "slate", "snow", "solar", "sparrow", "spruce",
+        "stone", "storm", "summit", "sunset", "tamarind", "teak", "thistle", "tide",
+        "timber", "topaz", "tundra", "turtle", "umber", "valley", "velvet", "violet",
+        "walnut", "wander", "willow", "winter", "wren", "yellow", "yonder", "zephyr",
+    )
+}
+
+/** One location reading for the reply text. */
+data class LostPhoneFix(
+    val latitude: Double,
+    val longitude: Double,
+    /** Accuracy radius in metres, null when the system gives none. */
+    val accuracyMetres: Float?,
+    /** When the fix was taken, epoch ms. */
+    val fixTimeMs: Long,
+)
+
+/**
+ * The reply SMS text. ASCII only (GSM-7, so one segment holds 160
+ * chars), coordinates at five decimals, accuracy stated honestly,
+ * an OpenStreetMap link (no Google services needed to open it),
+ * battery when known. A stale fix says how old it is; no fix at all
+ * says location is unavailable instead of inventing one.
+ */
+object LostPhoneReply {
+
+    fun format(
+        fix: LostPhoneFix?,
+        nowMs: Long,
+        timeLabel: String,
+        batteryPercent: Int?,
+    ): String {
+        val battery = batteryPercent?.let { " batt $it%" } ?: ""
+        if (fix == null) {
+            return "Relay lost phone: location unavailable $timeLabel$battery"
+        }
+        val lat = String.format(Locale.ROOT, "%.5f", fix.latitude)
+        val lon = String.format(Locale.ROOT, "%.5f", fix.longitude)
+        val accuracy = fix.accuracyMetres?.let { metres ->
+            if (metres >= 1000f) {
+                " +/-${ceil(metres / 1000f).toInt()}km"
+            } else {
+                " +/-${metres.roundToInt()}m"
+            }
+        } ?: ""
+        val ageMs = nowMs - fix.fixTimeMs
+        val age = if (ageMs > FRESH_MS) " last known ${ageLabel(ageMs)} ago" else ""
+        val link = "https://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=16/$lat/$lon"
+        return "Relay lost phone: $lat,$lon$accuracy $timeLabel$age$battery $link"
+    }
+
+    /** GSM-7 segment count for [text] (160 chars single, 153 concatenated). */
+    fun gsmSegments(text: String): Int = when {
+        text.length <= 160 -> 1
+        else -> ceil(text.length / 153.0).toInt()
+    }
+
+    private fun ageLabel(ageMs: Long): String {
+        val minutes = ageMs / 60_000L
+        return when {
+            minutes < 60 -> "${minutes}m"
+            minutes < 24 * 60 -> "${minutes / 60}h"
+            else -> "${minutes / (24 * 60)}d"
+        }
+    }
+
+    /** A fix younger than this is presented as current, without an age. */
+    const val FRESH_MS = 5L * 60L * 1000L
+}

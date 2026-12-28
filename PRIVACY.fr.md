@@ -105,6 +105,7 @@ de SMS. Le développeur ne les reçoit jamais.
   à Google. Si la position est refusée ou indisponible, le SMS le dit et part sans coordonnées.
 - **Safety call.** Si vous n'utilisez pas l'application avant le délai que vous avez fixé, Relay
   envoie un SMS de vérification aux mêmes contacts. Il ne contient aucune position.
+- **Téléphone perdu (Pro, désactivé jusqu'à configuration).** Vous choisissez une longue phrase secrète ; Relay n'en conserve qu'une copie brouillée. Quand un SMS entrant correspond exactement à la phrase, Relay obtient **une** position (nouvelle si la position en arrière-plan est autorisée, sinon la dernière connue avec son âge, sinon aucune) et répond par SMS à l'expéditeur avec coordonnées, précision, heure, batterie et un lien OpenStreetMap. Réponses limitées à une toutes les 5 minutes et 10 par jour. Une phrase fausse ne reçoit aucune réponse. L'heure et le numéro du dernier déclenchement restent sur le téléphone ; aucun historique, aucun serveur. Qui connaît la phrase peut obtenir la position.
 - **Appel d'urgence.** Les tuiles d'appel de l'écran Urgence proposent les numéros d'urgence du pays
   où votre téléphone est enregistré sur le réseau (le 112 figure toujours). Quand vous en touchez une,
   l'application demande la permission d'appel (`CALL_PHONE`) et, si vous l'accordez, passe l'appel
