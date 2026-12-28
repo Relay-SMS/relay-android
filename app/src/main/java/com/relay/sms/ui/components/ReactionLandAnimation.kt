@@ -37,6 +37,13 @@ import kotlin.math.sin
  * minimal overshoot — the pop comes from the spring settling past 1, not
  * expressive bounce).
  *
+ * Kristin 2026-12-27 device video: the first version read as a quick
+ * jump/jerk — the default spring finished before the arc registered and
+ * the burst/pulse cut out as progress crossed 1 into overshoot. The arc
+ * is now larger, the spring is the slow standard token so the travel is
+ * actually seen, the badge scale has an explicit pop peak before it
+ * settles, and burst/pulse stay alive through the overshoot.
+ *
  * The animation runs only when the reaction CHANGES while the bubble is
  * on screen — a reaction that is already there when the thread opens or
  * scrolls into view never animates (the sticker fly-up lesson: initial
@@ -65,7 +72,7 @@ class ReactionLandState(
     val progress: Float,
     val kind: ReactionLandKind,
 ) {
-    val active: Boolean get() = progress > 0f && progress < 1f
+    val active: Boolean get() = progress > 0f && progress != 1f
 }
 
 /**
@@ -99,7 +106,7 @@ fun rememberReactionLandState(emoji: String?): ReactionLandState {
     LaunchedEffect(trigger) {
         if (trigger > 0) {
             progress.snapTo(0f)
-            progress.animateTo(1f, RelayMotion.defaultSpatial())
+            progress.animateTo(1f, RelayMotion.slowSpatial())
         }
     }
     return ReactionLandState(progress = progress.value, kind = kind)
@@ -116,17 +123,30 @@ fun reactionLandOffsetDp(progress: Float, isOutgoing: Boolean): Pair<Float, Floa
     // Float leaves a ~1e-6 residue, so the settled state is
     // exact rather than a hair off the corner.
     if (progress >= 1f) return 0f to 0f
-    val remaining = (1f - progress).coerceIn(0f, 1f)
+    val p = progress.coerceIn(0f, 1f)
+    // Smoothstep travel: gentle departure and arrival, so the badge
+    // glides along the arc instead of jerking off the start point.
+    val remaining = 1f - p * p * (3f - 2f * p)
     val towardCentre = if (isOutgoing) ARC_START_X_DP else -ARC_START_X_DP
     val x = towardCentre * remaining
-    val lift = sin(PI.toFloat() * progress.coerceIn(0f, 1f)) * ARC_LIFT_DP
+    val lift = sin(PI.toFloat() * p) * ARC_LIFT_DP
     val y = -ARC_START_Y_DP * remaining - lift
     return x to y
 }
 
-/** Badge scale at [progress]: grows from small, spring overshoot pops it past 1. */
-fun reactionLandScale(progress: Float): Float =
-    LAND_START_SCALE + (1f - LAND_START_SCALE) * progress
+/**
+ * Badge scale at [progress]: grows from small, peaks clearly past 1 as it
+ * lands (the visible pop), then settles back to exactly 1. The peak is
+ * explicit because the standard spring's own overshoot was too small to
+ * read on device.
+ */
+fun reactionLandScale(progress: Float): Float {
+    if (progress >= 1f) return 1f
+    val p = progress.coerceIn(0f, 1f)
+    val grow = LAND_START_SCALE + (1f - LAND_START_SCALE) * p
+    val pop = LAND_POP * sin(PI.toFloat() * p * p)
+    return grow + pop
+}
 
 /** Badge rotation in degrees: thumbs tilt, laugh shakes, the rest stay level. */
 fun reactionLandRotation(progress: Float, kind: ReactionLandKind): Float {
@@ -154,7 +174,7 @@ fun Modifier.reactionLandBadge(state: ReactionLandState, isOutgoing: Boolean): M
     val (offsetXDp, offsetYDp) = reactionLandOffsetDp(state.progress, isOutgoing)
     val scale = reactionLandScale(state.progress)
     val rotation = reactionLandRotation(state.progress, state.kind)
-    val alpha = (state.progress * 2f).coerceIn(0f, 1f)
+    val alpha = (state.progress * 3f).coerceIn(0f, 1f)
     return this.graphicsLayer {
         translationX = with(density) { offsetXDp.dp.toPx() }
         translationY = with(density) { offsetYDp.dp.toPx() }
@@ -185,33 +205,45 @@ fun Modifier.reactionLandBubble(state: ReactionLandState): Modifier {
 fun ReactionHeartBurst(state: ReactionLandState, modifier: Modifier = Modifier) {
     if (state.kind != ReactionLandKind.Heart || !state.active) return
     val p = state.progress.coerceIn(0f, 1f)
+    // Ease-out spread with the fade held back: hearts stay readable
+    // while they travel instead of fading as fast as they move.
+    val spread = 1f - (1f - p) * (1f - p)
+    val fade = ((1f - p) / 0.45f).coerceIn(0f, 1f)
     Box(modifier = modifier) {
         BURST_HEARTS.forEach { (dxDp, dyDp, sizeSp) ->
             Text(
                 text = "❤️",
                 fontSize = sizeSp.sp,
                 modifier = Modifier
-                    .offset(x = (dxDp * p).dp, y = (dyDp * p).dp)
-                    .graphicsLayer { alpha = 1f - p },
+                    .offset(x = (dxDp * spread).dp, y = (dyDp * spread).dp)
+                    .graphicsLayer {
+                        alpha = fade
+                        val heartScale = 0.6f + 0.4f * spread
+                        scaleX = heartScale
+                        scaleY = heartScale
+                    },
             )
         }
     }
 }
 
-private const val ARC_START_X_DP = 28f
-private const val ARC_START_Y_DP = 34f
-private const val ARC_LIFT_DP = 10f
-private const val LAND_START_SCALE = 0.4f
-private const val THUMBS_TILT_DEGREES = 18f
-private const val LAUGH_SHAKE_DEGREES = 10f
+private const val ARC_START_X_DP = 44f
+private const val ARC_START_Y_DP = 56f
+private const val ARC_LIFT_DP = 18f
+private const val LAND_START_SCALE = 0.25f
+private const val LAND_POP = 0.38f
+private const val THUMBS_TILT_DEGREES = 28f
+private const val LAUGH_SHAKE_DEGREES = 16f
 private const val LAUGH_SHAKE_CYCLES = 2.5f
-private const val BUBBLE_PULSE = 0.02f
+private const val BUBBLE_PULSE = 0.035f
 
 /** Burst heart endpoints (dx dp, dy dp, size sp) relative to the badge. */
 private val BURST_HEARTS = listOf(
-    Triple(-26f, -30f, 12f),
-    Triple(-8f, -42f, 14f),
-    Triple(12f, -38f, 11f),
-    Triple(28f, -24f, 13f),
-    Triple(2f, -24f, 10f),
+    Triple(-40f, -44f, 16f),
+    Triple(-14f, -64f, 19f),
+    Triple(16f, -58f, 15f),
+    Triple(42f, -38f, 17f),
+    Triple(-30f, -20f, 13f),
+    Triple(30f, -16f, 14f),
+    Triple(0f, -36f, 12f),
 )

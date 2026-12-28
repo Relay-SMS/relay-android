@@ -50,6 +50,19 @@ class ReactionLandAnimationTest {
     }
 
     @Test
+    fun `arc and pop are big enough to read on device`() {
+        // Kristin 2026-12-27: first version was a quick jump/jerk.
+        val (outX, outY) = reactionLandOffsetDp(0f, isOutgoing = true)
+        assertThat(outX).isAtLeast(40f)
+        assertThat(outY).isAtMost(-50f)
+        assertThat(reactionLandScale(0f)).isAtMost(0.3f)
+        // Explicit pop peak past 1 before settling exactly at 1.
+        assertThat(reactionLandScale(0.85f)).isGreaterThan(1.15f)
+        assertThat(reactionLandScale(1f)).isEqualTo(1f)
+        assertThat(reactionLandRotation(0f, ReactionLandKind.Thumbs)).isAtMost(-24f)
+    }
+
+    @Test
     fun `bubble pulse is one gentle swell back to rest`() {
         assertThat(reactionBubblePulseScale(0f)).isEqualTo(1f)
         assertThat(reactionBubblePulseScale(0.5f)).isGreaterThan(1f)
