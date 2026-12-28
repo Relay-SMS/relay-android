@@ -82,6 +82,16 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
+    <!-- Lost phone (Pro, 2026-12-28) — background location ONLY so an
+         exact secret-phrase SMS can take one fix while the phone is
+         locked/lost and reply by SMS. Requested at runtime from the
+         Lost phone setup screen, never at launch; without it the
+         reply falls back to last-known/unavailable and setup says
+         so. No continuous tracking, no server. Documented in
+         PERMISSIONS.md and allowed by
+         .github/scripts/permissions-manifeste.py. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+
     <!-- v1.14.0 — Mode urgence : appel direct 112 / 17 sur hold-3s opt-in.
          Permission demandée RUNTIME uniquement quand l'user active explicitement
          `emergencyCallBehavior = HOLD_3S_DIRECT_CALL` dans Réglages. Default
