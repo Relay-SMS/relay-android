@@ -359,13 +359,17 @@ fun ThreadScreen(
     // ce dernier n'expose pas `ClipDescription.EXTRA_IS_SENSITIVE`, donc Android 13+ affichait en
     // surimpression une vignette du texte copié — y compris pour un message issu du COFFRE, hors
     // de tout ce que le coffre protège. Cf. `THREAT-MODEL.md` I7 / N4.
+    // Hoisted (not `context.getString` in the lambdas below):
+    // `LocalContext.current` reads are not configuration-aware, and lint
+    // fails the build on them (LocalContextGetResourceValueCall).
+    val copiedLabel = stringResource(R.string.toast_copied)
+    val smartActionNoAppLabel = stringResource(R.string.smart_action_no_app)
     val copyMessageBody: (Message) -> Unit = { m ->
         val body = m.body.trim()
         if (body.isNotEmpty()) {
             context.copyToClipboardSensitive(label = "message", text = body)
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            val label = context.getString(R.string.toast_copied)
-            scope.launch { snackbarHost.showSnackbar(label) }
+            scope.launch { snackbarHost.showSnackbar(copiedLabel) }
         }
     }
 
@@ -445,14 +449,12 @@ fun ThreadScreen(
             // shows the provider sheet instead of opening directly.
             val opened = onMapOpen(MapOpenRequest.OpenDirections(action.text))
             if (!opened) {
-                val label = context.getString(R.string.smart_action_no_app)
-                scope.launch { snackbarHost.showSnackbar(label) }
+                scope.launch { snackbarHost.showSnackbar(smartActionNoAppLabel) }
             }
         } else {
             val performed = SmartActionIntents.perform(context, action, mapsProviderState.value)
             if (!performed) {
-                val label = context.getString(R.string.smart_action_no_app)
-                scope.launch { snackbarHost.showSnackbar(label) }
+                scope.launch { snackbarHost.showSnackbar(smartActionNoAppLabel) }
             }
         }
     }
@@ -3453,8 +3455,7 @@ fun ThreadScreen(
                                     haptic.performHapticFeedback(
                                         HapticFeedbackType.LongPress,
                                     )
-                                    val label = context.getString(R.string.toast_copied)
-                                    scope.launch { snackbarHost.showSnackbar(label) }
+                                    scope.launch { snackbarHost.showSnackbar(copiedLabel) }
                                     selectedMessageIds = null
                                 }
                             },
