@@ -1099,6 +1099,8 @@ class ThreadViewModel @Inject constructor(
          * groups and client mode (the hub owns the channel).
          */
         val directExtrasConnected: Boolean = false,
+        /** Direct success/error output for the Details panel bottom. */
+        val directDiagnosticStatus: com.relay.sms.direct.DirectExtrasManager.DiagnosticStatus? = null,
         /**
          * E2E — this conversation's in-thread notices (activation /
          * key change), oldest first. The screen interleaves them with
@@ -1480,17 +1482,32 @@ class ThreadViewModel @Inject constructor(
         // missing manager (JVM tests) leaves it false.
         viewModelScope.launch {
             val manager = directExtrasManagerOrNull() ?: return@launch
-            manager.states.collect { states ->
-                val address = _state.value.conversation
-                    ?.takeIf { !it.isGroup && it.addresses.size == 1 }
-                    ?.addresses?.firstOrNull()?.raw
-                val connected = address != null &&
-                    states[address.canonicalPhone()] ==
-                    com.relay.sms.direct.DirectExtrasPolicy.ConnectionState.CONNECTED
-                if (_state.value.directExtrasConnected != connected) {
-                    _state.update { it.copy(directExtrasConnected = connected) }
+            combine(
+                manager.diagnostics,
+                _state.map { state ->
+                    state.conversation
+                        ?.takeIf { !it.isGroup && it.addresses.size == 1 }
+                        ?.addresses?.firstOrNull()?.raw
+                }.distinctUntilChanged(),
+            ) { diagnostics, address -> diagnostics to address }
+                .collect { (diagnostics, address) ->
+                    val status = address?.let {
+                        diagnostics[it.canonicalPhone()]
+                            ?: manager.diagnosticStatus(it)
+                    }
+                    val connected = status?.state ==
+                        com.relay.sms.direct.DirectExtrasPolicy.ConnectionState.CONNECTED
+                    if (_state.value.directExtrasConnected != connected ||
+                        _state.value.directDiagnosticStatus != status
+                    ) {
+                        _state.update {
+                            it.copy(
+                                directExtrasConnected = connected,
+                                directDiagnosticStatus = status,
+                            )
+                        }
+                    }
                 }
-            }
         }
         // v1.12.0 — propage `isPanicDecoy` dans le state pour gater
         // l'overflow item "Déplacer vers le coffre" côté UI.
