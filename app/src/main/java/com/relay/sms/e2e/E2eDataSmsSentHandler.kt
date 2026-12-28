@@ -9,6 +9,7 @@ package com.relay.sms.e2e
 
 import android.app.Activity
 import android.telephony.SmsManager
+import com.relay.sms.direct.onSignalSendRejected
 import javax.inject.Inject
 
 /**
@@ -40,14 +41,17 @@ import javax.inject.Inject
  * records the verdict without one instead of dropping it.
  * Never a key, a payload byte, or message content.
  *
- * Channel wording: the sent intent is shared by the data and
- * text sends, and the kind does not carry the channel — tagging
- * the channel would mean changing the intent factory and the
- * receiver, which this handler does not own. So both wordings
- * say "Handshake SMS" and the port is labelled as the data-SMS
- * port (it is meaningless for a text send); the sender-side
- * acceptance event (`e2e-sms-accepted`, see
- * [E2eDataSmsSenderImpl]) is the place the channel is recorded.
+ * Channel wording: text-only kinds (media key, mutation,
+ * disappearing setting, WebRTC signal) never travel on the
+ * data-SMS port, so their rejection line must not claim it
+ * did — Kristin's 2026-12-28 log read "data-SMS port" for a
+ * WEBRTC_SIGNAL text fragment and sent diagnosis down the
+ * wrong path. The port is named only for data kinds.
+ *
+ * A rejected WEBRTC_SIGNAL fragment means the offer/answer
+ * can never reassemble on the peer, so the direct manager
+ * is told immediately instead of waiting out the connect
+ * timeout and reporting a misleading "connect timeout".
  *
  * Pure decision logic (the [E2eFailureRecorder] is the only
  * dependency) so it is testable on plain JVM — the receiver stays
@@ -56,6 +60,7 @@ import javax.inject.Inject
  */
 class E2eDataSmsSentHandler @Inject constructor(
     private val recorder: E2eFailureRecorder,
+    private val directExtras: dagger.Lazy<com.relay.sms.direct.DirectExtrasManager>? = null,
 ) {
 
     fun handle(resultCode: Int, kind: DataSmsKind, address: String? = null) {
@@ -69,25 +74,77 @@ class E2eDataSmsSentHandler @Inject constructor(
         }
         val name = resultName(resultCode)
         val forAddress = address?.let { " for $it" } ?: ""
+        val channel = if (kind in TEXT_ONLY_KINDS) {
+            "text SMS"
+        } else {
+            "data-SMS port=${E2eHandshake.E2E_DATA_SMS_PORT}"
+        }
         recorder.record(
             kind.failureTag,
             E2eCryptoException(
-                "Handshake SMS send rejected by radio$forAddress " +
-                    "(data-SMS port=${E2eHandshake.E2E_DATA_SMS_PORT}): $name",
+                "Handshake SMS send rejected by radio$forAddress ($channel): $name",
             ),
         )
+        if (kind == DataSmsKind.WEBRTC_SIGNAL && address != null) {
+            runCatching {
+                directExtras?.get()?.onSignalSendRejected(address, name)
+            }
+        }
     }
 
     private companion object {
         /** Error-log tag for the radio's RESULT_OK verdict. */
         const val SENT_OK_TAG = "e2e-sms-sent-ok"
+
+        /** Kinds dispatched as regular text SMS only. */
+        val TEXT_ONLY_KINDS = setOf(
+            DataSmsKind.MEDIA_KEY,
+            DataSmsKind.GROUP_MEDIA_KEY,
+            DataSmsKind.MESSAGE_MUTATION,
+            DataSmsKind.DISAPPEARING_SETTING,
+            DataSmsKind.WEBRTC_SIGNAL,
+        )
     }
 
+    // Literal codes, not SmsManager constants: most of these
+    // constants were added in API 30+ and the values are the
+    // wire contract with the radio either way. Naming them
+    // matters — RESULT_UNKNOWN(32) in Kristin's log was
+    // RESULT_NO_DEFAULT_SMS_APP, which points at the default
+    // SMS app role, not at WebRTC or the carrier.
     private fun resultName(resultCode: Int): String = when (resultCode) {
         SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "RESULT_ERROR_GENERIC_FAILURE"
         SmsManager.RESULT_ERROR_NO_SERVICE -> "RESULT_ERROR_NO_SERVICE"
         SmsManager.RESULT_ERROR_NULL_PDU -> "RESULT_ERROR_NULL_PDU"
         SmsManager.RESULT_ERROR_RADIO_OFF -> "RESULT_ERROR_RADIO_OFF"
+        5 -> "RESULT_ERROR_LIMIT_EXCEEDED"
+        6 -> "RESULT_ERROR_FDN_CHECK_FAILURE"
+        7 -> "RESULT_ERROR_SHORT_CODE_NOT_ALLOWED"
+        8 -> "RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED"
+        9 -> "RESULT_RADIO_NOT_AVAILABLE"
+        10 -> "RESULT_NETWORK_REJECT"
+        11 -> "RESULT_INVALID_ARGUMENTS"
+        12 -> "RESULT_INVALID_STATE"
+        13 -> "RESULT_NO_MEMORY"
+        14 -> "RESULT_INVALID_SMS_FORMAT"
+        15 -> "RESULT_SYSTEM_ERROR"
+        16 -> "RESULT_MODEM_ERROR"
+        17 -> "RESULT_NETWORK_ERROR"
+        18 -> "RESULT_ENCODING_ERROR"
+        19 -> "RESULT_INVALID_SMSC_ADDRESS"
+        20 -> "RESULT_OPERATION_NOT_ALLOWED"
+        21 -> "RESULT_INTERNAL_ERROR"
+        22 -> "RESULT_NO_RESOURCES"
+        23 -> "RESULT_CANCELLED"
+        24 -> "RESULT_REQUEST_NOT_SUPPORTED"
+        25 -> "RESULT_NO_BLUETOOTH_SERVICE"
+        26 -> "RESULT_INVALID_BLUETOOTH_ADDRESS"
+        27 -> "RESULT_BLUETOOTH_DISCONNECTED"
+        28 -> "RESULT_UNEXPECTED_EVENT_STOP_SENDING"
+        29 -> "RESULT_SMS_BLOCKED_DURING_EMERGENCY"
+        30 -> "RESULT_SMS_SEND_RETRY_FAILED"
+        31 -> "RESULT_REMOTE_EXCEPTION"
+        32 -> "RESULT_NO_DEFAULT_SMS_APP"
         else -> "RESULT_UNKNOWN($resultCode)"
     }
 }

@@ -7,6 +7,10 @@
 
 package com.relay.sms.direct
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.domain.settings.DeviceMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -76,11 +80,135 @@ internal fun DirectExtrasManager.ensureFactory(): PeerConnectionFactory? {
     }
 }
 
+/**
+ * Resets the per-attempt diagnostic fields at offer/answer
+ * start and stamps the network the attempt runs on, so a
+ * later network switch does not rewrite what was tried.
+ * The previous attempt's readout survives until this runs,
+ * which is what makes a failed attempt inspectable.
+ */
+internal fun DirectExtrasManager.beginAttemptDiagnostics(canonical: String) {
+    synchronized(lock) {
+        peerStates.getOrPut(canonical) { DirectExtrasManager.PeerState() }.also {
+            it.attemptNetwork = currentNetworkLabel()
+            it.attemptStartedAtMs = System.currentTimeMillis()
+            it.offerSentAtMs = 0L
+            it.offerReceivedAtMs = 0L
+            it.answerSentAtMs = 0L
+            it.answerReceivedAtMs = 0L
+            it.signalResentAtMs = 0L
+            it.localCandidatesSent = null
+            it.gatheredCandidates.clear()
+            it.remoteCandidates = null
+            it.iceState = null
+            it.iceGatheringState = null
+            it.signalingState = null
+            it.connectionState = null
+            it.channelState = null
+            it.selectedPair = null
+            it.lastIceError = null
+            it.lastIceErrorAtMs = 0L
+            it.lastError = null
+            it.lastErrorAtMs = 0L
+        }
+    }
+    publishState(canonical)
+}
+
+/** Mutates one peer's diagnostic fields, then republishes. */
+internal fun DirectExtrasManager.updateDiagnostics(
+    canonical: String,
+    update: (DirectExtrasManager.PeerState) -> Unit,
+) {
+    synchronized(lock) {
+        peerStates.getOrPut(canonical) { DirectExtrasManager.PeerState() }
+            .also(update)
+    }
+    publishState(canonical)
+}
+
+/** Candidate counts/types from a compact signal; no addresses. */
+internal fun DirectExtrasManager.signalCandidateSummary(
+    signal: DirectSignalCodec.Signal,
+): String = DirectExtrasPolicy.candidateSummary(
+    signal.candidates.map {
+        it.type.sdpName to it.address.contains(':')
+    },
+)
+
+/**
+ * Current network label ("Wi-Fi + VPN", "Mobile data", …)
+ * from the active network's transports. ACCESS_NETWORK_STATE
+ * is already declared for linked devices; a missing manager
+ * or permission quirk degrades to "Unknown", never a crash.
+ */
+internal fun DirectExtrasManager.currentNetworkLabel(): String = runCatching {
+    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+        as? ConnectivityManager ?: return "Unknown"
+    val active = manager.activeNetwork ?: return "No network"
+    val capabilities = manager.getNetworkCapabilities(active)
+        ?: return "Unknown"
+    DirectExtrasPolicy.networkLabel(
+        hasNetwork = true,
+        wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+        cellular = capabilities.hasTransport(
+            NetworkCapabilities.TRANSPORT_CELLULAR,
+        ),
+        ethernet = capabilities.hasTransport(
+            NetworkCapabilities.TRANSPORT_ETHERNET,
+        ),
+        vpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+    )
+}.getOrDefault("Unknown")
+
+/**
+ * One-line attempt summary for the error log, so a shared
+ * log names where the attempt stopped (answer arrived or
+ * not, ICE state, candidate shapes, network) without
+ * addresses. The peer address is already in the existing
+ * log lines; this adds none.
+ */
+internal fun DirectExtrasManager.diagnosticSummary(canonical: String): String {
+    val peer = synchronized(lock) { peerStates[canonical] } ?: return ""
+    if (peer.attemptStartedAtMs <= 0L) return ""
+    fun yesNo(ms: Long): String = if (ms > 0L) "yes" else "no"
+    return " role=${if (peer.initiator) "initiator" else "responder"}" +
+        " network=${peer.attemptNetwork ?: "unknown"}" +
+        " offerSent=${yesNo(peer.offerSentAtMs)}" +
+        " offerReceived=${yesNo(peer.offerReceivedAtMs)}" +
+        " answerSent=${yesNo(peer.answerSentAtMs)}" +
+        " answerReceived=${yesNo(peer.answerReceivedAtMs)}" +
+        " localSent=[${peer.localCandidatesSent ?: "none"}]" +
+        " remote=[${peer.remoteCandidates ?: "none"}]" +
+        " ice=${peer.iceState ?: "none"}" +
+        " gathering=${peer.iceGatheringState ?: "none"}" +
+        " signaling=${peer.signalingState ?: "none"}" +
+        " connection=${peer.connectionState ?: "none"}" +
+        " channel=${peer.channelState ?: "none"}" +
+        " pair=${peer.selectedPair ?: "none"}" +
+        " iceError=${peer.lastIceError ?: "none"}"
+}
+
 internal fun DirectExtrasManager.observer(canonical: String): PeerConnection.Observer =
     object : PeerConnection.Observer {
-        override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
+        override fun onSignalingChange(state: PeerConnection.SignalingState?) {
+            updateDiagnostics(canonical) {
+                it.signalingState = state?.name?.lowercase()
+            }
+        }
+
+        override fun onConnectionChange(
+            state: PeerConnection.PeerConnectionState?,
+        ) {
+            updateDiagnostics(canonical) {
+                it.connectionState = state?.name?.lowercase()
+            }
+        }
 
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+            updateDiagnostics(canonical) {
+                it.iceState = state?.name?.lowercase()
+            }
             when (state) {
                 PeerConnection.IceConnectionState.FAILED ->
                     fail(canonical, "ice failed")
@@ -98,13 +226,49 @@ internal fun DirectExtrasManager.observer(canonical: String): PeerConnection.Obs
         override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
 
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
+            updateDiagnostics(canonical) {
+                it.iceGatheringState = state?.name?.lowercase()
+            }
             if (state == PeerConnection.IceGatheringState.COMPLETE) {
                 synchronized(lock) { peerStates[canonical]?.gathering }
                     ?.complete(Unit)
             }
         }
 
-        override fun onIceCandidate(candidate: IceCandidate?) = Unit
+        override fun onIceCandidate(candidate: IceCandidate?) {
+            // Type/family only; the address is never stored.
+            val kind = candidate?.sdp?.let {
+                DirectExtrasPolicy.candidateKindFromSdp(it)
+            } ?: return
+            updateDiagnostics(canonical) { it.gatheredCandidates.add(kind) }
+        }
+
+        override fun onIceCandidateError(
+            event: livekit.org.webrtc.IceCandidateErrorEvent?,
+        ) {
+            // Typically 701 (STUN unreachable). Address/port
+            // are deliberately omitted from the readout.
+            val text = event?.errorText?.take(80).orEmpty()
+            updateDiagnostics(canonical) {
+                it.lastIceError = "code ${event?.errorCode}: $text"
+                it.lastIceErrorAtMs = System.currentTimeMillis()
+            }
+        }
+
+        override fun onSelectedCandidatePairChanged(
+            event: livekit.org.webrtc.CandidatePairChangeEvent?,
+        ) {
+            val local = event?.local?.sdp?.let {
+                DirectExtrasPolicy.candidateKindFromSdp(it)?.first
+            }
+            val remote = event?.remote?.sdp?.let {
+                DirectExtrasPolicy.candidateKindFromSdp(it)?.first
+            }
+            if (local == null || remote == null) return
+            updateDiagnostics(canonical) {
+                it.selectedPair = "$local ↔ $remote"
+            }
+        }
 
         override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) = Unit
 
@@ -134,6 +298,10 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
             override fun onBufferedAmountChange(amount: Long) = Unit
 
             override fun onStateChange() {
+                updateDiagnostics(canonical) {
+                    it.channelState = runCatching { channel.state() }
+                        .getOrNull()?.name?.lowercase()
+                }
                 when (runCatching { channel.state() }.getOrNull()) {
                     DataChannel.State.OPEN -> onChannelOpen(canonical)
                     DataChannel.State.CLOSED -> {
@@ -303,8 +471,376 @@ internal fun DirectExtrasManager.publishState(canonical: String) {
             lastError = peer?.lastError,
             lastErrorAtMs = peer?.lastErrorAtMs ?: 0L,
             retryAfterMs = retryAfter,
+            networkNow = currentNetworkLabel(),
+            attemptRole = peer?.takeIf { it.attemptStartedAtMs > 0L }?.let {
+                if (it.initiator) "Initiator" else "Responder"
+            },
+            attemptNetwork = peer?.attemptNetwork,
+            attemptStartedAtMs = peer?.attemptStartedAtMs ?: 0L,
+            offerSentAtMs = peer?.offerSentAtMs ?: 0L,
+            offerReceivedAtMs = peer?.offerReceivedAtMs ?: 0L,
+            answerSentAtMs = peer?.answerSentAtMs ?: 0L,
+            answerReceivedAtMs = peer?.answerReceivedAtMs ?: 0L,
+            signalResentAtMs = peer?.signalResentAtMs ?: 0L,
+            localCandidatesSent = peer?.localCandidatesSent,
+            localCandidatesGathered = peer?.gatheredCandidates
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { DirectExtrasPolicy.candidateSummary(it) },
+            remoteCandidates = peer?.remoteCandidates,
+            iceState = peer?.iceState,
+            iceGatheringState = peer?.iceGatheringState,
+            signalingState = peer?.signalingState,
+            connectionState = peer?.connectionState,
+            channelState = peer?.channelState,
+            selectedPair = peer?.selectedPair,
+            lastIceError = peer?.lastIceError,
+            lastIceErrorAtMs = peer?.lastIceErrorAtMs ?: 0L,
         )
     }
     statesState.update { it + (canonical to snapshot.first) }
     diagnosticsState.update { it + (canonical to snapshot.second) }
+}
+
+internal fun DirectExtrasManager.maybeAttempt(
+    canonical: String,
+    subId: Int,
+    capable: Boolean?,
+    manual: Boolean = false,
+) {
+    appScope.launch {
+        // Refresh unless already proven capable: a cached
+        // false from before the peer declared support (or
+        // before the prewarm emission) must not stick for
+        // the whole process, or direct never attempts and
+        // extras keep pausing/SMS-ing on a stale verdict.
+        val isCapable = capable == true || refreshCapability(canonical)
+        if (!isCapable) {
+            noteEvent(
+                canonical,
+                if (manual) {
+                    "Manual direct retry refused: peer has not declared direct support"
+                } else {
+                    "No direct attempt: peer has not declared direct support"
+                },
+                error = true,
+            )
+            return@launch
+        }
+        val peer = synchronized(lock) {
+            peerStates.getOrPut(canonical) { DirectExtrasManager.PeerState() }
+        }
+        val due = synchronized(lock) {
+            if (peer.attemptStarting) {
+                false
+            } else if (manual) {
+                DirectExtrasPolicy.manualAttemptDue(
+                    directEnabled = settings.state.value.encryption.directExtras,
+                    peerCapable = true,
+                    state = peer.state,
+                )
+            } else {
+                DirectExtrasPolicy.attemptDue(
+                    directEnabled = settings.state.value.encryption.directExtras,
+                    peerCapable = true,
+                    state = peer.state,
+                    lastAttemptAtMs = peer.lastFailureAtMs,
+                    nowMs = System.currentTimeMillis(),
+                )
+            }
+        }
+        if (!due) {
+            val state = synchronized(lock) { peer.state }
+            when {
+                manual && state == DirectExtrasPolicy.ConnectionState.CONNECTED ->
+                    noteEvent(canonical, "Manual direct retry skipped: already connected")
+                manual && state == DirectExtrasPolicy.ConnectionState.CONNECTING ->
+                    noteEvent(canonical, "Manual direct retry skipped: already connecting")
+                !manual && state == DirectExtrasPolicy.ConnectionState.FAILED ->
+                    noteEvent(
+                        canonical,
+                        "Direct retry waiting for the failure cooldown",
+                        error = true,
+                    )
+            }
+            return@launch
+        }
+        // Claim the start synchronously so rapid taps (or a
+        // route-triggered attempt racing the tap) cannot
+        // send two offers. Released when startOffer returns;
+        // by then the state is CONNECTING/CONNECTED/FAILED.
+        val claimed = synchronized(lock) {
+            if (peer.attemptStarting) {
+                false
+            } else {
+                peer.attemptStarting = true
+                peer.lastExtrasSubId = subId
+                true
+            }
+        }
+        if (!claimed) return@launch
+        try {
+            if (runCatching { blockedRepo.isBlocked(canonical) }.getOrDefault(true)) {
+                noteEvent(canonical, "No direct attempt: peer is blocked", error = true)
+                return@launch
+            }
+            noteEvent(
+                canonical,
+                if (manual) {
+                    "Starting manual direct connection retry"
+                } else {
+                    "Starting direct connection"
+                },
+            )
+            startOffer(canonical, subId)
+        } finally {
+            synchronized(lock) { peer.attemptStarting = false }
+        }
+    }
+}
+
+internal suspend fun DirectExtrasManager.refreshCapability(canonical: String): Boolean {
+    val capable = runCatching {
+        peers.laterCapabilityFlags(canonical).webrtcExtrasCapable
+    }.getOrDefault(false)
+    synchronized(lock) { capableCache[canonical] = capable }
+    return capable
+}
+
+internal suspend fun DirectExtrasManager.startOffer(canonical: String, subId: Int) {
+    val sessionId = random.nextLong()
+    val connection = createConnection(canonical) ?: run {
+        markFailure(canonical, "factory unavailable")
+        return
+    }
+    val peer = synchronized(lock) {
+        peerStates.getOrPut(canonical) { DirectExtrasManager.PeerState() }.also {
+            it.connection = connection
+            it.sessionId = sessionId
+            it.initiator = true
+            it.state = DirectExtrasPolicy.ConnectionState.CONNECTING
+        }
+    }
+    beginAttemptDiagnostics(canonical)
+    publishState(canonical)
+    val channel = runCatching {
+        connection.createDataChannel(
+            DirectExtrasManager.CHANNEL_LABEL,
+            DataChannel.Init().apply {
+                ordered = true
+                protocol = DirectExtrasManager.CHANNEL_PROTOCOL
+            },
+        )
+    }.getOrNull()
+    if (channel == null) {
+        fail(canonical, "data channel create failed")
+        return
+    }
+    synchronized(lock) { peer.channel = channel }
+    observeChannel(canonical, channel)
+    armTimeout(canonical)
+    val offer = createDescription(connection, answer = false)
+    if (offer == null || !setLocal(connection, offer)) {
+        fail(canonical, "offer create failed")
+        return
+    }
+    awaitGathering(canonical)
+    val localSdp = runCatching { connection.localDescription?.description }.getOrNull()
+    val signal = localSdp?.let {
+        DirectSignalCodec.fromSdp(DirectSignalCodec.Kind.OFFER, sessionId, it)
+    }
+    if (signal == null) {
+        fail(canonical, "offer had no usable candidates")
+        return
+    }
+    updateDiagnostics(canonical) {
+        it.localCandidatesSent = signalCandidateSummary(signal)
+    }
+    val payload = DirectSignalCodec.encode(signal)
+    synchronized(lock) {
+        peer.lastSignalPayload = payload
+        peer.lastSignalSubId = subId
+        peer.signalRetryUsed = false
+    }
+    val outcome = sendManager.get().sendWebRtcSignal(
+        canonical,
+        payload,
+        subId,
+    )
+    if (outcome !is com.relay.sms.core.result.Outcome.Success) {
+        fail(canonical, "offer signaling send refused")
+    } else {
+        updateDiagnostics(canonical) {
+            it.offerSentAtMs = System.currentTimeMillis()
+        }
+        noteEvent(canonical, "Direct offer sent by encrypted SMS")
+    }
+}
+
+internal fun DirectExtrasManager.armTimeout(canonical: String) {
+    val job = appScope.launch {
+        delay(DirectExtrasPolicy.CONNECT_TIMEOUT_MS)
+        val stillConnecting = synchronized(lock) {
+            peerStates[canonical]?.state ==
+                DirectExtrasPolicy.ConnectionState.CONNECTING
+        }
+        if (stillConnecting) fail(canonical, "connect timeout")
+    }
+    synchronized(lock) { peerStates[canonical]?.timeoutJob = job }
+}
+
+internal fun DirectExtrasManager.touchIdle(canonical: String) {
+    val job = appScope.launch {
+        delay(DirectExtrasPolicy.IDLE_TEARDOWN_MS)
+        closePeer(canonical, "idle")
+    }
+    synchronized(lock) {
+        peerStates[canonical]?.let {
+            it.idleJob?.cancel()
+            it.idleJob = job
+        }
+    }
+}
+
+internal fun DirectExtrasManager.fail(canonical: String, reason: String) {
+    closePeer(canonical, reason, failed = true)
+}
+
+/**
+ * A signaling fragment was rejected by the radio, so the
+ * offer/answer can never reassemble on the peer. Resend
+ * the same signal once (the rejection repeated on the
+ * first fragment while the second was accepted, Kristin
+ * logs 2026-12-28); a second rejection fails the attempt
+ * now with the real reason instead of waiting out the
+ * connect timeout. A stale verdict arriving after a
+ * later attempt already connected is ignored.
+ */
+internal fun DirectExtrasManager.onSignalSendRejected(address: String, resultName: String) {
+    val canonical = address.canonicalPhone()
+    val retry = synchronized(lock) {
+        val peer = peerStates[canonical] ?: return
+        val due = DirectExtrasPolicy.signalRetryDue(
+            state = peer.state,
+            retryUsed = peer.signalRetryUsed,
+            hasPayload = peer.lastSignalPayload != null,
+        )
+        if (!due) {
+            null
+        } else {
+            peer.signalRetryUsed = true
+            peer.lastSignalPayload to peer.lastSignalSubId
+        }
+    }
+    if (retry == null) {
+        val connecting = synchronized(lock) {
+            peerStates[canonical]?.state ==
+                DirectExtrasPolicy.ConnectionState.CONNECTING
+        }
+        if (connecting) {
+            fail(canonical, "signal SMS rejected by radio ($resultName)")
+        }
+        return
+    }
+    // The rejected fragment never left the phone, so the
+    // peer cannot reassemble the offer/answer. Resend the
+    // same payload once after a short pause (the sibling
+    // fragment is still dispatching through pacing). A
+    // duplicate offer carries the same session id and is
+    // ignored peer-side if the first somehow arrived.
+    noteEvent(
+        canonical,
+        "Direct signal fragment rejected by radio ($resultName); " +
+            "resending the signal once",
+        error = true,
+    )
+    recorder.recordEvent(
+        "direct-signal-retry",
+        "peer=$canonical reason=$resultName",
+    )
+    appScope.launch {
+        delay(DirectExtrasPolicy.SIGNAL_RETRY_DELAY_MS)
+        val stillConnecting = synchronized(lock) {
+            peerStates[canonical]?.state ==
+                DirectExtrasPolicy.ConnectionState.CONNECTING
+        }
+        if (!stillConnecting) return@launch
+        val payload = retry.first ?: return@launch
+        val outcome = sendManager.get().sendWebRtcSignal(
+            canonical,
+            payload,
+            retry.second,
+        )
+        if (outcome !is com.relay.sms.core.result.Outcome.Success) {
+            fail(canonical, "signal SMS resend refused")
+        } else {
+            updateDiagnostics(canonical) {
+                it.signalResentAtMs = System.currentTimeMillis()
+            }
+            noteEvent(canonical, "Direct signal resent by encrypted SMS")
+        }
+    }
+}
+
+internal fun DirectExtrasManager.markFailure(canonical: String, reason: String) {
+    synchronized(lock) {
+        peerStates.getOrPut(canonical) { DirectExtrasManager.PeerState() }.also {
+            it.state = DirectExtrasPolicy.ConnectionState.FAILED
+            it.lastFailureAtMs = System.currentTimeMillis()
+        }
+    }
+    publishState(canonical)
+    noteEvent(canonical, "Direct connection failed: $reason", error = true)
+    recorder.recordEvent(
+        "direct-failed",
+        "peer=$canonical reason=$reason" + diagnosticSummary(canonical),
+    )
+}
+
+internal fun DirectExtrasManager.closeAll(reason: String) {
+    val addresses = synchronized(lock) { peerStates.keys.toList() }
+    addresses.forEach { closePeer(it, reason) }
+}
+
+internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, failed: Boolean = false) {
+    val closing = synchronized(lock) {
+        val peer = peerStates[canonical] ?: return
+        val channel = peer.channel
+        val connection = peer.connection
+        val connectedAt = peer.connectedAtMs
+        peer.channel = null
+        peer.connection = null
+        peer.connectedAtMs = 0L
+        peer.timeoutJob?.cancel()
+        peer.idleJob?.cancel()
+        peer.state = if (failed) {
+            peer.lastFailureAtMs = System.currentTimeMillis()
+            DirectExtrasPolicy.ConnectionState.FAILED
+        } else {
+            DirectExtrasPolicy.ConnectionState.DISCONNECTED
+        }
+        Triple(channel, connection, connectedAt)
+    }
+    if (closing.third > 0L) {
+        smsCounter?.recordDirectConnectedDuration(
+            System.currentTimeMillis() - closing.third,
+        )
+    }
+    runCatching { closing.first?.close() }
+    runCatching { closing.first?.dispose() }
+    runCatching { closing.second?.close() }
+    runCatching { closing.second?.dispose() }
+    publishState(canonical)
+    noteEvent(
+        canonical,
+        if (failed) {
+            "Direct connection failed: $reason"
+        } else {
+            "Direct connection closed: $reason"
+        },
+        error = failed,
+    )
+    recorder.recordEvent(
+        if (failed) "direct-failed" else "direct-closed",
+        "peer=$canonical reason=$reason" + diagnosticSummary(canonical),
+    )
 }

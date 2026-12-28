@@ -656,6 +656,20 @@ private fun AppearanceSectionContent(
                 onCheckedChange = { v -> onUpdate { it.copy(appearance = it.appearance.copy(glassBars = v)) } },
             )
         }
+        // Message effects — keyword celebration overlays in a
+        // conversation (Kristin 2026-12-28). ON by default,
+        // local-only like glass bars above.
+        item {
+            RelaySwitchRow(
+                icon = Icons.Outlined.EmojiEmotions,
+                title = stringResource(R.string.settings_message_effects),
+                subtitle = stringResource(R.string.settings_message_effects_subtitle),
+                checked = appearance.messageEffects,
+                onCheckedChange = { v ->
+                    onUpdate { it.copy(appearance = it.appearance.copy(messageEffects = v)) }
+                },
+            )
+        }
         // 2026-10-29 — taille du texte des messages, cf. [com.relay.sms.ui.theme.MessageTextSize].
         item(onClick = { onOpenTextScalePicker() }) {
             RelaySettingRow(

@@ -120,20 +120,27 @@ import com.relay.sms.sync.client.ClientCallState
 import com.relay.sms.ui.appearance.ChatBackgroundStore
 import com.relay.sms.ui.components.AttachmentKind
 import com.relay.sms.ui.components.AttachmentPickerSheet
+import com.relay.sms.ui.components.BirthdayOverlay
 import com.relay.sms.ui.components.CarrierCooldownBanner
 import com.relay.sms.ui.components.ComposerReplyChip
 import com.relay.sms.ui.components.ContactIntents
 import com.relay.sms.ui.components.DisappearingMessagesDialog
 import com.relay.sms.ui.components.E2eNoticeRow
 import com.relay.sms.ui.components.E2eVerificationSheet
+import com.relay.sms.ui.components.EasterOverlay
 import com.relay.sms.ui.components.EmojiPickerButton
 import com.relay.sms.ui.components.EmojiPickerTab
 import com.relay.sms.ui.components.EmojiPickerTabStore
+import com.relay.sms.ui.components.FathersDayOverlay
+import com.relay.sms.ui.components.FireworksOverlay
 import com.relay.sms.ui.components.GlassBarBackground
 import com.relay.sms.ui.components.GlassBarEdge
+import com.relay.sms.ui.components.GoodMorningOverlay
+import com.relay.sms.ui.components.GoodNightOverlay
 import com.relay.sms.ui.components.MapOpenRequest
 import com.relay.sms.ui.components.MapProviderSheet
 import com.relay.sms.ui.components.MessageSelectionBar
+import com.relay.sms.ui.components.MothersDayOverlay
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelaySnackbarHost
@@ -143,7 +150,9 @@ import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.RescueFailedBanner
 import com.relay.sms.ui.components.ScheduleMenuActions
 import com.relay.sms.ui.components.SearchHighlight
+import com.relay.sms.ui.components.ThanksgivingOverlay
 import com.relay.sms.ui.components.ThreadBackground
+import com.relay.sms.ui.components.ValentineOverlay
 import com.relay.sms.ui.components.disappearingWarningNeeded
 import com.relay.sms.ui.components.groupSenderAvatar
 import com.relay.sms.ui.components.messageOrLeaderMatchesTarget
@@ -163,6 +172,7 @@ import com.relay.sms.ui.screens.vault.shouldLeaveForVaultGate
 import com.relay.sms.ui.security.copyToClipboardSensitive
 import com.relay.sms.ui.theme.BubbleGradient
 import com.relay.sms.ui.theme.ConversationBackground
+import com.relay.sms.ui.theme.LocalMessageEffectsEnabled
 import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
@@ -4309,7 +4319,23 @@ fun ThreadScreen(
                         // Round 45 — the regular-SMS handshake retry,
                         // in the encryption box's expanded area.
                         onRetryE2eProbeViaSms = { viewModel.retryE2eProbeViaSms() },
-                        hasDecryptFailed = state.messages.any { it.decryptFailed },
+                        // Retry rows only while a decrypt failure
+                        // is still the latest from the peer — an
+                        // old failed row in a healthy thread must
+                        // not replace the safety-number tap.
+                        hasDecryptFailed =
+                            com.relay.sms.e2e.DecryptFailureRecoveryPolicy
+                                .showsDetailsRetry(
+                                    newestPlaceholderAtMs = state.messages
+                                        .filter { it.decryptFailed }
+                                        .maxOfOrNull { it.date },
+                                    newestReadableEncryptedAtMs = state.messages
+                                        .filter {
+                                            it.isIncoming && it.encrypted &&
+                                                !it.decryptFailed
+                                        }
+                                        .maxOfOrNull { it.date },
+                                ),
                         // Round 49 — the group encryption row (design
                         // §13): group threads only (1:1 threads use
                         // the peer-state row above). Gap 7 — the state
@@ -4399,6 +4425,11 @@ fun ThreadScreen(
                         },
                         directDiagnosticStatus = state.directDiagnosticStatus
                             .takeIf { !detailsConversation.isGroup },
+                        onRetryDirect = if (detailsConversation.isGroup) {
+                            null
+                        } else {
+                            { viewModel.retryDirectConnection() }
+                        },
                     ),
                     onDismiss = { detailsPanelOpen = false },
                 )
@@ -4766,6 +4797,48 @@ fun ThreadScreen(
                 },
             )
         }
+    }
+
+    // Kristin 2026-12-28 — fireworks when a trigger phrase is sent or
+    // received in this conversation; decorative, touch-transparent.
+    val newestForEffect = state.messages.lastOrNull()
+    if (LocalMessageEffectsEnabled.current) {
+        FireworksOverlay(
+            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
+            body = newestForEffect?.body,
+        )
+        BirthdayOverlay(
+            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
+            body = newestForEffect?.body,
+        )
+        ValentineOverlay(
+            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
+            body = newestForEffect?.body,
+        )
+        GoodMorningOverlay(
+            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
+            body = newestForEffect?.body,
+        )
+        GoodNightOverlay(
+            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
+            body = newestForEffect?.body,
+        )
+        EasterOverlay(
+            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
+            body = newestForEffect?.body,
+        )
+        MothersDayOverlay(
+            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
+            body = newestForEffect?.body,
+        )
+        FathersDayOverlay(
+            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
+            body = newestForEffect?.body,
+        )
+        ThanksgivingOverlay(
+            messageKey = newestForEffect?.let { "$conversationId:${it.id}" },
+            body = newestForEffect?.body,
+        )
     }
 
     ThreadScreenDialogs()

@@ -93,6 +93,26 @@ object DecryptFailureRecoveryPolicy {
     }
 
     /**
+     * Whether Details offers manual Retry encryption beside the
+     * safety number for an ENCRYPTED peer. Only while the newest
+     * decrypt failure is still the latest word from the peer: a
+     * readable encrypted message since it proves the session is
+     * healthy again, so an old undecryptable row in the loaded
+     * window must not turn the encryption box back into a
+     * retry dropdown (Kristin 2026-12-28: healthy encrypted
+     * thread showed both retries + View safety number instead
+     * of tapping straight to the safety number).
+     */
+    fun showsDetailsRetry(
+        newestPlaceholderAtMs: Long?,
+        newestReadableEncryptedAtMs: Long?,
+    ): Boolean {
+        if (newestPlaceholderAtMs == null) return false
+        return newestReadableEncryptedAtMs == null ||
+            newestReadableEncryptedAtMs <= newestPlaceholderAtMs
+    }
+
+    /**
      * Whether an undecryptable [payloadType] becomes a visible
      * placeholder row. Text-shaped payloads only — the same
      * set the kept-ciphertext retry can later restore.

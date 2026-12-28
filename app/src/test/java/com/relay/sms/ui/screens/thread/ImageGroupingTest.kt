@@ -573,4 +573,47 @@ class ImageGroupingTest {
         val bareGroup = computeImageGroups(listOf(bareLeader, msg(4, at(10)))).getValue(3L)
         assertThat(imageGroupCaptionExpandFraction(progress, bareGroup, bareLeader)).isNull()
     }
+
+    @Test
+    fun `encrypted stack attachment is per attachment not per stack`() {
+        // Kristin 2026-12-28: grouped partner photos, top image
+        // blank. A stack mixing an encrypted single-file photo
+        // with a plain (or reassembled HD) photo must still
+        // decrypt the encrypted member — the old all-or-nothing
+        // gate gave the whole stack no overrides and the
+        // encrypted front loaded its ciphertext URI.
+        val encryptedPart = attachment(
+            10,
+            1,
+            mimeType = "image/jpeg",
+            fileName = "relay-media-0123456789abcdef.bin",
+        )
+        val encryptedMember = msg(
+            1,
+            at(10),
+            attachments = listOf(encryptedPart),
+            encrypted = true,
+        )
+        val plainPart = attachment(20, 2)
+        val plainMember = msg(2, at(10), attachments = listOf(plainPart))
+        assertThat(isEncryptedStackAttachment(encryptedMember, encryptedPart)).isTrue()
+        assertThat(isEncryptedStackAttachment(plainMember, plainPart)).isFalse()
+        // A reassembled HD member is encrypted at message level
+        // but its effective file is plaintext: no decrypt.
+        val hdPart = attachment(30, 3, fileName = "0123456789abcdef0123456789abcdef.jpg")
+        val hdMember = msg(3, at(10), attachments = listOf(hdPart), encrypted = true)
+        assertThat(isEncryptedStackAttachment(hdMember, hdPart)).isFalse()
+        // Outgoing encrypted media renders from the plaintext
+        // original, never through the decrypt seam.
+        val outgoing = msg(
+            4,
+            at(10),
+            outgoing = true,
+            attachments = listOf(encryptedPart.copy(id = 40, messageId = 4)),
+            encrypted = true,
+        )
+        assertThat(
+            isEncryptedStackAttachment(outgoing, outgoing.attachments.single()),
+        ).isFalse()
+    }
 }

@@ -312,6 +312,8 @@ class SettingsRepository(
                 // Glass bars default ON: an absent key (every
                 // existing install) reads as glass, not solid.
                 glassBars = p[K.glassBars] ?: true,
+                // Message effects default ON, same absent-key rule.
+                messageEffects = p[K.messageEffects] ?: true,
             ),
             conversations = ConversationSettings(
                 sortMode = enumOr(p, K.sortMode, SortMode.DATE, SortMode::valueOf),
@@ -642,6 +644,7 @@ class SettingsRepository(
         this[K.density] = s.appearance.density.name
         this[K.amoled] = s.appearance.amoledTrueBlack
         this[K.glassBars] = s.appearance.glassBars
+        this[K.messageEffects] = s.appearance.messageEffects
 
         // v1.28.12 — `locale.languageTag` et `locale.firstDayOfWeek` retirés : persistés,
         // relus, jamais consultés. Un `.smsbk` ne les a jamais portées.
@@ -856,6 +859,7 @@ class SettingsRepository(
         val density = stringPreferencesKey("appearance.density")
         val amoled = booleanPreferencesKey("appearance.amoled")
         val glassBars = booleanPreferencesKey("appearance.glassBars")
+        val messageEffects = booleanPreferencesKey("appearance.messageEffects")
 
         /**
          * v1.28.12 (audit S9) — les clés d'une version PRÉCÉDENTE, effacées à chaque écriture.
