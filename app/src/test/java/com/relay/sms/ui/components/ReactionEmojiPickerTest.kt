@@ -22,10 +22,79 @@ import org.junit.jupiter.api.Test
  */
 class ReactionEmojiPickerTest {
 
-    // The set: 484 emojis in titled sections, no more, no duplicates.
+    // The set: 880 emojis in titled sections, no more, no duplicates.
 
-    @Test fun `the picker shows all 484 emojis`() {
-        assertThat(EMOJI_GRID_EMOJIS).hasSize(484)
+    @Test fun `the picker shows all 880 emojis`() {
+        assertThat(EMOJI_GRID_EMOJIS).hasSize(880)
+    }
+
+    @Test fun `face with open mouth is in the smileys and searchable`() {
+        // Kristin 2026-12-28: 😮 was missing from the grid entirely.
+        // Exactly U+1F62E, no variation selector, once, in Smileys.
+        val smileys = EMOJI_SECTIONS.first().emojis
+        assertThat(smileys.count { it == "😮" }).isEqualTo(1)
+        assertThat("😮".codePointCount(0, "😮".length)).isEqualTo(1)
+        assertThat("😮".codePointAt(0)).isEqualTo(0x1F62E)
+        assertThat(emojiMatchesQuery("😮", "open mouth")).isTrue()
+        assertThat(emojiMatchesQuery("😮", "surprised")).isTrue()
+        assertThat(emojiMatchesQuery("😮", "wow")).isTrue()
+    }
+
+    @Test fun `the audit additions are in the picker and searchable`() {
+        // Kristin 2026-12-28 asked to check for other missing basics;
+        // these 55 were the plainly common omissions.
+        assertThat(EMOJI_GRID_EMOJIS).containsAtLeast(
+            "🙂", "😳", "🥺", "😱", "😲", "🤩", "😐", "🙁",
+            "😔", "🤭", "🥲", "🤤", "🤷", "🤦", "🙋", "💁",
+            "🙅", "🙆", "✋", "🤌", "💋", "🐾", "🐺", "🦈",
+            "🐘", "🍞", "🧀", "🍳", "🍻", "🍸", "🍯", "🎵",
+            "🎶", "🥊", "⛳", "🚗", "✈️", "🚀", "🏠", "📞",
+            "📦", "📝", "🔍", "🎆", "🎇", "🌴", "🌳", "🍁",
+            "💐", "➡️", "⬅️", "⬆️", "⬇️", "🔴", "🔵",
+        )
+        assertThat(emojiMatchesQuery("🙂", "slight smile")).isTrue()
+        assertThat(emojiMatchesQuery("🤷", "shrug")).isTrue()
+        assertThat(emojiMatchesQuery("✋", "raised hand")).isTrue()
+        assertThat(emojiMatchesQuery("🚗", "car")).isTrue()
+        assertThat(emojiMatchesQuery("🎆", "fireworks")).isTrue()
+        // Gesture people and hands keep long-press skin tones.
+        assertThat(supportsSkinTones("🤷")).isTrue()
+        assertThat(supportsSkinTones("✋")).isTrue()
+    }
+
+    @Test fun `the second expansion additions are in the picker and searchable`() {
+        // Kristin 2026-12-28, after the first audit: "more added, are
+        // there more missing that are common (outside the ones I chose
+        // to remove)?" 340 more common emojis, every category.
+        assertThat(EMOJI_GRID_EMOJIS).containsAtLeast(
+            "😗", "🤐", "😑", "😶", "🤓", "😕", "😟", "😨",
+            "😰", "😤", "😠", "🤬", "💩", "🤡", "👀", "🧠",
+            "🧒", "🥷", "🤴", "👸", "🧕", "🤰", "🙇", "👂",
+            "👨‍👩‍👦‍👦", "👩‍👧‍👧", "🖐️", "🤘", "🤏", "✍️", "💅",
+            "❤️‍🔥", "🐕", "🐈", "🐎", "🐑", "🦃", "🐊", "🐟",
+            "🍏", "🥒", "🍄", "🥐", "🥚", "🥩", "🥪", "🍵",
+            "🥇", "🥈", "🥉", "🎣", "♟️", "🚙", "🚌", "🚲",
+            "🏍️", "🏖️", "🏥", "🏫", "🔋", "💵", "💳", "🔨",
+            "💊", "🚽", "🧳", "🎒", "👖", "💄", "🌎", "🌅",
+            "🌇", "☁️", "⚡", "💥", "🍂", "▶️", "⏸️", "🔀",
+            "☮️", "✝️", "☪️", "✔️", "🟢", "⚫", "🇷🇺", "🇵🇭",
+        )
+        assertThat(emojiMatchesQuery("🤐", "zipper")).isTrue()
+        assertThat(emojiMatchesQuery("👀", "eyes")).isTrue()
+        assertThat(emojiMatchesQuery("🐕", "dog")).isTrue()
+        assertThat(emojiMatchesQuery("🥇", "gold medal")).isTrue()
+        assertThat(emojiMatchesQuery("🚲", "bike")).isTrue()
+        assertThat(emojiMatchesQuery("🇷🇺", "russia")).isTrue()
+        // New people and hands keep long-press skin tones; the
+        // body parts in Smileys do not offer them.
+        assertThat(supportsSkinTones("🥷")).isTrue()
+        assertThat(supportsSkinTones("🖐️")).isTrue()
+        assertThat(supportsSkinTones("👀")).isFalse()
+        // Every grid emoji is searchable (no keyword orphans either way).
+        EMOJI_GRID_EMOJIS.forEach { emoji ->
+            assertThat(EMOJI_KEYWORDS).containsKey(emoji)
+        }
+        assertThat(EMOJI_KEYWORDS.keys).containsExactlyElementsIn(EMOJI_GRID_EMOJIS)
     }
 
     @Test fun `no emoji appears twice in the picker`() {

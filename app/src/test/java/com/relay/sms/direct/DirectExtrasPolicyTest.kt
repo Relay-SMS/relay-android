@@ -258,4 +258,56 @@ class DirectExtrasPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `network label separates cellular without usable internet`() {
+        // Kristin, 2026-12-28: LTE showing, readout said
+        // "No network", STUN host lookup failed. Each
+        // unusable-cellular case must read as itself.
+        assertEquals(
+            "Mobile data (not the active network)",
+            DirectExtrasPolicy.networkLabel(
+                hasNetwork = true,
+                wifi = false,
+                cellular = true,
+                ethernet = false,
+                vpn = false,
+                active = false,
+            ),
+        )
+        assertEquals(
+            "Mobile data (no internet)",
+            DirectExtrasPolicy.networkLabel(
+                hasNetwork = true,
+                wifi = false,
+                cellular = true,
+                ethernet = false,
+                vpn = false,
+                internet = false,
+                validated = false,
+            ),
+        )
+        assertEquals(
+            "Mobile data (internet not validated)",
+            DirectExtrasPolicy.networkLabel(
+                hasNetwork = true,
+                wifi = false,
+                cellular = true,
+                ethernet = false,
+                vpn = false,
+                validated = false,
+            ),
+        )
+        assertEquals(
+            "Wi-Fi + VPN (internet not validated)",
+            DirectExtrasPolicy.networkLabel(
+                hasNetwork = true,
+                wifi = true,
+                cellular = false,
+                ethernet = false,
+                vpn = true,
+                validated = false,
+            ),
+        )
+    }
 }

@@ -16,14 +16,17 @@ class EasterEffectTest {
     @Test
     fun `all keywords and phrases trigger`() {
         assertThat(easterTrigger("Happy Easter!")).isTrue()
-        assertThat(easterTrigger("Happy Resurrection Day")).isTrue()
-        assertThat(easterTrigger("resurrection day")).isTrue()
-        assertThat(easterTrigger("He is risen")).isTrue()
-        assertThat(easterTrigger("he has risen indeed")).isTrue()
         assertThat(easterTrigger("Easter Sunday")).isTrue()
         assertThat(easterTrigger("easter")).isTrue()
-        assertThat(easterTrigger("risen")).isTrue()
         assertThat(easterTrigger("spring is here")).isTrue()
+    }
+
+    @Test
+    fun `resurrection phrases belong to the separate effect`() {
+        assertThat(easterTrigger("Happy Resurrection Day")).isFalse()
+        assertThat(easterTrigger("He is risen")).isFalse()
+        assertThat(easterTrigger("risen")).isFalse()
+        assertThat(easterTrigger("empty tomb")).isFalse()
     }
 
     @Test

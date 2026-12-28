@@ -53,8 +53,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 67 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(67)
+    fun `total item count is 68 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(68)
     }
 
     @Test
@@ -129,7 +129,7 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `security and privacy holds exactly its twenty rows - encryption moved out`() {
+    fun `security and privacy holds exactly its twenty-one rows - encryption moved out`() {
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.SECURITY_PRIVACY))
             .containsExactly(
                 SettingsItem.SECURITY_APP_LOCK,
@@ -152,6 +152,7 @@ class SettingsSectionsTest {
                 SettingsItem.SECURITY_EMERGENCY_INCLUDE_LOCATION,
                 SettingsItem.SECURITY_BLOCK_UNKNOWN,
                 SettingsItem.SECURITY_MANAGE_BLOCKED,
+                SettingsItem.SECURITY_LOST_PHONE,
                 // Round 74 — the five encryption rows moved to
                 // their own Group 1 section (see the encryption
                 // test below), including SECURITY_ENCRYPTION.

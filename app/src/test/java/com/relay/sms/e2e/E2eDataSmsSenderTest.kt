@@ -387,6 +387,22 @@ class E2eDataSmsSenderTest {
         }
     }
 
+    @Test
+    fun `invalid subscription id means system default like null`() {
+        // The direct-extras offer flattened its nullable
+        // subId to -1 and was rejected with
+        // RESULT_NO_DEFAULT_SMS_APP while null-subId sends
+        // worked (Kristin, 2026-12-28): -1 must normalize
+        // to the default subscription on every API level.
+        assertThat(effectiveSmsSubId(null)).isNull()
+        assertThat(
+            effectiveSmsSubId(
+                android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+            ),
+        ).isNull()
+        assertThat(effectiveSmsSubId(7)).isEqualTo(7)
+    }
+
     private companion object {
         const val ADDRESS = "5551234567"
         const val WIRE_NUMBER = "+15551234567"

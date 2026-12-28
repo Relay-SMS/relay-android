@@ -52,6 +52,7 @@ import java.util.Base64
  * still run and set their flags when it is not, the guard is only recorded once all three
  * individual flags are, and the dedup flag keeps its "only when clean" semantics.
  */
+@Suppress("LargeClass")
 class StartupMigrationsTest {
 
     @TempDir
@@ -294,6 +295,7 @@ class StartupMigrationsTest {
         assertThat(state.first().advanced.stickyCategoryBackfilledV22).isTrue()
         assertThat(state.first().advanced.stickyCategoryBackfilledAutopay).isTrue()
         assertThat(state.first().advanced.stickyCategoryBackfilledTempPin).isTrue()
+        assertThat(state.first().advanced.stickyCategoryBackfilledHomeWarranty).isTrue()
     }
 
     @Test
@@ -306,6 +308,7 @@ class StartupMigrationsTest {
                     stickyCategoryBackfilledV22 = true,
                     stickyCategoryBackfilledAutopay = true,
                     stickyCategoryBackfilledTempPin = true,
+                    stickyCategoryBackfilledHomeWarranty = true,
                 ),
             ),
         )
@@ -389,6 +392,35 @@ class StartupMigrationsTest {
 
         coVerify(exactly = 1) { stickyCategories.backfill() }
         assertThat(state.first().advanced.stickyCategoryBackfilledTempPin).isTrue()
+    }
+
+    /**
+     * Home-warranty follow-up (2026-12-28) — the fifth pass: an
+     * install that already ran the four earlier passes (the fleet
+     * holding the American Home Warranty thread stored Personal)
+     * still runs the backfill once under the new flag, so
+     * Personal-stored threads are re-examined under the
+     * home-warranty pitch pair.
+     */
+    @Test
+    fun backfillFifthPassRunsWhenEarlierPassesDoneAndHomeWarrantyNotDone() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { stickyCategories.backfill() } returns 1
+        val (settings, state) = fakeSettings(
+            AppSettings().copy(
+                advanced = AppSettings().advanced.copy(
+                    stickyCategoryBackfilledV20 = true,
+                    stickyCategoryBackfilledV22 = true,
+                    stickyCategoryBackfilledAutopay = true,
+                    stickyCategoryBackfilledTempPin = true,
+                ),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { stickyCategories.backfill() }
+        assertThat(state.first().advanced.stickyCategoryBackfilledHomeWarranty).isTrue()
     }
 
     /**

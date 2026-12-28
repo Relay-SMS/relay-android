@@ -22,6 +22,8 @@ class ThanksgivingEffectTest {
         assertThat(thanksgivingTrigger("grateful")).isTrue()
         assertThat(thanksgivingTrigger("autumn")).isTrue()
         assertThat(thanksgivingTrigger("fall leaves")).isTrue()
+        assertThat(thanksgivingTrigger("happy fall!")).isTrue()
+        assertThat(thanksgivingTrigger("Happy Autumn")).isTrue()
     }
 
     @Test
@@ -29,6 +31,8 @@ class ThanksgivingEffectTest {
         assertThat(thanksgivingTrigger("thanksgivings")).isFalse()
         assertThat(thanksgivingTrigger("thankfully")).isFalse()
         assertThat(thanksgivingTrigger("autumnal")).isFalse()
+        assertThat(thanksgivingTrigger("fall")).isFalse()
+        assertThat(thanksgivingTrigger("don't fall down")).isFalse()
         assertThat(thanksgivingTrigger("see you tomorrow")).isFalse()
         assertThat(thanksgivingTrigger("")).isFalse()
     }
