@@ -1858,6 +1858,8 @@
     <string name="sticker_send_failed">Couldn\'t send this sticker.</string>
     <string name="settings_glass_bars">Transparent bars</string>
     <string name="settings_glass_bars_subtitle">Feathered header and message bar over the chat background</string>
+    <string name="settings_message_effects">Message effects</string>
+    <string name="settings_message_effects_subtitle">Celebrations like fireworks and balloons for special messages</string>
     <string name="e2e_member_encrypted">Encrypted</string>
     <string name="e2e_member_checking">Checking…</string>
     <string name="e2e_member_not_on_relay">Not on Relay</string>
@@ -2102,6 +2104,8 @@
     <string name="about_help_carrier_step2">Relay pauses only its automatic signals meanwhile — presence, typing and read receipts; your texts and HD media still send, though the carrier may block them</string>
     <string name="about_help_carrier_step3">Carrier-safe mode turns on by itself and turns itself off when texting works again or the cooldown ends; you can also turn it off in Settings → Sending</string>
     <string name="details_sms_counter">SMS segments this cycle: %1$d</string>
+    <string name="details_direct_retry">Retry direct connection</string>
+    <string name="details_direct_retry_hint">Try after changing the network setup, such as both phones on Wi-Fi, both on mobile data, or VPN on or off. One retry sends one encrypted setup offer by SMS.</string>
     <string name="thread_sms_segments_pill">%1$d SMS</string>
     <string name="thread_sms_segments_description">SMS segments this cycle for this conversation: %1$d</string>
     <string name="settings_diagnostics">Diagnostics</string>

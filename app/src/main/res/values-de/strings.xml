@@ -1836,6 +1836,8 @@
     <string name="note_empty_files">Dateien, die in dieser Notiz gespeichert sind, werden hier angezeigt.</string>
     <string name="settings_glass_bars">Transparente Leisten</string>
     <string name="settings_glass_bars_subtitle">Auslaufende Kopf- und Nachrichtenleiste über dem Chat-Hintergrund</string>
+    <string name="settings_message_effects">Nachrichteneffekte</string>
+    <string name="settings_message_effects_subtitle">Feiern wie Feuerwerk und Ballons für besondere Nachrichten</string>
     <string name="e2e_member_encrypted">Verschlüsselt</string>
     <string name="e2e_member_checking">Wird geprüft…</string>
     <string name="e2e_member_not_on_relay">Nicht bei Relay</string>
@@ -2080,6 +2082,8 @@
     <string name="about_help_carrier_step2">Relay pausiert unterdessen nur seine automatischen Signale — Anwesenheit, Tippanzeige und Lesebestätigungen; Ihre Texte und HD-Medien werden weiterhin gesendet, der Anbieter kann sie aber blockieren</string>
     <string name="about_help_carrier_step3">Der Carrier-safe-Modus schaltet sich selbst ein und wieder aus, wenn das Senden funktioniert oder die Pause endet; Sie können ihn auch in Einstellungen → Senden ausschalten</string>
     <string name="details_sms_counter">SMS-Segmente in diesem Zyklus: %1$d</string>
+    <string name="details_direct_retry">Direkte Verbindung erneut versuchen</string>
+    <string name="details_direct_retry_hint">Nach einer Änderung der Netzwerkkonfiguration versuchen, zum Beispiel beide Telefone im WLAN, beide über mobile Daten oder VPN ein- oder ausgeschaltet. Ein Versuch sendet ein verschlüsseltes Einrichtungsangebot per SMS.</string>
     <string name="thread_sms_segments_pill">%1$d SMS</string>
     <string name="thread_sms_segments_description">SMS-Segmente in diesem Zyklus für diese Unterhaltung: %1$d</string>
     <string name="settings_diagnostics">Diagnose</string>

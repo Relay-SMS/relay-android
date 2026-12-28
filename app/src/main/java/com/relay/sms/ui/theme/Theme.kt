@@ -114,6 +114,9 @@ fun RelayTheme(
         // header/composer gradient reads this in
         // `GlassBarBackground`; off = solid bars, no feather.
         LocalGlassBarsEnabled provides appearance.glassBars,
+        // Message effects (Settings → Appearance, local-only):
+        // off = keyword overlays never play in a thread.
+        LocalMessageEffectsEnabled provides appearance.messageEffects,
     ) {
         MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes, content = content)
     }

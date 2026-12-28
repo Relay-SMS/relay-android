@@ -22,7 +22,6 @@ class DirectExtrasPolicyTest {
                 directEnabled = true,
                 smsFallbackEnabled = false,
                 connected = true,
-                peerCapable = true,
             ),
         )
     }
@@ -35,24 +34,55 @@ class DirectExtrasPolicyTest {
                 directEnabled = true,
                 smsFallbackEnabled = false,
                 connected = false,
-                peerCapable = true,
             ),
         )
     }
 
     @Test
-    fun `force enabled fallback and old peers keep sms extras`() {
+    fun `force enabled fallback keeps sms extras and old peers pause`() {
         assertEquals(
             DirectExtrasPolicy.Route.SMS_FALLBACK,
-            DirectExtrasPolicy.route(true, true, connected = false, peerCapable = true),
+            DirectExtrasPolicy.route(true, true, connected = false),
+        )
+        // Old peer + fallback off pauses: direct is
+        // unavailable for that peer, which is what the
+        // toggle governs.
+        assertEquals(
+            DirectExtrasPolicy.Route.PAUSED,
+            DirectExtrasPolicy.route(true, false, connected = false),
         )
         assertEquals(
             DirectExtrasPolicy.Route.SMS_FALLBACK,
-            DirectExtrasPolicy.route(true, false, connected = false, peerCapable = false),
+            DirectExtrasPolicy.route(true, true, connected = false),
         )
         assertEquals(
             DirectExtrasPolicy.Route.SMS_FALLBACK,
-            DirectExtrasPolicy.route(false, false, connected = false, peerCapable = true),
+            DirectExtrasPolicy.route(false, false, connected = false),
+        )
+    }
+
+    @Test
+    fun `unknown capability pauses instead of sms when fallback is off`() {
+        // First extras packet after a process start: the
+        // persisted capability flag has not reached the
+        // in-memory cache yet. Unknown must not read as
+        // "old peer" and spend an SMS the user turned off
+        // (Kristin, 2026-12-28: presence SMS with fallback
+        // disabled and direct not connected).
+        assertEquals(
+            DirectExtrasPolicy.Route.PAUSED,
+            DirectExtrasPolicy.route(true, false, connected = false),
+        )
+        // Force-enabled fallback still sends by SMS while
+        // capability is unknown, and direct-off keeps
+        // today's SMS extras.
+        assertEquals(
+            DirectExtrasPolicy.Route.SMS_FALLBACK,
+            DirectExtrasPolicy.route(true, true, connected = false),
+        )
+        assertEquals(
+            DirectExtrasPolicy.Route.SMS_FALLBACK,
+            DirectExtrasPolicy.route(false, false, connected = false),
         )
     }
 
@@ -79,6 +109,52 @@ class DirectExtrasPolicyTest {
     }
 
     @Test
+    fun `manual retry bypasses cooldown but not live or incapable states`() {
+        assertTrue(
+            DirectExtrasPolicy.manualAttemptDue(
+                true,
+                true,
+                DirectExtrasPolicy.ConnectionState.FAILED,
+            ),
+        )
+        assertTrue(
+            DirectExtrasPolicy.manualAttemptDue(
+                true,
+                true,
+                DirectExtrasPolicy.ConnectionState.DISCONNECTED,
+            ),
+        )
+        assertFalse(
+            DirectExtrasPolicy.manualAttemptDue(
+                true,
+                true,
+                DirectExtrasPolicy.ConnectionState.CONNECTING,
+            ),
+        )
+        assertFalse(
+            DirectExtrasPolicy.manualAttemptDue(
+                true,
+                true,
+                DirectExtrasPolicy.ConnectionState.CONNECTED,
+            ),
+        )
+        assertFalse(
+            DirectExtrasPolicy.manualAttemptDue(
+                false,
+                true,
+                DirectExtrasPolicy.ConnectionState.FAILED,
+            ),
+        )
+        assertFalse(
+            DirectExtrasPolicy.manualAttemptDue(
+                true,
+                false,
+                DirectExtrasPolicy.ConnectionState.FAILED,
+            ),
+        )
+    }
+
+    @Test
     fun `only 1 to 1 extras packets ride direct`() {
         fun packet(type: Byte) = byteArrayOf(0x52, 0x4C, 0x59, 0x48, 1, type, 1)
         assertTrue(DirectExtrasPolicy.isDirectPacket(packet(0x04)))
@@ -86,5 +162,100 @@ class DirectExtrasPolicyTest {
         assertTrue(DirectExtrasPolicy.isDirectPacket(packet(0x07)))
         assertFalse(DirectExtrasPolicy.isDirectPacket(packet(0x05)))
         assertFalse(DirectExtrasPolicy.isDirectPacket(packet(0x0C)))
+    }
+
+    @Test
+    fun `signal resend is once and only while connecting`() {
+        val connecting = DirectExtrasPolicy.ConnectionState.CONNECTING
+        assertTrue(
+            DirectExtrasPolicy.signalRetryDue(connecting, retryUsed = false, hasPayload = true),
+        )
+        assertFalse(
+            DirectExtrasPolicy.signalRetryDue(connecting, retryUsed = true, hasPayload = true),
+        )
+        assertFalse(
+            DirectExtrasPolicy.signalRetryDue(connecting, retryUsed = false, hasPayload = false),
+        )
+        assertFalse(
+            DirectExtrasPolicy.signalRetryDue(
+                DirectExtrasPolicy.ConnectionState.CONNECTED,
+                retryUsed = false,
+                hasPayload = true,
+            ),
+        )
+        assertFalse(
+            DirectExtrasPolicy.signalRetryDue(
+                DirectExtrasPolicy.ConnectionState.FAILED,
+                retryUsed = false,
+                hasPayload = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `candidate summary counts types and families without addresses`() {
+        assertEquals("None", DirectExtrasPolicy.candidateSummary(emptyList()))
+        assertEquals(
+            "3 total: 2 host (1 IPv4, 1 IPv6), 1 srflx (1 IPv4)",
+            DirectExtrasPolicy.candidateSummary(
+                listOf("host" to false, "host" to true, "srflx" to false),
+            ),
+        )
+        // No srflx is the STUN/NAT tell the readout exists for.
+        assertEquals(
+            "1 total: 1 host (1 IPv4)",
+            DirectExtrasPolicy.candidateSummary(listOf("host" to false)),
+        )
+    }
+
+    @Test
+    fun `candidate kind parses type and family from sdp`() {
+        assertEquals(
+            "host" to false,
+            DirectExtrasPolicy.candidateKindFromSdp(
+                "candidate:1 1 udp 2122260223 192.168.1.5 54321 typ host",
+            ),
+        )
+        assertEquals(
+            "srflx" to true,
+            DirectExtrasPolicy.candidateKindFromSdp(
+                "a=candidate:2 1 udp 1686052607 2001:db8::1 54322 typ srflx",
+            ),
+        )
+        assertEquals(null, DirectExtrasPolicy.candidateKindFromSdp("garbage"))
+    }
+
+    @Test
+    fun `network label names transport and vpn`() {
+        assertEquals(
+            "No network",
+            DirectExtrasPolicy.networkLabel(
+                hasNetwork = false,
+                wifi = true,
+                cellular = false,
+                ethernet = false,
+                vpn = false,
+            ),
+        )
+        assertEquals(
+            "Wi-Fi + VPN",
+            DirectExtrasPolicy.networkLabel(
+                hasNetwork = true,
+                wifi = true,
+                cellular = false,
+                ethernet = false,
+                vpn = true,
+            ),
+        )
+        assertEquals(
+            "Mobile data",
+            DirectExtrasPolicy.networkLabel(
+                hasNetwork = true,
+                wifi = false,
+                cellular = true,
+                ethernet = false,
+                vpn = false,
+            ),
+        )
     }
 }

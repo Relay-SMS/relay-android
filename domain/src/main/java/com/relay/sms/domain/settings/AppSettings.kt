@@ -79,6 +79,16 @@ data class Appearance(
      * (`appearance.glassBars`).
      */
     val glassBars: Boolean = true,
+    /**
+     * Message effects — the keyword celebration overlays in a
+     * conversation (fireworks, birthday, valentine, good
+     * morning/night, Easter). ON by default; OFF never plays
+     * them. Local-only like [glassBars]: never synced to a
+     * linked device. Set in Settings → Appearance. Persisted
+     * (`appearance.messageEffects`). The system reduce-motion
+     * switch still suppresses them when this is on.
+     */
+    val messageEffects: Boolean = true,
 )
 
 /**

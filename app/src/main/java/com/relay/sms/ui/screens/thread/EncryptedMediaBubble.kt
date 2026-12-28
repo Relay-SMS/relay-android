@@ -61,6 +61,7 @@ import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.SearchHighlight
 import com.relay.sms.ui.components.groupMessageRowStartPadding
 import com.relay.sms.ui.components.jumpHighlightRing
+import com.relay.sms.ui.components.modeleImage
 import com.relay.sms.ui.components.rememberAttachmentOpener
 import com.relay.sms.ui.screens.notes.extractVideoFrame
 import com.relay.sms.ui.theme.bubbleIncomingColor
@@ -699,24 +700,48 @@ private fun PendingMediaCaption(
 }
 
 /**
- * Decrypted preview overrides for a collapsed stack of received
- * encrypted single-file photos (Kristin 2026-12-27: they stack
- * like the sender's copies now). Null when the stack is not
- * incoming encrypted relay-media — plain/outgoing/HD stacks
- * load from their own files as before. Front + peek photos
- * decrypt to memory; save fetches decrypted bytes on tap, so
- * the stack's save disc never copies ciphertext to the gallery.
+ * Whether one stack attachment is a received encrypted
+ * single-file part whose stored file is ciphertext: it must
+ * render decrypted bytes, never its own URI. Per attachment,
+ * not per stack — a stack can mix one of these with a plain
+ * photo or a reassembled HD photo (whose effective file is
+ * already plaintext), and the old all-or-nothing gate returned
+ * no overrides for such a stack, so the encrypted member
+ * handed its ciphertext URI to Coil and painted the blank
+ * error tile while the plain peek showed (Kristin
+ * 2026-12-28, grouped partner photos, top image blank).
+ */
+internal fun isEncryptedStackAttachment(
+    member: Message,
+    attachment: Attachment,
+): Boolean =
+    member.isIncoming && member.encrypted &&
+        RelayMediaFilename.parse(attachment.fileName) != null
+
+/**
+ * Decrypted preview overrides for a collapsed stack containing
+ * received encrypted single-file photos (Kristin 2026-12-27:
+ * they stack like the sender's copies now). Null when no
+ * member is incoming encrypted relay-media — plain/outgoing/HD
+ * stacks load from their own files as before. In a mixed
+ * stack the plain/HD members keep loading from their own
+ * (plaintext) files through the override model, and only the
+ * encrypted members decrypt to memory. Save fetches decrypted
+ * bytes on tap for encrypted members, so the stack's save
+ * disc never copies ciphertext to the gallery; a failed
+ * decrypt returns empty bytes, which blocks the save path's
+ * stored-file fallback instead of saving ciphertext.
  */
 @Composable
 internal fun rememberEncryptedStackOverrides(
     members: List<Message>,
 ): MediaPreviewOverrides? {
+    val encryptedIds = members.flatMap { member ->
+        member.attachments
+            .filter { isEncryptedStackAttachment(member, it) }
+            .map { it.id }
+    }.toSet()
     val attachments = members.flatMap { it.attachments }
-    val encrypted = members.all { it.isIncoming && it.encrypted } &&
-        attachments.isNotEmpty() &&
-        attachments.all {
-            RelayMediaFilename.parse(it.fileName) != null
-        }
     val context = LocalContext.current
     val resolver = remember(context) {
         EntryPointAccessors.fromApplication(
@@ -725,9 +750,8 @@ internal fun rememberEncryptedStackOverrides(
         ).mediaResolver()
     }
     val models = remember { mutableStateMapOf<Long, Any?>() }
-    val visible = attachments.take(3)
+    val visible = attachments.filter { it.id in encryptedIds }.take(3)
     LaunchedEffect(visible.map { it.id }) {
-        if (!encrypted) return@LaunchedEffect
         for (attachment in visible) {
             if (models.containsKey(attachment.id)) continue
             models[attachment.id] = when (
@@ -738,15 +762,30 @@ internal fun rememberEncryptedStackOverrides(
             }
         }
     }
-    if (!encrypted) return null
-    return remember(resolver, attachments) {
+    if (encryptedIds.isEmpty()) return null
+    return remember(resolver, attachments, encryptedIds) {
         MediaPreviewOverrides(
-            imageModel = { attachment -> models[attachment.id] },
+            imageModel = { attachment ->
+                if (attachment.id in encryptedIds) {
+                    models[attachment.id]
+                } else {
+                    attachment.modeleImage()
+                }
+            },
             onOpen = {},
             saveBytes = { attachment ->
-                when (val res = resolver.decryptToMemory(attachment)) {
-                    is Outcome.Success -> res.value
-                    is Outcome.Failure -> null
+                if (attachment.id in encryptedIds) {
+                    when (val res = resolver.decryptToMemory(attachment)) {
+                        is Outcome.Success -> res.value
+                        // Empty, not null: null lets the save
+                        // path fall back to the stored file,
+                        // which is ciphertext here.
+                        is Outcome.Failure -> ByteArray(0)
+                    }
+                } else {
+                    // Plain/HD member: null falls back to its
+                    // own plaintext file, as without overrides.
+                    null
                 }
             },
         )

@@ -1841,6 +1841,8 @@
     <string name="note_empty_files">Les fichiers enregistrés dans cette note s\'afficheront ici.</string>
     <string name="settings_glass_bars">Barres transparentes</string>
     <string name="settings_glass_bars_subtitle">Barre supérieure et barre de message en dégradé sur le fond de la discussion</string>
+    <string name="settings_message_effects">Effets de messages</string>
+    <string name="settings_message_effects_subtitle">Célébrations comme des feux d\'artifice et des ballons pour les messages spéciaux</string>
     <string name="e2e_member_encrypted">Chiffré</string>
     <string name="e2e_member_checking">Vérification…</string>
     <string name="e2e_member_not_on_relay">Pas sur Relay</string>
@@ -2085,6 +2087,8 @@
     <string name="about_help_carrier_step2">Relay met en pause uniquement ses signaux automatiques — présence, saisie et accusés de lecture — ; vos textes et médias HD s’envoient toujours, mais l’opérateur peut les bloquer</string>
     <string name="about_help_carrier_step3">Le mode Carrier-safe s’active tout seul et se désactive quand les messages refonctionnent ou à la fin de la pause ; vous pouvez aussi le désactiver dans Réglages → Envoi</string>
     <string name="details_sms_counter">Segments SMS pendant ce cycle : %1$d</string>
+    <string name="details_direct_retry">Réessayer la connexion directe</string>
+    <string name="details_direct_retry_hint">Essayez après avoir changé la configuration réseau, par exemple les deux téléphones en Wi-Fi, les deux en données mobiles, ou le VPN activé ou désactivé. Chaque réessai envoie une offre de configuration chiffrée par SMS.</string>
     <string name="thread_sms_segments_pill">%1$d SMS</string>
     <string name="thread_sms_segments_description">Segments SMS pendant ce cycle pour cette conversation : %1$d</string>
     <string name="settings_diagnostics">Diagnostic</string>

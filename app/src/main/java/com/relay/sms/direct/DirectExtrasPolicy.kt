@@ -35,6 +35,9 @@ object DirectExtrasPolicy {
     /** ICE gathering cap before the compact offer/answer is sent. */
     const val GATHER_TIMEOUT_MS: Long = 4_000L
 
+    /** Pause before the one signal resend after a radio rejection. */
+    const val SIGNAL_RETRY_DELAY_MS: Long = 3_000L
+
     enum class Route {
         DIRECT,
         SMS_FALLBACK,
@@ -48,20 +51,31 @@ object DirectExtrasPolicy {
         FAILED,
     }
 
+    /**
+     * Peer capability is tri-state upstream: `null` means the peer's
+     * declared capability has not been loaded yet (the first
+     * extras packet after a process start, before the
+     * persisted peer flags reach the in-memory cache).
+     * Unknown must never read as "old peer": with direct on
+     * and SMS fallback off, an unknown peer pauses exactly
+     * like a capable one, or the first presence/typing/read
+     * packet after every restart silently spends an SMS the
+     * user turned off (Kristin, 2026-12-28: presence 3 with
+     * fallback disabled). A proven old peer pauses too: the
+     * fallback toggle says extras must not spend SMS when
+     * direct is unavailable, and an old peer is exactly
+     * that case (log 2026-12-28: presence SMS to a peer
+     * declaring webrtc extras=false, fallback off). Only
+     * direct-off keeps today's SMS extras, because then the
+     * user has not opted into direct-or-pause at all.
+     */
     fun route(
         directEnabled: Boolean,
         smsFallbackEnabled: Boolean,
         connected: Boolean,
-        peerCapable: Boolean,
     ): Route = when {
         directEnabled && connected -> Route.DIRECT
-        // An old peer cannot receive direct signaling, and a
-        // user who turned direct off has not opted into the
-        // new paused-fallback behavior for that peer. Keep
-        // today's SMS extras in both cases; the force toggle
-        // governs capable peers when direct merely failed or
-        // has not connected yet.
-        !directEnabled || !peerCapable -> Route.SMS_FALLBACK
+        !directEnabled -> Route.SMS_FALLBACK
         smsFallbackEnabled -> Route.SMS_FALLBACK
         else -> Route.PAUSED
     }
@@ -81,6 +95,25 @@ object DirectExtrasPolicy {
     }
 
     /**
+     * Manual Details retry (Kristin, 2026-12-28): one tap
+     * bypasses only the automatic failure cooldown, so she can
+     * try network combinations (both Wi-Fi, both mobile data,
+     * VPN on/off) without waiting 30 minutes. It never
+     * interrupts a live/connecting channel and still requires
+     * direct on plus a peer that declared support; the manager
+     * separately keeps client-mode, carrier-safe, and blocked
+     * guards. Each tap starts at most one offer.
+     */
+    fun manualAttemptDue(
+        directEnabled: Boolean,
+        peerCapable: Boolean,
+        state: ConnectionState,
+    ): Boolean =
+        directEnabled && peerCapable &&
+            state != ConnectionState.CONNECTING &&
+            state != ConnectionState.CONNECTED
+
+    /**
      * Glare rule when both phones offer at once: the smaller
      * unsigned session id wins and its owner stays initiator;
      * the other abandons its offer and answers. Equal ids are
@@ -88,6 +121,87 @@ object DirectExtrasPolicy {
      */
     fun localOfferWins(localSessionId: Long, remoteSessionId: Long): Boolean =
         java.lang.Long.compareUnsigned(localSessionId, remoteSessionId) < 0
+
+    /**
+     * One resend of the same offer/answer payload when a
+     * signaling fragment is rejected by the radio while the
+     * attempt is still connecting (Kristin logs 2026-12-28:
+     * first fragment instantly rejected with
+     * RESULT_NO_DEFAULT_SMS_APP, second fragment accepted;
+     * the offer could never reassemble). Bounded to one:
+     * a second rejection fails the attempt into the normal
+     * cooldown, so a genuinely broken radio/default-app
+     * state cannot drain SMS in a retry loop.
+     */
+    fun signalRetryDue(
+        state: ConnectionState,
+        retryUsed: Boolean,
+        hasPayload: Boolean,
+    ): Boolean =
+        state == ConnectionState.CONNECTING && !retryUsed && hasPayload
+
+    /**
+     * Plain candidate summary for Details diagnostics:
+     * counts by type and address family only, never the
+     * addresses themselves, so a screenshot of the readout
+     * does not hand out either phone's IP. Entries are
+     * (type, isIpv6), e.g. ("srflx", false). A missing
+     * srflx entry is the tell that STUN/NAT gave the phone
+     * no public candidate to offer.
+     */
+    fun candidateSummary(entries: List<Pair<String, Boolean>>): String {
+        if (entries.isEmpty()) return "None"
+        val byType = entries.groupBy { it.first }
+        val parts = byType.entries
+            .sortedBy { it.key }
+            .map { (type, group) ->
+                val ipv4 = group.count { !it.second }
+                val ipv6 = group.count { it.second }
+                val families = listOfNotNull(
+                    if (ipv4 > 0) "$ipv4 IPv4" else null,
+                    if (ipv6 > 0) "$ipv6 IPv6" else null,
+                ).joinToString(", ")
+                "${group.size} $type ($families)"
+            }
+        return "${entries.size} total: ${parts.joinToString(", ")}"
+    }
+
+    /**
+     * (type, isIpv6) from one ICE candidate SDP line, or
+     * null when unparseable. The address itself is read
+     * only to tell IPv4 from IPv6 and is never stored.
+     */
+    fun candidateKindFromSdp(sdp: String): Pair<String, Boolean>? {
+        val parts = sdp.trim().removePrefix("a=").split(Regex("\\s+"))
+        val typIndex = parts.indexOf("typ")
+        if (typIndex < 0 || typIndex + 1 >= parts.size) return null
+        val address = parts.getOrNull(4) ?: return null
+        return parts[typIndex + 1] to address.contains(':')
+    }
+
+    /**
+     * Network label for diagnostics, from transport flags:
+     * "Wi-Fi", "Mobile data", "Wi-Fi + VPN", "No network".
+     * Kristin tries combinations (both Wi-Fi, both mobile
+     * data, VPN on/off), so the readout names the network
+     * at attempt time and the network now.
+     */
+    fun networkLabel(
+        hasNetwork: Boolean,
+        wifi: Boolean,
+        cellular: Boolean,
+        ethernet: Boolean,
+        vpn: Boolean,
+    ): String {
+        if (!hasNetwork) return "No network"
+        val base = when {
+            wifi -> "Wi-Fi"
+            cellular -> "Mobile data"
+            ethernet -> "Ethernet"
+            else -> "Other network"
+        }
+        return if (vpn) "$base + VPN" else base
+    }
 
     /** Only the three 1:1 extras packet types may ride direct. */
     fun isDirectPacket(data: ByteArray): Boolean {
