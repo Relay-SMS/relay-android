@@ -432,6 +432,15 @@ class DirectExtrasManager @Inject constructor(
         factory?.let { return it }
         return synchronized(lock) {
             factory ?: runCatching {
+                // Preflight: the native library looks its JNI glue up by
+                // class name in JNI_OnLoad and aborts the whole process
+                // (uncatchable SIGABRT) if R8 renamed it. Resolve the
+                // names here first so a keep-rule regression degrades to
+                // no direct extras instead of crashing the app. The
+                // string literals are deliberate: R8 does not rewrite
+                // Class.forName names, which is exactly the point.
+                Class.forName("livekit.org.jni_zero.JniZero")
+                Class.forName("livekit.org.webrtc.PeerConnectionFactory")
                 PeerConnectionFactory.initialize(
                     PeerConnectionFactory.InitializationOptions.builder(context)
                         .createInitializationOptions(),

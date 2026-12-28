@@ -237,5 +237,12 @@
 # breaks the data channel in release only. Keep the whole prefixed
 # package (APK size cost only, same shape as the Netty keep above).
 # Release R8 verification is CI-only (the local harness never runs R8).
--keep class livekit.org.webrtc.** { *; }
--dontwarn livekit.org.webrtc.**
+# The SDK also ships livekit.org.jni_zero, the JNI glue its native
+# library looks up by name in JNI_OnLoad. Keeping only webrtc.**
+# let R8 rename jni_zero, FindClass returned null, and the native
+# GetStaticMethodID aborted the process (SIGABRT, java_class == null)
+# on the first 1:1 typing attempt in the release APK, 2026-12-27.
+# Keep every livekit.** package so a future prefixed sibling cannot
+# repeat this.
+-keep class livekit.** { *; }
+-dontwarn livekit.**
