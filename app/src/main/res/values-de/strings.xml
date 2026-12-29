@@ -2121,6 +2121,7 @@
     <string name="diagnostics_direct_title">Direkte Extras</string>
     <string name="diagnostics_direct_setup_segments">SMS-Segmente für direkten Aufbau</string>
     <string name="diagnostics_direct_extras_carried">Direkt übertragene Extras</string>
+    <string name="diagnostics_direct_mutations_carried">Direkt übertragene Bearbeitungen/Löschungen</string>
     <string name="diagnostics_direct_connected_minutes">Minuten direkt verbunden</string>
     <string name="diagnostics_fallback_extras_sms_segments">SMS-Segmente für Ersatz-Extras</string>
     <string name="diagnostics_fallback_extras_suppressed">Statt SMS übersprungene Extras</string>

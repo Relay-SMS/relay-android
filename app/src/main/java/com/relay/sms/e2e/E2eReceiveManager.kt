@@ -233,7 +233,7 @@ class E2eReceiveManager @Inject constructor(
     // [disappearingSettingManager]; Hilt provides the real
     // manager. A null manager drops signals silently.
     private val directExtrasManager: dagger.Lazy<
-        com.relay.sms.direct.DirectExtrasManager
+        com.relay.sms.direct.DirectExtrasManager,
         >? = null,
     // Chunk recovery — the missing-chunk responder rides in
     // [activityDeps] (it was this constructor's 20th parameter;
@@ -945,20 +945,42 @@ class E2eReceiveManager @Inject constructor(
      * may not exist yet (the mutation beat the original AND the
      * thread) — the applier then stores it pending by scope.
      */
+    /**
+     * Edit/delete that arrived over the direct channel:
+     * the DTLS session (fingerprint exchanged inside the
+     * Olm-encrypted signal) is the authentication, and
+     * the same applier runs as for the SMS path, so a
+     * same-revision replay after an ack timeout plus SMS
+     * fallback is idempotent. Returns `true` only when
+     * the mutation decoded and was handed to the
+     * applier, which is what the direct ack claims.
+     */
+    suspend fun onDirectMutation(
+        address: String,
+        plaintext: ByteArray,
+        isDelete: Boolean,
+    ): Boolean = handleReceivedMutation(
+        address,
+        plaintext,
+        isDelete,
+        System.currentTimeMillis(),
+    )
+
     private suspend fun handleReceivedMutation(
         address: String,
         plaintext: ByteArray,
         isDelete: Boolean,
         now: Long,
-    ) {
+    ): Boolean {
         val mutation = E2eMessageMutationCodec.decodeMutationBytes(plaintext, isDelete)
         if (mutation == null) {
             Timber.i("E2E: malformed edit/delete mutation dropped")
-            return
+            return false
         }
         val conversationId = activityDeps.conversationRepo
             ?.findOneToOneConversationId(address)
-        activityDeps.mutationApplier?.get()?.applyReceived(
+        val applier = activityDeps.mutationApplier?.get() ?: return false
+        applier.applyReceived(
             scopeKey = E2eMessageMutationApplier.scopeOneToOne(address),
             senderAddress = address,
             mutation = mutation,
@@ -966,6 +988,7 @@ class E2eReceiveManager @Inject constructor(
             conversationId = conversationId,
             now = now,
         )
+        return true
     }
 
     /**

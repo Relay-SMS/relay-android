@@ -246,13 +246,66 @@ internal fun DirectExtrasManager.observer(canonical: String): PeerConnection.Obs
             when (state) {
                 PeerConnection.IceConnectionState.FAILED ->
                     fail(canonical, "ice failed")
-                PeerConnection.IceConnectionState.DISCONNECTED ->
-                    appScope.launch {
-                        delay(DirectExtrasManager.DISCONNECT_GRACE_MS)
-                        if (!isConnected(canonical)) {
-                            fail(canonical, "ice disconnected")
+                PeerConnection.IceConnectionState.DISCONNECTED -> {
+                    val established = synchronized(lock) {
+                        peerStates[canonical]?.also {
+                            if (it.iceDisconnectedAtMs <= 0L) {
+                                it.iceDisconnectedAtMs =
+                                    System.currentTimeMillis()
+                            }
+                        }?.state ==
+                            DirectExtrasPolicy.ConnectionState.CONNECTED
+                    }
+                    if (established) {
+                        // Keep the peer connection alive:
+                        // minimizing/app-switching can freeze
+                        // the process and starve ICE consent,
+                        // and the same connection often
+                        // recovers when the app returns to
+                        // the foreground — zero SMS, unlike
+                        // any restart or fresh setup, which
+                        // both need a signaling exchange.
+                        // Extras pause meanwhile (route()
+                        // checks the stamp); the return-to-
+                        // thread check replaces it only if
+                        // it stays down. Idle teardown still
+                        // bounds how long it is kept.
+                        noteEvent(
+                            canonical,
+                            "Direct connection interrupted: ice " +
+                                "disconnected (keeping connection " +
+                                "for recovery)",
+                        )
+                    } else {
+                        appScope.launch {
+                            delay(DirectExtrasManager.DISCONNECT_GRACE_MS)
+                            if (!isConnected(canonical)) {
+                                fail(canonical, "ice disconnected")
+                            }
                         }
                     }
+                }
+                PeerConnection.IceConnectionState.CONNECTED,
+                PeerConnection.IceConnectionState.COMPLETED,
+                -> {
+                    val recovered = synchronized(lock) {
+                        peerStates[canonical]?.let {
+                            val was = it.iceDisconnectedAtMs > 0L
+                            it.iceDisconnectedAtMs = 0L
+                            it.recoveryJob?.cancel()
+                            was && it.state ==
+                                DirectExtrasPolicy.ConnectionState.CONNECTED
+                        } ?: false
+                    }
+                    if (recovered) {
+                        noteEvent(
+                            canonical,
+                            "Direct connection recovered without " +
+                                "new setup SMS",
+                        )
+                        onChannelOpen(canonical)
+                    }
+                }
                 else -> Unit
             }
         }
@@ -353,7 +406,12 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                         }
                         when (state) {
                             DirectExtrasPolicy.ConnectionState.CONNECTED ->
-                                closePeer(canonical, "channel closed")
+                                closePeer(
+                                    canonical,
+                                    "channel closed (peer closed Relay " +
+                                        "or the network dropped)",
+                                    failed = true,
+                                )
                             DirectExtrasPolicy.ConnectionState.CONNECTING ->
                                 fail(canonical, "channel closed")
                             else -> Unit
@@ -368,11 +426,57 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                 val bytes = ByteArray(data.remaining()).also { data.get(it) }
                 if (!DirectExtrasPolicy.isDirectPacket(bytes)) return
                 touchIdle(canonical)
-                appScope.launch {
-                    runCatching {
-                        handshakeHandler.get().handleDataSms(canonical, bytes, -1)
-                    }.onFailure {
-                        recorder.record("direct-packet", it)
+                val mutation = DirectMutationCodec.decodeMutation(bytes)
+                val ackOpId = DirectMutationCodec.decodeAck(bytes)
+                when {
+                    mutation != null -> appScope.launch {
+                        // Apply first, ack only on success:
+                        // the ack is the sender's proof it
+                        // can skip the SMS fallback.
+                        val applied = runCatching {
+                            receiveManager?.get()?.onDirectMutation(
+                                canonical,
+                                mutation.payload,
+                                mutation.isDelete,
+                            ) == true
+                        }.getOrDefault(false)
+                        if (applied) {
+                            val replyChannel = synchronized(lock) {
+                                peerStates[canonical]?.channel
+                            }
+                            if (replyChannel != null) {
+                                runCatching {
+                                    replyChannel.send(
+                                        DataChannel.Buffer(
+                                            java.nio.ByteBuffer.wrap(
+                                                DirectMutationCodec
+                                                    .encodeAck(mutation.opId),
+                                            ),
+                                            true,
+                                        ),
+                                    )
+                                }
+                            }
+                            noteEvent(
+                                canonical,
+                                if (mutation.isDelete) {
+                                    "Delete received directly and applied"
+                                } else {
+                                    "Edit received directly and applied"
+                                },
+                            )
+                        }
+                    }
+                    ackOpId != null -> synchronized(lock) {
+                        pendingMutationAcks.remove(ackOpId)
+                    }?.complete(true)
+                    else -> appScope.launch {
+                        runCatching {
+                            handshakeHandler.get()
+                                .handleDataSms(canonical, bytes, -1)
+                        }.onFailure {
+                            recorder.record("direct-packet", it)
+                        }
                     }
                 }
             }
@@ -595,6 +699,7 @@ internal fun DirectExtrasManager.maybeAttempt(
                     state = peer.state,
                     lastAttemptAtMs = peer.lastFailureAtMs,
                     nowMs = System.currentTimeMillis(),
+                    lastAttemptStartedAtMs = peer.lastAttemptStartedAtMs,
                 )
             }
         }
@@ -623,6 +728,7 @@ internal fun DirectExtrasManager.maybeAttempt(
                 false
             } else {
                 peer.attemptStarting = true
+                peer.lastAttemptStartedAtMs = System.currentTimeMillis()
                 peer.lastExtrasSubId = subId
                 true
             }
@@ -753,10 +859,43 @@ internal fun DirectExtrasManager.armTimeout(canonical: String) {
     synchronized(lock) { peerStates[canonical]?.timeoutJob = job }
 }
 
+/**
+ * Return-to-thread check for a kept-alive but ICE-
+ * interrupted connection: if ICE has not recovered
+ * within the grace now the app is foreground, close it
+ * clean (established drop, no cooldown) and start one
+ * fresh setup attempt, bounded by the reconnect spacing
+ * and the usual guards. Recovery inside the window
+ * costs zero SMS.
+ */
+internal fun DirectExtrasManager.armRecoveryCheck(canonical: String, subId: Int?) {
+    val job = appScope.launch {
+        delay(DirectExtrasManager.DISCONNECT_GRACE_MS)
+        val stillInterrupted = synchronized(lock) {
+            peerStates[canonical]?.let {
+                it.state == DirectExtrasPolicy.ConnectionState.CONNECTED &&
+                    it.iceDisconnectedAtMs > 0L
+            } ?: false
+        }
+        if (!stillInterrupted) return@launch
+        closePeer(canonical, "ice disconnected and did not recover", failed = true)
+        val capable = synchronized(lock) { capableCache[canonical] }
+        if (capable != false) {
+            maybeAttempt(canonical, subId, capable)
+        }
+    }
+    synchronized(lock) {
+        peerStates[canonical]?.let {
+            it.recoveryJob?.cancel()
+            it.recoveryJob = job
+        }
+    }
+}
+
 internal fun DirectExtrasManager.touchIdle(canonical: String) {
     val job = appScope.launch {
         delay(DirectExtrasPolicy.IDLE_TEARDOWN_MS)
-        closePeer(canonical, "idle")
+        closePeer(canonical, "idle, no extras for 5 minutes")
     }
     synchronized(lock) {
         peerStates[canonical]?.let {
@@ -878,20 +1017,34 @@ internal fun DirectExtrasManager.closeAll(reason: String) {
 }
 
 internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, failed: Boolean = false) {
+    var establishedDrop = false
     val closing = synchronized(lock) {
         val peer = peerStates[canonical] ?: return
         val channel = peer.channel
         val connection = peer.connection
         val connectedAt = peer.connectedAtMs
+        // A drop after the channel opened is a clean
+        // disconnect, not a setup failure: no cooldown,
+        // so returning to the thread reconnects on its
+        // own instead of needing manual Retry.
+        val isFailure = DirectExtrasPolicy.teardownIsFailure(
+            state = peer.state,
+            connectedAtMs = connectedAt,
+            failed = failed,
+        )
+        establishedDrop = failed && !isFailure
         peer.channel = null
         peer.connection = null
         peer.connectedAtMs = 0L
         peer.timeoutJob?.cancel()
         peer.idleJob?.cancel()
-        peer.state = if (failed) {
+        peer.recoveryJob?.cancel()
+        peer.iceDisconnectedAtMs = 0L
+        peer.state = if (isFailure) {
             peer.lastFailureAtMs = System.currentTimeMillis()
             DirectExtrasPolicy.ConnectionState.FAILED
         } else {
+            if (establishedDrop) peer.lastFailureAtMs = 0L
             DirectExtrasPolicy.ConnectionState.DISCONNECTED
         }
         Triple(channel, connection, connectedAt)
@@ -908,15 +1061,17 @@ internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, fa
     publishState(canonical)
     noteEvent(
         canonical,
-        if (failed) {
-            "Direct connection failed: $reason"
-        } else {
-            "Direct connection closed: $reason"
+        when {
+            establishedDrop ->
+                "Direct connection dropped: $reason " +
+                    "(was connected; reconnects on next thread activity)"
+            failed -> "Direct connection failed: $reason"
+            else -> "Direct connection closed: $reason"
         },
-        error = failed,
+        error = failed && !establishedDrop,
     )
     recorder.recordEvent(
-        if (failed) "direct-failed" else "direct-closed",
+        if (failed && !establishedDrop) "direct-failed" else "direct-closed",
         "peer=$canonical reason=$reason" + diagnosticSummary(canonical),
     )
 }

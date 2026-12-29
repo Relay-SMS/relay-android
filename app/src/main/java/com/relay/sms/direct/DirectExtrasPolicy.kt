@@ -29,6 +29,17 @@ object DirectExtrasPolicy {
     /** How long a warm connection may idle before teardown. */
     const val IDLE_TEARDOWN_MS: Long = 5L * 60L * 1000L
 
+    /**
+     * Minimum spacing between automatic setup attempts.
+     * Every fresh connection spends setup SMS (offer and
+     * answer), so a connection that keeps dropping seconds
+     * after it connects must not re-offer on every extras
+     * packet. Two minutes still lets the normal
+     * minimize-and-return case reconnect on its own: that
+     * attempt starts well after the previous one.
+     */
+    const val RECONNECT_MIN_INTERVAL_MS: Long = 2L * 60L * 1000L
+
     /** Setup must connect inside this window or fall back. */
     const val CONNECT_TIMEOUT_MS: Long = 30_000L
 
@@ -37,6 +48,16 @@ object DirectExtrasPolicy {
 
     /** Pause before the one signal resend after a radio rejection. */
     const val SIGNAL_RETRY_DELAY_MS: Long = 3_000L
+
+    /**
+     * How long an edit/delete sent over direct waits for
+     * the peer's ack before falling back to the encrypted
+     * SMS packet exactly once. Short: the channel is
+     * already connected, so an ack is one round trip;
+     * no ack means the peer build does not speak
+     * mutation-over-direct or the channel is dying.
+     */
+    const val MUTATION_ACK_TIMEOUT_MS: Long = 3_000L
 
     enum class Route {
         DIRECT,
@@ -86,13 +107,40 @@ object DirectExtrasPolicy {
         state: ConnectionState,
         lastAttemptAtMs: Long,
         nowMs: Long,
+        lastAttemptStartedAtMs: Long = 0L,
     ): Boolean {
         if (!directEnabled || !peerCapable) return false
         if (state == ConnectionState.CONNECTING || state == ConnectionState.CONNECTED) {
             return false
         }
-        return lastAttemptAtMs <= 0L || nowMs - lastAttemptAtMs >= ATTEMPT_COOLDOWN_MS
+        val failureCooldownOver = lastAttemptAtMs <= 0L ||
+            nowMs - lastAttemptAtMs >= ATTEMPT_COOLDOWN_MS
+        val spacingOver = lastAttemptStartedAtMs <= 0L ||
+            nowMs - lastAttemptStartedAtMs >= RECONNECT_MIN_INTERVAL_MS
+        return failureCooldownOver && spacingOver
     }
+
+    /**
+     * Whether a teardown counts as a setup failure that
+     * starts the 30-minute cooldown. A channel that had
+     * already connected and then dropped (app minimized
+     * and the OS froze the process, peer closed Relay,
+     * ICE consent lost) is a clean disconnect, not a
+     * failed setup: the setup demonstrably worked, and
+     * treating the drop as a failure left the next
+     * return-to-thread blocked by the cooldown until
+     * Kristin tapped Retry direct by hand (2026-12-28).
+     * Only failures before the channel ever opened cool
+     * down; reconnect churn after established drops is
+     * bounded by [RECONNECT_MIN_INTERVAL_MS] instead.
+     */
+    fun teardownIsFailure(
+        state: ConnectionState,
+        connectedAtMs: Long,
+        failed: Boolean,
+    ): Boolean = failed &&
+        state != ConnectionState.CONNECTED &&
+        connectedAtMs <= 0L
 
     /**
      * Manual Details retry (Kristin, 2026-12-28): one tap
@@ -227,16 +275,21 @@ object DirectExtrasPolicy {
         return withVpn + qualifier
     }
 
-    /** Only the three 1:1 extras packet types may ride direct. */
+    /**
+     * Only 1:1 extras and edit/delete mutation/ack
+     * packets may ride direct. Group forms, profile,
+     * boot-status, and every other handshake packet stay
+     * on their existing SMS paths.
+     */
     fun isDirectPacket(data: ByteArray): Boolean {
         if (data.size < 6) return false
         val magic = byteArrayOf(0x52, 0x4C, 0x59, 0x48)
         if (!data.copyOfRange(0, 4).contentEquals(magic)) return false
         return when (data[5]) {
-            // Typing, presence, read receipt. Group forms,
-            // profile, boot-status, and every other handshake
-            // packet stay on their existing SMS paths.
-            0x04.toByte(), 0x06.toByte(), 0x07.toByte() -> true
+            0x04.toByte(), 0x06.toByte(), 0x07.toByte(),
+            DirectMutationCodec.TYPE_MUTATION,
+            DirectMutationCodec.TYPE_ACK,
+            -> true
             else -> false
         }
     }

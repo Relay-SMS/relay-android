@@ -2151,6 +2151,7 @@
     <string name="diagnostics_direct_title">Extras directos</string>
     <string name="diagnostics_direct_setup_segments">Segmentos SMS de establecimiento directo</string>
     <string name="diagnostics_direct_extras_carried">Extras llevados directamente</string>
+    <string name="diagnostics_direct_mutations_carried">Ediciones/eliminaciones llevadas directamente</string>
     <string name="diagnostics_direct_connected_minutes">Minutos conectado directamente</string>
     <string name="diagnostics_fallback_extras_sms_segments">Segmentos SMS de extras de reserva</string>
     <string name="diagnostics_fallback_extras_suppressed">Extras omitidos en lugar de SMS</string>

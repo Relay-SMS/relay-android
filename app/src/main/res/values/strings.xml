@@ -2143,6 +2143,7 @@
     <string name="diagnostics_direct_title">Direct extras</string>
     <string name="diagnostics_direct_setup_segments">Direct setup SMS segments</string>
     <string name="diagnostics_direct_extras_carried">Extras carried directly</string>
+    <string name="diagnostics_direct_mutations_carried">Edits/deletes carried directly</string>
     <string name="diagnostics_direct_connected_minutes">Direct connected minutes</string>
     <string name="diagnostics_fallback_extras_sms_segments">Fallback extras SMS segments</string>
     <string name="diagnostics_fallback_extras_suppressed">Extras skipped instead of SMS</string>

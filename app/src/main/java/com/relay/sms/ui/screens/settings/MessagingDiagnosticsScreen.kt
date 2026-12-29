@@ -357,6 +357,17 @@ private fun DiagnosticsBreakdownGroup(
         item {
             RelaySettingRow(
                 title = stringResource(
+                    R.string.diagnostics_direct_mutations_carried,
+                ),
+                subtitle = numberFormat.format(
+                    snapshot.directMutationsCarried,
+                ),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(
                     R.string.diagnostics_direct_connected_minutes,
                 ),
                 subtitle = numberFormat.format(snapshot.directConnectedMinutes),

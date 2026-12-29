@@ -471,6 +471,16 @@ class PresenceSender @Inject constructor(
             return false
         }
         val directFast = directExtras?.get()?.isConnected(address) == true
+        if (signal.viewing && !bootAnswer) {
+            // Returning to the thread is real extras
+            // activity even when the presence packet
+            // itself coalesces/suppresses below and never
+            // reaches route(): poke the direct manager so
+            // a cleanly disconnected channel reconnects
+            // without typing or manual Retry, and a live
+            // channel's idle teardown resets.
+            directExtras?.get()?.onExtrasActivity(address, subId)
+        }
         val key = "peer:${address.canonicalPhone()}"
         var incoming = signal
         var cancelledHeldStop = false

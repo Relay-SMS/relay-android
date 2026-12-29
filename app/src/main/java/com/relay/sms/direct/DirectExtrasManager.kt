@@ -67,6 +67,12 @@ class DirectExtrasManager @Inject constructor(
     internal val blockedRepo: BlockedNumberRepository,
     internal val smsCounter: EncryptedSmsCounter?,
     internal val recorder: E2eFailureRecorder,
+    // Applies edit/delete mutations that arrive over
+    // direct through the same applier as the SMS path.
+    // Lazy both ways (the receive manager holds a lazy
+    // reference back here); nullable for hand-built tests.
+    internal val receiveManager:
+    dagger.Lazy<com.relay.sms.e2e.E2eReceiveManager>? = null,
 ) {
     /** Plain diagnostic snapshot for the Details panel bottom. */
     data class DiagnosticStatus(
@@ -120,6 +126,7 @@ class DirectExtrasManager @Inject constructor(
         var sessionId: Long = 0L
         var initiator: Boolean = false
         var lastFailureAtMs: Long = 0L
+        var lastAttemptStartedAtMs: Long = 0L
         var connectedAtMs: Long = 0L
         var lastRoute: DirectExtrasPolicy.Route? = null
         var lastEvent: String = "No direct attempt yet"
@@ -130,6 +137,8 @@ class DirectExtrasManager @Inject constructor(
         var latestRead: ByteArray? = null
         var timeoutJob: Job? = null
         var idleJob: Job? = null
+        var recoveryJob: Job? = null
+        var iceDisconnectedAtMs: Long = 0L
         var gathering: CompletableDeferred<Unit>? = null
 
         // Last offer/answer payload sent for the live attempt,
@@ -165,6 +174,8 @@ class DirectExtrasManager @Inject constructor(
     }
 
     internal val lock = Any()
+    internal val pendingMutationAcks =
+        mutableMapOf<Long, CompletableDeferred<Boolean>>()
     internal val peerStates = mutableMapOf<String, PeerState>()
     internal val capableCache = mutableMapOf<String, Boolean>()
     internal val random = SecureRandom()
@@ -257,7 +268,14 @@ class DirectExtrasManager @Inject constructor(
         val capable = synchronized(lock) { capableCache[canonical] }
         val connected = synchronized(lock) {
             peer.state == DirectExtrasPolicy.ConnectionState.CONNECTED &&
-                peer.channel?.state() == DataChannel.State.OPEN
+                peer.channel?.state() == DataChannel.State.OPEN &&
+                // ICE interrupted (app minimized/frozen,
+                // network blip): the channel object still
+                // reads OPEN but packets blackhole. Pause
+                // and cache instead; the kept-alive
+                // connection either recovers on return
+                // (zero SMS) or is replaced then.
+                peer.iceDisconnectedAtMs <= 0L
         }
         if (connected && encryption.directExtras &&
             settings.state.value.mode != DeviceMode.CLIENT
@@ -324,6 +342,53 @@ class DirectExtrasManager @Inject constructor(
         return diagnosticsState.value[canonical] ?: DiagnosticStatus()
     }
 
+    /**
+     * Real thread activity (returning to the thread and
+     * viewing it) that may not produce an extras packet:
+     * a coalesced or flap-grace-cancelled presence packet
+     * is suppressed before routing, so without this poke
+     * a cleanly disconnected channel stayed down until
+     * the user typed or tapped Retry direct (Kristin,
+     * 2026-12-28). Connected channels just reset their
+     * idle teardown; a clean disconnect starts one
+     * automatic attempt. A failed setup is left to its
+     * cooldown readout and manual Retry.
+     */
+    fun onExtrasActivity(address: String, subId: Int?) {
+        val canonical = address.canonicalPhone()
+        if (canonical.isEmpty()) return
+        val appSettings = settings.state.value
+        if (!appSettings.encryption.directExtras ||
+            appSettings.mode == DeviceMode.CLIENT ||
+            appSettings.sending.carrierSafeMode
+        ) {
+            return
+        }
+        val state = synchronized(lock) { peerStates[canonical]?.state }
+        when (state) {
+            DirectExtrasPolicy.ConnectionState.CONNECTED -> {
+                touchIdle(canonical)
+                // Returned to the thread with ICE still
+                // interrupted: give the kept-alive
+                // connection a short window to recover
+                // now the app is foreground again (zero
+                // SMS); only if it stays down is it
+                // replaced by one fresh setup attempt.
+                val interrupted = synchronized(lock) {
+                    (peerStates[canonical]?.iceDisconnectedAtMs ?: 0L) > 0L
+                }
+                if (interrupted) armRecoveryCheck(canonical, subId)
+            }
+            DirectExtrasPolicy.ConnectionState.DISCONNECTED, null -> {
+                val capable = synchronized(lock) { capableCache[canonical] }
+                if (capable != false) {
+                    maybeAttempt(canonical, subId, capable)
+                }
+            }
+            else -> Unit
+        }
+    }
+
     /** True when [address] currently has an open direct channel. */
     fun isConnected(address: String): Boolean {
         val canonical = address.canonicalPhone()
@@ -332,6 +397,78 @@ class DirectExtrasManager @Inject constructor(
             peer.state == DirectExtrasPolicy.ConnectionState.CONNECTED &&
                 peer.channel?.state() == DataChannel.State.OPEN
         }
+    }
+
+    /**
+     * Sends one edit/delete mutation over the live direct
+     * channel and waits for the peer's ack. `true` only
+     * when the peer acked applying it, so the caller can
+     * skip SMS entirely; `false` (not connected, ICE
+     * interrupted, send refused, or no ack inside
+     * [DirectExtrasPolicy.MUTATION_ACK_TIMEOUT_MS]) means
+     * the caller falls back to the encrypted SMS packet
+     * exactly once. The receiver's same-revision replay
+     * is idempotent, so ack-timeout plus SMS fallback
+     * cannot double-apply. Never starts a connection:
+     * mutations ride a channel that is already up, they
+     * do not spend setup SMS to create one.
+     */
+    @Suppress("ReturnCount")
+    suspend fun sendMutationDirect(
+        address: String,
+        isDelete: Boolean,
+        payload: ByteArray,
+    ): Boolean {
+        val canonical = address.canonicalPhone()
+        if (canonical.isEmpty()) return false
+        val appSettings = settings.state.value
+        if (!appSettings.encryption.directExtras ||
+            appSettings.mode == DeviceMode.CLIENT
+        ) {
+            return false
+        }
+        val channel = synchronized(lock) {
+            val peer = peerStates[canonical] ?: return false
+            if (peer.state != DirectExtrasPolicy.ConnectionState.CONNECTED ||
+                peer.iceDisconnectedAtMs > 0L
+            ) {
+                return false
+            }
+            peer.channel
+        } ?: return false
+        val opId = random.nextLong()
+        val ack = CompletableDeferred<Boolean>()
+        synchronized(lock) { pendingMutationAcks[opId] = ack }
+        val packet = runCatching {
+            DirectMutationCodec.encodeMutation(opId, isDelete, payload)
+        }.getOrNull()
+        if (packet == null || !sendOnChannel(channel, packet)) {
+            synchronized(lock) { pendingMutationAcks.remove(opId) }
+            return false
+        }
+        touchIdle(canonical)
+        val acked = kotlinx.coroutines.withTimeoutOrNull(
+            DirectExtrasPolicy.MUTATION_ACK_TIMEOUT_MS,
+        ) { ack.await() } == true
+        synchronized(lock) { pendingMutationAcks.remove(opId) }
+        if (acked) {
+            smsCounter?.recordDirectMutationCarried()
+            noteEvent(
+                canonical,
+                if (isDelete) {
+                    "Delete carried directly, peer acked"
+                } else {
+                    "Edit carried directly, peer acked"
+                },
+            )
+        } else {
+            noteEvent(
+                canonical,
+                "Direct edit/delete not acked; falling back to SMS once",
+                error = true,
+            )
+        }
+        return acked
     }
 
     /**
@@ -581,6 +718,10 @@ class DirectExtrasManager @Inject constructor(
             val peer = peerStates[canonical] ?: return
             peer.state = DirectExtrasPolicy.ConnectionState.CONNECTED
             peer.connectedAtMs = System.currentTimeMillis()
+            // A working setup clears any older failure
+            // cooldown; only a later pre-connect failure
+            // starts a new one.
+            peer.lastFailureAtMs = 0L
             peer.timeoutJob?.cancel()
             listOfNotNull(peer.latestPresence, peer.latestRead)
         }

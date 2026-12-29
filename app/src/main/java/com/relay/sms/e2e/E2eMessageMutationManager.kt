@@ -69,6 +69,12 @@ class E2eMessageMutationManager @Inject constructor(
     // with a null default so hand-constructed manager tests
     // keep compiling; Hilt always provides the real DAO.
     private val attachmentDao: AttachmentDao? = null,
+    // Direct channel first when already connected
+    // (Kristin, 2026-12-28): acked delivery spends no
+    // SMS; no ack falls back to the encrypted SMS packet
+    // exactly once. Lazy + nullable for hand-built tests.
+    private val directExtras:
+    dagger.Lazy<com.relay.sms.direct.DirectExtrasManager>? = null,
 ) {
 
     /**
@@ -279,6 +285,23 @@ class E2eMessageMutationManager @Inject constructor(
         val compactBinary = (decision as E2eSendGate.Decision.Encrypted)
             .compactBinaryCapable
         val payload = mutationPayload(e2eId, revision, isDelete, newBody, now, compactBinary)
+        // Direct first when the channel is already up:
+        // the peer acks applying it, and only then is
+        // the mutation claimed dispatched (stronger than
+        // today's SMS-dispatch claim). No ack inside the
+        // bounded wait — old direct build, dying channel
+        // — falls back to the encrypted SMS packet below
+        // exactly once; the receiver's same-revision
+        // replay makes a late direct apply plus this SMS
+        // idempotent. Groups keep the SMS path.
+        val directAcked = runCatching {
+            directExtras?.get()?.sendMutationDirect(
+                row.address,
+                isDelete,
+                payload,
+            ) == true
+        }.getOrDefault(false)
+        if (directAcked) return Outcome.Success(Unit)
         return sendManager.sendMessageMutationBytes(
             address = row.address,
             mutationJson = payload,

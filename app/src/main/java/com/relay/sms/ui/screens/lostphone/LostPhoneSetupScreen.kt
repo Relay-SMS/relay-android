@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,7 +24,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -58,12 +56,15 @@ import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.lostphone.LostPhoneLocationAccess
 import com.relay.sms.lostphone.LostPhoneManager
 import com.relay.sms.system.settings.ouvrirLaFicheDeLApplication
+import com.relay.sms.ui.components.RelayHint
 import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelayProViewOnlyNotice
+import com.relay.sms.ui.components.RelaySectionLabel
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.rememberPermissionLocalisation
 import com.relay.sms.ui.screens.license.rememberIsPro
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -193,7 +194,10 @@ fun LostPhoneSetupScreen(
                 title = { Text(stringResource(R.string.settings_lost_phone_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
                     }
                 },
             )
@@ -205,11 +209,13 @@ fun LostPhoneSetupScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(bottom = 32.dp),
         ) {
             Text(
                 text = stringResource(R.string.lost_phone_desc),
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 16.dp),
             )
             Spacer(Modifier.height(16.dp))
 
@@ -226,6 +232,8 @@ fun LostPhoneSetupScreen(
                 Text(
                     text = stringResource(R.string.lost_phone_client_mode),
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 32.dp),
                 )
                 Spacer(Modifier.height(16.dp))
             }
@@ -247,14 +255,8 @@ fun LostPhoneSetupScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
-
-            Text(
-                text = stringResource(R.string.lost_phone_phrase_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
+            RelaySectionLabel(text = stringResource(R.string.lost_phone_phrase_title))
+            RelayHint(
                 text = stringResource(
                     if (state.phraseSet) {
                         R.string.lost_phone_phrase_set
@@ -262,42 +264,35 @@ fun LostPhoneSetupScreen(
                         R.string.lost_phone_phrase_none
                     },
                 ),
-                style = MaterialTheme.typography.bodyMedium,
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.lost_phone_phrase_guidance),
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            RelayHint(text = stringResource(R.string.lost_phone_phrase_guidance))
             Spacer(Modifier.height(12.dp))
 
             if (editingPhrase || !state.phraseSet) {
-                OutlinedTextField(
+                RelayTextField(
                     value = phrase,
                     onValueChange = {
                         phrase = it
                         phraseError = null
                     },
-                    label = { Text(stringResource(R.string.lost_phone_phrase_hint)) },
+                    placeholder = stringResource(R.string.lost_phone_phrase_hint),
                     enabled = canEdit,
-                    singleLine = false,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                RelayTextField(
                     value = phraseConfirm,
                     onValueChange = {
                         phraseConfirm = it
                         phraseError = null
                     },
-                    label = { Text(stringResource(R.string.lost_phone_phrase_confirm_hint)) },
+                    placeholder = stringResource(R.string.lost_phone_phrase_confirm_hint),
                     enabled = canEdit,
-                    singleLine = false,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth(),
                 )
                 phraseError?.let { error ->
                     Spacer(Modifier.height(8.dp))
@@ -305,6 +300,7 @@ fun LostPhoneSetupScreen(
                         text = stringResource(error),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 32.dp),
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -317,6 +313,7 @@ fun LostPhoneSetupScreen(
                         phraseError = null
                     },
                     enabled = canEdit,
+                    modifier = Modifier.padding(start = 16.dp),
                 )
                 Spacer(Modifier.height(8.dp))
                 RelayPrimaryButton(
@@ -345,27 +342,25 @@ fun LostPhoneSetupScreen(
                         }
                     },
                     enabled = canEdit,
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
             } else {
                 RelayPrimaryButton(
                     text = stringResource(R.string.lost_phone_change_phrase),
                     onClick = { editingPhrase = true },
                     enabled = canEdit,
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 Spacer(Modifier.height(8.dp))
                 RelayTextButton(
                     text = stringResource(R.string.lost_phone_remove_phrase),
                     onClick = { viewModel.removePhrase() },
                     enabled = canEdit,
+                    modifier = Modifier.padding(start = 16.dp),
                 )
             }
-            Spacer(Modifier.height(24.dp))
 
-            Text(
-                text = stringResource(R.string.lost_phone_location_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Spacer(Modifier.height(8.dp))
+            RelaySectionLabel(text = stringResource(R.string.lost_phone_location_title))
             RelaySettingsGroup {
                 item {
                     RelaySettingRow(
@@ -394,6 +389,7 @@ fun LostPhoneSetupScreen(
                     text = stringResource(R.string.lost_phone_location_allow),
                     onClick = { localisation.demander() },
                     enabled = canEdit,
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 LostPhoneLocationAccess.PRECISE_WHILE_IN_USE -> {
                     RelayPrimaryButton(
@@ -407,19 +403,21 @@ fun LostPhoneSetupScreen(
                                 ?: ouvrirLaFicheDeLApplication(context)
                         },
                         enabled = canEdit,
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     Spacer(Modifier.height(8.dp))
                     RelayTextButton(
                         text = stringResource(R.string.lost_phone_location_open_settings),
                         onClick = { ouvrirLaFicheDeLApplication(context) },
                         enabled = canEdit,
+                        modifier = Modifier.padding(start = 16.dp),
                     )
                 }
                 LostPhoneLocationAccess.PRECISE_BACKGROUND -> Unit
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
 
-            Text(
+            RelayHint(
                 text = if (state.lastTriggeredAtMs > 0L) {
                     stringResource(
                         R.string.lost_phone_last_triggered,
@@ -432,13 +430,8 @@ fun LostPhoneSetupScreen(
                 } else {
                     stringResource(R.string.lost_phone_never_triggered)
                 },
-                style = MaterialTheme.typography.bodyMedium,
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.lost_phone_rate_note),
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            RelayHint(text = stringResource(R.string.lost_phone_rate_note))
         }
     }
 }
