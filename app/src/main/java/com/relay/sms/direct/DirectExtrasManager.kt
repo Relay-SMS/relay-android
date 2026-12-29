@@ -116,6 +116,12 @@ class DirectExtrasManager @Inject constructor(
         val selectedPair: String? = null,
         val lastIceError: String? = null,
         val lastIceErrorAtMs: Long = 0L,
+        // Lifetime of the last established connection and
+        // the short-lived-drop streak driving the
+        // automatic reconnect backoff, so churn reads as
+        // numbers instead of a Diagnostics total.
+        val lastConnectionLifetimeMs: Long = 0L,
+        val unstableStreak: Int = 0,
     )
 
     internal class PeerState {
@@ -171,12 +177,40 @@ class DirectExtrasManager @Inject constructor(
         var selectedPair: String? = null
         var lastIceError: String? = null
         var lastIceErrorAtMs: Long = 0L
+        var unstableStreak: Int = 0
+        var lastAnswerStartedAtMs: Long = 0L
+        var lastConnectionLifetimeMs: Long = 0L
+
+        // Inbound data-channel packets only; outbound is
+        // stamped separately so the advanced log can tell
+        // "peer went silent" from "we stopped sending".
+        var lastPacketAtMs: Long = 0L
+        var lastOutboundPacketAtMs: Long = 0L
+
+        // Advanced-log diagnosis of ~30s consent loss
+        // (Kristin, 2026-12-29): network/app state at
+        // attempt and at connect, to compare against the
+        // values at drop; ICE transition timeline; how
+        // long the last ICE interruption lasted; and a
+        // throttle stamp so backoff-suppressed entries
+        // cannot flood the log.
+        var attemptAppState: String? = null
+        var connectedNetwork: String? = null
+        var connectedAppState: String? = null
+        val iceTransitions = mutableListOf<String>()
+        var lastIceDisconnectedMs: Long = 0L
+        var lastBackoffLogAtMs: Long = 0L
+        var lastBackoffLogKey: String? = null
     }
 
     internal val lock = Any()
     internal val pendingMutationAcks =
         mutableMapOf<Long, CompletableDeferred<Boolean>>()
     internal val peerStates = mutableMapOf<String, PeerState>()
+
+    // Automatic offer starts across peers, for the global
+    // hourly budget; pruned on each check.
+    internal val automaticAttemptStartsMs = mutableListOf<Long>()
     internal val capableCache = mutableMapOf<String, Boolean>()
     internal val random = SecureRandom()
 
@@ -282,6 +316,7 @@ class DirectExtrasManager @Inject constructor(
         ) {
             val channel = synchronized(lock) { peer.channel }
             if (channel != null && sendOnChannel(channel, packet)) {
+                stampOutboundPacket(canonical)
                 smsCounter?.recordDirectExtraCarried()
                 touchIdle(canonical)
                 noteRoute(canonical, DirectExtrasPolicy.Route.DIRECT, "Extra sent directly")
@@ -446,6 +481,7 @@ class DirectExtrasManager @Inject constructor(
             synchronized(lock) { pendingMutationAcks.remove(opId) }
             return false
         }
+        stampOutboundPacket(canonical)
         touchIdle(canonical)
         val acked = kotlinx.coroutines.withTimeoutOrNull(
             DirectExtrasPolicy.MUTATION_ACK_TIMEOUT_MS,
@@ -594,6 +630,30 @@ class DirectExtrasManager @Inject constructor(
                 }
             }
         }
+        // Answers spend setup SMS too and previously had
+        // no bound. Refuse a too-soon repeat offer instead
+        // of answering into churn; the initiator's own
+        // backoff normally prevents this, so a refusal
+        // here means a manual/old-build peer is cycling.
+        val answerDue = synchronized(lock) {
+            DirectExtrasPolicy.answerDue(
+                peerStates[canonical]?.lastAnswerStartedAtMs ?: 0L,
+                System.currentTimeMillis(),
+            )
+        }
+        if (!answerDue) {
+            recorder.recordEvent(
+                "direct-answer-suppressed",
+                "reason=answer-spacing" + diagnosticSummary(canonical),
+            )
+            noteEvent(
+                canonical,
+                "Direct offer received but not answered: " +
+                    "answer spacing bound (setup SMS protection)",
+                error = true,
+            )
+            return
+        }
         val connection = createConnection(canonical) ?: run {
             markFailure(canonical, "factory unavailable")
             return
@@ -604,6 +664,14 @@ class DirectExtrasManager @Inject constructor(
                 it.sessionId = signal.sessionId
                 it.initiator = false
                 it.state = DirectExtrasPolicy.ConnectionState.CONNECTING
+                // Stamp the attempt clock on answering too:
+                // without it, a drop after an answered
+                // session left this phone free to offer
+                // immediately while the peer also
+                // re-offered, spending glare signals.
+                val now = System.currentTimeMillis()
+                it.lastAttemptStartedAtMs = now
+                it.lastAnswerStartedAtMs = now
             }
         }
         beginAttemptDiagnostics(canonical)
@@ -713,11 +781,19 @@ class DirectExtrasManager @Inject constructor(
         }
     }
 
-    internal fun onChannelOpen(canonical: String) {
+    internal fun onChannelOpen(canonical: String, recovered: Boolean = false) {
         val resync = synchronized(lock) {
             val peer = peerStates[canonical] ?: return
             peer.state = DirectExtrasPolicy.ConnectionState.CONNECTED
-            peer.connectedAtMs = System.currentTimeMillis()
+            // Keep the original connect stamp across an
+            // ICE interruption/recovery, or lifetime and
+            // the unstable-streak math read the recovery
+            // as a brand-new connection.
+            if (peer.connectedAtMs <= 0L) {
+                peer.connectedAtMs = System.currentTimeMillis()
+                peer.connectedNetwork = currentNetworkLabel()
+                peer.connectedAppState = appForegroundLabel()
+            }
             // A working setup clears any older failure
             // cooldown; only a later pre-connect failure
             // starts a new one.
@@ -728,13 +804,18 @@ class DirectExtrasManager @Inject constructor(
         publishState(canonical)
         noteEvent(canonical, "Direct connection succeeded")
         recorder.recordEvent(
-            "direct-connected",
-            "peer=$canonical" + diagnosticSummary(canonical),
+            if (recovered) "direct-recovered" else "direct-connected",
+            "reason=" + if (recovered) {
+                "ice-recovered-zero-sms"
+            } else {
+                "channel-open"
+            } + diagnosticSummary(canonical),
         )
         val channel = synchronized(lock) { peerStates[canonical]?.channel }
         if (channel != null) {
             resync.forEach { packet ->
                 if (sendOnChannel(channel, packet)) {
+                    stampOutboundPacket(canonical)
                     smsCounter?.recordDirectExtraCarried()
                 }
             }

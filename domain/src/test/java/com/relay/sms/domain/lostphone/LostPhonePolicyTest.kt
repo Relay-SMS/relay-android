@@ -111,6 +111,27 @@ class LostPhonePolicyTest {
     }
 
     @Test
+    fun `attempt outcome names the blocking gate`() {
+        val now = 1_000_000_000L
+        fun outcome(
+            enabled: Boolean = true,
+            isPro: Boolean = true,
+            isClientMode: Boolean = false,
+            past: List<Long> = emptyList(),
+        ) = LostPhonePolicy.attemptOutcome(enabled, isPro, isClientMode, past, now)
+
+        assertThat(outcome()).isEqualTo(LostPhonePolicy.AttemptOutcome.REPLIED)
+        assertThat(outcome(enabled = false))
+            .isEqualTo(LostPhonePolicy.AttemptOutcome.DISABLED)
+        assertThat(outcome(isPro = false))
+            .isEqualTo(LostPhonePolicy.AttemptOutcome.NOT_PRO)
+        assertThat(outcome(isClientMode = true))
+            .isEqualTo(LostPhonePolicy.AttemptOutcome.CLIENT_MODE)
+        assertThat(outcome(past = listOf(now - 1_000)))
+            .isEqualTo(LostPhonePolicy.AttemptOutcome.RATE_LIMITED)
+    }
+
+    @Test
     fun `reply format fresh fix fits one segment`() {
         val now = 1_000_000_000L
         val text = LostPhoneReply.format(

@@ -10,6 +10,10 @@ package com.relay.sms.direct
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Process
+import android.os.SystemClock
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.domain.settings.DeviceMode
 import kotlinx.coroutines.CompletableDeferred
@@ -91,6 +95,11 @@ internal fun DirectExtrasManager.beginAttemptDiagnostics(canonical: String) {
     synchronized(lock) {
         peerStates.getOrPut(canonical) { DirectExtrasManager.PeerState() }.also {
             it.attemptNetwork = currentNetworkLabel()
+            it.attemptAppState = appForegroundLabel()
+            it.connectedNetwork = null
+            it.connectedAppState = null
+            it.iceTransitions.clear()
+            it.lastIceDisconnectedMs = 0L
             it.attemptStartedAtMs = System.currentTimeMillis()
             it.offerSentAtMs = 0L
             it.offerReceivedAtMs = 0L
@@ -196,18 +205,89 @@ private fun networkLabelFor(
 )
 
 /**
- * One-line attempt summary for the error log, so a shared
- * log names where the attempt stopped (answer arrived or
- * not, ICE state, candidate shapes, network) without
- * addresses. The peer address is already in the existing
- * log lines; this adds none.
+ * "foreground"/"background" for the advanced log: a
+ * consent loss while backgrounded points at process
+ * freeze/kill, one in the foreground at the path/VPN.
+ */
+internal fun DirectExtrasManager.appForegroundLabel(): String = runCatching {
+    if (ProcessLifecycleOwner.get().lifecycle.currentState
+            .isAtLeast(Lifecycle.State.STARTED)
+    ) {
+        "foreground"
+    } else {
+        "background"
+    }
+}.getOrDefault("unknown")
+
+/**
+ * Seconds since this process started. A small value on
+ * a drop entry means the process restarted around the
+ * connection, which no in-process state can survive.
+ */
+internal fun DirectExtrasManager.processAgeSec(): Long = runCatching {
+    maxOf(
+        0L,
+        (
+            SystemClock.elapsedRealtime() -
+                Process.getStartElapsedRealtime()
+            ) / 1000L,
+    )
+}.getOrDefault(-1L)
+
+/** Stamps an outbound data-channel packet for the log. */
+internal fun DirectExtrasManager.stampOutboundPacket(canonical: String) {
+    synchronized(lock) {
+        peerStates[canonical]?.lastOutboundPacketAtMs =
+            System.currentTimeMillis()
+    }
+}
+
+/**
+ * One-line attempt summary for the advanced log, so a
+ * shared log names where the attempt stopped and why a
+ * connection dropped (lifetime, ICE timeline, network
+ * and app state at attempt/connect/drop, last packet
+ * ages both ways, process age, backoff) without phone
+ * numbers or IP addresses: candidate lines are
+ * counts/types only and no peer address is included.
  */
 internal fun DirectExtrasManager.diagnosticSummary(canonical: String): String {
     val peer = synchronized(lock) { peerStates[canonical] } ?: return ""
     if (peer.attemptStartedAtMs <= 0L) return ""
+    val now = System.currentTimeMillis()
     fun yesNo(ms: Long): String = if (ms > 0L) "yes" else "no"
+    fun age(stampMs: Long): String =
+        DirectExtrasPolicy.ageSec(now, stampMs)?.toString() ?: "none"
+    val retryInSec = when {
+        peer.state ==
+            DirectExtrasPolicy.ConnectionState.FAILED &&
+            peer.lastFailureAtMs > 0L -> maxOf(
+            0L,
+            (
+                peer.lastFailureAtMs +
+                    DirectExtrasPolicy.ATTEMPT_COOLDOWN_MS - now
+                ) / 1000L,
+        )
+        peer.lastAttemptStartedAtMs > 0L -> maxOf(
+            0L,
+            (
+                peer.lastAttemptStartedAtMs +
+                    DirectExtrasPolicy.unstableBackoffMs(
+                        peer.unstableStreak,
+                    ) - now
+                ) / 1000L,
+        )
+        else -> 0L
+    }
     return " role=${if (peer.initiator) "initiator" else "responder"}" +
-        " network=${peer.attemptNetwork ?: "unknown"}" +
+        " networkAtAttempt=${peer.attemptNetwork ?: "unknown"}" +
+        " networkAtConnect=${peer.connectedNetwork ?: "none"}" +
+        " networkNow=${currentNetworkLabel()}" +
+        " appAtAttempt=${peer.attemptAppState ?: "unknown"}" +
+        " appAtConnect=${peer.connectedAppState ?: "none"}" +
+        " appNow=${appForegroundLabel()}" +
+        " processAgeSec=${processAgeSec()}" +
+        " attemptAgeSec=${age(peer.attemptStartedAtMs)}" +
         " offerSent=${yesNo(peer.offerSentAtMs)}" +
         " offerReceived=${yesNo(peer.offerReceivedAtMs)}" +
         " answerSent=${yesNo(peer.answerSentAtMs)}" +
@@ -215,12 +295,29 @@ internal fun DirectExtrasManager.diagnosticSummary(canonical: String): String {
         " localSent=[${peer.localCandidatesSent ?: "none"}]" +
         " remote=[${peer.remoteCandidates ?: "none"}]" +
         " ice=${peer.iceState ?: "none"}" +
+        " iceTransitions=[" +
+        peer.iceTransitions.joinToString(",").ifEmpty { "none" } +
+        "]" +
         " gathering=${peer.iceGatheringState ?: "none"}" +
         " signaling=${peer.signalingState ?: "none"}" +
         " connection=${peer.connectionState ?: "none"}" +
         " channel=${peer.channelState ?: "none"}" +
         " pair=${peer.selectedPair ?: "none"}" +
-        " iceError=${peer.lastIceError ?: "none"}"
+        " iceError=${peer.lastIceError ?: "none"}" +
+        " iceErrorAgeSec=${age(peer.lastIceErrorAtMs)}" +
+        " iceDisconnectedAgeSec=${age(peer.iceDisconnectedAtMs)}" +
+        " lastIceDisconnectedSec=" +
+        if (peer.lastIceDisconnectedMs > 0L) {
+            (peer.lastIceDisconnectedMs / 1000L).toString()
+        } else {
+            "none"
+        } +
+        " connectedAgeSec=${age(peer.connectedAtMs)}" +
+        " lifetimeSec=${peer.lastConnectionLifetimeMs / 1000L}" +
+        " unstableStreak=${peer.unstableStreak}" +
+        " nextAutomaticRetryInSec=$retryInSec" +
+        " lastPacketAgeSec=${age(peer.lastPacketAtMs)}" +
+        " lastOutboundAgeSec=${age(peer.lastOutboundPacketAtMs)}"
 }
 
 internal fun DirectExtrasManager.observer(canonical: String): PeerConnection.Observer =
@@ -242,6 +339,20 @@ internal fun DirectExtrasManager.observer(canonical: String): PeerConnection.Obs
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
             updateDiagnostics(canonical) {
                 it.iceState = state?.name?.lowercase()
+                if (state != null) {
+                    it.iceTransitions.add(
+                        DirectExtrasPolicy.iceTransitionLabel(
+                            state.name.lowercase(),
+                            it.attemptStartedAtMs,
+                            System.currentTimeMillis(),
+                        ),
+                    )
+                    // Bounded: only the tail matters for
+                    // consent-loss diagnosis.
+                    while (it.iceTransitions.size > 12) {
+                        it.iceTransitions.removeAt(0)
+                    }
+                }
             }
             when (state) {
                 PeerConnection.IceConnectionState.FAILED ->
@@ -276,6 +387,11 @@ internal fun DirectExtrasManager.observer(canonical: String): PeerConnection.Obs
                                 "disconnected (keeping connection " +
                                 "for recovery)",
                         )
+                        recorder.recordEvent(
+                            "direct-disconnected",
+                            "reason=ice-disconnected-established" +
+                                diagnosticSummary(canonical),
+                        )
                     } else {
                         appScope.launch {
                             delay(DirectExtrasManager.DISCONNECT_GRACE_MS)
@@ -291,6 +407,11 @@ internal fun DirectExtrasManager.observer(canonical: String): PeerConnection.Obs
                     val recovered = synchronized(lock) {
                         peerStates[canonical]?.let {
                             val was = it.iceDisconnectedAtMs > 0L
+                            if (was) {
+                                it.lastIceDisconnectedMs =
+                                    System.currentTimeMillis() -
+                                    it.iceDisconnectedAtMs
+                            }
                             it.iceDisconnectedAtMs = 0L
                             it.recoveryJob?.cancel()
                             was && it.state ==
@@ -303,7 +424,7 @@ internal fun DirectExtrasManager.observer(canonical: String): PeerConnection.Obs
                             "Direct connection recovered without " +
                                 "new setup SMS",
                         )
-                        onChannelOpen(canonical)
+                        onChannelOpen(canonical, recovered = true)
                     }
                 }
                 else -> Unit
@@ -425,6 +546,10 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                 val data = buffer?.data ?: return
                 val bytes = ByteArray(data.remaining()).also { data.get(it) }
                 if (!DirectExtrasPolicy.isDirectPacket(bytes)) return
+                synchronized(lock) {
+                    peerStates[canonical]?.lastPacketAtMs =
+                        System.currentTimeMillis()
+                }
                 touchIdle(canonical)
                 val mutation = DirectMutationCodec.decodeMutation(bytes)
                 val ackOpId = DirectMutationCodec.decodeAck(bytes)
@@ -445,6 +570,7 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                                 peerStates[canonical]?.channel
                             }
                             if (replyChannel != null) {
+                                stampOutboundPacket(canonical)
                                 runCatching {
                                     replyChannel.send(
                                         DataChannel.Buffer(
@@ -604,13 +730,16 @@ internal fun DirectExtrasManager.publishState(canonical: String) {
         val peer = peerStates[canonical]
         val state = peer?.state
             ?: DirectExtrasPolicy.ConnectionState.DISCONNECTED
-        val retryAfter = if (
+        val retryAfter = when {
+            peer == null -> 0L
             state == DirectExtrasPolicy.ConnectionState.FAILED &&
-            peer != null && peer.lastFailureAtMs > 0L
-        ) {
-            peer.lastFailureAtMs + DirectExtrasPolicy.ATTEMPT_COOLDOWN_MS
-        } else {
-            0L
+                peer.lastFailureAtMs > 0L ->
+                peer.lastFailureAtMs + DirectExtrasPolicy.ATTEMPT_COOLDOWN_MS
+            state == DirectExtrasPolicy.ConnectionState.DISCONNECTED &&
+                peer.lastAttemptStartedAtMs > 0L ->
+                peer.lastAttemptStartedAtMs +
+                    DirectExtrasPolicy.unstableBackoffMs(peer.unstableStreak)
+            else -> 0L
         }
         state to DirectExtrasManager.DiagnosticStatus(
             state = state,
@@ -649,6 +778,8 @@ internal fun DirectExtrasManager.publishState(canonical: String) {
             selectedPair = peer?.selectedPair,
             lastIceError = peer?.lastIceError,
             lastIceErrorAtMs = peer?.lastIceErrorAtMs ?: 0L,
+            lastConnectionLifetimeMs = peer?.lastConnectionLifetimeMs ?: 0L,
+            unstableStreak = peer?.unstableStreak ?: 0,
         )
     }
     statesState.update { it + (canonical to snapshot.first) }
@@ -691,19 +822,61 @@ internal fun DirectExtrasManager.maybeAttempt(
                     directEnabled = settings.state.value.encryption.directExtras,
                     peerCapable = true,
                     state = peer.state,
+                    lastAttemptStartedAtMs = peer.lastAttemptStartedAtMs,
+                    nowMs = System.currentTimeMillis(),
                 )
             } else {
+                val now = System.currentTimeMillis()
+                automaticAttemptStartsMs.removeAll {
+                    now - it >= DirectExtrasPolicy.AUTOMATIC_ATTEMPT_WINDOW_MS
+                }
                 DirectExtrasPolicy.attemptDue(
                     directEnabled = settings.state.value.encryption.directExtras,
                     peerCapable = true,
                     state = peer.state,
                     lastAttemptAtMs = peer.lastFailureAtMs,
-                    nowMs = System.currentTimeMillis(),
+                    nowMs = now,
                     lastAttemptStartedAtMs = peer.lastAttemptStartedAtMs,
+                    unstableStreak = peer.unstableStreak,
+                ) && DirectExtrasPolicy.globalAutomaticAttemptDue(
+                    automaticAttemptStartsMs,
+                    now,
                 )
             }
         }
         if (!due) {
+            // Advanced log, throttled to one entry per
+            // minute per decision so route-triggered
+            // suppressions cannot flood it. Names the
+            // backoff decision (cooldown vs unstable
+            // backoff vs global budget vs manual floor)
+            // with streak and retry timing in the summary.
+            val backoffKey = when {
+                manual -> "manual-floor-or-busy"
+                peer.state ==
+                    DirectExtrasPolicy.ConnectionState.FAILED ->
+                    "failure-cooldown"
+                else -> "unstable-backoff-or-global-budget"
+            }
+            val logBackoff = synchronized(lock) {
+                val nowMs = System.currentTimeMillis()
+                if (peer.lastBackoffLogKey == backoffKey &&
+                    nowMs - peer.lastBackoffLogAtMs < 60_000L
+                ) {
+                    false
+                } else {
+                    peer.lastBackoffLogKey = backoffKey
+                    peer.lastBackoffLogAtMs = nowMs
+                    true
+                }
+            }
+            if (logBackoff) {
+                recorder.recordEvent(
+                    "direct-backoff-suppressed",
+                    "reason=$backoffKey" +
+                        diagnosticSummary(canonical),
+                )
+            }
             val state = synchronized(lock) { peer.state }
             when {
                 manual && state == DirectExtrasPolicy.ConnectionState.CONNECTED ->
@@ -714,6 +887,14 @@ internal fun DirectExtrasManager.maybeAttempt(
                     noteEvent(
                         canonical,
                         "Direct retry waiting for the failure cooldown",
+                        error = true,
+                    )
+                !manual && state ==
+                    DirectExtrasPolicy.ConnectionState.DISCONNECTED ->
+                    noteEvent(
+                        canonical,
+                        "Direct reconnect waiting: setup SMS " +
+                            "spacing/backoff after short-lived drops",
                         error = true,
                     )
             }
@@ -730,6 +911,9 @@ internal fun DirectExtrasManager.maybeAttempt(
                 peer.attemptStarting = true
                 peer.lastAttemptStartedAtMs = System.currentTimeMillis()
                 peer.lastExtrasSubId = subId
+                if (!manual) {
+                    automaticAttemptStartsMs.add(peer.lastAttemptStartedAtMs)
+                }
                 true
             }
         }
@@ -959,7 +1143,7 @@ internal fun DirectExtrasManager.onSignalSendRejected(address: String, resultNam
     )
     recorder.recordEvent(
         "direct-signal-retry",
-        "peer=$canonical reason=$resultName",
+        "reason=$resultName" + diagnosticSummary(canonical),
     )
     appScope.launch {
         delay(DirectExtrasPolicy.SIGNAL_RETRY_DELAY_MS)
@@ -1007,7 +1191,7 @@ internal fun DirectExtrasManager.markFailure(canonical: String, reason: String) 
     noteEvent(canonical, "Direct connection failed: $reason", error = true)
     recorder.recordEvent(
         "direct-failed",
-        "peer=$canonical reason=$reason" + diagnosticSummary(canonical),
+        "reason=$reason" + diagnosticSummary(canonical),
     )
 }
 
@@ -1033,6 +1217,20 @@ internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, fa
             failed = failed,
         )
         establishedDrop = failed && !isFailure
+        if (connectedAt > 0L) {
+            val lifetimeMs = System.currentTimeMillis() - connectedAt
+            peer.lastConnectionLifetimeMs = lifetimeMs
+            // Short-lived established drops lengthen the
+            // automatic reconnect backoff; a stable
+            // lifetime (including a clean idle teardown)
+            // resets it. Pre-connect failures keep the
+            // 30-minute cooldown and do not count here.
+            peer.unstableStreak = DirectExtrasPolicy.nextUnstableStreak(
+                streak = peer.unstableStreak,
+                established = true,
+                lifetimeMs = lifetimeMs,
+            )
+        }
         peer.channel = null
         peer.connection = null
         peer.connectedAtMs = 0L
@@ -1064,7 +1262,9 @@ internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, fa
         when {
             establishedDrop ->
                 "Direct connection dropped: $reason " +
-                    "(was connected; reconnects on next thread activity)"
+                    "(was connected " +
+                    "${(System.currentTimeMillis() - closing.third) / 1000L}s; " +
+                    "automatic reconnect is spacing/backoff bounded)"
             failed -> "Direct connection failed: $reason"
             else -> "Direct connection closed: $reason"
         },
@@ -1072,6 +1272,6 @@ internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, fa
     )
     recorder.recordEvent(
         if (failed && !establishedDrop) "direct-failed" else "direct-closed",
-        "peer=$canonical reason=$reason" + diagnosticSummary(canonical),
+        "reason=$reason" + diagnosticSummary(canonical),
     )
 }

@@ -84,6 +84,8 @@ data class LostPhoneUiState(
     val phraseSet: Boolean = false,
     val lastTriggeredAtMs: Long = 0L,
     val lastSender: String? = null,
+    val lastAttemptAtMs: Long = 0L,
+    val lastAttemptOutcome: String? = null,
 )
 
 @HiltViewModel
@@ -102,6 +104,8 @@ class LostPhoneViewModel @Inject constructor(
             phraseSet = lost.phraseSet,
             lastTriggeredAtMs = lost.lastTriggeredAtMs,
             lastSender = lost.lastSender,
+            lastAttemptAtMs = lost.lastAttemptAtMs,
+            lastAttemptOutcome = lost.lastAttemptOutcome,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LostPhoneUiState())
 
@@ -123,8 +127,7 @@ class LostPhoneViewModel @Inject constructor(
 
     fun savePhrase(phrase: String, enableAfter: Boolean) {
         viewModelScope.launch {
-            manager.setPhrase(phrase)
-            if (enableAfter) manager.setEnabled(true)
+            manager.savePhrase(phrase, enableAfter)
             message.value = R.string.lost_phone_phrase_saved
         }
     }
@@ -431,6 +434,30 @@ fun LostPhoneSetupScreen(
                     stringResource(R.string.lost_phone_never_triggered)
                 },
             )
+            // Last matched-phrase outcome: the difference between
+            // "the phrase never arrived/matched" and "it matched but
+            // a gate said no" is otherwise invisible (2026-12-28).
+            if (state.lastAttemptAtMs > 0L) {
+                val attemptTime = DateFormat.getDateTimeInstance(
+                    DateFormat.MEDIUM,
+                    DateFormat.SHORT,
+                ).format(Date(state.lastAttemptAtMs))
+                RelayHint(
+                    text = stringResource(
+                        when (state.lastAttemptOutcome) {
+                            "REPLIED" -> R.string.lost_phone_attempt_replied
+                            "REPLIED_LOCATION_UNAVAILABLE" ->
+                                R.string.lost_phone_attempt_replied_unavailable
+                            "SEND_FAILED" -> R.string.lost_phone_attempt_send_failed
+                            "RATE_LIMITED" -> R.string.lost_phone_attempt_rate_limited
+                            "NOT_PRO" -> R.string.lost_phone_attempt_not_pro
+                            "CLIENT_MODE" -> R.string.lost_phone_attempt_client
+                            else -> R.string.lost_phone_attempt_disabled
+                        },
+                        attemptTime,
+                    ),
+                )
+            }
             RelayHint(text = stringResource(R.string.lost_phone_rate_note))
         }
     }

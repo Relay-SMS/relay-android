@@ -299,7 +299,21 @@ class SecurityStore(private val store: DataStore<Preferences>) {
             phraseSet = p[K.lostPhoneHash] != null,
             lastTriggeredAtMs = p[K.lostPhoneLastTriggeredAt] ?: 0L,
             lastSender = p[K.lostPhoneLastSender],
+            lastAttemptAtMs = p[K.lostPhoneLastAttemptAt] ?: 0L,
+            lastAttemptOutcome = p[K.lostPhoneLastAttemptOutcome],
         )
+    }
+
+    /**
+     * Records the outcome of the last text that matched the exact
+     * phrase (replied, or which gate blocked it), for the setup
+     * screen. Local only; the sender is never told.
+     */
+    suspend fun recordLostPhoneAttempt(atMs: Long, outcome: String) {
+        store.edit { p ->
+            p[K.lostPhoneLastAttemptAt] = atMs
+            p[K.lostPhoneLastAttemptOutcome] = outcome
+        }
     }
 
     suspend fun recordLostPhoneTrigger(atMs: Long, sender: String, replyTimesMs: List<Long>) {
@@ -318,6 +332,8 @@ class SecurityStore(private val store: DataStore<Preferences>) {
         val phraseSet: Boolean,
         val lastTriggeredAtMs: Long,
         val lastSender: String?,
+        val lastAttemptAtMs: Long = 0L,
+        val lastAttemptOutcome: String? = null,
     )
 
     /** Last time the user successfully unlocked the app. Used by auto-lock. */
@@ -407,6 +423,9 @@ class SecurityStore(private val store: DataStore<Preferences>) {
         val lostPhoneLastTriggeredAt = longPreferencesKey("lostphone.lastTriggeredAt")
         val lostPhoneLastSender = stringPreferencesKey("lostphone.lastSender")
         val lostPhoneReplyTimes = stringPreferencesKey("lostphone.replyTimes")
+        val lostPhoneLastAttemptAt = longPreferencesKey("lostphone.lastAttemptAt")
+        val lostPhoneLastAttemptOutcome =
+            stringPreferencesKey("lostphone.lastAttemptOutcome")
     }
 
     data class PinSnapshot(val salt: ByteArray, val hash: ByteArray, val iterations: Int) {

@@ -43,13 +43,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Edit
@@ -246,9 +244,13 @@ data class ConversationDetailsActions(
      * timer and sends its pick to the hub.
      */
     val onDisappearingMessages: (() -> Unit)? = null,
-    /** Direct extras success/error output, 1:1 only; null hides it. */
+    /**
+     * Direct extras snapshot, 1:1 only; null hides both direct
+     * surfaces: the direct-connection row under the encryption box
+     * and the success/error readout at the bottom of Details.
+     */
     val directDiagnosticStatus: com.relay.sms.direct.DirectExtrasManager.DiagnosticStatus? = null,
-    /** Manual direct retry, 1:1 only; null hides the button. */
+    /** Manual direct retry, 1:1 only; null hides both retry buttons. */
     val onRetryDirect: (() -> Unit)? = null,
 )
 
@@ -662,215 +664,166 @@ private fun DetailsPanelContent(
         pendingSave = attachment
         saveLauncher.launch(saveFileNameFor(attachment))
     }
-    // Round 42 — the background sits OUTSIDE the bar paddings: the
-    // surface extends full-height behind the transparent system bars,
-    // while the paddings keep the header and rows clear of them. With
-    // the background after the paddings (as before), the surface
-    // stopped at the bars and the bar areas showed the black scrim.
-    Column(
-        modifier = Modifier
-            .background(cs.surface)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .then(
-                if (isWide) Modifier.width(PANEL_WIDTH_DP.dp) else Modifier.fillMaxWidth(),
-            )
-            .fillMaxHeight(),
-    ) {
-        // Header — back arrow + title, fixed while the rest scrolls.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .padding(start = 4.dp, end = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onClose)
-                    .semantics { role = Role.Button },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back),
-                    tint = cs.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Text(
-                text = stringResource(R.string.details_panel_title),
-                style = RelayText.ThreadTitle,
-                color = cs.onSurface,
+    DetailsPanelScaffold(isWide = isWide, onClose = onClose) {
+        item(key = "avatar") {
+            DetailsAvatarBlock(
+                conversation = conversation,
+                title = title,
+                subtitleNumber = subtitleNumber,
+                contactPhotoUri = contactPhotoUri,
+                isUnknownContact = isUnknownContact,
+                memberNames = memberNames,
+                memberPhotos = memberPhotos,
+                onSetAvatar = actions.onSetAvatar,
             )
         }
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            item(key = "avatar") {
-                DetailsAvatarBlock(
+        item(key = "contact-actions") {
+            DetailsContactActionRow(
+                conversation = conversation,
+                actions = actions,
+            )
+        }
+        item(key = "actions") {
+            DetailsActionRows(
+                conversation = conversation,
+                showAddToContacts = showAddToContacts,
+                showEditContact = showEditContact,
+                canSchedule = canSchedule,
+                canExport = canExport,
+                isExporting = isExporting,
+                actions = actions,
+                e2ePeerState = e2ePeerState,
+                e2eVerified = e2eVerified,
+                onOpenE2eVerification = onOpenE2eVerification,
+                onRetryE2eProbe = onRetryE2eProbe,
+                memberNames = memberNames,
+            )
+        }
+        if (conversation.isGroup) {
+            item(key = "members") {
+                DetailsMembersSection(
                     conversation = conversation,
-                    title = title,
-                    subtitleNumber = subtitleNumber,
-                    contactPhotoUri = contactPhotoUri,
-                    isUnknownContact = isUnknownContact,
                     memberNames = memberNames,
                     memberPhotos = memberPhotos,
-                    onSetAvatar = actions.onSetAvatar,
+                    onMemberClick = actions.onMemberClick,
+                    memberE2eLabels = actions.memberE2eLabels,
+                    onMemberSafetyClick = actions.onMemberSafetyClick,
                 )
             }
-            item(key = "contact-actions") {
-                DetailsContactActionRow(
-                    conversation = conversation,
-                    actions = actions,
-                )
-            }
-            item(key = "actions") {
-                DetailsActionRows(
-                    conversation = conversation,
-                    showAddToContacts = showAddToContacts,
-                    showEditContact = showEditContact,
-                    canSchedule = canSchedule,
-                    canExport = canExport,
-                    isExporting = isExporting,
-                    actions = actions,
-                    e2ePeerState = e2ePeerState,
-                    e2eVerified = e2eVerified,
-                    onOpenE2eVerification = onOpenE2eVerification,
-                    onRetryE2eProbe = onRetryE2eProbe,
-                    memberNames = memberNames,
-                )
-            }
-            if (conversation.isGroup) {
-                item(key = "members") {
-                    DetailsMembersSection(
-                        conversation = conversation,
-                        memberNames = memberNames,
-                        memberPhotos = memberPhotos,
-                        onMemberClick = actions.onMemberClick,
-                        memberE2eLabels = actions.memberE2eLabels,
-                        onMemberSafetyClick = actions.onMemberSafetyClick,
+        }
+        item(key = "tabs") {
+            DetailsMediaTabs(
+                selected = mediaTab,
+                onSelect = { mediaTab = it },
+            )
+        }
+        when (mediaTab) {
+            DetailsMediaTab.Photos -> {
+                val photos = media?.filter { it.isPhotosTabItem() }
+                when {
+                    photos == null -> Unit
+                    photos.isEmpty() -> item(key = "empty-photos") {
+                        DetailsEmptyMedia(
+                            iconRes = R.drawable.ic_images,
+                            text = stringResource(R.string.details_empty_photos),
+                        )
+                    }
+                    else -> detailsGroupedTiles(
+                        tabKey = "photos",
+                        items = photos,
+                        downloadStates = downloadStates,
+                        onOpen = openAttachment,
+                        onRequestDownload = { id ->
+                            mediaViewModel.requestDownload(id)
+                        },
+                        onSaveCopy = { requestSaveCopy(it) },
                     )
                 }
             }
-            item(key = "tabs") {
-                DetailsMediaTabs(
-                    selected = mediaTab,
-                    onSelect = { mediaTab = it },
-                )
-            }
-            when (mediaTab) {
-                DetailsMediaTab.Photos -> {
-                    val photos = media?.filter { it.isPhotosTabItem() }
-                    when {
-                        photos == null -> Unit
-                        photos.isEmpty() -> item(key = "empty-photos") {
-                            DetailsEmptyMedia(
-                                iconRes = R.drawable.ic_images,
-                                text = stringResource(R.string.details_empty_photos),
-                            )
-                        }
-                        else -> detailsGroupedTiles(
-                            tabKey = "photos",
-                            items = photos,
-                            downloadStates = downloadStates,
-                            onOpen = openAttachment,
-                            onRequestDownload = { id ->
-                                mediaViewModel.requestDownload(id)
-                            },
-                            onSaveCopy = { requestSaveCopy(it) },
+            DetailsMediaTab.Videos -> {
+                val videos = media?.filter { it.isVideo }
+                when {
+                    videos == null -> Unit
+                    videos.isEmpty() -> item(key = "empty-videos") {
+                        DetailsEmptyMedia(
+                            iconRes = R.drawable.ic_videocam,
+                            text = stringResource(R.string.details_empty_videos),
                         )
                     }
+                    else -> detailsGroupedTiles(
+                        tabKey = "videos",
+                        items = videos,
+                        downloadStates = downloadStates,
+                        onOpen = openAttachment,
+                        onRequestDownload = { id ->
+                            mediaViewModel.requestDownload(id)
+                        },
+                        onSaveCopy = { requestSaveCopy(it) },
+                    )
                 }
-                DetailsMediaTab.Videos -> {
-                    val videos = media?.filter { it.isVideo }
-                    when {
-                        videos == null -> Unit
-                        videos.isEmpty() -> item(key = "empty-videos") {
-                            DetailsEmptyMedia(
-                                iconRes = R.drawable.ic_videocam,
-                                text = stringResource(R.string.details_empty_videos),
-                            )
-                        }
-                        else -> detailsGroupedTiles(
-                            tabKey = "videos",
-                            items = videos,
-                            downloadStates = downloadStates,
-                            onOpen = openAttachment,
-                            onRequestDownload = { id ->
-                                mediaViewModel.requestDownload(id)
-                            },
-                            onSaveCopy = { requestSaveCopy(it) },
+            }
+            DetailsMediaTab.Files -> {
+                // Round 60 — no size filter: a fresh-install
+                // re-import hardcodes sizeBytes 0 (see
+                // ConversationMirror), so the filter hid every
+                // re-imported file and the tab read empty.
+                // DetailsFileRow already guards its size line
+                // with `sizeBytes > 0`, so no "0 B" shows.
+                // Round 62 — undecryptable ciphertext hides:
+                // a `relay-media-<16 hex>.bin` row is a dead
+                // download that only reads as a glitch (the
+                // desktop round-60 (d) rule, ported here).
+                val fileRows = files?.filter {
+                    !it.isUndecryptableMedia() && parseChunkTransfer(it.fileName) == null
+                }
+                when {
+                    fileRows == null -> Unit
+                    fileRows.isEmpty() -> item(key = "empty-files") {
+                        DetailsEmptyMedia(
+                            iconRes = R.drawable.ic_file_tray_full,
+                            text = stringResource(R.string.details_empty_files),
                         )
                     }
-                }
-                DetailsMediaTab.Files -> {
-                    // Round 60 — no size filter: a fresh-install
-                    // re-import hardcodes sizeBytes 0 (see
-                    // ConversationMirror), so the filter hid every
-                    // re-imported file and the tab read empty.
-                    // DetailsFileRow already guards its size line
-                    // with `sizeBytes > 0`, so no "0 B" shows.
-                    // Round 62 — undecryptable ciphertext hides:
-                    // a `relay-media-<16 hex>.bin` row is a dead
-                    // download that only reads as a glitch (the
-                    // desktop round-60 (d) rule, ported here).
-                    val fileRows = files?.filter {
-                        !it.isUndecryptableMedia() && parseChunkTransfer(it.fileName) == null
-                    }
-                    when {
-                        fileRows == null -> Unit
-                        fileRows.isEmpty() -> item(key = "empty-files") {
-                            DetailsEmptyMedia(
-                                iconRes = R.drawable.ic_file_tray_full,
-                                text = stringResource(R.string.details_empty_files),
-                            )
-                        }
-                        else -> detailsGroupedFiles(
-                            files = fileRows,
-                            downloadStates = downloadStates,
-                            onOpen = openAttachment,
-                            onRequestDownload = { id ->
-                                mediaViewModel.requestDownload(id)
-                            },
-                            onSaveCopy = { requestSaveCopy(it) },
-                        )
-                    }
+                    else -> detailsGroupedFiles(
+                        files = fileRows,
+                        downloadStates = downloadStates,
+                        onOpen = openAttachment,
+                        onRequestDownload = { id ->
+                            mediaViewModel.requestDownload(id)
+                        },
+                        onSaveCopy = { requestSaveCopy(it) },
+                    )
                 }
             }
-            // SMS segment counter (plain + encrypted): this
-            // conversation's share of this month's total, small
-            // at the bottom. A group sums its members.
-            item(key = "sms-counter") {
-                val counterViewModel: com.relay.sms.ui.screens.settings
-                    .EncryptedSmsCounterViewModel = hiltViewModel()
-                val segments = counterViewModel.segmentsFor(
-                    conversation.addresses.map { it.raw },
-                )
-                Text(
-                    text = stringResource(R.string.details_sms_counter, segments),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-                )
+        }
+        // SMS segment counter (plain + encrypted): this
+        // conversation's share of this month's total, small
+        // at the bottom. A group sums its members.
+        item(key = "sms-counter") {
+            val counterViewModel: com.relay.sms.ui.screens.settings
+                .EncryptedSmsCounterViewModel = hiltViewModel()
+            val segments = counterViewModel.segmentsFor(
+                conversation.addresses.map { it.raw },
+            )
+            Text(
+                text = stringResource(R.string.details_sms_counter, segments),
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+            )
+        }
+        actions.directDiagnosticStatus?.let { status ->
+            item(key = "direct-status") {
+                DirectDiagnosticStatusText(status)
             }
-            actions.directDiagnosticStatus?.let { status ->
-                item(key = "direct-status") {
-                    DirectDiagnosticStatusText(status)
+            actions.onRetryDirect?.let { onRetryDirect ->
+                item(key = "direct-retry") {
+                    DirectRetryButton(status, onRetryDirect)
                 }
-                actions.onRetryDirect?.let { onRetryDirect ->
-                    item(key = "direct-retry") {
-                        DirectRetryButton(status, onRetryDirect)
-                    }
-                }
             }
-            item(key = "bottom-spacing") {
-                Spacer(Modifier.height(32.dp))
-            }
+        }
+        item(key = "bottom-spacing") {
+            Spacer(Modifier.height(32.dp))
         }
     }
 }
@@ -989,6 +942,19 @@ private fun DirectDiagnosticStatusText(
             status.lastIceError?.let {
                 add("Last ICE error: $it (${time(status.lastIceErrorAtMs)})")
             }
+            if (status.lastConnectionLifetimeMs > 0L) {
+                add(
+                    "Last connection lasted: " +
+                        "${status.lastConnectionLifetimeMs / 1000L}s",
+                )
+            }
+            if (status.unstableStreak > 0) {
+                add(
+                    "Short-lived drops in a row: " +
+                        "${status.unstableStreak} " +
+                        "(automatic reconnect backoff applies)",
+                )
+            }
         }
         add("Last event: ${status.lastEvent} (${time(status.lastEventAtMs)})")
         val lastError = status.lastError?.let {
@@ -1023,12 +989,9 @@ private fun DirectRetryButton(
     onRetryDirect: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val enabled = status.directEnabled &&
-        !status.clientMode &&
-        !status.carrierSafeMode &&
-        status.peerCapable != false &&
-        status.state != com.relay.sms.direct.DirectExtrasPolicy.ConnectionState.CONNECTING &&
-        status.state != com.relay.sms.direct.DirectExtrasPolicy.ConnectionState.CONNECTED
+    // Shared with the direct-connection row's Retry button so the
+    // two can never disagree (see DetailsDirectConnection.kt).
+    val enabled = directRetryEnabled(status)
     Column(
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
     ) {
@@ -1105,162 +1068,113 @@ private fun NoteDetailsPanelContent(
         pendingSave = attachment
         saveLauncher.launch(saveFileNameFor(attachment))
     }
-    // Round 42 — the background sits OUTSIDE the bar paddings: the
-    // surface extends full-height behind the transparent system bars,
-    // while the paddings keep the header and rows clear of them. With
-    // the background after the paddings (as before), the surface
-    // stopped at the bars and the bar areas showed the black scrim.
-    Column(
-        modifier = Modifier
-            .background(cs.surface)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .then(
-                if (isWide) Modifier.width(PANEL_WIDTH_DP.dp) else Modifier.fillMaxWidth(),
-            )
-            .fillMaxHeight(),
-    ) {
-        // Header — back arrow + title, fixed while the rest scrolls.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .padding(start = 4.dp, end = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onClose)
-                    .semantics { role = Role.Button },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back),
-                    tint = cs.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Text(
-                text = stringResource(R.string.details_panel_title),
-                style = RelayText.ThreadTitle,
-                color = cs.onSurface,
+    DetailsPanelScaffold(isWide = isWide, onClose = onClose) {
+        item(key = "avatar") {
+            NoteDetailsAvatarBlock(note = note)
+        }
+        item(key = "actions") {
+            NoteDetailsActionRows(
+                canExport = canExport,
+                isExporting = isExporting,
+                onRename = onRename,
+                onExportPdf = onExportPdf,
+                onChatColors = onChatColors,
+                onDelete = onDelete,
             )
         }
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            item(key = "avatar") {
-                NoteDetailsAvatarBlock(note = note)
-            }
-            item(key = "actions") {
-                NoteDetailsActionRows(
-                    canExport = canExport,
-                    isExporting = isExporting,
-                    onRename = onRename,
-                    onExportPdf = onExportPdf,
-                    onChatColors = onChatColors,
-                    onDelete = onDelete,
-                )
-            }
-            item(key = "tabs") {
-                DetailsMediaTabs(
-                    selected = mediaTab,
-                    onSelect = { mediaTab = it },
-                )
-            }
-            when (mediaTab) {
-                DetailsMediaTab.Photos -> {
-                    val photos = attachments.filter { it.isPhotosTabItem() }
-                    if (photos.isEmpty()) {
-                        item(key = "empty-photos") {
-                            DetailsEmptyMedia(
-                                iconRes = R.drawable.ic_images,
-                                text = stringResource(R.string.note_empty_photos),
-                            )
-                        }
-                    } else {
-                        detailsGroupedTiles(
-                            tabKey = "photos",
-                            items = photos,
-                            downloadStates = emptyMap(),
-                            onOpen = onOpenAttachment,
-                            onRequestDownload = {},
-                            onSaveCopy = { requestSaveCopy(it) },
-                            tile = { attachment ->
-                                NoteMediaTile(
-                                    attachment = attachment,
-                                    resolver = resolver,
-                                    onClick = { onOpenAttachment(attachment) },
-                                    onSaveCopy = { requestSaveCopy(it) },
-                                )
-                            },
+        item(key = "tabs") {
+            DetailsMediaTabs(
+                selected = mediaTab,
+                onSelect = { mediaTab = it },
+            )
+        }
+        when (mediaTab) {
+            DetailsMediaTab.Photos -> {
+                val photos = attachments.filter { it.isPhotosTabItem() }
+                if (photos.isEmpty()) {
+                    item(key = "empty-photos") {
+                        DetailsEmptyMedia(
+                            iconRes = R.drawable.ic_images,
+                            text = stringResource(R.string.note_empty_photos),
                         )
                     }
-                }
-                DetailsMediaTab.Videos -> {
-                    val videos = attachments.filter { it.isVideo }
-                    if (videos.isEmpty()) {
-                        item(key = "empty-videos") {
-                            DetailsEmptyMedia(
-                                iconRes = R.drawable.ic_videocam,
-                                text = stringResource(R.string.note_empty_videos),
+                } else {
+                    detailsGroupedTiles(
+                        tabKey = "photos",
+                        items = photos,
+                        downloadStates = emptyMap(),
+                        onOpen = onOpenAttachment,
+                        onRequestDownload = {},
+                        onSaveCopy = { requestSaveCopy(it) },
+                        tile = { attachment ->
+                            NoteMediaTile(
+                                attachment = attachment,
+                                resolver = resolver,
+                                onClick = { onOpenAttachment(attachment) },
+                                onSaveCopy = { requestSaveCopy(it) },
                             )
-                        }
-                    } else {
-                        detailsGroupedTiles(
-                            tabKey = "videos",
-                            items = videos,
-                            downloadStates = emptyMap(),
-                            onOpen = onOpenAttachment,
-                            onRequestDownload = {},
-                            onSaveCopy = { requestSaveCopy(it) },
-                            tile = { attachment ->
-                                NoteMediaTile(
-                                    attachment = attachment,
-                                    resolver = resolver,
-                                    onClick = { onOpenAttachment(attachment) },
-                                    onSaveCopy = { requestSaveCopy(it) },
-                                )
-                            },
-                        )
-                    }
-                }
-                DetailsMediaTab.Files -> {
-                    // Round 60 — no size filter (see the conversation
-                    // tab above): note attachments re-imported with
-                    // sizeBytes 0 were hidden and the tab read empty.
-                    // Files are the attachments that are neither image
-                    // nor video (the `observeFilesForConversation`
-                    // rule).
-                    val fileRows = attachments.filter {
-                        !it.isImage && !it.isVideo
-                    }
-                    if (fileRows.isEmpty()) {
-                        item(key = "empty-files") {
-                            DetailsEmptyMedia(
-                                iconRes = R.drawable.ic_file_tray_full,
-                                text = stringResource(R.string.note_empty_files),
-                            )
-                        }
-                    } else {
-                        detailsGroupedFiles(
-                            files = fileRows,
-                            downloadStates = emptyMap(),
-                            onOpen = onOpenAttachment,
-                            onRequestDownload = {},
-                            onSaveCopy = { requestSaveCopy(it) },
-                        )
-                    }
+                        },
+                    )
                 }
             }
-            item(key = "bottom-spacing") {
-                Spacer(Modifier.height(32.dp))
+            DetailsMediaTab.Videos -> {
+                val videos = attachments.filter { it.isVideo }
+                if (videos.isEmpty()) {
+                    item(key = "empty-videos") {
+                        DetailsEmptyMedia(
+                            iconRes = R.drawable.ic_videocam,
+                            text = stringResource(R.string.note_empty_videos),
+                        )
+                    }
+                } else {
+                    detailsGroupedTiles(
+                        tabKey = "videos",
+                        items = videos,
+                        downloadStates = emptyMap(),
+                        onOpen = onOpenAttachment,
+                        onRequestDownload = {},
+                        onSaveCopy = { requestSaveCopy(it) },
+                        tile = { attachment ->
+                            NoteMediaTile(
+                                attachment = attachment,
+                                resolver = resolver,
+                                onClick = { onOpenAttachment(attachment) },
+                                onSaveCopy = { requestSaveCopy(it) },
+                            )
+                        },
+                    )
+                }
             }
+            DetailsMediaTab.Files -> {
+                // Round 60 — no size filter (see the conversation
+                // tab above): note attachments re-imported with
+                // sizeBytes 0 were hidden and the tab read empty.
+                // Files are the attachments that are neither image
+                // nor video (the `observeFilesForConversation`
+                // rule).
+                val fileRows = attachments.filter {
+                    !it.isImage && !it.isVideo
+                }
+                if (fileRows.isEmpty()) {
+                    item(key = "empty-files") {
+                        DetailsEmptyMedia(
+                            iconRes = R.drawable.ic_file_tray_full,
+                            text = stringResource(R.string.note_empty_files),
+                        )
+                    }
+                } else {
+                    detailsGroupedFiles(
+                        files = fileRows,
+                        downloadStates = emptyMap(),
+                        onOpen = onOpenAttachment,
+                        onRequestDownload = {},
+                        onSaveCopy = { requestSaveCopy(it) },
+                    )
+                }
+            }
+        }
+        item(key = "bottom-spacing") {
+            Spacer(Modifier.height(32.dp))
         }
     }
 }
@@ -1810,6 +1724,15 @@ internal fun groupEncryptionDisplay(
  * The dropdown is now only for the non-encrypted states and
  * their two retries. The unverified subtitle drops the contact
  * name ("Tap to verify safety number") so it stays on one line.
+ *
+ * 2026-12-29 — the direct-connection row sits directly under the
+ * encryption box in this same group, forming a group of two (see
+ * DetailsDirectConnection.kt for its visibility gates: hidden
+ * when the direct toggle is off, for non-Relay contacts, and in
+ * groups). Its expanded explanation + Retry connection segment
+ * registers after this row's own expanded retries, so each
+ * expansion stays attached to its row; at rest the group is
+ * exactly the encryption box plus the direct row.
  */
 @Composable
 private fun E2eDetailsEncryptionRow(
@@ -1820,6 +1743,12 @@ private fun E2eDetailsEncryptionRow(
     onRetryProbe: (() -> Unit)?,
     onRetryProbeViaSms: (() -> Unit)? = null,
     hasDecryptFailed: Boolean = false,
+    /** Direct-connection row state; null (or a hidden gate) = no row. */
+    directStatus: com.relay.sms.direct.DirectExtrasManager.DiagnosticStatus? = null,
+    /** Manual direct retry for the row's expanded Retry button. */
+    onRetryDirect: (() -> Unit)? = null,
+    /** Groups never show the direct row (direct is 1:1 only). */
+    isGroup: Boolean = false,
 ) {
     val encrypted = peerState == E2ePeerState.ENCRYPTED
     val title = when (peerState) {
@@ -1887,6 +1816,22 @@ private fun E2eDetailsEncryptionRow(
         retryingProbe = false
         retryingViaSms = false
     }
+    // 2026-12-29 — the direct-connection row under the box: its
+    // own expansion flag (independent of the encryption dropdown
+    // above) and a clock that ticks only while a reconnect
+    // backoff counts down. The row registers into this group
+    // below; a null status here means a visibility gate hid it.
+    val directRowStatus = directStatus?.takeIf {
+        detailsDirectRowVisible(
+            isGroup = isGroup,
+            peerState = peerState,
+            status = it,
+        )
+    }
+    var directExpanded by remember { mutableStateOf(false) }
+    val directNowMs = rememberDirectNowMs(
+        retryAfterMs = directRowStatus?.retryAfterMs ?: 0L,
+    )
     // Hoisted above the group: the group content lambda is plain
     // (not @Composable), so stringResource calls cannot live inside
     // it — same rule as the Encryption screen's verified list.
@@ -1958,6 +1903,20 @@ private fun E2eDetailsEncryptionRow(
                     }
                 }
             }
+        }
+        // The direct-connection row, directly under the box in
+        // this same group (a group of two at rest). Registered
+        // last so the encryption expansion above stays attached
+        // to its own row; the direct expansion attaches to the
+        // direct row the same way.
+        if (directRowStatus != null) {
+            directConnectionItems(
+                status = directRowStatus,
+                nowMs = directNowMs,
+                expanded = directExpanded,
+                onToggle = { directExpanded = !directExpanded },
+                onRetryDirect = onRetryDirect,
+            )
         }
     }
 }
@@ -2082,6 +2041,12 @@ private fun DetailsActionRows(
                 onRetryProbe = onRetryE2eProbe,
                 onRetryProbeViaSms = actions.onRetryE2eProbeViaSms,
                 hasDecryptFailed = actions.hasDecryptFailed,
+                // The direct-connection row under the box, in its
+                // group; its gates (toggle off, non-Relay, group,
+                // client mode) live in detailsDirectRowVisible.
+                directStatus = actions.directDiagnosticStatus,
+                onRetryDirect = actions.onRetryDirect,
+                isGroup = conversation.isGroup,
             )
             Spacer(Modifier.height(16.dp))
         } else if (groupDisplay != null) {
@@ -2862,9 +2827,6 @@ private const val SCRIM_ALPHA = 0.32f
 
 /** Screen width at which the panel stops being full-width (standard sw600dp tablet break). */
 private const val TABLET_MIN_WIDTH_DP = 600
-
-/** Fixed panel width on tablets — the desktop pane's width. */
-private const val PANEL_WIDTH_DP = 315
 
 /** Gallery tiles per row, like the gallery screen. */
 private const val MEDIA_COLUMNS = 3

@@ -1,3 +1,10 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
 package com.relay.sms.settings
 
 import androidx.datastore.preferences.core.booleanPreferencesKey

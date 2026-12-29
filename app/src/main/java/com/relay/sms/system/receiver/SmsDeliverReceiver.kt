@@ -219,6 +219,44 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     }
                     return@launch
                 }
+                // Lost phone (Pro) — an exact secret-phrase text is a
+                // command, not a conversation: the manager replies to
+                // the sender with this phone's location, and the text
+                // itself is written to the system inbox with a hidden
+                // sentinel (no bubble, no notification, no thread-list
+                // preview of the phrase for whoever holds the phone).
+                // Runs BEFORE the blocklist (the owner may text from a
+                // borrowed number that block-unknown would drop, and
+                // the exact phrase is the authentication) and BEFORE
+                // resolving the heavy collaborators below: on a cold
+                // process those reach the database, and a slow or
+                // failing database must not delay or swallow the one
+                // text this feature exists for. A wrong phrase
+                // returns false and flows on untouched — stored and
+                // notified like any text, never answered.
+                val lostPhoneHandled = runCatching {
+                    lostPhoneManagerLazy.get().handleIncoming(address, body, subId)
+                }.onFailure { Timber.w(it, "LostPhone: trigger check failed") }
+                    .getOrDefault(false)
+                if (lostPhoneHandled) {
+                    // The reply is already dispatched (or honestly
+                    // recorded as blocked); a sentinel failure must
+                    // not resurrect the phrase as a visible message
+                    // through the salvage path.
+                    persistedToSystem = true
+                    runCatching {
+                        val uri = withContext(ioDispatcher) {
+                            telephonyReaderLazy.get()
+                                .insertInboxSms(address, body, ts, subId)
+                        }
+                        mirrorLazy.get().upsertReactionSentinel(
+                            address = address,
+                            telephonyUri = uri?.toString(),
+                            date = ts,
+                        )
+                    }.onFailure { Timber.w(it, "LostPhone: sentinel write failed") }
+                    return@launch
+                }
                 // Résolution ici, DANS le `try` : un échec doit passer par le `finally` qui appelle
                 // `pending.finish()`, sinon le broadcast n'est jamais libéré (ANR) et l'exception
                 // remonte au scope applicatif. Et sur le dispatcher IO : c'est `mirrorLazy` qui
@@ -239,7 +277,6 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                         probeManager = probeManagerLazy.get(),
                         noticeStore = noticeStoreLazy.get(),
                         carrierBlockStore = carrierBlockStoreLazy.get(),
-                        lostPhoneManager = lostPhoneManagerLazy.get(),
                     )
                 }
                 val telephonyReader = deps.telephonyReader
@@ -255,31 +292,6 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 // [IncomingBlockPolicy] pour le sens de l'echec, qui est ici l'essentiel : une
                 // permission contacts revoquee ne doit pas se traduire par « tout le monde est
                 // inconnu », donc par un telephone qui ne recoit plus rien.
-                // Lost phone (Pro) — an exact secret-phrase text is a
-                // command, not a conversation: the manager replies to
-                // the sender with this phone's location, and the text
-                // itself is written to the system inbox with a hidden
-                // sentinel (no bubble, no notification, no thread-list
-                // preview of the phrase for whoever holds the phone).
-                // Runs BEFORE the blocklist: the owner may text from a
-                // borrowed number that block-unknown would drop, and
-                // the exact phrase is the authentication. A wrong
-                // phrase returns false and flows on untouched — stored
-                // and notified like any text, never answered.
-                val lostPhoneHandled = runCatching {
-                    deps.lostPhoneManager.handleIncoming(address, body, subId)
-                }.onFailure { Timber.w(it, "LostPhone: trigger check failed") }
-                    .getOrDefault(false)
-                if (lostPhoneHandled) {
-                    val uri = telephonyReader.insertInboxSms(address, body, ts, subId)
-                    mirror.upsertReactionSentinel(
-                        address = address,
-                        telephonyUri = uri?.toString(),
-                        date = ts,
-                    )
-                    persistedToSystem = true
-                    return@launch
-                }
                 if (deps.blockPolicy.doitEcarter(address)) {
                     droppedByBlocklist = true
                     Timber.i("Dropping incoming SMS from blocked sender")
@@ -711,6 +723,4 @@ private class Collaborators(
     // Carrier blocking (2026-12-11): the pill store + backoff.
     val noticeStore: E2eNoticeStore,
     val carrierBlockStore: CarrierBlockStore,
-    // Lost phone (Pro) secret-phrase trigger.
-    val lostPhoneManager: LostPhoneManager,
 )

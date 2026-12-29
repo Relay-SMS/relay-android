@@ -9,6 +9,7 @@ package com.relay.sms.direct
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -243,6 +244,142 @@ class DirectExtrasPolicyTest {
     }
 
     @Test
+    fun `short lived drops lengthen automatic reconnect backoff`() {
+        // Kristin log 2026-12-28: connect, ICE failed
+        // ~30s later, repeatedly; direct setup reached
+        // 69 segments. Flat 2-minute spacing re-offered
+        // all evening, so each short-lived drop lengthens
+        // the spacing and a stable connection resets it.
+        assertEquals(
+            DirectExtrasPolicy.RECONNECT_MIN_INTERVAL_MS,
+            DirectExtrasPolicy.unstableBackoffMs(0),
+        )
+        assertEquals(5 * 60_000L, DirectExtrasPolicy.unstableBackoffMs(1))
+        assertEquals(10 * 60_000L, DirectExtrasPolicy.unstableBackoffMs(2))
+        assertEquals(20 * 60_000L, DirectExtrasPolicy.unstableBackoffMs(3))
+        assertEquals(
+            DirectExtrasPolicy.ATTEMPT_COOLDOWN_MS,
+            DirectExtrasPolicy.unstableBackoffMs(4),
+        )
+        assertEquals(
+            DirectExtrasPolicy.ATTEMPT_COOLDOWN_MS,
+            DirectExtrasPolicy.unstableBackoffMs(9),
+        )
+        val disconnected = DirectExtrasPolicy.ConnectionState.DISCONNECTED
+        // Streak 2: the old 2-minute spacing no longer
+        // lets an automatic offer out.
+        assertFalse(
+            DirectExtrasPolicy.attemptDue(
+                true,
+                true,
+                disconnected,
+                lastAttemptAtMs = 0L,
+                nowMs = 3 * 60_000L,
+                lastAttemptStartedAtMs = 1L,
+                unstableStreak = 2,
+            ),
+        )
+        assertTrue(
+            DirectExtrasPolicy.attemptDue(
+                true,
+                true,
+                disconnected,
+                lastAttemptAtMs = 0L,
+                nowMs = 10 * 60_000L + 1L,
+                lastAttemptStartedAtMs = 1L,
+                unstableStreak = 2,
+            ),
+        )
+    }
+
+    @Test
+    fun `unstable streak counts short drops and resets on stable`() {
+        assertEquals(
+            1,
+            DirectExtrasPolicy.nextUnstableStreak(0, true, 30_000L),
+        )
+        assertEquals(
+            4,
+            DirectExtrasPolicy.nextUnstableStreak(4, true, 30_000L),
+        )
+        assertEquals(
+            0,
+            DirectExtrasPolicy.nextUnstableStreak(
+                3,
+                true,
+                DirectExtrasPolicy.STABLE_CONNECTION_MS,
+            ),
+        )
+        // In-between lifetime leaves the streak alone.
+        assertEquals(
+            2,
+            DirectExtrasPolicy.nextUnstableStreak(2, true, 3 * 60_000L),
+        )
+        // Pre-connect failures never count; they cool
+        // down for 30 minutes instead.
+        assertEquals(
+            2,
+            DirectExtrasPolicy.nextUnstableStreak(2, false, 0L),
+        )
+    }
+
+    @Test
+    fun `answers and manual retries have spacing floors`() {
+        assertTrue(DirectExtrasPolicy.answerDue(0L, 1L))
+        assertFalse(DirectExtrasPolicy.answerDue(1_000L, 30_000L))
+        assertTrue(
+            DirectExtrasPolicy.answerDue(
+                1_000L,
+                1_000L + DirectExtrasPolicy.ANSWER_MIN_INTERVAL_MS,
+            ),
+        )
+        val disconnected = DirectExtrasPolicy.ConnectionState.DISCONNECTED
+        // Manual bypasses cooldown/backoff, not the floor.
+        assertFalse(
+            DirectExtrasPolicy.manualAttemptDue(
+                true,
+                true,
+                disconnected,
+                lastAttemptStartedAtMs = 1_000L,
+                nowMs = 10_000L,
+            ),
+        )
+        assertTrue(
+            DirectExtrasPolicy.manualAttemptDue(
+                true,
+                true,
+                disconnected,
+                lastAttemptStartedAtMs = 1_000L,
+                nowMs = 1_000L + DirectExtrasPolicy.MANUAL_MIN_INTERVAL_MS,
+            ),
+        )
+    }
+
+    @Test
+    fun `global automatic budget caps offers across peers`() {
+        val now = 10 * 60 * 60_000L
+        val sixRecent = (0 until 6).map { now - it * 60_000L }
+        assertFalse(
+            DirectExtrasPolicy.globalAutomaticAttemptDue(sixRecent, now),
+        )
+        assertTrue(
+            DirectExtrasPolicy.globalAutomaticAttemptDue(
+                sixRecent.drop(1),
+                now,
+            ),
+        )
+        // Starts outside the rolling hour do not count.
+        assertTrue(
+            DirectExtrasPolicy.globalAutomaticAttemptDue(
+                sixRecent.map {
+                    it - DirectExtrasPolicy.AUTOMATIC_ATTEMPT_WINDOW_MS
+                },
+                now,
+            ),
+        )
+    }
+
+    @Test
     fun `only 1 to 1 extras packets ride direct`() {
         fun packet(type: Byte) = byteArrayOf(0x52, 0x4C, 0x59, 0x48, 1, type, 1)
         assertTrue(DirectExtrasPolicy.isDirectPacket(packet(0x04)))
@@ -395,6 +532,32 @@ class DirectExtrasPolicyTest {
                 ethernet = false,
                 vpn = true,
                 validated = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `advanced log ages and ice timeline labels`() {
+        // Kristin, 2026-12-29: the advanced log must show
+        // the ~30s consent-loss timeline directly, with
+        // no phone numbers or addresses.
+        assertNull(DirectExtrasPolicy.ageSec(10_000L, 0L))
+        assertEquals(0L, DirectExtrasPolicy.ageSec(10_000L, 20_000L))
+        assertEquals(30L, DirectExtrasPolicy.ageSec(40_000L, 10_000L))
+        assertEquals(
+            "disconnected@+38s",
+            DirectExtrasPolicy.iceTransitionLabel(
+                "disconnected",
+                attemptStartedAtMs = 10_000L,
+                nowMs = 48_000L,
+            ),
+        )
+        assertEquals(
+            "failed@+0s",
+            DirectExtrasPolicy.iceTransitionLabel(
+                "failed",
+                attemptStartedAtMs = 0L,
+                nowMs = 48_000L,
             ),
         )
     }

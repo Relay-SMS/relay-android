@@ -21,7 +21,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.relay.sms.domain.model.Message
 
 /**
- * Kristin 2026-12-28 — the thirteen keyword message effects and when each
+ * Kristin 2026-12-28 — the fourteen keyword message effects and when each
  * one plays. A matching message sent or received while the thread is
  * open plays live, and — her correction the same day — opening a
  * thread plays the effect for a matching message that has not been
@@ -54,6 +54,7 @@ enum class MessageEffectKind(val trigger: (String) -> Boolean) {
     RESURRECTION_DAY(::resurrectionTrigger),
     SUMMER_BEACH(::summerTrigger),
     WINTER(::winterTrigger),
+    GOOD_FRIDAY(::goodFridayTrigger),
 }
 
 /** The slice of a message the opening/live decisions read. */
@@ -264,7 +265,7 @@ class MessageEffectPlayedStore(context: Context) {
 }
 
 /**
- * Renders the thirteen effect overlays for one thread and decides when
+ * Renders the fourteen effect overlays for one thread and decides when
  * each plays. [messages] is the loaded window (newest by date last);
  * [messagesLoaded] separates a still-loading thread from a loaded
  * empty one, so the opening decision waits for the first window —
@@ -421,6 +422,7 @@ fun MessageEffectsHost(
     ResurrectionDayOverlay(playToken = playTokens[MessageEffectKind.RESURRECTION_DAY] ?: 0L)
     SummerBeachOverlay(playToken = playTokens[MessageEffectKind.SUMMER_BEACH] ?: 0L)
     WinterOverlay(playToken = playTokens[MessageEffectKind.WINTER] ?: 0L)
+    GoodFridayOverlay(playToken = playTokens[MessageEffectKind.GOOD_FRIDAY] ?: 0L)
 }
 
 /** A distinct, non-zero token per effect play, doubling as its seed. */

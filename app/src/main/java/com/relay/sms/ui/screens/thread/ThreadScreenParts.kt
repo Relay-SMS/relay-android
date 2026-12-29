@@ -825,6 +825,12 @@ internal fun ComposerBar(
      * message", the send button shows the encrypted-send glyph, and
      * the composer buttons are blue (round 48 — green when plain). */
     isEncrypted: Boolean = false,
+    /** Direct extras — the 1:1 data channel is actually connected
+     * right now (Kristin 2026-12-29): an encrypted composer's
+     * placeholder reads "Relay direct" instead of "Relay message".
+     * Connecting/interrupted/disconnected all read "Relay message";
+     * the header stays about the person, no "· Direct" there. */
+    isDirectConnected: Boolean = false,
     onDraftChanged: (String) -> Unit,
     onSendText: () -> Unit,
     /** Round 13 — long-press the send button to schedule (see [ComposingRow]). */
@@ -883,6 +889,7 @@ internal fun ComposerBar(
                 hasPendingAttachments = hasPendingAttachments,
                 isSending = isSending,
                 isEncrypted = isEncrypted,
+                isDirectConnected = isDirectConnected,
                 onDraftChanged = onDraftChanged,
                 onSendText = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1025,6 +1032,12 @@ internal fun ComposingRow(
      * message", the send button shows the encrypted-send glyph, and
      * the composer buttons are blue (round 48 — green when plain). */
     isEncrypted: Boolean = false,
+    /** Direct extras — the 1:1 data channel is actually connected
+     * right now (Kristin 2026-12-29): an encrypted composer's
+     * placeholder reads "Relay direct" instead of "Relay message".
+     * Connecting/interrupted/disconnected all read "Relay message";
+     * the header stays about the person, no "· Direct" there. */
+    isDirectConnected: Boolean = false,
     onDraftChanged: (String) -> Unit,
     onSendText: () -> Unit,
     /** Round 13 — long-press the send button to schedule (see below). */
@@ -1098,12 +1111,20 @@ internal fun ComposingRow(
                                 .heightIn(min = 48.dp)
                                 .onFocusChanged { if (it.hasFocus) onTextFieldFocused() },
                             // E2E — an encrypted 1:1 thread reads "Relay
-                            // message"; every other thread reads "Message".
+                            // message", or "Relay direct" while the
+                            // direct channel is actually connected;
+                            // every other thread reads "Message".
+                            // Groups never set isDirectConnected, so
+                            // an encrypted group keeps "Relay message".
                             placeholder = stringResource(
-                                if (isEncrypted) {
-                                    R.string.thread_compose_placeholder_encrypted
-                                } else {
-                                    R.string.thread_compose_placeholder
+                                when {
+                                    isEncrypted && isDirectConnected ->
+                                        R.string.thread_compose_placeholder_direct
+
+                                    isEncrypted ->
+                                        R.string.thread_compose_placeholder_encrypted
+
+                                    else -> R.string.thread_compose_placeholder
                                 },
                             ),
                             maxLines = 5,

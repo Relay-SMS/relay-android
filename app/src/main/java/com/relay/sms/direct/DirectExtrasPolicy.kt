@@ -40,6 +40,96 @@ object DirectExtrasPolicy {
      */
     const val RECONNECT_MIN_INTERVAL_MS: Long = 2L * 60L * 1000L
 
+    /**
+     * A connection that drops inside this window never
+     * proved the path stable (Kristin log 2026-12-28:
+     * repeated connect, then ICE failed ~30s later).
+     * Consecutive short-lived drops lengthen the automatic
+     * reconnect spacing (see [unstableBackoffMs]) instead
+     * of re-offering every two minutes all evening; the
+     * flat spacing alone still allowed ~30 offers/hour.
+     */
+    const val SHORT_LIVED_CONNECTION_MS: Long = 2L * 60L * 1000L
+
+    /** A connection alive this long resets the unstable streak. */
+    const val STABLE_CONNECTION_MS: Long = 5L * 60L * 1000L
+
+    /**
+     * Minimum spacing between answers to one peer. The
+     * responder spends answer SMS too, and it previously
+     * had no bound at all: every offer was answered, and
+     * answering did not stamp the attempt clock, so after
+     * a drop both phones could re-offer into glare and
+     * spend three signals for one reconnect.
+     */
+    const val ANSWER_MIN_INTERVAL_MS: Long = 60_000L
+
+    /**
+     * Manual Retry bypasses the failure cooldown and the
+     * unstable backoff (deliberate network-combination
+     * testing), but not this floor: rapid taps after a
+     * drop must not each spend an offer.
+     */
+    const val MANUAL_MIN_INTERVAL_MS: Long = 30_000L
+
+    /** Automatic offers across all peers per rolling hour. */
+    const val MAX_AUTOMATIC_ATTEMPTS_PER_HOUR: Int = 6
+
+    const val AUTOMATIC_ATTEMPT_WINDOW_MS: Long = 60L * 60L * 1000L
+
+    /**
+     * Automatic reconnect spacing after [streak]
+     * consecutive short-lived established drops:
+     * 2, 5, 10, 20, then 30 minutes. A stable connection
+     * resets the streak, so the normal
+     * minimize-and-return case keeps the 2-minute floor.
+     */
+    fun unstableBackoffMs(streak: Int): Long = when {
+        streak <= 0 -> RECONNECT_MIN_INTERVAL_MS
+        streak == 1 -> 5L * 60L * 1000L
+        streak == 2 -> 10L * 60L * 1000L
+        streak == 3 -> 20L * 60L * 1000L
+        else -> ATTEMPT_COOLDOWN_MS
+    }
+
+    /**
+     * Streak after one established connection ends.
+     * Short-lived drops count up (capped where the
+     * backoff caps), a stable lifetime resets, and the
+     * in-between lifetimes leave the streak unchanged.
+     * Non-established endings never touch it: setup
+     * failures already cool down for 30 minutes.
+     */
+    fun nextUnstableStreak(
+        streak: Int,
+        established: Boolean,
+        lifetimeMs: Long,
+    ): Int = when {
+        !established -> streak
+        lifetimeMs >= STABLE_CONNECTION_MS -> 0
+        lifetimeMs < SHORT_LIVED_CONNECTION_MS ->
+            minOf(streak + 1, 4)
+        else -> streak
+    }
+
+    /** Whether answering one more offer stays inside the bound. */
+    fun answerDue(lastAnswerStartedAtMs: Long, nowMs: Long): Boolean =
+        lastAnswerStartedAtMs <= 0L ||
+            nowMs - lastAnswerStartedAtMs >= ANSWER_MIN_INTERVAL_MS
+
+    /**
+     * Global automatic-offer budget across peers, so
+     * several unstable peers cannot each spend at their
+     * own per-peer rate. Manual retries and answers are
+     * not counted here; they have their own bounds.
+     */
+    fun globalAutomaticAttemptDue(
+        recentAutomaticStartsMs: List<Long>,
+        nowMs: Long,
+    ): Boolean = recentAutomaticStartsMs.count {
+        nowMs - it < AUTOMATIC_ATTEMPT_WINDOW_MS
+    } < MAX_AUTOMATIC_ATTEMPTS_PER_HOUR
+
     /** Setup must connect inside this window or fall back. */
     const val CONNECT_TIMEOUT_MS: Long = 30_000L
 
@@ -108,6 +198,7 @@ object DirectExtrasPolicy {
         lastAttemptAtMs: Long,
         nowMs: Long,
         lastAttemptStartedAtMs: Long = 0L,
+        unstableStreak: Int = 0,
     ): Boolean {
         if (!directEnabled || !peerCapable) return false
         if (state == ConnectionState.CONNECTING || state == ConnectionState.CONNECTED) {
@@ -116,7 +207,7 @@ object DirectExtrasPolicy {
         val failureCooldownOver = lastAttemptAtMs <= 0L ||
             nowMs - lastAttemptAtMs >= ATTEMPT_COOLDOWN_MS
         val spacingOver = lastAttemptStartedAtMs <= 0L ||
-            nowMs - lastAttemptStartedAtMs >= RECONNECT_MIN_INTERVAL_MS
+            nowMs - lastAttemptStartedAtMs >= unstableBackoffMs(unstableStreak)
         return failureCooldownOver && spacingOver
     }
 
@@ -156,10 +247,16 @@ object DirectExtrasPolicy {
         directEnabled: Boolean,
         peerCapable: Boolean,
         state: ConnectionState,
+        lastAttemptStartedAtMs: Long = 0L,
+        nowMs: Long = 0L,
     ): Boolean =
         directEnabled && peerCapable &&
             state != ConnectionState.CONNECTING &&
-            state != ConnectionState.CONNECTED
+            state != ConnectionState.CONNECTED &&
+            (
+                lastAttemptStartedAtMs <= 0L ||
+                    nowMs - lastAttemptStartedAtMs >= MANUAL_MIN_INTERVAL_MS
+                )
 
     /**
      * Glare rule when both phones offer at once: the smaller
@@ -274,6 +371,23 @@ object DirectExtrasPolicy {
         }
         return withVpn + qualifier
     }
+
+    /**
+     * Whole seconds between [stampMs] and [nowMs] for the
+     * advanced direct log, or null when never stamped.
+     * Negative clock skew reads as 0, never negative.
+     */
+    fun ageSec(nowMs: Long, stampMs: Long): Long? =
+        if (stampMs <= 0L) null else maxOf(0L, (nowMs - stampMs) / 1000L)
+
+    /**
+     * One ICE transition for the advanced log timeline,
+     * e.g. "disconnected@+38s" measured from attempt
+     * start, so a ~30s consent loss reads directly off
+     * the entry without subtracting timestamps.
+     */
+    fun iceTransitionLabel(state: String, attemptStartedAtMs: Long, nowMs: Long): String =
+        "$state@+${ageSec(nowMs, attemptStartedAtMs) ?: 0L}s"
 
     /**
      * Only 1:1 extras and edit/delete mutation/ack

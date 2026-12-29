@@ -917,8 +917,15 @@ object LicenseStore {
         publish()
     }
 
-    /** Re-evaluates against the clock (call on resume / screen entry). */
-    fun refresh() = publish()
+    /**
+     * Re-evaluates against the clock (call on resume / screen entry).
+     * No-op before [init]: publishing the default facts would
+     * clobber a live entitlement with FREE.
+     */
+    fun refresh() {
+        if (prefs == null) return
+        publish()
+    }
 
     private fun publish() {
         val now = System.currentTimeMillis()

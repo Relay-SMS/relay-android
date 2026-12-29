@@ -159,6 +159,40 @@ object LostPhonePolicy {
      */
     enum class Decision { REPLY, IGNORE }
 
+    /**
+     * Why a text that DID match the exact phrase did or did not get a
+     * reply. Recorded locally for the setup screen only (never sent
+     * anywhere, never shown to the sender — a wrong phrase still gets
+     * silence, so this is not a guessing oracle). Without it, a
+     * matched phrase blocked by a gate was indistinguishable from a
+     * phrase that never arrived (Kristin 2026-12-28: "nothing
+     * happened", with no way to tell which gate said no).
+     */
+    enum class AttemptOutcome {
+        REPLIED,
+        REPLIED_LOCATION_UNAVAILABLE,
+        SEND_FAILED,
+        RATE_LIMITED,
+        NOT_PRO,
+        CLIENT_MODE,
+        DISABLED,
+    }
+
+    /** The gate outcome for a matched phrase, in gate order. */
+    fun attemptOutcome(
+        enabled: Boolean,
+        isPro: Boolean,
+        isClientMode: Boolean,
+        pastReplyTimesMs: List<Long>,
+        nowMs: Long,
+    ): AttemptOutcome = when {
+        !enabled -> AttemptOutcome.DISABLED
+        !isPro -> AttemptOutcome.NOT_PRO
+        isClientMode -> AttemptOutcome.CLIENT_MODE
+        !replyAllowed(pastReplyTimesMs, nowMs) -> AttemptOutcome.RATE_LIMITED
+        else -> AttemptOutcome.REPLIED
+    }
+
     fun decide(
         enabled: Boolean,
         isPro: Boolean,
@@ -167,9 +201,10 @@ object LostPhonePolicy {
         pastReplyTimesMs: List<Long>,
         nowMs: Long,
     ): Decision = when {
-        !enabled || !isPro || isClientMode || !phraseMatches -> Decision.IGNORE
-        !replyAllowed(pastReplyTimesMs, nowMs) -> Decision.IGNORE
-        else -> Decision.REPLY
+        !phraseMatches -> Decision.IGNORE
+        attemptOutcome(enabled, isPro, isClientMode, pastReplyTimesMs, nowMs) ==
+            AttemptOutcome.REPLIED -> Decision.REPLY
+        else -> Decision.IGNORE
     }
 
     private val WHITESPACE = Regex("\\s+")

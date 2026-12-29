@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.datastore.SecurityStore
@@ -107,6 +108,19 @@ class LostPhoneManager @Inject constructor(
         securityStore.setLostPhonePhrase(salt, hash, LostPhonePolicy.PBKDF2_ITERATIONS)
     }
 
+    /**
+     * Saves a phrase and (when asked) turns the feature on as one
+     * sequence. The enable flag is written FIRST: the two live in
+     * different stores, so a process death mid-save can leave either
+     * half behind — enabled-without-phrase shows as off in setup and
+     * a re-save fixes it, while phrase-without-enabled looks set up
+     * and silently never triggers.
+     */
+    suspend fun savePhrase(phrase: String, enableAfter: Boolean) {
+        if (enableAfter) setEnabled(true)
+        setPhrase(phrase)
+    }
+
     suspend fun clearPhrase() {
         securityStore.clearLostPhonePhrase()
         setEnabled(false)
@@ -119,71 +133,127 @@ class LostPhoneManager @Inject constructor(
     }
 
     /**
-     * The incoming-SMS branch. Returns true only when [body] is the
-     * exact secret phrase AND every gate passes (enabled, Pro, hub,
-     * rate limit) — the caller then treats the text as handled
-     * (system inbox + hidden sentinel, no bubble/notification) and
-     * the reply has been dispatched. Any other outcome returns false
-     * and the text flows through the ordinary path untouched.
-     *
-     * Note the rate-limited exact match also returns false: it is
-     * stored as an ordinary text rather than swallowed silently, and
-     * no reply goes out. The phrase appearing in the thread in that
-     * one case is the honest trade — the alternative is eating a
-     * real SMS with no trace.
+     * The incoming-SMS branch. Returns true when [body] is the exact
+     * secret phrase — the caller then treats the text as handled
+     * (system inbox + hidden sentinel, no bubble/notification), so
+     * the phrase never sits visible in a thread. The location reply
+     * goes out only when every gate passes (enabled, Pro, hub, rate
+     * limit); a matched phrase blocked by a gate is still hidden and
+     * its outcome is recorded for the setup screen, because the
+     * alternative — the secret phrase rendered as an ordinary text
+     * with no reply and no explanation — is how Kristin’s first test
+     * failed silently (2026-12-28). A body that does not match
+     * returns false and flows through the ordinary path untouched:
+     * wrong phrases are stored, notified, never answered.
      */
+    // One early return per gate (pre-filter, unreadable state,
+    // no match, gate-blocked) is the readable shape here.
+    @Suppress("ReturnCount")
     suspend fun handleIncoming(address: String, body: String, subId: Int?): Boolean {
         if (!LostPhonePolicy.couldBePhrase(body)) return false
         val snapshot = settings.hydratedOrNull()
         val verifier = securityStore.lostPhoneSnapshot()
-        if (snapshot == null || verifier == null || !snapshot.security.lostPhoneEnabled) {
-            return false
-        }
+        if (snapshot == null || verifier == null) return false
         val matches = LostPhonePolicy.matches(
             body,
             verifier.salt,
             verifier.hash,
             verifier.iterations,
         )
+        if (!matches) return false
+
         val now = System.currentTimeMillis()
+        // Re-evaluate the entitlement against the clock: a process
+        // that has been alive across a trial/plan boundary must not
+        // answer (or refuse) on a stale publish.
+        runCatching { com.relay.sms.licensing.LicenseStore.refresh() }
         val pastReplies = securityStore.lostPhoneReplyTimes()
-        val decision = LostPhonePolicy.decide(
+        val gate = LostPhonePolicy.attemptOutcome(
             enabled = snapshot.security.lostPhoneEnabled,
             isPro = ProEntitlement.isPro,
             isClientMode = snapshot.mode == DeviceMode.CLIENT,
-            phraseMatches = matches,
             pastReplyTimesMs = pastReplies,
             nowMs = now,
         )
-        if (decision != LostPhonePolicy.Decision.REPLY) return false
-
-        val fix = resolveFix()
-        val text = LostPhoneReply.format(
-            fix = fix,
-            nowMs = System.currentTimeMillis(),
-            timeLabel = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date()),
-            batteryPercent = batteryPercent(),
-        )
-        // localMessageId -1: no Room row exists for this reply, and
-        // SmsSentReceiver ignores negative ids. Diagnostics counts
-        // the segment as plain SMS inside SmsSenderImpl.
-        val sent = smsSender.send(
-            localMessageId = -1L,
-            destination = address,
-            text = text,
-            subId = subId,
-        )
-        if (sent is Outcome.Failure) {
-            Timber.w("LostPhone: reply dispatch failed")
-        } else {
-            securityStore.recordLostPhoneTrigger(
-                atMs = now,
-                sender = address,
-                replyTimesMs = LostPhonePolicy.pruneReplyTimes(pastReplies, now) + now,
-            )
-            Timber.i("LostPhone: location reply dispatched")
+        if (gate != LostPhonePolicy.AttemptOutcome.REPLIED) {
+            recordAttempt(now, gate)
+            Timber.i("LostPhone: phrase matched, no reply (%s)", gate)
+            return true
         }
-        return sent !is Outcome.Failure
+
+        // The reply can wait on a GPS fix far past the broadcast
+        // deadline (the receiver releases goAsync after ~7 s); a
+        // bounded partial wakelock keeps the CPU — and this
+        // coroutine — alive until the reply is dispatched.
+        val wakeLock = acquireWakeLock()
+        try {
+            val fix = runCatching { resolveFix() }
+                .onFailure { Timber.w(it, "LostPhone: location resolve failed") }
+                .getOrNull()
+            val text = LostPhoneReply.format(
+                fix = fix,
+                nowMs = System.currentTimeMillis(),
+                timeLabel = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date()),
+                batteryPercent = runCatching { batteryPercent() }.getOrNull(),
+            )
+            // localMessageId -1: no Room row exists for this reply, and
+            // SmsSentReceiver ignores negative ids. Diagnostics counts
+            // the segment as plain SMS inside SmsSenderImpl.
+            val sent = smsSender.send(
+                localMessageId = -1L,
+                destination = address,
+                text = text,
+                subId = subId,
+            )
+            if (sent is Outcome.Failure) {
+                Timber.w("LostPhone: reply dispatch failed")
+                recordAttempt(now, LostPhonePolicy.AttemptOutcome.SEND_FAILED)
+            } else {
+                runCatching {
+                    securityStore.recordLostPhoneTrigger(
+                        atMs = now,
+                        sender = address,
+                        replyTimesMs = LostPhonePolicy.pruneReplyTimes(pastReplies, now) + now,
+                    )
+                }.onFailure { Timber.w(it, "LostPhone: trigger record failed") }
+                recordAttempt(
+                    now,
+                    if (fix == null) {
+                        LostPhonePolicy.AttemptOutcome.REPLIED_LOCATION_UNAVAILABLE
+                    } else {
+                        LostPhonePolicy.AttemptOutcome.REPLIED
+                    },
+                )
+                Timber.i("LostPhone: location reply dispatched")
+            }
+        } finally {
+            releaseWakeLock(wakeLock)
+        }
+        return true
+    }
+
+    private suspend fun recordAttempt(
+        atMs: Long,
+        outcome: LostPhonePolicy.AttemptOutcome,
+    ) {
+        runCatching { securityStore.recordLostPhoneAttempt(atMs, outcome.name) }
+            .onFailure { Timber.w(it, "LostPhone: attempt record failed") }
+    }
+
+    private fun acquireWakeLock(): PowerManager.WakeLock? = runCatching {
+        context.getSystemService(PowerManager::class.java)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+            ?.apply {
+                setReferenceCounted(false)
+                acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
+    }.onFailure { Timber.w(it, "LostPhone: wakelock acquire failed") }
+        .getOrNull()
+
+    private fun releaseWakeLock(wakeLock: PowerManager.WakeLock?) {
+        if (wakeLock == null) return
+        runCatching { if (wakeLock.isHeld) wakeLock.release() }
+            .onFailure { Timber.w(it, "LostPhone: wakelock release failed") }
     }
 
     private suspend fun resolveFix(): LostPhoneFix? {
@@ -205,7 +275,16 @@ class LostPhoneManager @Inject constructor(
     }
 
     private companion object {
-        /** Fresh-fix attempt budget before falling back to last-known. */
-        const val FIX_TIMEOUT_MS = 20_000L
+        /**
+         * Fresh-fix attempt budget before falling back to last-known.
+         * Kept short: the reply rides a broadcast coroutine the
+         * system stops protecting after ~7 s, so a long GPS wait is
+         * the difference between a reply and silence on a locked
+         * phone. A last-known fix with its age stated beats no reply.
+         */
+        const val FIX_TIMEOUT_MS = 8_000L
+
+        const val WAKE_LOCK_TAG = "Relay:LostPhone"
+        const val WAKE_LOCK_TIMEOUT_MS = 30_000L
     }
 }
