@@ -24,7 +24,10 @@ import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
-import com.relay.sms.ui.components.isStickerAttachment
+import com.relay.sms.ui.components.isEmojiOnlyMessage
+import com.relay.sms.ui.components.isStickerMarkerAttachment
+import com.relay.sms.ui.components.isStickerShapedRaster
+import com.relay.sms.ui.components.isTelegramSticker
 import java.util.Calendar
 
 /**
@@ -108,16 +111,118 @@ internal fun imageGroupCaptionedMembers(members: List<Message>): List<Message> =
  * photo yet. Outgoing encrypted media renders from the
  * plaintext original, whose MIME is the photo's.
  */
-internal fun isGroupableImageMessage(message: Message): Boolean =
-    !message.decryptFailed &&
+internal fun isGroupableImageMessage(
+    message: Message,
+    knownPhoto: Boolean = false,
+): Boolean {
+    // Stickers are sent bare: a captioned sticker-shaped image
+    // is a photo with a caption (the desktop/Details body arm),
+    // while the marker/Telegram arms are conclusive either way.
+    // A probed-opaque shaped image is a photo even bare
+    // ([isStickerShapedRaster] stands down on that verdict).
+    val bareBody = message.body.isBlank() || message.body.isEmojiOnlyMessage()
+    return !message.decryptFailed &&
         message.replyToMessageId == null &&
         message.attachments.isNotEmpty() &&
+        (knownPhoto || !isUnclassifiedStickerCandidate(message)) &&
         message.attachments.all { attachment ->
             attachment.isImage &&
                 !attachment.mimeType.equals("image/gif", ignoreCase = true) &&
                 attachment.localUri.isNotBlank() &&
-                !attachment.isStickerAttachment()
+                !attachment.isStickerMarkerAttachment() &&
+                !attachment.isTelegramSticker() &&
+                !(bareBody && attachment.isStickerShapedRaster())
         }
+}
+
+/**
+ * An incoming PNG/WebP that might be a sticker but is not
+ * classified yet: no sticker name marker, sent bare (blank or
+ * emoji-only body — stickers are sent bare, a captioned PNG
+ * is a photo with a caption), and either no stored dimensions
+ * or sticker-shaped dimensions with no transparency verdict.
+ * Kristin 2026-12-28: an old encrypted cat sticker grouped
+ * with a coast photo as "2 Photos" on the partner phone. Its
+ * media key predated the binary sticker flag, so the landed
+ * key name was `relay-media-….png` with no marker, the stored
+ * row carried no dimensions, and the effective-form grouping
+ * read it as a photo — the tile's legacy dimension probe
+ * never ran because grouped members skip it. A candidate
+ * never groups until its header is probed (the thread probes
+ * candidates that could stack and fills the dimensions +
+ * transparency verdict in): larger than the sticker canvas
+ * groups once probed, sticker-shaped stays out only when
+ * transparent/animated — later that day Maria's two opaque
+ * bunny greeting cards in a plain SMS group, downscaled
+ * inside the canvas with stored dimensions from the import
+ * probe, never stacked because shape alone read them as
+ * stickers. Fully opaque is a photo and groups.
+ * Outgoing media is never a candidate — our own sticker sends
+ * stage under the `sticker-` name and our photos carry
+ * dimensions. The desktop grouping has excluded candidates
+ * the same way since 2026-12-27.
+ */
+internal fun isUnclassifiedStickerCandidate(message: Message): Boolean {
+    if (!message.isIncoming) return false
+    if (message.body.isNotBlank() && !message.body.isEmojiOnlyMessage()) {
+        return false
+    }
+    return message.attachments.any { attachment ->
+        val stickerType =
+            attachment.mimeType.equals("image/png", ignoreCase = true) ||
+                attachment.mimeType.equals("image/webp", ignoreCase = true)
+        val unknownDimensions =
+            (attachment.width ?: 0) <= 0 || (attachment.height ?: 0) <= 0
+        stickerType &&
+            attachment.hasTransparency == null &&
+            (unknownDimensions || attachment.isStickerShapedRaster()) &&
+            !attachment.isStickerMarkerAttachment() &&
+            !attachment.isTelegramSticker()
+    }
+}
+
+/**
+ * Candidate messages worth a header-dimension probe: ones that
+ * could actually stack once classified — a multi-photo message,
+ * or a candidate beside a same-sender, same-day, caption-
+ * compatible groupable photo or fellow candidate. A lone
+ * candidate's tile probes itself when it renders; probing
+ * every candidate in the window would decrypt media nobody
+ * is looking at. [effectiveMessages] carries the encrypted
+ * effective forms (and probed dimensions) like
+ * [computeImageGroups].
+ */
+internal fun stickerCandidateProbeTargets(
+    messages: List<Message>,
+    hiddenIds: Set<Long> = emptySet(),
+    effectiveMessages: Map<Long, Message> = emptyMap(),
+    knownPhotoIds: Set<Long> = emptySet(),
+): List<Message> {
+    val visible = messages.filter { it.id !in hiddenIds }
+        .map { effectiveMessages[it.id] ?: it }
+    fun stackable(message: Message): Boolean =
+        message.id in knownPhotoIds ||
+            isGroupableImageMessage(message) ||
+            isUnclassifiedStickerCandidate(message)
+    fun neighboursStack(a: Message, b: Message): Boolean =
+        stackable(a) && stackable(b) &&
+            a.isOutgoing == b.isOutgoing &&
+            a.address.canonicalPhone() == b.address.canonicalPhone() &&
+            sameCalendarDay(a.date, b.date) &&
+            imageGroupCaptionsCompatible(a.body, b.body)
+    return visible.filterIndexed { index, message ->
+        val besideStackable =
+            visible.getOrNull(index - 1)?.let {
+                neighboursStack(it, message)
+            } == true ||
+                visible.getOrNull(index + 1)?.let {
+                    neighboursStack(message, it)
+                } == true
+        isUnclassifiedStickerCandidate(message) &&
+            message.id !in knownPhotoIds &&
+            (message.attachments.size >= 2 || besideStackable)
+    }
+}
 
 /**
  * The effective (grouping) form of an incoming encrypted
@@ -218,6 +323,13 @@ internal fun computeImageGroups(
      * PENDING counts as in flight without being listed here.
      */
     inFlightIds: Set<Long> = emptySet(),
+    /**
+     * Messages known to be photos despite unclassified
+     * sticker-candidate metadata (chunked HD leaders: the
+     * transfer itself proves a photo, and its effective
+     * attachment carries no dimensions until reassembled).
+     */
+    knownPhotoIds: Set<Long> = emptySet(),
 ): Map<Long, ImageGroup> {
     val groups = mutableMapOf<Long, ImageGroup>()
     var runMembers = mutableListOf<Message>()
@@ -248,7 +360,7 @@ internal fun computeImageGroups(
         // an in-flight member is the batch itself and keeps
         // absorbing its finished members.
         val batchBreak = previous != null && runMembers.isNotEmpty() &&
-            isGroupableImageMessage(message) &&
+            isGroupableImageMessage(message, message.id in knownPhotoIds) &&
             runMembers.none { isImageInFlight(it, inFlightIds) } &&
             !isImageInFlight(previous, inFlightIds) &&
             !isImageInFlight(message, inFlightIds) &&
@@ -260,13 +372,14 @@ internal fun computeImageGroups(
                 effectiveMessages,
                 breakBeforeIndices,
                 inFlightIds,
+                knownPhotoIds,
                 index,
                 message,
             )
         val continuesRun = runMembers.isNotEmpty() && previous != null &&
             index !in breakBeforeIndices &&
             !batchBreak &&
-            isGroupableImageMessage(message) &&
+            isGroupableImageMessage(message, message.id in knownPhotoIds) &&
             previous.isOutgoing == message.isOutgoing &&
             previous.address.canonicalPhone() == message.address.canonicalPhone() &&
             sameCalendarDay(previous.date, message.date) &&
@@ -274,7 +387,7 @@ internal fun computeImageGroups(
             imageGroupFlightCompatible(previous, message, inFlightIds)
         when {
             continuesRun -> runMembers.add(message)
-            isGroupableImageMessage(message) -> {
+            isGroupableImageMessage(message, message.id in knownPhotoIds) -> {
                 flush()
                 runMembers.add(message)
             }
@@ -300,6 +413,7 @@ private fun leadsInFlightBatch(
     effectiveMessages: Map<Long, Message>,
     breakBeforeIndices: Set<Int>,
     inFlightIds: Set<Long>,
+    knownPhotoIds: Set<Long>,
     index: Int,
     leader: Message,
 ): Boolean {
@@ -309,7 +423,7 @@ private fun leadsInFlightBatch(
         val rawNext = messages[nextIndex]
         if (rawNext.id in hiddenIds) continue
         val next = effectiveMessages[rawNext.id] ?: rawNext
-        val inChain = isGroupableImageMessage(next) &&
+        val inChain = isGroupableImageMessage(next, next.id in knownPhotoIds) &&
             chainPrevious.isOutgoing == next.isOutgoing &&
             chainPrevious.address.canonicalPhone() ==
             next.address.canonicalPhone() &&
@@ -512,6 +626,25 @@ internal fun imageGroupShowStatus(
     group: ImageGroup,
     nextAfterGroup: com.relay.sms.domain.model.Message?,
 ): Boolean = isLastOutgoingOfRun(group.last, nextAfterGroup)
+
+/**
+ * Whether one member of a photo stack shows its own timestamp.
+ * Collapsed, the stack carries the single run timestamp
+ * ([imageGroupShowTimestamp] on the leader) and members render
+ * nothing. Expanded, EVERY member shows its own time — Kristin
+ * 2026-12-28: tapping a grouped pair open showed a timestamp
+ * on only one photo, because the one-per-run rule suppressed
+ * the earlier member's. The lock rides the timestamp line, so
+ * each expanded encrypted member shows its lock too; delivery
+ * status keeps the run rule (last outgoing / failed), exactly
+ * like a single image bubble, so a Read label never replaces
+ * a time Kristin asked to see.
+ */
+internal fun imageGroupMemberShowTimestamp(
+    expanded: Boolean,
+    message: Message,
+    next: Message?,
+): Boolean = expanded || isLastOfSenderRun(message, next)
 
 /**
  * Arrival slide key: a newly arrived or newly sent photo joining this lone

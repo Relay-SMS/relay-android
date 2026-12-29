@@ -109,6 +109,94 @@ class DirectExtrasPolicyTest {
     }
 
     @Test
+    fun `established drop is clean disconnect not setup failure`() {
+        // Kristin, 2026-12-28: direct worked, minimizing
+        // cut it, returning did not auto-reconnect and
+        // manual Retry was needed. A drop after the
+        // channel opened must not start the failure
+        // cooldown; only pre-connect failures do.
+        assertFalse(
+            DirectExtrasPolicy.teardownIsFailure(
+                DirectExtrasPolicy.ConnectionState.CONNECTED,
+                connectedAtMs = 1_000L,
+                failed = true,
+            ),
+        )
+        assertFalse(
+            DirectExtrasPolicy.teardownIsFailure(
+                DirectExtrasPolicy.ConnectionState.DISCONNECTED,
+                connectedAtMs = 1_000L,
+                failed = true,
+            ),
+        )
+        assertTrue(
+            DirectExtrasPolicy.teardownIsFailure(
+                DirectExtrasPolicy.ConnectionState.CONNECTING,
+                connectedAtMs = 0L,
+                failed = true,
+            ),
+        )
+        assertFalse(
+            DirectExtrasPolicy.teardownIsFailure(
+                DirectExtrasPolicy.ConnectionState.CONNECTING,
+                connectedAtMs = 0L,
+                failed = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `reconnect spacing bounds setup sms churn after drops`() {
+        val disconnected = DirectExtrasPolicy.ConnectionState.DISCONNECTED
+        // Clean disconnect, previous attempt long ago:
+        // return-to-thread reconnects on its own.
+        assertTrue(
+            DirectExtrasPolicy.attemptDue(
+                true,
+                true,
+                disconnected,
+                lastAttemptAtMs = 0L,
+                nowMs = 10 * 60_000L,
+                lastAttemptStartedAtMs = 0L,
+            ),
+        )
+        // Connection dropped seconds after connecting:
+        // no immediate re-offer spending setup SMS again.
+        assertFalse(
+            DirectExtrasPolicy.attemptDue(
+                true,
+                true,
+                disconnected,
+                lastAttemptAtMs = 0L,
+                nowMs = 30_000L,
+                lastAttemptStartedAtMs = 1L,
+            ),
+        )
+        assertTrue(
+            DirectExtrasPolicy.attemptDue(
+                true,
+                true,
+                disconnected,
+                lastAttemptAtMs = 0L,
+                nowMs = DirectExtrasPolicy.RECONNECT_MIN_INTERVAL_MS + 1L,
+                lastAttemptStartedAtMs = 1L,
+            ),
+        )
+        // A real setup failure still cools down 30 min
+        // even when the spacing window has passed.
+        assertFalse(
+            DirectExtrasPolicy.attemptDue(
+                true,
+                true,
+                DirectExtrasPolicy.ConnectionState.FAILED,
+                lastAttemptAtMs = 1L,
+                nowMs = 5 * 60_000L,
+                lastAttemptStartedAtMs = 0L,
+            ),
+        )
+    }
+
+    @Test
     fun `manual retry bypasses cooldown but not live or incapable states`() {
         assertTrue(
             DirectExtrasPolicy.manualAttemptDue(

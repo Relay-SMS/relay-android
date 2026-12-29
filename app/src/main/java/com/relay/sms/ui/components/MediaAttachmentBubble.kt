@@ -684,6 +684,16 @@ fun MediaAttachmentBubble(
             val anySaveButton = (listOf(attachment) + autres).any {
                 saveableImageFor(it, isOut, previewOverrides) != null
             }
+            // Expanded stack member carrying several photos with
+            // no caption: every photo shows the message time on
+            // its own tile (Kristin 2026-12-28 — expanded, every
+            // image carries its timestamp), not one pill at the
+            // column's bottom. Status rides the last photo only,
+            // like a single image bubble. A captioned member
+            // keeps its caption-bar time instead of duplicating
+            // it on every tile.
+            val perPhotoTimestampPills = naturalImageAspect &&
+                !hasCaption && autres.isNotEmpty() && showTimestamp
             // Caption-path fix (Kristin 2026-12-03): a SEPARATE
             // caption (multi-image / file) is narrower than the
             // media above it, so the reaction badge / avatar
@@ -742,6 +752,14 @@ fun MediaAttachmentBubble(
                         },
                         messageId = message.id,
                     )
+                    if (perPhotoTimestampPills) {
+                        ExpandedPhotoTimestampPill(
+                            message = message,
+                            showStatus = false,
+                            anySaveButton = anySaveButton,
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                        )
+                    }
                 }
                 // X-04 — les pièces jointes suivantes, empilées sous la première, chacune avec son
                 // propre tap-to-view. La réaction et la légende restent celles du message.
@@ -765,23 +783,35 @@ fun MediaAttachmentBubble(
                         if (!joinedCaption) {
                             Spacer(Modifier.size(4.dp))
                         }
-                        MediaPreviewRow(
-                            attachment = autre,
-                            previewShape = if (joinedCaption) {
-                                RoundedCornerShape(0.dp)
-                            } else {
-                                shape
-                            },
-                            bgColor = bgColor,
-                            isOutgoing = isOut,
-                            onLongClick = onLongPress,
-                            onClick = { ouvrir(autre) },
-                            downloadState = downloadStates[autre.id],
-                            onRequestDownload = onRequestDownload,
-                            previewOverrides = previewOverrides,
-                            outgoingTextColor = outgoingTextColor,
-                            naturalImageAspect = naturalImageAspect,
-                        )
+                        Box {
+                            MediaPreviewRow(
+                                attachment = autre,
+                                previewShape = if (joinedCaption) {
+                                    RoundedCornerShape(0.dp)
+                                } else {
+                                    shape
+                                },
+                                bgColor = bgColor,
+                                isOutgoing = isOut,
+                                onLongClick = onLongPress,
+                                onClick = { ouvrir(autre) },
+                                downloadState = downloadStates[autre.id],
+                                onRequestDownload = onRequestDownload,
+                                previewOverrides = previewOverrides,
+                                outgoingTextColor = outgoingTextColor,
+                                naturalImageAspect = naturalImageAspect,
+                            )
+                            if (perPhotoTimestampPills) {
+                                ExpandedPhotoTimestampPill(
+                                    message = message,
+                                    showStatus = showStatus &&
+                                        index == autres.lastIndex,
+                                    anySaveButton = anySaveButton,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -868,25 +898,14 @@ fun MediaAttachmentBubble(
                         }
                     }
                 }
-                if (message.body.isBlank()) {
-                    BubbleTimestamp(
+                if (message.body.isBlank() && !perPhotoTimestampPills) {
+                    ExpandedPhotoTimestampPill(
                         message = message,
                         showTimestamp = showTimestamp,
                         showStatus = showStatus,
-                        textColor = Color.White,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(
-                                end = if (anySaveButton) {
-                                    8.dp + SAVE_IMAGE_BUTTON_SIZE + SAVE_IMAGE_BUTTON_GAP
-                                } else {
-                                    8.dp
-                                },
-                                bottom = overlayPillBottomPadding,
-                            )
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.5f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        anySaveButton = anySaveButton,
+                        bottomPadding = overlayPillBottomPadding,
+                        modifier = Modifier.align(Alignment.BottomEnd),
                     )
                 }
             }
@@ -1432,11 +1451,20 @@ internal fun StackCaptionBubble(
  * an older row whose marker was stripped must not group into a
  * photo stack or grow a save disc once its shape is known
  * (Kristin 2026-12-16, old stickers boxed in the thread).
+ * Shape alone is not proof, though: a probed-opaque small image
+ * is a photo (Maria's bunny greeting cards, Kristin 2026-12-28 —
+ * downscaled inside the sticker canvas, opaque edge to edge),
+ * so the shape arm stands down on a `hasTransparency == false`
+ * verdict; the marker/Telegram arms never do.
  */
 internal fun Attachment.isStickerAttachment(): Boolean =
-    fileName?.contains("sticker", ignoreCase = true) == true ||
+    isStickerMarkerAttachment() ||
         isTelegramSticker() ||
         isStickerShapedRaster()
+
+/** The name-marker arm alone: conclusive, whatever the shape/opacity. */
+internal fun Attachment.isStickerMarkerAttachment(): Boolean =
+    fileName?.contains("sticker", ignoreCase = true) == true
 
 /**
  * Whether the save disc belongs beside this attachment: a real
@@ -1474,6 +1502,41 @@ internal fun saveableImageFor(
 }
 
 /**
+ * One expanded-stack photo's own timestamp pill, styled like
+ * the captionless bubble's overlay pill. The lock rides it
+ * through [BubbleTimestamp]; [showStatus] is true only on
+ * the member's last photo.
+ */
+@Composable
+private fun ExpandedPhotoTimestampPill(
+    message: Message,
+    showStatus: Boolean,
+    anySaveButton: Boolean,
+    modifier: Modifier = Modifier,
+    showTimestamp: Boolean = true,
+    bottomPadding: androidx.compose.ui.unit.Dp = 8.dp,
+) {
+    BubbleTimestamp(
+        message = message,
+        showTimestamp = showTimestamp,
+        showStatus = showStatus,
+        textColor = Color.White,
+        modifier = modifier
+            .padding(
+                end = if (anySaveButton) {
+                    8.dp + SAVE_IMAGE_BUTTON_SIZE + SAVE_IMAGE_BUTTON_GAP
+                } else {
+                    8.dp
+                },
+                bottom = bottomPadding,
+            )
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.Black.copy(alpha = 0.5f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+/**
  * One preview with its save disc to the right, vertically
  * centred on the photo (the mockup). The caption bar below keeps
  * the photo's width and start edge, so a joined bubble reads as
@@ -1494,6 +1557,20 @@ private fun MediaPreviewRow(
     outgoingTextColor: Color,
     naturalImageAspect: Boolean = false,
 ) {
+    // A sticker whose marker/dimensions are missing (old
+    // encrypted key, generated name) must not carry a photo's
+    // save disc (Kristin 2026-12-28: the grouped cat sticker
+    // showed one). The legacy header probe classifies it;
+    // cached results seed instantly, and its landing
+    // recomposes this row so the disc drops.
+    val overrideModel = previewOverrides?.imageModel?.invoke(attachment)
+    val (probedDimensions, _) = rememberProbedStickerDimensions(
+        attachment = attachment,
+        modelOverride = overrideModel,
+        hasOverride = previewOverrides != null,
+        enabled = previewOverrides == null || overrideModel != null,
+        onSystemPart = {},
+    )
     Row(verticalAlignment = Alignment.CenterVertically) {
         MediaPreview(
             attachment,
@@ -1509,7 +1586,11 @@ private fun MediaPreviewRow(
             outgoingTextColor = outgoingTextColor,
             naturalImageAspect = naturalImageAspect,
         )
-        saveableImageFor(attachment, isOutgoing, previewOverrides)?.let { saveable ->
+        saveableImageFor(
+            attachment.withProbedDimensions(probedDimensions),
+            isOutgoing,
+            previewOverrides,
+        )?.let { saveable ->
             Spacer(Modifier.width(SAVE_IMAGE_BUTTON_GAP))
             SaveImageButton(images = listOf(saveable))
         }
@@ -2856,13 +2937,21 @@ internal fun imagePreviewClipShape(
         shape
     }
 
-/** WebP/PNG no larger than the 512px sticker side (dimensions must be known). */
-private fun Attachment.isStickerShapedRaster(): Boolean {
+/**
+ * WebP/PNG no larger than the 512px sticker side (dimensions
+ * must be known) and not probed opaque: a fully opaque small
+ * image is a photo the carrier downscaled, not a sticker
+ * (Kristin 2026-12-28, Maria's bunny cards). Unprobed
+ * (`hasTransparency == null`) keeps the shape verdict — the
+ * safe side, a sticker must never group or grow a save disc.
+ */
+internal fun Attachment.isStickerShapedRaster(): Boolean {
     val raster = mimeType.equals("image/webp", ignoreCase = true) ||
         mimeType.equals("image/png", ignoreCase = true)
     val w = width
     val h = height
-    return raster && w != null && h != null && w in 1..STICKER_SIDE_PX && h in 1..STICKER_SIDE_PX
+    return raster && hasTransparency != false &&
+        w != null && h != null && w in 1..STICKER_SIDE_PX && h in 1..STICKER_SIDE_PX
 }
 
 /** The sticker render side: a raster no larger than this may be a sticker (see above). */

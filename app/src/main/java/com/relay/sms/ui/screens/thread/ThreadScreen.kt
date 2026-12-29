@@ -53,7 +53,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -778,11 +777,34 @@ fun ThreadScreen(
     val stickerPackTransferState =
         rememberStickerPackTransferState(state.messages)
     val stickerPackTransfers = stickerPackTransferState.transfers
+    // Unclassified sticker candidates (incoming PNG/WebP, no
+    // marker, no dimensions — Kristin 2026-12-28: an old
+    // encrypted cat sticker grouped as a photo) never stack
+    // until probed; chunked HD leaders are known photos by
+    // their transfer and exempt.
+    val groupingHiddenIds = stickerPackTransfers
+        .filterValues { !it.isAnchor }
+        .keys
+    val groupingKnownPhotoIds = stickerPackTransfers.values
+        .filter {
+            it.isAnchor &&
+                it.transfer.mediaExtension in
+                com.relay.sms.data.stickers.PHOTO_EXTENSIONS
+        }
+        .map { it.transfer.anchorMessageId }
+        .toSet()
+    val candidateDimensions = rememberStickerCandidateDimensions(
+        state.messages,
+        stickerPackTransferState.keyNames,
+        groupingHiddenIds,
+        groupingKnownPhotoIds,
+    )
     val imageGroups = remember(
         state.messages,
         e2eNoticePlacement,
         stickerPackTransfers,
         stickerPackTransferState.keyNames,
+        candidateDimensions.toMap(),
     ) {
         // Chunked HD images group like gallery photos on send
         // and receive (Kristin): the leader's effective form
@@ -891,7 +913,7 @@ fun ThreadScreen(
         // from the landed key's original name (Kristin
         // 2026-12-27). Chunk anchors already have an
         // effective form above and win.
-        val effectiveAll = effective + state.messages
+        val encryptedEffective = state.messages
             .filter { it.id !in effective && it.id !in hiddenIds }
             .mapNotNull { message ->
                 encryptedPhotoEffectiveMessage(
@@ -900,6 +922,42 @@ fun ThreadScreen(
                 )?.let { message.id to it }
             }
             .toMap()
+
+        // Probed candidate dimensions + transparency verdict
+        // classify the effective form: transparent
+        // sticker-shaped stays out of stacks, a larger real
+        // photo — and a fully opaque sticker-sized one
+        // (Maria's bunny cards) — groups. Plain candidates get
+        // an effective copy the same way; their stored row is
+        // untouched.
+        fun withCandidateDimensions(message: Message): Message {
+            if (message.attachments.none { it.id in candidateDimensions }) {
+                return message
+            }
+            return message.copy(
+                attachments = message.attachments.map { attachment ->
+                    candidateDimensions[attachment.id]?.let { probed ->
+                        attachment.copy(
+                            width = probed.width,
+                            height = probed.height,
+                            hasTransparency = probed.hasTransparency
+                                ?: attachment.hasTransparency,
+                        )
+                    } ?: attachment
+                },
+            )
+        }
+        val plainProbed = state.messages
+            .filter {
+                it.id !in effective && it.id !in encryptedEffective &&
+                    it.id !in hiddenIds &&
+                    it.attachments.any { a -> a.id in candidateDimensions }
+            }
+            .associate { it.id to withCandidateDimensions(it) }
+        val effectiveAll = effective + plainProbed +
+            encryptedEffective.mapValues { (_, message) ->
+                withCandidateDimensions(message)
+            }
         computeImageGroups(
             state.messages,
             breakBeforeIndices = e2eNoticePlacement.before
@@ -908,6 +966,7 @@ fun ThreadScreen(
             hiddenIds = hiddenIds,
             effectiveMessages = effectiveAll,
             inFlightIds = inFlightIds,
+            knownPhotoIds = groupingKnownPhotoIds,
         )
     }
     // Aggregate chunk progress per collapsed stack that still
@@ -4802,6 +4861,9 @@ fun ThreadScreen(
         messages = state.messages,
         messagesLoaded = !state.isLoading,
         enabled = LocalMessageEffectsEnabled.current,
+        // Anchored away from the tail (search jump), window
+        // appearances are paging, not arrivals.
+        windowAtTail = !state.hasMoreNewerMessages,
     )
 
     ThreadScreenDialogs()

@@ -163,6 +163,8 @@ data class EncryptedSmsSnapshot(
      */
     val directSetupSmsSegments: Long = 0L,
     val directExtrasCarried: Long = 0L,
+    /** Edit/delete mutations acked over direct instead of SMS. */
+    val directMutationsCarried: Long = 0L,
     val directConnectedMinutes: Long = 0L,
     val fallbackExtrasSmsSegments: Long = 0L,
     val fallbackExtrasSuppressed: Long = 0L,
@@ -292,6 +294,7 @@ class EncryptedSmsCounter internal constructor(
     private var repairSmsSegments = 0L
     private var repairFeedDepth = 0
     private var directExtrasCarried = 0L
+    private var directMutationsCarried = 0L
 
     // Milliseconds, so short connections still accumulate;
     // the snapshot exposes whole minutes.
@@ -418,6 +421,14 @@ class EncryptedSmsCounter internal constructor(
         persist()
     }
 
+    /** Counts one edit/delete acked over a direct connection. */
+    @Synchronized
+    fun recordDirectMutationCarried() {
+        rollCycleIfNeeded()
+        directMutationsCarried++
+        persist()
+    }
+
     /**
      * Adds one direct connection's lifetime (or one elapsed
      * slice of a live one) to the connected-time total.
@@ -511,6 +522,7 @@ class EncryptedSmsCounter internal constructor(
             directSetupSmsSegments =
             internalByBucket[InternalSignalBucket.DIRECT_SETUP] ?: 0L,
             directExtrasCarried = directExtrasCarried,
+            directMutationsCarried = directMutationsCarried,
             directConnectedMinutes = directConnectedMs / 60_000L,
             fallbackExtrasSmsSegments = fallbackExtrasSmsSegments,
             fallbackExtrasSuppressed = fallbackExtrasSuppressed,
@@ -616,6 +628,7 @@ class EncryptedSmsCounter internal constructor(
         repairFailed = 0L
         repairSmsSegments = 0L
         directExtrasCarried = 0L
+        directMutationsCarried = 0L
         directConnectedMs = 0L
         fallbackExtrasSmsSegments = 0L
         fallbackExtrasSuppressed = 0L
@@ -732,6 +745,7 @@ class EncryptedSmsCounter internal constructor(
             .coerceAtLeast(0L)
         when (parts.firstOrNull()) {
             "directExtrasCarried" -> directExtrasCarried = count
+            "directMutationsCarried" -> directMutationsCarried = count
             "directConnectedMs" -> directConnectedMs = count
             "fallbackExtrasSms" -> fallbackExtrasSmsSegments = count
             "fallbackExtrasSuppressed" -> fallbackExtrasSuppressed = count
@@ -759,6 +773,8 @@ class EncryptedSmsCounter internal constructor(
                 append("repairSms\t").append(repairSmsSegments).append('\n')
                 append("directExtrasCarried\t").append(directExtrasCarried)
                     .append('\n')
+                append("directMutationsCarried\t")
+                    .append(directMutationsCarried).append('\n')
                 append("directConnectedMs\t").append(directConnectedMs)
                     .append('\n')
                 append("fallbackExtrasSms\t")

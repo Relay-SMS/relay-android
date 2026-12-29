@@ -2126,6 +2126,7 @@
     <string name="diagnostics_direct_title">Extras directs</string>
     <string name="diagnostics_direct_setup_segments">Segments SMS d’établissement direct</string>
     <string name="diagnostics_direct_extras_carried">Extras transportés directement</string>
+    <string name="diagnostics_direct_mutations_carried">Modifications/suppressions transportées directement</string>
     <string name="diagnostics_direct_connected_minutes">Minutes connecté en direct</string>
     <string name="diagnostics_fallback_extras_sms_segments">Segments SMS des extras de secours</string>
     <string name="diagnostics_fallback_extras_suppressed">Extras ignorés au lieu de SMS</string>

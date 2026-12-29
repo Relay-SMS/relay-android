@@ -871,7 +871,8 @@ internal fun ComposerBar(
             // remove the mic button from the composition tree, otherwise its pointer-input
             // would be cancelled mid-gesture and the push-to-talk release event would be lost.
             ThreadViewModel.VoiceState.Idle,
-            is ThreadViewModel.VoiceState.Recording -> ComposingRow(
+            is ThreadViewModel.VoiceState.Recording,
+            -> ComposingRow(
                 focusRequester = focusRequester,
                 isRecording = voice is ThreadViewModel.VoiceState.Recording,
                 elapsedMs = (voice as? ThreadViewModel.VoiceState.Recording)?.elapsedMs ?: 0L,
@@ -2640,9 +2641,15 @@ internal fun ThreadMessageItem(
             ThreadMessageItemHeader(daySeparatorLabel, e2eNotices, actions)
 
             // One timestamp per same-sender run, on its last message
-            // ([isLastOfSenderRun]); delivery status likewise rides the
-            // last outgoing message, even if its timestamp is suppressed.
-            val showTimestamp = isLastOfSenderRun(msg, next)
+            // ([isLastOfSenderRun]) — except an expanded photo stack,
+            // where every member shows its own time (Kristin
+            // 2026-12-28); delivery status likewise rides the last
+            // outgoing message, even if its timestamp is suppressed.
+            val showTimestamp = imageGroupMemberShowTimestamp(
+                imageGroupExpanded,
+                msg,
+                next,
+            )
             val showStatus = isLastOutgoingOfRun(msg, next)
             val burstPosition = computeBurstPosition(prev, msg, next)
             val audio = msg.audioAttachment

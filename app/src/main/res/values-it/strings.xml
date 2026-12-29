@@ -2151,6 +2151,7 @@
     <string name="diagnostics_direct_title">Extra diretti</string>
     <string name="diagnostics_direct_setup_segments">Segmenti SMS di stabilimento diretto</string>
     <string name="diagnostics_direct_extras_carried">Extra trasportati direttamente</string>
+    <string name="diagnostics_direct_mutations_carried">Modifiche/eliminazioni trasportate direttamente</string>
     <string name="diagnostics_direct_connected_minutes">Minuti collegato direttamente</string>
     <string name="diagnostics_fallback_extras_sms_segments">Segmenti SMS extra di riserva</string>
     <string name="diagnostics_fallback_extras_suppressed">Extra saltati invece di SMS</string>
