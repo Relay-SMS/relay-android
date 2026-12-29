@@ -235,6 +235,7 @@
     <!-- Thread -->
     <string name="thread_compose_placeholder">Messaggio</string>
     <string name="thread_compose_placeholder_encrypted">Relay message</string>
+    <string name="thread_compose_placeholder_direct">Relay direct</string>
 
     <!-- End-to-end encryption -->
     <string name="e2e_too_long">Troppo lungo per l’invio crittografato</string>
@@ -2114,6 +2115,14 @@
     <string name="details_sms_counter">Segmenti SMS in questo ciclo: %1$d</string>
     <string name="details_direct_retry">Riprova la connessione diretta</string>
     <string name="details_direct_retry_hint">Prova dopo aver cambiato la configurazione di rete, ad esempio entrambi i telefoni su Wi-Fi, entrambi con dati mobili o VPN attiva o disattivata. Ogni tentativo invia un’offerta di configurazione cifrata via SMS.</string>
+    <!-- Details direct-connection row under the encryption box (2026-12-29). -->
+    <string name="details_direct_connection_title">Connessione diretta</string>
+    <string name="details_direct_connection_connected">Connesso</string>
+    <string name="details_direct_connection_connecting">Connessione in corso</string>
+    <string name="details_direct_connection_not_connected">Non connesso</string>
+    <string name="details_direct_connection_reconnecting">Riconnessione tra %1$d min</string>
+    <string name="details_direct_connection_explanation">Quando è connesso, gli indicatori di digitazione, la presenza, le conferme di lettura e le modifiche ed eliminazioni dei messaggi viaggiano direttamente da telefono a telefono. Messaggi e contenuti multimediali continuano ad andare via SMS/MMS.</string>
+    <string name="details_direct_connection_retry">Riprova la connessione</string>
     <string name="thread_sms_segments_pill">%1$d SMS</string>
     <string name="thread_sms_segments_description">Segmenti SMS in questo ciclo per questa conversazione: %1$d</string>
     <string name="settings_diagnostics">Diagnostica</string>
@@ -2304,6 +2313,13 @@
     <string name="lost_phone_location_open_settings">Apri impostazioni posizione</string>
     <string name="lost_phone_last_triggered">Ultima attivazione: %1$s da %2$s</string>
     <string name="lost_phone_never_triggered">Mai attivato.</string>
+    <string name="lost_phone_attempt_replied">Ultimo SMS con la frase %1$s: risposta con la posizione inviata.</string>
+    <string name="lost_phone_attempt_replied_unavailable">Ultimo SMS con la frase %1$s: risposta inviata, posizione non disponibile.</string>
+    <string name="lost_phone_attempt_send_failed">Ultimo SMS con la frase %1$s: impossibile inviare la risposta.</string>
+    <string name="lost_phone_attempt_rate_limited">Ultimo SMS con la frase %1$s: nessuna risposta, le risposte sono limitate.</string>
+    <string name="lost_phone_attempt_not_pro">Ultimo SMS con la frase %1$s: nessuna risposta, Relay Pro non è attivo.</string>
+    <string name="lost_phone_attempt_client">Ultimo SMS con la frase %1$s: nessuna risposta, questo è un dispositivo collegato.</string>
+    <string name="lost_phone_attempt_disabled">Ultimo SMS con la frase %1$s: nessuna risposta, Telefono smarrito è disattivato.</string>
     <string name="lost_phone_rate_note">Le risposte sono limitate a una ogni 5 minuti e 10 al giorno, così una frase trapelata non può inondarti né esaurire un piano SMS.</string>
     <string name="lost_phone_saved_on">Telefono smarrito è attivo.</string>
     <string name="lost_phone_saved_off">Telefono smarrito è disattivo.</string>

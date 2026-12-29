@@ -234,6 +234,7 @@
     <!-- Thread -->
     <string name="thread_compose_placeholder">Message</string>
     <string name="thread_compose_placeholder_encrypted">Relay message</string>
+    <string name="thread_compose_placeholder_direct">Relay direct</string>
 
     <!-- End-to-end encryption -->
     <string name="e2e_too_long">Too long to send encrypted</string>
@@ -2106,6 +2107,14 @@
     <string name="details_sms_counter">SMS segments this cycle: %1$d</string>
     <string name="details_direct_retry">Retry direct connection</string>
     <string name="details_direct_retry_hint">Try after changing the network setup, such as both phones on Wi-Fi, both on mobile data, or VPN on or off. One retry sends one encrypted setup offer by SMS.</string>
+    <!-- Details direct-connection row under the encryption box (2026-12-29). -->
+    <string name="details_direct_connection_title">Direct connection</string>
+    <string name="details_direct_connection_connected">Connected</string>
+    <string name="details_direct_connection_connecting">Connecting</string>
+    <string name="details_direct_connection_not_connected">Not connected</string>
+    <string name="details_direct_connection_reconnecting">Reconnecting in %1$d min</string>
+    <string name="details_direct_connection_explanation">When connected, typing, presence, read receipts, and message edits and deletes travel directly phone to phone. Messages and media still go by SMS/MMS.</string>
+    <string name="details_direct_connection_retry">Retry connection</string>
     <string name="thread_sms_segments_pill">%1$d SMS</string>
     <string name="thread_sms_segments_description">SMS segments this cycle for this conversation: %1$d</string>
     <string name="settings_diagnostics">Diagnostics</string>
@@ -2296,6 +2305,13 @@
     <string name="lost_phone_location_open_settings">Open location settings</string>
     <string name="lost_phone_last_triggered">Last triggered: %1$s by %2$s</string>
     <string name="lost_phone_never_triggered">Never triggered yet.</string>
+    <string name="lost_phone_attempt_replied">Last phrase text %1$s: location reply sent.</string>
+    <string name="lost_phone_attempt_replied_unavailable">Last phrase text %1$s: reply sent, location was unavailable.</string>
+    <string name="lost_phone_attempt_send_failed">Last phrase text %1$s: the reply could not be sent.</string>
+    <string name="lost_phone_attempt_rate_limited">Last phrase text %1$s: no reply, replies are rate limited.</string>
+    <string name="lost_phone_attempt_not_pro">Last phrase text %1$s: no reply, Relay Pro is not active.</string>
+    <string name="lost_phone_attempt_client">Last phrase text %1$s: no reply, this is a linked device.</string>
+    <string name="lost_phone_attempt_disabled">Last phrase text %1$s: no reply, Lost phone is turned off.</string>
     <string name="lost_phone_rate_note">Replies are limited to one every 5 minutes and 10 per day, so a leaked phrase cannot flood you or use up a texting plan.</string>
     <string name="lost_phone_saved_on">Lost phone is on.</string>
     <string name="lost_phone_saved_off">Lost phone is off.</string>

@@ -1048,8 +1048,9 @@ private fun SendingSectionContent(
     }
     // Relay only (Kristin, 2026-12-15): everything that only
     // works Relay-to-Relay, in one titled group at the bottom
-    // of Sending — HD, carrier-safe, typing, presence, read
-    // receipts, avatar SMS fallback, diagnostics. Values and
+    // of Sending — HD, typing, presence, read receipts,
+    // direct/SMS-fallback extras, avatar SMS fallback,
+    // carrier-safe, diagnostics. Values and
     // defaults are unchanged; typing/presence/receipts/avatar
     // moved here from Encryption.
     RelaySectionLabel(text = stringResource(R.string.settings_relay_only))
@@ -1071,17 +1072,6 @@ private fun SendingSectionContent(
                         }
                     },
                     infoText = stringResource(R.string.settings_chunked_hd_desc),
-                )
-            }
-            item {
-                RelaySwitchRow(
-                    iconPainter = painterResource(R.drawable.ic_image_outline),
-                    title = stringResource(R.string.settings_carrier_safe_title),
-                    checked = sending.carrierSafeMode,
-                    onCheckedChange = { v ->
-                        onUpdate { it.copy(sending = it.sending.copy(carrierSafeMode = v)) }
-                    },
-                    infoText = stringResource(R.string.settings_carrier_safe_desc),
                 )
             }
             item {
@@ -1172,6 +1162,17 @@ private fun SendingSectionContent(
                         }
                     },
                     infoText = stringResource(R.string.e2e_settings_avatar_sms_info),
+                )
+            }
+            item {
+                RelaySwitchRow(
+                    iconPainter = painterResource(R.drawable.ic_image_outline),
+                    title = stringResource(R.string.settings_carrier_safe_title),
+                    checked = sending.carrierSafeMode,
+                    onCheckedChange = { v ->
+                        onUpdate { it.copy(sending = it.sending.copy(carrierSafeMode = v)) }
+                    },
+                    infoText = stringResource(R.string.settings_carrier_safe_desc),
                 )
             }
             // Diagnostics (2026-12-15): encrypted-SMS segment
