@@ -2080,18 +2080,13 @@ fun ThreadScreen(
     // the group one is null outside groups.
     val peerPresenceStatus = rememberPresenceStatus(state.peerPresence)
     val groupPresenceStatus = rememberGroupPresenceStatus(state.groupPresence)
-    // Direct extras marker (measurement slice; Kristin designs
-    // the final network indicator): "Active now · Direct"
-    // while the 1:1 data channel is live. Messages/media are
-    // still SMS/MMS — only typing/presence/read ride direct.
-    val directLabel = stringResource(R.string.direct_extras_indicator)
-    val presenceStatus = (peerPresenceStatus ?: groupPresenceStatus)?.let { status ->
-        if (state.directExtrasConnected) {
-            status.copy(text = "${status.text} · $directLabel")
-        } else {
-            status
-        }
-    }
+    // Kristin 2026-12-29 — the header stays about the person:
+    // no "· Direct" suffix on the presence line. A live direct
+    // channel reads in the composer placeholder instead ("Relay
+    // direct", see ComposerBar); her network icon is still to
+    // come. Messages/media are still SMS/MMS either way — only
+    // typing/presence/read ride direct.
+    val presenceStatus = peerPresenceStatus ?: groupPresenceStatus
     val canCall = state.conversation?.addresses?.size == 1
     // The one call path, shared by the header button and the
     // Details action row: tablet dials through the hub, hub
@@ -3592,6 +3587,10 @@ fun ThreadScreen(
                         // E2E — an encrypted 1:1 thread: "Relay message"
                         // placeholder + the encrypted-send glyph.
                         isEncrypted = isThreadEncrypted,
+                        // "Relay direct" placeholder only while the
+                        // direct channel is actually connected
+                        // (state is CONNECTED-only, 1:1-only).
+                        isDirectConnected = state.directExtrasConnected,
                         onDraftChanged = viewModel::updateDraft,
                         onSendText = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)

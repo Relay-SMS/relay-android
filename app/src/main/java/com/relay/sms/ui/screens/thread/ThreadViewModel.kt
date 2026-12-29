@@ -1092,11 +1092,14 @@ class ThreadViewModel @Inject constructor(
          */
         val peerViewingLiveRead: Boolean = false,
         /**
-         * Direct extras: `true` while this 1:1 peer has a live
-         * WebRTC data channel carrying typing/presence/read.
-         * The header appends a small "Direct" marker; messages
-         * and media still travel by SMS/MMS. Always `false` in
-         * groups and client mode (the hub owns the channel).
+         * Direct extras: `true` only while this 1:1 peer's
+         * WebRTC data channel is actually CONNECTED (never while
+         * connecting/failed/disconnected), carrying
+         * typing/presence/read. The composer placeholder reads
+         * "Relay direct" while true (Kristin 2026-12-29); the
+         * header carries no direct marker. Messages and media
+         * still travel by SMS/MMS. Always `false` in groups and
+         * client mode (the hub owns the channel).
          */
         val directExtrasConnected: Boolean = false,
         /** Direct success/error output for the Details panel bottom. */
@@ -1478,7 +1481,7 @@ class ThreadViewModel @Inject constructor(
         // cached group sender names (see [observeContactChanges]).
         observeContactChanges()
         // Direct extras: mirror this peer's channel state for
-        // the header marker. Resolved via entry point; a
+        // the composer placeholder. Resolved via entry point; a
         // missing manager (JVM tests) leaves it false.
         viewModelScope.launch {
             val manager = directExtrasManagerOrNull() ?: return@launch
