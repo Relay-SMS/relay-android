@@ -39,6 +39,7 @@ import com.relay.sms.ui.components.LocalJumpHighlightAlpha
 import com.relay.sms.ui.components.MessageBubble
 import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.screens.thread.ImageGroup
+import com.relay.sms.ui.screens.thread.imageGroupMemberShowTimestamp
 import com.relay.sms.ui.screens.thread.isLastOfSenderRun
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
@@ -164,6 +165,12 @@ internal fun NoteMessageItem(
     onExpandImageGroup: (() -> Unit)? = null,
     /** The stack's run timestamp, judged from its last photo. */
     groupShowTimestamp: Boolean = false,
+    /**
+     * This entry is a member of an EXPANDED photo stack: it
+     * shows its own timestamp like every expanded member
+     * (Kristin 2026-12-28), not only the run's last.
+     */
+    expandedGroupMember: Boolean = false,
 ) {
     val display = remember(noteMessage) {
         // An exact Signal pack offer pasted into a note shows
@@ -174,7 +181,11 @@ internal fun NoteMessageItem(
     }
     val displayPrev = remember(prev) { prev?.toDisplayMessage() }
     val displayNext = remember(next) { next?.toDisplayMessage() }
-    val showTimestamp = isLastOfSenderRun(display, displayNext)
+    val showTimestamp = imageGroupMemberShowTimestamp(
+        expandedGroupMember,
+        display,
+        displayNext,
+    )
     val burst = computeNoteBurstPosition(displayPrev, display, displayNext)
     // Round 72 — tap-to-jump: the quote tap for THIS entry, and
     // the landing flash. The quoted id is fixed per row, so the
@@ -342,6 +353,7 @@ internal class NoteGroupArgs(
     val memberEntries: List<NoteMessage>,
     val showTimestamp: Boolean,
     val hiddenMember: Boolean,
+    val expandedMember: Boolean = false,
 )
 
 internal fun noteGroupArgs(
@@ -353,7 +365,15 @@ internal fun noteGroupArgs(
 ): NoteGroupArgs {
     val imageGroup = imageGroups[msg.id]
     val collapsed = imageGroup != null && imageGroup.key !in expandedImageGroups
-    if (!collapsed) return NoteGroupArgs(null, emptyList(), false, false)
+    if (!collapsed) {
+        return NoteGroupArgs(
+            null,
+            emptyList(),
+            false,
+            false,
+            expandedMember = imageGroup != null,
+        )
+    }
     return NoteGroupArgs(
         group = imageGroup,
         memberEntries = messages.subList(

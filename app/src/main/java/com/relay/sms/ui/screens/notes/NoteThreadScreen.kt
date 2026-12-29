@@ -494,6 +494,7 @@ fun NoteThreadScreen(
                                 }
                             },
                             groupShowTimestamp = groupArgs.showTimestamp,
+                            expandedGroupMember = groupArgs.expandedMember,
                             downloadStates = state.noteDownloads,
                             onRequestDownload = if (state.isClientMode) {
                                 { id -> viewModel.requestNoteDownload(id) }

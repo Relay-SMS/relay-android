@@ -13,8 +13,6 @@ import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.relay.sms.data.media.probePngDimensions
-import com.relay.sms.data.media.probeWebpDimensions
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.stickers.StickerPackOfferAttachment
 import com.relay.sms.data.stickers.StickerPackOfferMessage
@@ -28,6 +26,9 @@ import com.relay.sms.stickers.materializeChunkedMediaFile
 import com.relay.sms.stickers.reassembleChunkAttachments
 import com.relay.sms.sync.client.ClientAttachmentDownloader
 import com.relay.sms.sync.client.ClientDownloadState
+import com.relay.sms.ui.components.ProbedImageDimensions
+import com.relay.sms.ui.components.needsStickerDimensionProbe
+import com.relay.sms.ui.components.probeStickerDimensions
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
-import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
@@ -71,7 +71,7 @@ class MediaGalleryViewModel @Inject constructor(
     // cache entry), so a dead URI is not re-opened on every emission.
     // Round 36 — the probe covers PNG and WebP, and falls back to
     // the system MMS store when the cache file is gone.
-    private val dimensionCache = ConcurrentHashMap<Long, Pair<Int, Int>>()
+    private val dimensionCache = ConcurrentHashMap<Long, ProbedImageDimensions>()
     private val probeAttempted = ConcurrentHashMap.newKeySet<Long>()
 
     /** `null` tant que la première lecture n'a pas répondu : l'écran ne dit pas « aucune photo » avant de savoir. */
@@ -255,33 +255,33 @@ class MediaGalleryViewModel @Inject constructor(
         }
 
     private fun Attachment.withProbedDimensions(): Attachment {
-        if (!isProbedImageType() || width != null || height != null) {
-            return this
-        }
+        // Probe dimension-less images (the filter's size arm
+        // needs real dimensions) and sticker-shaped ones with
+        // no transparency verdict: Maria's opaque bunny cards
+        // (Kristin 2026-12-28) carry stored sticker-shaped
+        // dimensions yet are photos, and only the verdict
+        // tells. A marker name is conclusive; never probe it.
+        if (!needsStickerDimensionProbe()) return this
         val cached = dimensionCache[id]
-        if (cached != null) return copy(width = cached.first, height = cached.second)
+        if (cached != null) return withVerdict(cached)
         if (!probeAttempted.add(id)) return this
-        val probed = probeImageBytes() ?: probeSystemStoreBytes()
+        val probed = probeStickerDimensions(
+            context,
+            this,
+            modelOverride = null,
+            hasOverride = false,
+        ) ?: probeSystemStoreBytes()
         if (probed != null) dimensionCache[id] = probed
-        return if (probed != null) {
-            copy(width = probed.first, height = probed.second)
-        } else {
-            this
-        }
+        return if (probed != null) withVerdict(probed) else this
     }
 
-    /** Probes this attachment's image bytes (file or provider stream), or `null`. */
-    private fun Attachment.probeImageBytes(): Pair<Int, Int>? {
-        if (localUri.isBlank()) return null
-        return runCatching {
-            if (localUri.startsWith("content://")) {
-                context.contentResolver.openInputStream(Uri.parse(localUri))
-                    ?.use { probeImageStream(it) }
-            } else {
-                File(localUri).inputStream().use { probeImageStream(it) }
-            }
-        }.getOrNull()
-    }
+    /** This attachment carrying a probe's dimensions + verdict. */
+    private fun Attachment.withVerdict(probed: ProbedImageDimensions): Attachment =
+        copy(
+            width = probed.width,
+            height = probed.height,
+            hasTransparency = probed.hasTransparency ?: hasTransparency,
+        )
 
     /**
      * Round 36 — the fallback for a pruned cache file: the bytes
@@ -294,7 +294,7 @@ class MediaGalleryViewModel @Inject constructor(
      * filter only hides on evidence). Returns `null` when there
      * is no system id, no matching part, or unreadable bytes.
      */
-    private fun Attachment.probeSystemStoreBytes(): Pair<Int, Int>? {
+    private fun Attachment.probeSystemStoreBytes(): ProbedImageDimensions? {
         val systemId = mmsSystemId ?: return null
         val partId = runCatching {
             context.contentResolver.query(
@@ -314,21 +314,11 @@ class MediaGalleryViewModel @Inject constructor(
                 matchingParts.singleOrNull()
             }
         }.getOrNull() ?: return null
-        return runCatching {
-            context.contentResolver.openInputStream(Uri.parse("content://mms/part/$partId"))
-                ?.use { probeImageStream(it) }
-        }.getOrNull()
+        return probeStickerDimensions(
+            context,
+            copy(localUri = "content://mms/part/$partId"),
+            modelOverride = null,
+            hasOverride = false,
+        )
     }
-
-    /** Probes one image stream (PNG or WebP), or `null`. */
-    private fun Attachment.probeImageStream(input: InputStream): Pair<Int, Int>? = when {
-        mimeType.equals("image/png", ignoreCase = true) -> probePngDimensions(input)
-        mimeType.equals("image/webp", ignoreCase = true) -> probeWebpDimensions(input)
-        else -> null
-    }
-
-    /** Whether this attachment's bytes can be probed for dimensions (PNG or WebP). */
-    private fun Attachment.isProbedImageType(): Boolean =
-        mimeType.equals("image/png", ignoreCase = true) ||
-            mimeType.equals("image/webp", ignoreCase = true)
 }

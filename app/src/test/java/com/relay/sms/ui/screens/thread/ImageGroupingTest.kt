@@ -28,6 +28,7 @@ import java.util.Calendar
  * (quote, a non-photo attachment, a GIF, a sticker, bytes not
  * yet landed) never joins, because the stack would hide it.
  */
+@Suppress("LargeClass") // One stacking rule, pinned case by case.
 class ImageGroupingTest {
 
     private fun at(hour: Int, dayOffset: Int = 0): Long =
@@ -47,6 +48,7 @@ class ImageGroupingTest {
         localUri: String = "/data/photo$id.jpg",
         width: Int? = null,
         height: Int? = null,
+        hasTransparency: Boolean? = null,
     ) = Attachment(
         id = id,
         messageId = messageId,
@@ -57,6 +59,7 @@ class ImageGroupingTest {
         width = width,
         height = height,
         durationMs = null,
+        hasTransparency = hasTransparency,
     )
 
     private fun msg(
@@ -615,5 +618,246 @@ class ImageGroupingTest {
         assertThat(
             isEncryptedStackAttachment(outgoing, outgoing.attachments.single()),
         ).isFalse()
+    }
+
+    @Test
+    fun `expanded stack members each show their own timestamp`() {
+        // Kristin 2026-12-28: tapping a grouped pair open showed
+        // a timestamp on only one photo — the one-per-run rule
+        // suppressed the earlier member's. Expanded, every
+        // member shows its time; collapsed keeps the single
+        // stack timestamp judged from the last photo.
+        val first = msg(1, at(10))
+        val second = msg(2, at(10) + 30_000)
+        assertThat(imageGroupMemberShowTimestamp(true, first, second)).isTrue()
+        assertThat(imageGroupMemberShowTimestamp(true, second, null)).isTrue()
+        // Collapsed members keep the run rule.
+        assertThat(imageGroupMemberShowTimestamp(false, first, second)).isFalse()
+        assertThat(imageGroupMemberShowTimestamp(false, second, null)).isTrue()
+        val group = computeImageGroups(listOf(first, second)).getValue(1L)
+        assertThat(imageGroupShowTimestamp(group, null)).isTrue()
+        // A same-sender text right after the stack takes the
+        // collapsed timestamp; the stack pill shows none.
+        val after = text(3, at(10) + 40_000)
+        assertThat(imageGroupShowTimestamp(group, after)).isFalse()
+    }
+
+    @Test
+    fun `an unclassified sticker candidate never groups with a photo`() {
+        // Kristin 2026-12-28: a coast photo grouped with a
+        // transparent cat sticker as "2 Photos" on the partner
+        // phone. The sticker's old media key carried no sticker
+        // flag, so its effective form was a dimension-less
+        // relay-media PNG — an unclassified candidate, which
+        // must stay out of stacks until probed.
+        val photo = msg(1, at(10))
+        val sticker = msg(
+            2,
+            at(10) + 30_000,
+            encrypted = true,
+            attachments = listOf(
+                attachment(
+                    20,
+                    2,
+                    mimeType = "image/png",
+                    fileName = "relay-media-0123456789abcdef.png",
+                ),
+            ),
+        )
+        assertThat(isUnclassifiedStickerCandidate(sticker)).isTrue()
+        assertThat(computeImageGroups(listOf(photo, sticker))).isEmpty()
+        // Probed sticker-shaped (non-square, both sides within
+        // the 512 canvas): still no group, ever.
+        val probedSticker = sticker.copy(
+            attachments = listOf(
+                sticker.attachments.single().copy(width = 512, height = 384),
+            ),
+        )
+        assertThat(computeImageGroups(listOf(photo, probedSticker))).isEmpty()
+        // Probed larger than the sticker canvas: a real PNG
+        // photo, and it groups like any photo.
+        val probedPhoto = sticker.copy(
+            attachments = listOf(
+                sticker.attachments.single().copy(width = 1080, height = 1350),
+            ),
+        )
+        val groups = computeImageGroups(listOf(photo, probedPhoto))
+        assertThat(groups.getValue(1L).imageCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `two consecutive photos group and a candidate between breaks the run`() {
+        val first = msg(1, at(10))
+        val second = msg(2, at(10) + 30_000)
+        assertThat(
+            computeImageGroups(listOf(first, second)).getValue(1L).imageCount,
+        ).isEqualTo(2)
+        // A plain incoming dimension-less WebP (generated name,
+        // no marker) is a candidate too, and it breaks adjacency
+        // instead of being skipped over.
+        val candidate = msg(
+            3,
+            at(10) + 40_000,
+            attachments = listOf(
+                attachment(
+                    30,
+                    3,
+                    mimeType = "image/webp",
+                    fileName = "in-1234-abcd.webp",
+                ),
+            ),
+        )
+        val third = msg(4, at(10) + 50_000)
+        val groups = computeImageGroups(listOf(first, second, candidate, third))
+        assertThat(groups.keys).containsExactly(1L, 2L)
+        // The candidate beside stackable neighbours is a probe
+        // target; a lone candidate is not.
+        assertThat(
+            stickerCandidateProbeTargets(
+                listOf(first, second, candidate, third),
+            ).map { it.id },
+        ).containsExactly(3L)
+        assertThat(stickerCandidateProbeTargets(listOf(candidate))).isEmpty()
+        // A captioned PNG is a photo with a caption, never a
+        // candidate; outgoing dimension-less PNGs are ours and
+        // group as before.
+        val captioned = candidate.copy(body = "look at this")
+        assertThat(isUnclassifiedStickerCandidate(captioned)).isFalse()
+        val outgoing = msg(
+            5,
+            at(10),
+            outgoing = true,
+            attachments = listOf(
+                attachment(50, 5, mimeType = "image/png", fileName = "shot.png"),
+            ),
+        )
+        assertThat(isUnclassifiedStickerCandidate(outgoing)).isFalse()
+        // A chunked HD leader is a known photo despite candidate
+        // metadata and still stacks.
+        val hdLeader = candidate.copy(id = 6)
+        val hdGroups = computeImageGroups(
+            listOf(first, hdLeader),
+            knownPhotoIds = setOf(6L),
+        )
+        assertThat(hdGroups.getValue(1L).imageCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `plain group opaque sticker-sized cards from one sender stack`() {
+        // Kristin 2026-12-28, tester screenshot: plain SMS
+        // group, Maria sent two bunny greeting cards
+        // back-to-back and they rendered as two separate full
+        // images. The MMS parts are PNGs downscaled inside the
+        // 512px sticker canvas with stored dimensions, so the
+        // shape-only rule read them as stickers. Probed fully
+        // opaque, they are photos and stack like any
+        // consecutive same-sender images.
+        fun card(id: Long, date: Long, address: String = "+33612345678") = msg(
+            id,
+            date,
+            address = address,
+            attachments = listOf(
+                attachment(
+                    id * 10,
+                    id,
+                    mimeType = "image/png",
+                    fileName = "in-$id.png",
+                    width = 426,
+                    height = 512,
+                    hasTransparency = false,
+                ),
+            ),
+        )
+        val first = card(1, at(20))
+        val second = card(2, at(20) + 30_000)
+        assertThat(isUnclassifiedStickerCandidate(first)).isFalse()
+        val groups = computeImageGroups(listOf(first, second))
+        assertThat(groups.keys).containsExactly(1L, 2L)
+        assertThat(groups.getValue(1L).imageCount).isEqualTo(2)
+        // A different group member's card between them breaks
+        // the run: two people's photos never stack together.
+        val other = card(3, at(20) + 40_000, address = "+33687654321")
+        assertThat(computeImageGroups(listOf(first, other))).isEmpty()
+        val interleaved = computeImageGroups(listOf(first, other, second))
+        assertThat(interleaved).isEmpty()
+        // Captioned card, then a later card: separate sends,
+        // separate topics — never one stack (Kristin
+        // 2026-12-06), opacity verdict or not.
+        val captioned = card(4, at(20)).copy(body = "sleep well")
+        assertThat(computeImageGroups(listOf(captioned, second))).isEmpty()
+        assertThat(computeImageGroups(listOf(first, captioned))).isEmpty()
+    }
+
+    @Test
+    fun `unprobed or transparent sticker-sized images never stack`() {
+        // The same card shape before the transparency probe
+        // lands: a candidate, out of stacks until verdicted —
+        // and both neighbours are probe targets, so the pair
+        // classifies (then stacks, above) instead of never.
+        fun shaped(id: Long, date: Long, verdict: Boolean?) = msg(
+            id,
+            date,
+            attachments = listOf(
+                attachment(
+                    id * 10,
+                    id,
+                    mimeType = "image/png",
+                    fileName = "in-$id.png",
+                    width = 512,
+                    height = 512,
+                    hasTransparency = verdict,
+                ),
+            ),
+        )
+        val unprobedFirst = shaped(1, at(20), verdict = null)
+        val unprobedSecond = shaped(2, at(20) + 30_000, verdict = null)
+        assertThat(isUnclassifiedStickerCandidate(unprobedFirst)).isTrue()
+        assertThat(
+            computeImageGroups(listOf(unprobedFirst, unprobedSecond)),
+        ).isEmpty()
+        assertThat(
+            stickerCandidateProbeTargets(
+                listOf(unprobedFirst, unprobedSecond),
+            ).map { it.id },
+        ).containsExactly(1L, 2L)
+        // Verdicted transparent: a real sticker, never a stack
+        // member and no longer a probe target.
+        val stickerFirst = shaped(3, at(20), verdict = true)
+        val stickerSecond = shaped(4, at(20) + 30_000, verdict = true)
+        assertThat(isUnclassifiedStickerCandidate(stickerFirst)).isFalse()
+        assertThat(
+            computeImageGroups(listOf(stickerFirst, stickerSecond)),
+        ).isEmpty()
+        assertThat(
+            stickerCandidateProbeTargets(listOf(stickerFirst, stickerSecond)),
+        ).isEmpty()
+        // A captioned sticker-shaped multi-photo message is a
+        // photo send and stacks on its own, caption riding it.
+        val captionedMulti = msg(
+            5,
+            at(20),
+            body = "both bunnies",
+            attachments = listOf(
+                attachment(
+                    50,
+                    5,
+                    mimeType = "image/png",
+                    fileName = "in-5a.png",
+                    width = 426,
+                    height = 512,
+                ),
+                attachment(
+                    51,
+                    5,
+                    mimeType = "image/png",
+                    fileName = "in-5b.png",
+                    width = 512,
+                    height = 512,
+                ),
+            ),
+        )
+        assertThat(
+            computeImageGroups(listOf(captionedMulti)).getValue(5L).imageCount,
+        ).isEqualTo(2)
     }
 }

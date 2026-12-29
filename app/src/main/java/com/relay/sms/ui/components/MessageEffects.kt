@@ -56,12 +56,13 @@ enum class MessageEffectKind(val trigger: (String) -> Boolean) {
     WINTER(::winterTrigger),
 }
 
-/** The slice of a message the opening decision reads. */
+/** The slice of a message the opening/live decisions read. */
 data class MessageEffectCandidate(
     val id: Long,
     val body: String,
     val incoming: Boolean,
     val read: Boolean,
+    val dateMillis: Long = 0L,
 )
 
 /** Every effect whose trigger phrases [body] contains. */
@@ -124,6 +125,105 @@ fun liveMessageEffects(
     if (!enabled || reduceMotion) emptySet() else messageEffectsFor(body)
 
 /**
+ * One live decision over every message that appeared (or whose body
+ * filled in) since the opening snapshot: which effects play, seeded
+ * by the newest matching message id, and the watermarks to record
+ * whether or not they played.
+ */
+data class LiveMessageEffectDecision(
+    val playMessageIds: Map<MessageEffectKind, Long>,
+    val watermarks: Map<MessageEffectKind, Long>,
+)
+
+/**
+ * Kristin 2026-12-28 — effects sometimes did not fire, with no
+ * pattern, and sending the same text again worked. The live path
+ * only ever examined the window's LAST row (the newest by date)
+ * and only when its id beat every id in the opening snapshot, so
+ * a matching message was silently swallowed whenever it was not
+ * that row: two messages landing in one window emission (only the
+ * last was checked), a message dated before the row above it
+ * (delayed SMS, a peer clock ahead of this phone — the matching
+ * send inserts mid-window and the last row never changes), or a
+ * body that filled in after its row landed (same id, so the old
+ * id-keyed effect never re-ran). The decision therefore runs over
+ * ALL new/changed candidates past the opening baseline id —
+ * position in the window and date order no longer matter — while
+ * the baseline keeps older-page loads (ids at or below it) from
+ * replaying history, and the watermark keeps a body fill-in from
+ * replaying an effect that already played for that message.
+ */
+fun liveMessageEffectDecision(
+    candidates: List<MessageEffectCandidate>,
+    baselineMaxId: Long,
+    playedThrough: Map<MessageEffectKind, Long>,
+    enabled: Boolean,
+    reduceMotion: Boolean,
+): LiveMessageEffectDecision = messageEffectDecision(
+    candidates.filter { it.id > baselineMaxId },
+    playedThrough,
+    enabled,
+    reduceMotion,
+)
+
+/**
+ * How far before the host composed a message in the opening window
+ * may be dated and still count as having arrived while the thread
+ * was opening. Carrier timestamps can lag arrival by a few
+ * seconds; the watermark still stops any repeat.
+ */
+private const val OPENING_LIVE_SLACK_MS: Long = 10_000L
+
+/**
+ * The opening snapshot's live arrivals: a message sent or received
+ * while the first window was still loading is already IN that
+ * window, so the opening decision (unread incoming only) ignored
+ * an outgoing match and the live path then treated it as seen —
+ * sent right after opening, it never played. A match dated at or
+ * after the host composed (minus [OPENING_LIVE_SLACK_MS] for
+ * carrier-clock lag) that is not already handled as an unread
+ * incoming opening play therefore plays live-style, once, under
+ * the same watermark rule.
+ */
+fun openingLiveMessageEffectDecision(
+    candidates: List<MessageEffectCandidate>,
+    hostStartedAtMillis: Long,
+    playedThrough: Map<MessageEffectKind, Long>,
+    enabled: Boolean,
+    reduceMotion: Boolean,
+): LiveMessageEffectDecision = messageEffectDecision(
+    candidates.filter { candidate ->
+        candidate.dateMillis >= hostStartedAtMillis - OPENING_LIVE_SLACK_MS &&
+            !(candidate.incoming && !candidate.read)
+    },
+    playedThrough,
+    enabled,
+    reduceMotion,
+)
+
+private fun messageEffectDecision(
+    candidates: List<MessageEffectCandidate>,
+    playedThrough: Map<MessageEffectKind, Long>,
+    enabled: Boolean,
+    reduceMotion: Boolean,
+): LiveMessageEffectDecision {
+    val watermarks = mutableMapOf<MessageEffectKind, Long>()
+    candidates.forEach { candidate ->
+        messageEffectsFor(candidate.body).forEach { kind ->
+            val current = watermarks[kind] ?: 0L
+            if (candidate.id > current) watermarks[kind] = candidate.id
+        }
+    }
+    if (!enabled || reduceMotion) {
+        return LiveMessageEffectDecision(emptyMap(), watermarks)
+    }
+    val playMessageIds = watermarks.filter { (kind, newestId) ->
+        newestId > (playedThrough[kind] ?: 0L)
+    }
+    return LiveMessageEffectDecision(playMessageIds, watermarks)
+}
+
+/**
  * Durable played-through watermarks, one per conversation and
  * effect, in their own preferences file. Writes commit
  * synchronously: the whole point is surviving a process death
@@ -165,19 +265,25 @@ class MessageEffectPlayedStore(context: Context) {
 
 /**
  * Renders the thirteen effect overlays for one thread and decides when
- * each plays. [messages] is the loaded window (newest last);
+ * each plays. [messages] is the loaded window (newest by date last);
  * [messagesLoaded] separates a still-loading thread from a loaded
  * empty one, so the opening decision waits for the first window —
  * which still carries the unread flags, because mark-read is
  * deferred past the open transition — instead of evaluating an
- * empty list and missing the unread match.
+ * empty list and missing the unread match. [windowAtTail] is false
+ * while the window is anchored away from the newest messages
+ * (search jump / paging newer): appearances then are paging, not
+ * arrivals, so the decision defers until the tail is back.
  *
- * The opening decision runs once per resume episode: first entry,
- * and again when returning to a thread that stayed composed behind
- * another screen or a stopped app, where a message that arrived
- * meanwhile is still unread and has not played. Live plays require
- * the thread resumed, so an arrival while covered waits for the
- * opening decision on return instead of playing unseen.
+ * The opening decision runs once per composition. After it, every
+ * window emission is diffed against the bodies already seen, and
+ * each new or body-changed message past the opening baseline is a
+ * live candidate wherever it sits in the window (see
+ * [liveMessageEffectDecision] for the misses the old last-row-only
+ * check caused). The seen set survives a pause, so a message that
+ * arrived while the app was covered plays on return instead of
+ * being swallowed by a fresh opening snapshot; live plays still
+ * require the thread resumed, so nothing plays unseen.
  */
 @Composable
 fun MessageEffectsHost(
@@ -185,86 +291,120 @@ fun MessageEffectsHost(
     messages: List<Message>,
     messagesLoaded: Boolean,
     enabled: Boolean,
+    windowAtTail: Boolean = true,
 ) {
     val context = LocalContext.current
     val store = remember(context) { MessageEffectPlayedStore(context) }
-    val reduceMotion = remember(context) {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    }
     var playTokens by remember(conversationId) {
         mutableStateOf<Map<MessageEffectKind, Long>>(emptyMap())
     }
     var resumed by remember(conversationId) { mutableStateOf(false) }
     var openingEvaluated by remember(conversationId) { mutableStateOf(false) }
-    var newestSeenId by remember(conversationId) { mutableLongStateOf(0L) }
+    var openingDeferredToTail by remember(conversationId) {
+        mutableStateOf(false)
+    }
+    var baselineMaxId by remember(conversationId) { mutableLongStateOf(0L) }
+    val seenBodies = remember(conversationId) { mutableMapOf<Long, String>() }
+    val hostStartedAtMillis = remember(conversationId) {
+        System.currentTimeMillis()
+    }
 
     LifecycleResumeEffect(conversationId) {
         resumed = true
-        onPauseOrDispose {
-            resumed = false
-            openingEvaluated = false
-        }
+        onPauseOrDispose { resumed = false }
     }
 
-    // Opening: once per resume episode, after the first window lands.
-    LaunchedEffect(resumed, messagesLoaded, messages) {
-        if (!resumed || !messagesLoaded || openingEvaluated) return@LaunchedEffect
-        openingEvaluated = true
-        newestSeenId = messages.maxOfOrNull { it.id } ?: 0L
-        val candidates = messages.map {
+    LaunchedEffect(resumed, messagesLoaded, windowAtTail, messages, enabled) {
+        if (!resumed || !messagesLoaded) return@LaunchedEffect
+        // Read per decision, not remembered: flipping the system
+        // animator scale while the thread is open takes effect on
+        // the next message, not the next composition.
+        val reduceMotion = Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+        val candidates = messages.map { message ->
             MessageEffectCandidate(
-                id = it.id,
-                body = it.body,
-                incoming = it.isIncoming,
-                read = it.read,
+                id = message.id,
+                body = message.body,
+                incoming = message.isIncoming,
+                read = message.read,
+                dateMillis = message.date,
             )
         }
-        val watermarks = openingMessageEffectWatermarks(candidates)
-        val toPlay = openingMessageEffects(
-            candidates = candidates,
+        if (!windowAtTail) {
+            // Anchored away from the tail: track what is loaded so
+            // paging is never mistaken for arrivals, and run the
+            // opening decision when the tail window returns.
+            candidates.forEach { seenBodies[it.id] = it.body }
+            openingDeferredToTail = true
+            return@LaunchedEffect
+        }
+        if (!openingEvaluated || openingDeferredToTail) {
+            val firstOpening = !openingEvaluated
+            openingEvaluated = true
+            openingDeferredToTail = false
+            baselineMaxId = maxOf(
+                baselineMaxId,
+                candidates.maxOfOrNull { it.id } ?: 0L,
+            )
+            candidates.forEach { seenBodies[it.id] = it.body }
+            val playedThrough = store.playedThrough(conversationId)
+            val watermarks = openingMessageEffectWatermarks(candidates)
+            val openingPlay = openingMessageEffects(
+                candidates = candidates,
+                playedThrough = playedThrough,
+                enabled = enabled,
+                reduceMotion = reduceMotion,
+            ).associateWith { kind -> watermarks[kind] ?: baselineMaxId }
+            // A match sent/received while the first window loaded
+            // is already inside it; play it live-style (first
+            // opening only — a return to the tail after anchoring
+            // must not replay what was sent while looking away).
+            val liveDuringOpen = if (firstOpening) {
+                openingLiveMessageEffectDecision(
+                    candidates = candidates,
+                    hostStartedAtMillis = hostStartedAtMillis,
+                    playedThrough = playedThrough,
+                    enabled = enabled,
+                    reduceMotion = reduceMotion,
+                )
+            } else {
+                LiveMessageEffectDecision(emptyMap(), emptyMap())
+            }
+            // Record before playing: a death mid-animation must not
+            // replay on the next open, and a suppressed opening
+            // records too, so it cannot surface later once the
+            // toggle flips.
+            store.record(conversationId, watermarks)
+            store.record(conversationId, liveDuringOpen.watermarks)
+            val toPlay = openingPlay + liveDuringOpen.playMessageIds
+            if (toPlay.isNotEmpty()) {
+                playTokens = playTokens + toPlay.mapValues { (kind, id) ->
+                    playToken(kind, id)
+                }
+            }
+            return@LaunchedEffect
+        }
+        // Live: every message that appeared or whose body changed
+        // since the last emission, wherever it sits in the window.
+        val changed = candidates.filter { seenBodies[it.id] != it.body }
+        candidates.forEach { seenBodies[it.id] = it.body }
+        if (changed.isEmpty()) return@LaunchedEffect
+        val decision = liveMessageEffectDecision(
+            candidates = changed,
+            baselineMaxId = baselineMaxId,
             playedThrough = store.playedThrough(conversationId),
             enabled = enabled,
             reduceMotion = reduceMotion,
         )
-        // Record before playing: a death mid-animation must not
-        // replay on the next open, and a suppressed opening records
-        // too, so it cannot surface later once the toggle flips.
-        store.record(conversationId, watermarks)
-        if (toPlay.isNotEmpty()) {
-            playTokens = playTokens + toPlay.associateWith { kind ->
-                playToken(kind, watermarks[kind] ?: newestSeenId)
-            }
-        }
-    }
-
-    // Live: a newer message than the opening snapshot, while resumed.
-    val newest = messages.lastOrNull()
-    LaunchedEffect(resumed, openingEvaluated, newest?.id) {
-        if (!resumed || !openingEvaluated || newest == null) return@LaunchedEffect
-        if (newest.id <= newestSeenId) return@LaunchedEffect
-        newestSeenId = newest.id
-        val matching = messageEffectsFor(newest.body)
-        if (matching.isEmpty()) return@LaunchedEffect
-        // A newer window page can surface an old matching message
-        // the opening snapshot never saw; the watermark keeps one
-        // that already played or was suppressed from replaying here.
-        val playedThrough = store.playedThrough(conversationId)
-        store.record(
-            conversationId,
-            matching.associateWith { newest.id },
-        )
-        val toPlay = liveMessageEffects(newest.body, enabled, reduceMotion)
-            .filterTo(mutableSetOf()) { kind ->
-                newest.id > (playedThrough[kind] ?: 0L)
-            }
-        if (toPlay.isNotEmpty()) {
-            playTokens = playTokens + toPlay.associateWith { kind ->
-                playToken(kind, newest.id)
-            }
+        store.record(conversationId, decision.watermarks)
+        if (decision.playMessageIds.isNotEmpty()) {
+            playTokens = playTokens +
+                decision.playMessageIds.mapValues { (kind, id) ->
+                    playToken(kind, id)
+                }
         }
     }
 

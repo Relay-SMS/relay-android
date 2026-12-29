@@ -49,6 +49,17 @@ data class Attachment(
      * store when the local file is gone.
      */
     val mmsSystemId: Long? = null,
+    /**
+     * Probed transparency verdict for a PNG/WebP image, filled
+     * only on effective/probed copies (never persisted, never
+     * synced): `true` = transparent or animated (sticker-shaped
+     * for real), `false` = fully opaque (a small photo — Maria's
+     * bunny greeting cards, Kristin 2026-12-28, downscaled
+     * inside the 512px sticker canvas yet photos, not stickers),
+     * `null` = not probed. The sticker-shape arms read it so an
+     * opaque small image groups, saves and lists like a photo.
+     */
+    val hasTransparency: Boolean? = null,
 ) {
     val isAudio: Boolean get() = mimeType.startsWith("audio/", ignoreCase = true)
     val isImage: Boolean get() = mimeType.startsWith("image/", ignoreCase = true)

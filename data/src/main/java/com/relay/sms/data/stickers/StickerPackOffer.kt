@@ -472,7 +472,13 @@ fun latestStickerPackOffer(messages: List<StickerPackOfferMessage>): StickerPack
  * that name instead of reading the part as a generic attachment.
  */
 fun isStickerSend(fileName: String?, mimeType: String? = null): Boolean =
-    fileName?.startsWith("sticker-", ignoreCase = true) == true ||
+    // Contains, not just the `sticker-` prefix: every receiver
+    // arm reads any name containing "sticker" as a sticker, so
+    // the binary key's sticker flag must agree — a staged name
+    // like `out-sticker-cat.png` previously shipped flagless
+    // and the receiver grouped it as a photo (Kristin
+    // 2026-12-28).
+    fileName?.contains("sticker", ignoreCase = true) == true ||
         fileName?.endsWith(".tgs", ignoreCase = true) == true ||
         mimeType.equals("application/x-tgsticker", ignoreCase = true)
 

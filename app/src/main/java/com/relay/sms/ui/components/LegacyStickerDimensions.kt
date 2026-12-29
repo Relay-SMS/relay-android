@@ -10,6 +10,7 @@
 package com.relay.sms.ui.components
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,8 +21,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.relay.sms.data.media.ImageTransparency
 import com.relay.sms.data.media.probePngDimensions
+import com.relay.sms.data.media.probePngTransparency
 import com.relay.sms.data.media.probeWebpDimensions
+import com.relay.sms.data.media.probeWebpTransparency
 import com.relay.sms.domain.model.Attachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,6 +55,17 @@ import java.util.concurrent.ConcurrentHashMap
  * resolves for painting). A probed sticker-shaped raster (PNG/WebP
  * no larger than the 512px sticker side) then renders through the
  * bare Fit sticker path, transparency and aspect intact.
+ *
+ * Kristin 2026-12-28 — shape alone misread Maria's two bunny
+ * greeting cards (plain SMS group, downscaled inside the sticker
+ * canvas, opaque edge to edge) as stickers: bare render, no save
+ * disc, and consecutive cards never stacked. The probe therefore
+ * also verdicts transparency: header alpha/animation first, and
+ * for an alpha-carrying sticker-sized image a pixel scan (an
+ * RGBA screenshot flattened opaque is a photo). A fully opaque
+ * verdict (`hasTransparency == false`) stands the shape arm
+ * down everywhere it is read; unknown keeps the sticker verdict,
+ * the safe side.
  */
 
 /** Both stored dimensions when present and positive, else null. Pure. */
@@ -62,24 +77,48 @@ private fun validDimensions(widthPx: Int?, heightPx: Int?): Pair<Int, Int>? {
 
 /**
  * Whether [attachment] needs the header probe before the tile can
- * tell a sticker from a photo: a PNG/WebP whose stored dimensions
- * are missing/invalid and whose name carries no sticker marker.
- * Known dimensions, a marker name, a Telegram sticker, and every
- * other format (JPEG photos included) never probe. Pure.
+ * tell a sticker from a photo: a PNG/WebP with no sticker marker
+ * whose dimensions are missing/invalid, or sticker-shaped with
+ * no transparency verdict yet (Maria's opaque bunny cards carry
+ * stored dimensions from the import probe, Kristin 2026-12-28 —
+ * known shape no longer settles it). A marker name, a Telegram
+ * sticker, a larger-than-canvas image, an already-verdicted
+ * image, and every other format (JPEG photos included) never
+ * probe. Pure.
  */
 internal fun Attachment.needsStickerDimensionProbe(): Boolean {
-    if (isTelegramSticker()) return false
-    if (fileName?.contains("sticker", ignoreCase = true) == true) return false
-    if (validDimensions(width, height) != null) return false
-    return mimeType.equals("image/png", ignoreCase = true) ||
+    val dimensions = validDimensions(width, height)
+    val largerThanCanvas = dimensions?.let {
+        it.first > STICKER_PROBE_SIDE_PX || it.second > STICKER_PROBE_SIDE_PX
+    } == true
+    val pngOrWebp = mimeType.equals("image/png", ignoreCase = true) ||
         mimeType.equals("image/webp", ignoreCase = true)
+    return !isTelegramSticker() &&
+        fileName?.contains("sticker", ignoreCase = true) != true &&
+        hasTransparency == null &&
+        !largerThanCanvas &&
+        pngOrWebp
 }
 
-/** The attachment with probed dimensions filled in (itself when there are none). */
+/** The sticker canvas side the probe verdicts transparency within. */
+private const val STICKER_PROBE_SIDE_PX = 512
+
+/**
+ * The attachment with probed dimensions + transparency verdict
+ * filled in (itself when there are none).
+ */
 internal fun Attachment.withProbedDimensions(
     probed: ProbedImageDimensions?,
 ): Attachment =
-    if (probed == null) this else copy(width = probed.width, height = probed.height)
+    if (probed == null) {
+        this
+    } else {
+        copy(
+            width = probed.width,
+            height = probed.height,
+            hasTransparency = probed.hasTransparency ?: hasTransparency,
+        )
+    }
 
 /**
  * Tile height for a lone sticker at [MEDIA_IMAGE_WIDTH]: its real
@@ -236,46 +275,48 @@ internal fun imagePreviewTileHeightWithProbe(
     )
 }
 
-/** Header dimensions from an override model (bytes, file, or path), or null. */
+/** Header facts from an override model (bytes, file, or path), or null. */
 private fun probeOverrideModel(
     attachment: Attachment,
     modelOverride: Any?,
-): ProbedImageDimensions? {
-    val dimensions = when (modelOverride) {
-        is ByteArray -> ByteArrayInputStream(modelOverride).use {
-            probeHeader(attachment, it)
-        }
-        is File -> runCatching {
-            modelOverride.inputStream().use { probeHeader(attachment, it) }
-        }.getOrNull()
-        is String -> runCatching {
-            File(modelOverride).inputStream().use { probeHeader(attachment, it) }
-        }.getOrNull()
-        else -> null
+): ProbedImageDimensions? = when (modelOverride) {
+    is ByteArray -> ByteArrayInputStream(modelOverride).use {
+        probeFromStream(attachment, it, systemPartUri = null)
     }
-    return dimensions?.let { ProbedImageDimensions(it.first, it.second) }
+    is File -> runCatching {
+        modelOverride.inputStream().use {
+            probeFromStream(attachment, it, systemPartUri = null)
+        }
+    }.getOrNull()
+    is String -> runCatching {
+        File(modelOverride).inputStream().use {
+            probeFromStream(attachment, it, systemPartUri = null)
+        }
+    }.getOrNull()
+    else -> null
 }
 
-/** Header dimensions from the attachment's own file / content URI, or null. */
+/** Header facts from the attachment's own file / content URI, or null. */
 private fun probeLocalBytes(
     context: Context,
     attachment: Attachment,
 ): ProbedImageDimensions? {
     val uri = attachment.localUri
     if (uri.isBlank()) return null
-    val dimensions = runCatching {
+    return runCatching {
         if (uri.startsWith("content://")) {
             context.contentResolver.openInputStream(Uri.parse(uri))
-                ?.use { probeHeader(attachment, it) }
+                ?.use { probeFromStream(attachment, it, systemPartUri = null) }
         } else {
-            File(uri).inputStream().use { probeHeader(attachment, it) }
+            File(uri).inputStream().use {
+                probeFromStream(attachment, it, systemPartUri = null)
+            }
         }
     }.getOrNull()
-    return dimensions?.let { ProbedImageDimensions(it.first, it.second) }
 }
 
 /**
- * Header dimensions from the system MMS store part — the pruned
+ * Header facts from the system MMS store part — the pruned
  * local copy's surviving bytes. The resolved part URI rides along
  * so the tile paints from it without resolving twice.
  */
@@ -284,21 +325,121 @@ private fun probeSystemStoreBytes(
     attachment: Attachment,
 ): ProbedImageDimensions? {
     val partUri = resolveSystemMmsPartUri(context, attachment) ?: return null
-    val dimensions = runCatching {
+    return runCatching {
         context.contentResolver.openInputStream(partUri)
-            ?.use { probeHeader(attachment, it) }
-    }.getOrNull() ?: return null
-    return ProbedImageDimensions(dimensions.first, dimensions.second, partUri)
+            ?.use { probeFromStream(attachment, it, partUri) }
+    }.getOrNull()
 }
 
-/** PNG/WebP header dimensions from [input], or null for anything else. */
-private fun probeHeader(
+/**
+ * Dimensions + transparency verdict from one image stream: a
+ * header prefix first (dimensions, alpha/animation arms), and
+ * only for an alpha-carrying sticker-sized image the rest of
+ * the bytes (capped) for the pixel scan — a header alpha
+ * channel with every pixel opaque is a flattened photo, not a
+ * sticker. Null when the header dimensions are unreadable.
+ */
+private fun probeFromStream(
     attachment: Attachment,
     input: InputStream,
+    systemPartUri: Uri?,
+): ProbedImageDimensions? {
+    val prefix = readUpTo(input, HEADER_PREFIX_BYTES)
+    val dimensions = probeHeaderDimensions(attachment, prefix.bytes) ?: return null
+    val header = when {
+        attachment.mimeType.equals("image/png", ignoreCase = true) ->
+            probePngTransparency(prefix.bytes)
+        attachment.mimeType.equals("image/webp", ignoreCase = true) ->
+            probeWebpTransparency(prefix.bytes)
+        else -> ImageTransparency.UNKNOWN
+    }
+    val stickerSized = dimensions.first in 1..STICKER_PROBE_SIDE_PX &&
+        dimensions.second in 1..STICKER_PROBE_SIDE_PX
+    val hasTransparency = when (header) {
+        ImageTransparency.OPAQUE -> false
+        ImageTransparency.ANIMATED -> true
+        ImageTransparency.UNKNOWN -> null
+        ImageTransparency.ALPHA -> if (stickerSized) {
+            pixelScanVerdict(prefix, input)
+        } else {
+            true
+        }
+    }
+    return ProbedImageDimensions(
+        dimensions.first,
+        dimensions.second,
+        systemPartUri,
+        hasTransparency,
+    )
+}
+
+/**
+ * The pixel verdict for an alpha-carrying sticker-sized image:
+ * true when some pixel is translucent (or the scan cannot run
+ * — the safe side, a sticker must never group), false only
+ * when a full decode proves every pixel opaque. Guarded end
+ * to end: `BitmapFactory` itself throws on plain JVM.
+ */
+private fun pixelScanVerdict(prefix: PrefixRead, input: InputStream): Boolean {
+    val bytes = if (prefix.exhausted) {
+        prefix.bytes
+    } else {
+        val rest = readUpTo(input, MAX_SCAN_BYTES - prefix.bytes.size)
+        if (!rest.exhausted) return true
+        prefix.bytes + rest.bytes
+    }
+    return runCatching {
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: return@runCatching true
+        try {
+            if (!bitmap.hasAlpha()) {
+                false
+            } else {
+                val row = IntArray(bitmap.width)
+                var transparent = false
+                var y = 0
+                while (!transparent && y < bitmap.height) {
+                    bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+                    transparent = row.any { (it ushr 24) < 0xFF }
+                    y++
+                }
+                transparent
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }.getOrDefault(true)
+}
+
+/** A bounded stream read: the bytes, and whether the stream ended. */
+private class PrefixRead(val bytes: ByteArray, val exhausted: Boolean)
+
+/** Reads at most [limit] bytes from [input] (fewer at end of stream). */
+private fun readUpTo(input: InputStream, limit: Int): PrefixRead {
+    val buffer = ByteArray(limit)
+    var read = 0
+    while (read < limit) {
+        val n = input.read(buffer, read, limit - read)
+        if (n < 0) return PrefixRead(buffer.copyOf(read), exhausted = true)
+        read += n
+    }
+    return PrefixRead(buffer, exhausted = false)
+}
+
+/** PNG/WebP header dimensions from a byte prefix, or null. */
+private fun probeHeaderDimensions(
+    attachment: Attachment,
+    prefix: ByteArray,
 ): Pair<Int, Int>? = when {
     attachment.mimeType.equals("image/png", ignoreCase = true) ->
-        probePngDimensions(input)
+        probePngDimensions(ByteArrayInputStream(prefix))
     attachment.mimeType.equals("image/webp", ignoreCase = true) ->
-        probeWebpDimensions(input)
+        probeWebpDimensions(ByteArrayInputStream(prefix))
     else -> null
 }
+
+/** Header prefix: covers the pre-IDAT chunk walk (PLTE + tRNS). */
+private const val HEADER_PREFIX_BYTES = 64 * 1024
+
+/** Pixel-scan byte cap: a sticker-sized image is far below this. */
+private const val MAX_SCAN_BYTES = 8 * 1024 * 1024

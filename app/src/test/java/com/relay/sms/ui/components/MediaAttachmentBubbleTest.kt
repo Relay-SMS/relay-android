@@ -317,18 +317,34 @@ class MediaAttachmentBubbleTest {
         val legacy = attachment("image/png", "in-1731400000000-abcd1234.png")
         assertThat(legacy.needsStickerDimensionProbe()).isTrue()
         assertThat(legacy.isAnimatedStickerCandidate()).isFalse()
-        // Probed 512×512: now a sticker, bare Fit path, no
-        // grouping/save disc.
-        val probed = legacy.withProbedDimensions(ProbedImageDimensions(512, 512))
+        // Probed 512×512 transparent: now a sticker, bare Fit
+        // path, no grouping/save disc.
+        val probed = legacy.withProbedDimensions(
+            ProbedImageDimensions(512, 512, hasTransparency = true),
+        )
         assertThat(probed.isAnimatedStickerCandidate()).isTrue()
         assertThat(probed.isStickerAttachment()).isTrue()
         assertThat(probed.needsStickerDimensionProbe()).isFalse()
+        // Probed sticker-sized but fully opaque: a greeting
+        // card the carrier downscaled (Maria's bunny cards,
+        // Kristin 2026-12-28) — photo path, saveable, and no
+        // further probe once verdicted.
+        val card = legacy.withProbedDimensions(
+            ProbedImageDimensions(426, 512, hasTransparency = false),
+        )
+        assertThat(card.isAnimatedStickerCandidate()).isFalse()
+        assertThat(card.isStickerAttachment()).isFalse()
+        assertThat(card.isSaveableImage()).isTrue()
+        assertThat(card.needsStickerDimensionProbe()).isFalse()
         // Probed large: a real PNG photo, stays on the photo path.
         val photo = legacy.withProbedDimensions(ProbedImageDimensions(2048, 1536))
         assertThat(photo.isAnimatedStickerCandidate()).isFalse()
         assertThat(photo.isStickerAttachment()).isFalse()
-        // WebP legacy rows probe too; JPEG photos and marked /
-        // dimensioned rows never do.
+        // WebP legacy rows probe too; JPEG photos and marked
+        // rows never do. A dimensioned sticker-shaped row
+        // probes for the transparency verdict (stored shape
+        // alone misread Maria's opaque cards as stickers); a
+        // larger-than-canvas row never does.
         assertThat(
             attachment("image/webp", "out-1731400000000-abcd1234.webp")
                 .needsStickerDimensionProbe(),
@@ -343,6 +359,10 @@ class MediaAttachmentBubbleTest {
         ).isFalse()
         assertThat(
             attachment("image/png", "in-1.png", width = 512, height = 512)
+                .needsStickerDimensionProbe(),
+        ).isTrue()
+        assertThat(
+            attachment("image/png", "in-2.png", width = 1080, height = 512)
                 .needsStickerDimensionProbe(),
         ).isFalse()
         // A marker mid-name (staging/promotion renames) is a

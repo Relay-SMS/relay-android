@@ -95,6 +95,28 @@ class DetailsMediaFiltersTest {
     }
 
     @Test
+    fun `a non-square sticker-shaped PNG with no caption is a sticker`() {
+        // Kristin 2026-12-28: sticker import normalizes the
+        // longest side to 512, so a 512x384 transparent sticker
+        // slipped past the square-only sizes into Photos.
+        val sticker = photo(
+            mimeType = "image/png",
+            width = 512,
+            height = 384,
+            body = "",
+        )
+        assertThat(sticker.isStickerAttachment()).isTrue()
+        assertThat(sticker.isPhotosTabItem()).isFalse()
+        val webp = photo(
+            mimeType = "image/webp",
+            width = 384,
+            height = 512,
+            body = "",
+        )
+        assertThat(webp.isPhotosTabItem()).isFalse()
+    }
+
+    @Test
     fun `a non-square PNG with no caption is a photo`() {
         val wide = photo(mimeType = "image/png", width = 800, height = 600, body = "")
         assertThat(wide.isStickerAttachment()).isFalse()
@@ -290,12 +312,34 @@ class DetailsMediaFiltersTest {
         assertThat(unnamed.isUndecryptableMedia()).isFalse()
     }
 
+    @Test
+    fun `a probed-opaque sticker-sized card is a photo, transparent is not`() {
+        // Maria's bunny greeting cards (Kristin 2026-12-28):
+        // sticker-shaped dimensions, fully opaque — Photos tab
+        // material. The same shape verdicted transparent is a
+        // sticker and stays out.
+        val card = photo(
+            mimeType = "image/png",
+            fileName = "in-1.png",
+            width = 426,
+            height = 512,
+            body = "",
+            hasTransparency = false,
+        )
+        assertThat(card.isStickerAttachment()).isFalse()
+        assertThat(card.isPhotosTabItem()).isTrue()
+        val sticker = card.copy(hasTransparency = true)
+        assertThat(sticker.isStickerAttachment()).isTrue()
+        assertThat(sticker.isPhotosTabItem()).isFalse()
+    }
+
     private fun photo(
         mimeType: String = "image/jpeg",
         fileName: String? = "a.jpg",
         width: Int? = 800,
         height: Int? = 600,
         body: String? = "hello",
+        hasTransparency: Boolean? = null,
     ): Attachment = Attachment(
         id = 1,
         messageId = 10,
@@ -307,5 +351,6 @@ class DetailsMediaFiltersTest {
         height = height,
         durationMs = null,
         messageBody = body,
+        hasTransparency = hasTransparency,
     )
 }

@@ -50,6 +50,20 @@ import com.relay.sms.ui.components.isEmojiOnlyMessage
  * re-probes the bytes there (see `MediaGalleryViewModel`), so
  * an old sticker whose file was pruned is still caught.
  *
+ * Kristin 2026-12-28 — the size arm is no longer square-only:
+ * sticker import normalizes the LONGEST side to 512, so a
+ * non-square sticker (the transparent cat, 512×384-shaped)
+ * slipped past both square sizes. Any PNG/WebP with both
+ * sides at most 512 sent bare is sticker-shaped, matching
+ * the thread's grouping/rendering rule; a real small
+ * PNG/WebP photo sent bare is hidden too — the same accepted
+ * tradeoff as the square arm, widened to the sticker canvas.
+ * Later that day Maria's opaque bunny greeting cards proved
+ * that tradeoff wrong in a plain group thread, so the size
+ * arm now stands down when the gallery probe verdicts the
+ * image fully opaque (`hasTransparency == false`): stickers
+ * are transparent, greeting cards are not.
+ *
  * When the metadata has no dimensions (`null`) — a file that could
  * not be probed — only the filename arm applies.
  */
@@ -89,8 +103,12 @@ internal fun Attachment.isStickerAttachment(): Boolean {
     // No message body to judge the caption arm — only hide on
     // evidence, never on its absence.
     val body = messageBody
+    // A probed-opaque small image is a photo, not a sticker
+    // (Maria's bunny greeting cards, Kristin 2026-12-28): the
+    // size arm stands down on that verdict, like the thread's.
     val dimensionsMatch = body != null &&
         isStickerImageType() &&
+        hasTransparency != false &&
         isStickerSize(width, height) &&
         (body.isBlank() || body.isEmojiOnlyMessage())
     return fileNameMatch || dimensionsMatch
@@ -101,10 +119,13 @@ private fun Attachment.isStickerImageType(): Boolean =
     mimeType.equals("image/png", ignoreCase = true) ||
         mimeType.equals("image/webp", ignoreCase = true)
 
-/** 512 is the SVG render; 72 is the bundled-PNG fallback (see `stickerSendUri`). */
+/**
+ * Sticker-shaped: both sides within the 512px sticker canvas
+ * (512 is the SVG render's longest side; the 72px bundled-PNG
+ * fallback sits inside it too).
+ */
 private fun isStickerSize(width: Int?, height: Int?): Boolean =
-    (width == STICKER_SIZE_PX && height == STICKER_SIZE_PX) ||
-        (width == STICKER_FALLBACK_SIZE_PX && height == STICKER_FALLBACK_SIZE_PX)
+    width != null && height != null &&
+        width in 1..STICKER_SIZE_PX && height in 1..STICKER_SIZE_PX
 
 private const val STICKER_SIZE_PX = 512
-private const val STICKER_FALLBACK_SIZE_PX = 72
