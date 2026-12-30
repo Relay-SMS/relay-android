@@ -3000,101 +3000,6 @@ fun ThreadScreen(
             // the list. It is an overlay, not a list item, so it never shifts
             // the message indices or the scroll anchor. It only ever shows
             // during a top load — never when fully loaded.
-            // Feedback round 6 — the pinned banner floats over the top of the
-            // list (no background band around it), fixed under the header with
-            // a slight gap — like the Figma design, where the first message
-            // peeks out from behind it. It draws under the loading chip above,
-            // so the transient spinner stays visible while older messages load.
-            // Hidden while searching — the search pill replaces the header, and
-            // the banner belongs to it. Feedback round 9 — the banner animates:
-            // it slides UP into its top spot when a message is pinned, and
-            // flies UP out through the top when it is closed/unpinned. The
-            // Column wrapper is load-bearing: `AnimatedVisibility` has a
-            // `ColumnScope` overload, and this spot sits in a `Box` (whose
-            // scope cannot call it) inside a `Column` — the compiler picked
-            // the `ColumnScope` overload and failed. Wrapping in a `Column`
-            // gives it the scope it needs.
-            // Round 73 — the list Box is full-screen under the floating
-            // header now, so the banner sits below it (topBarHeightDp)
-            // instead of at the very top of the screen, where the glass
-            // header would cover it.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = topBarHeightDp),
-            ) {
-                // Client mode — tablet calls: the outgoing dial state
-                // floats over the top of the list, above the pinned
-                // banner — "Calling…" while the dial is in flight, "On
-                // call" once the phone reports it off-hook. The list
-                // stays usable underneath: the call is on the phone.
-                AnimatedVisibility(
-                    visible = outgoingCall != null,
-                    enter = slideInVertically(RelayMotion.defaultSpatial()) { -it } +
-                        fadeIn(RelayMotion.defaultEffects()),
-                    exit = slideOutVertically(RelayMotion.defaultSpatial()) { -it } +
-                        fadeOut(RelayMotion.defaultEffects()),
-                ) {
-                    lastOutgoingCall?.let { ClientCallStatusRow(phase = it.phase) }
-                }
-                AnimatedVisibility(
-                    visible = pinnedMessage != null && pinnedAt != null && !threadSearchOpen,
-                    enter = slideInVertically(RelayMotion.defaultSpatial()) { it } +
-                        fadeIn(RelayMotion.defaultEffects()),
-                    exit = slideOutVertically(RelayMotion.defaultSpatial()) { -it } +
-                        fadeOut(RelayMotion.defaultEffects()),
-                ) {
-                val pinned = lastPinned ?: return@AnimatedVisibility
-                PinnedMessageBanner(
-                    message = pinned.first,
-                    pinnedAt = pinned.second,
-                    isGroup = state.conversation?.isGroup == true,
-                    title = title,
-                    memberNames = state.memberNames,
-                    formatters = formatters,
-                    // Client mode C2 — unpin is a hub-side write in C2,
-                    // so the banner shows without its unpin action.
-                    canUnpin = !state.isPanicDecoy,
-                    onJump = { viewModel.jumpToPinnedMessage(pinned.first.id) },
-                    // Round 17 — the banner X asks first too (same dialog as
-                    // the menu Unpin).
-                    onUnpin = { pendingUnpin = pinned.first },
-                    // Feedback round 7 — measured so the sticky date pill can
-                    // sit just below the banner (see [pinnedBannerHeightPx]).
-                    modifier = Modifier.onSizeChanged { pinnedBannerHeightPx = it.height },
-                )
-                }
-            }
-            // The sticky date pill renders after the floating bars
-            // in the root Box (below the bottom bar), on top of the
-            // header feather — not here, where the header Box, a
-            // later root sibling, would veil it. The loading chip
-            // below owns the same top-centre spot while older
-            // messages load, and the pill hides then (see there).
-            if (showLoadingOlderPill) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        // Round 73 — below the floating header, as the
-                        // sticky pill above: the list Box is full-screen.
-                        .padding(top = topBarHeightDp + 8.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Text(
-                        text = stringResource(R.string.thread_loading_older),
-                        style = RelayText.BubbleMeta,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
             // Feedback round 5 — after a jump to the pinned message the window
             // is anchored on it, so the newest messages are not loaded. This
             // button (same spot and style as the unseen-messages chip) takes the
@@ -3758,6 +3663,116 @@ fun ThreadScreen(
                     reservedTopPx = abovePanelHeightPx.toFloat(),
                     reservedHeaderPx = topBarHeightPx.toFloat(),
                     reservedBottomPx = imeBottomPx.toFloat(),
+                )
+            }
+        }
+        // Feedback round 6 — the pinned banner floats over the top of the
+        // list (no background band around it), fixed under the header with
+        // a slight gap — like the Figma design, where the first message
+        // peeks out from behind it. It draws under the loading chip above,
+        // so the transient spinner stays visible while older messages load.
+        // Hidden while searching — the search pill replaces the header, and
+        // the banner belongs to it. Feedback round 9 — the banner animates:
+        // it slides UP into its top spot when a message is pinned, and
+        // flies UP out through the top when it is closed/unpinned. The
+        // Column wrapper is load-bearing: `AnimatedVisibility` has a
+        // `ColumnScope` overload, and this spot sits in a `Box` (whose
+        // scope cannot call it) inside a `Column` — the compiler picked
+        // the `ColumnScope` overload and failed. Wrapping in a `Column`
+        // gives it the scope it needs.
+        // Round 73 — the list Box is full-screen under the floating
+        // header now, so the banner sits below it (topBarHeightDp)
+        // instead of at the very top of the screen, where the glass
+        // header would cover it. Kristin 2026-12-29 — below the
+        // header was not enough: the header's gradient feather
+        // reaches ~100dp past the bar, over the banner's spot, and
+        // inside the list Box the header (a later root sibling)
+        // veiled the banner under that gradient. The banner (and
+        // the loading chip, which draws over it) therefore render
+        // HERE, after the floating bars in the root Box with an
+        // explicit zIndex — the sticky date pill's arrangement —
+        // on top of the feather. The Column is only as tall as
+        // the banner, so touches below it reach the list.
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(1f)
+                .fillMaxWidth()
+                .padding(top = topBarHeightDp),
+        ) {
+            // Client mode — tablet calls: the outgoing dial state
+            // floats over the top of the list, above the pinned
+            // banner — "Calling…" while the dial is in flight, "On
+            // call" once the phone reports it off-hook. The list
+            // stays usable underneath: the call is on the phone.
+            AnimatedVisibility(
+                visible = outgoingCall != null,
+                enter = slideInVertically(RelayMotion.defaultSpatial()) { -it } +
+                    fadeIn(RelayMotion.defaultEffects()),
+                exit = slideOutVertically(RelayMotion.defaultSpatial()) { -it } +
+                    fadeOut(RelayMotion.defaultEffects()),
+            ) {
+                lastOutgoingCall?.let { ClientCallStatusRow(phase = it.phase) }
+            }
+            AnimatedVisibility(
+                visible = pinnedMessage != null && pinnedAt != null && !threadSearchOpen,
+                enter = slideInVertically(RelayMotion.defaultSpatial()) { it } +
+                    fadeIn(RelayMotion.defaultEffects()),
+                exit = slideOutVertically(RelayMotion.defaultSpatial()) { -it } +
+                    fadeOut(RelayMotion.defaultEffects()),
+            ) {
+            val pinned = lastPinned ?: return@AnimatedVisibility
+            PinnedMessageBanner(
+                message = pinned.first,
+                pinnedAt = pinned.second,
+                isGroup = state.conversation?.isGroup == true,
+                title = title,
+                memberNames = state.memberNames,
+                formatters = formatters,
+                // Client mode C2 — unpin is a hub-side write in C2,
+                // so the banner shows without its unpin action.
+                canUnpin = !state.isPanicDecoy,
+                // Kristin 2026-12-29 — custom colour (the pinned
+                // message's gradient slice when a gradient is set,
+                // else the per-conversation colour) wins over the
+                // plain-green / encrypted-blue banner rule.
+                customBubbleColorArgb = gradientColorsByMessageId[pinned.first.id]
+                    ?: state.conversation?.bubbleColorArgb,
+                onJump = { viewModel.jumpToPinnedMessage(pinned.first.id) },
+                // Round 17 — the banner X asks first too (same dialog as
+                // the menu Unpin).
+                onUnpin = { pendingUnpin = pinned.first },
+                // Feedback round 7 — measured so the sticky date pill can
+                // sit just below the banner (see [pinnedBannerHeightPx]).
+                modifier = Modifier.onSizeChanged { pinnedBannerHeightPx = it.height },
+            )
+            }
+        }
+        // The loading chip owns the same top-centre spot while
+        // older messages load (the sticky date pill hides then);
+        // it renders after the banner so the transient spinner
+        // stays visible over it, as before the move.
+        if (showLoadingOlderPill) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    // Round 73 — below the floating header, as the
+                    // sticky pill above: the list Box is full-screen.
+                    .padding(top = topBarHeightDp + 8.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = stringResource(R.string.thread_loading_older),
+                    style = RelayText.BubbleMeta,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

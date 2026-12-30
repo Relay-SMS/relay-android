@@ -68,6 +68,7 @@ import com.relay.sms.e2e.TypingIndicatorSender
 import com.relay.sms.sync.MessageMutationEntryPoint
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.client.ClientActionSenderEntryPoint
+import com.relay.sms.sync.client.ClientDirectStateEntryPoint
 import com.relay.sms.sync.client.ClientPresenceSender
 import com.relay.sms.sync.client.ClientPresenceSenderEntryPoint
 import com.relay.sms.sync.client.ClientSendManagerEntryPoint
@@ -1097,9 +1098,13 @@ class ThreadViewModel @Inject constructor(
          * connecting/failed/disconnected), carrying
          * typing/presence/read. The composer placeholder reads
          * "Relay direct" while true (Kristin 2026-12-29); the
-         * header carries no direct marker. Messages and media
-         * still travel by SMS/MMS. Always `false` in groups and
-         * client mode (the hub owns the channel).
+         * header carries no direct marker. A 1:1 encrypted
+         * text may ride the open channel (Slice 1); media and
+         * group messages still travel by SMS/MMS. Always
+         * `false` in groups. In client mode it mirrors the
+         * hub phone's channel (the `direct_state` sync), so a
+         * linked tablet shows "Relay direct" exactly while
+         * the hub is connected.
          */
         val directExtrasConnected: Boolean = false,
         /** Direct success/error output for the Details panel bottom. */
@@ -1482,21 +1487,36 @@ class ThreadViewModel @Inject constructor(
         observeContactChanges()
         // Direct extras: mirror this peer's channel state for
         // the composer placeholder. Resolved via entry point; a
-        // missing manager (JVM tests) leaves it false.
+        // missing manager (JVM tests) leaves it false. Client
+        // mode reads the hub-synced store instead (the
+        // `direct_state` frames): the hub phone owns the
+        // channel, so this device's local snapshot would read
+        // "Not connected" even while the hub is connected.
         viewModelScope.launch {
             val manager = directExtrasManagerOrNull() ?: return@launch
+            val hubStates = clientDirectStateStoreOrNull()?.states
+                ?: kotlinx.coroutines.flow.flowOf(emptyMap())
             combine(
                 manager.diagnostics,
+                hubStates,
                 _state.map { state ->
-                    state.conversation
+                    val address = state.conversation
                         ?.takeIf { !it.isGroup && it.addresses.size == 1 }
                         ?.addresses?.firstOrNull()?.raw
+                    address to state.isClientMode
                 }.distinctUntilChanged(),
-            ) { diagnostics, address -> diagnostics to address }
-                .collect { (diagnostics, address) ->
+            ) { diagnostics, hub, addressMode ->
+                Triple(diagnostics, hub, addressMode)
+            }
+                .collect { (diagnostics, hub, addressMode) ->
+                    val (address, clientMode) = addressMode
                     val status = address?.let {
-                        diagnostics[it.canonicalPhone()]
-                            ?: manager.diagnosticStatus(it)
+                        if (clientMode) {
+                            hub[it.canonicalPhone()]
+                        } else {
+                            diagnostics[it.canonicalPhone()]
+                                ?: manager.diagnosticStatus(it)
+                        }
                     }
                     val connected = status?.state ==
                         com.relay.sms.direct.DirectExtrasPolicy.ConnectionState.CONNECTED
@@ -2663,18 +2683,46 @@ class ThreadViewModel @Inject constructor(
     }
 
     /**
-     * Manual direct retry from the Details bottom: one tap
-     * bypasses the automatic failure cooldown so Kristin can
-     * try Wi-Fi/mobile-data/VPN combinations deliberately.
-     * The manager keeps every other guard and starts at most
-     * one offer; status output in Details shows the result.
+     * Manual direct retry from Details: one tap bypasses the
+     * automatic failure cooldown so Kristin can try
+     * Wi-Fi/mobile-data/VPN combinations deliberately. The
+     * manager keeps every other guard and starts at most one
+     * offer; status output in Details shows the result. In
+     * client mode the tap rides the `direct_retry` frame to
+     * the hub phone, which runs the same manual path; the
+     * resulting state comes back as `direct_state` frames.
      */
     fun retryDirectConnection() {
         val address = _state.value.conversation
             ?.takeIf { !it.isGroup && it.addresses.size == 1 }
             ?.addresses?.firstOrNull()?.raw ?: return
-        directExtrasManagerOrNull()?.retryDirect(address)
+        if (_state.value.isClientMode) {
+            val sender = clientDirectRetrySenderOrNull() ?: return
+            viewModelScope.launch {
+                runCatching { sender.sendDirectRetry(conversationId, address) }
+            }
+        } else {
+            directExtrasManagerOrNull()?.retryDirect(address)
+        }
     }
+
+    /** Hub direct-state store via entry point, or null in JVM tests. */
+    private fun clientDirectStateStoreOrNull(): com.relay.sms.sync.client.ClientDirectStateStore? =
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                ClientDirectStateEntryPoint::class.java,
+            ).clientDirectStateStore()
+        }.getOrNull()
+
+    /** Hub direct-retry sender via entry point, or null in JVM tests. */
+    private fun clientDirectRetrySenderOrNull(): com.relay.sms.sync.client.ClientDirectRetrySender? =
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                ClientDirectStateEntryPoint::class.java,
+            ).clientDirectRetrySender()
+        }.getOrNull()
 
     /** Direct-extras manager via entry point, or null in JVM tests. */
     private fun directExtrasManagerOrNull(): com.relay.sms.direct.DirectExtrasManager? =

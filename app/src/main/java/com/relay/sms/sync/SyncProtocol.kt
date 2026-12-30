@@ -842,6 +842,72 @@ object SyncProtocol {
         @SerialName("last_seen") val lastSeen: Map<String, Long>,
     )
 
+    /**
+     * Direct-state sync (2026-12-29) — server → client: the hub
+     * phone's per-peer direct (WebRTC extras) connection state
+     * for ONE encrypted 1:1 conversation, so a linked device
+     * shows the same "Relay direct" composer placeholder and
+     * Details direct-connection row as the phone. Sent for
+     * every known encrypted 1:1 peer in the snapshot after
+     * every sync, and live whenever a peer's state changes.
+     * Groups and non-Relay peers never get a frame (direct is
+     * 1:1 encrypted only); a peer that stops qualifying, or
+     * the direct toggle turning off, is answered with a
+     * `not_connected` frame carrying `direct_enabled: false`
+     * so the receiver hides the row and clears any stale
+     * connected state.
+     *
+     * [conversationId] is the hub conversation id as a decimal
+     * string (the protocol rule); [address] is the peer's
+     * canonical address. [state] is one of the companion
+     * constants — a receiver that does not know a future state
+     * value ignores the frame. [retryAfterSeconds] is set only
+     * while [state] is `reconnecting`: whole seconds (rounded
+     * up) until the next automatic attempt is due, counted
+     * from the receiver's receipt time (never an absolute hub
+     * clock — clock skew). It is always present on the wire,
+     * null outside `reconnecting`. [directEnabled] mirrors
+     * the hub's "Send extras directly phone-to-phone" toggle.
+     * A linked device that predates this frame parses it as
+     * unknown and ignores it, connection kept.
+     */
+    @Serializable
+    data class DirectState(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("address") val address: String,
+        @SerialName("state") val state: String,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("retry_after_seconds")
+        val retryAfterSeconds: Long? = null,
+        @SerialName("direct_enabled") val directEnabled: Boolean,
+    ) {
+        companion object {
+            const val CONNECTED = "connected"
+            const val CONNECTING = "connecting"
+            const val NOT_CONNECTED = "not_connected"
+            const val RECONNECTING = "reconnecting"
+        }
+    }
+
+    /**
+     * Direct-state sync (2026-12-29) — client → server: a
+     * linked device's manual Retry connection tap for one
+     * encrypted 1:1 conversation. The hub runs the same manual
+     * retry path as its own Details button (one offer at most,
+     * the 30-second manual floor and every other guard still
+     * apply) and answers `action_result` with action
+     * `direct_retry`, the conversation id and address echoed;
+     * the resulting state follows as `direct_state` frames. A
+     * hub that predates this frame answers `error` (unknown
+     * message type) and keeps the connection — the retry
+     * simply does not happen.
+     */
+    @Serializable
+    data class DirectRetry(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("address") val address: String,
+    )
+
     // -- Slice 3: send + write-back types (SYNC_PROTOCOL.md, Slice 3) --
 
     /**
@@ -3427,6 +3493,13 @@ object SyncProtocol {
          */
         @SerialName("sms_fallback_extras")
         val smsFallbackExtras: Boolean = false,
+        /**
+         * Plaintext system storage (2026-12-29), default ON:
+         * encrypted texts leave a readable copy in Android
+         * SMS storage. Defaulted: absent = on.
+         */
+        @SerialName("plaintext_system_storage")
+        val plaintextSystemStorage: Boolean = true,
     )
 
     /**
@@ -3547,6 +3620,9 @@ object SyncProtocol {
         @SerialName("direct_extras_carried")
         val directExtrasCarried: Long = 0L,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("direct_texts_carried")
+        val directTextsCarried: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
         @SerialName("direct_connected_minutes")
         val directConnectedMinutes: Long = 0L,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS)
@@ -3572,7 +3648,8 @@ object SyncProtocol {
                 encryptedMediaStickers, encryptedMediaOther, repairRuns,
                 repairAttempted, repairRecovered, repairFailed,
                 repairSmsSegments, directSetupSmsSegments, directExtrasCarried,
-                directConnectedMinutes, fallbackExtrasSmsSegments, fallbackExtrasSuppressed,
+                directTextsCarried, directConnectedMinutes,
+                fallbackExtrasSmsSegments, fallbackExtrasSuppressed,
             )
             return counts.all { it >= 0 } &&
                 avatarMmsDispatched <= mmsDispatched &&
@@ -3907,6 +3984,8 @@ object SyncProtocol {
 
             /** SMS-fallback-for-extras toggle (off by default). */
             const val SETTING_SMS_FALLBACK_EXTRAS = "sms_fallback_extras"
+            const val SETTING_PLAINTEXT_SYSTEM_STORAGE =
+                "plaintext_system_storage"
         }
     }
 
@@ -4383,6 +4462,7 @@ object SyncProtocol {
         sealed interface E2eCommand : Parsed
         data class SetE2eVerified(val value: SyncProtocol.SetE2eVerified) : E2eCommand
         data class RetryE2eProbe(val value: SyncProtocol.RetryE2eProbe) : E2eCommand
+        data class DirectRetry(val value: SyncProtocol.DirectRetry) : E2eCommand
         data class SendReadReceipt(val value: SyncProtocol.SendReadReceipt) : E2eCommand
         data class SendGroupReadReceipt(val value: SyncProtocol.SendGroupReadReceipt) : E2eCommand
         data class SendTyping(val value: SyncProtocol.SendTyping) : E2eCommand
@@ -4579,6 +4659,7 @@ object SyncProtocol {
     private fun parseE2eFrames(type: String, obj: JsonObject): Parsed = when (type) {
         "set_e2e_verified" -> decode<SetE2eVerified>(obj)?.let(Parsed::SetE2eVerified) ?: Parsed.Malformed
         "retry_e2e_probe" -> decode<RetryE2eProbe>(obj)?.let(Parsed::RetryE2eProbe) ?: Parsed.Malformed
+        "direct_retry" -> decode<DirectRetry>(obj)?.let(Parsed::DirectRetry) ?: Parsed.Malformed
         "send_read_receipt" -> decode<SendReadReceipt>(obj)?.let(Parsed::SendReadReceipt) ?: Parsed.Malformed
         "send_group_read_receipt" -> decode<SendGroupReadReceipt>(obj)?.let(Parsed::SendGroupReadReceipt)
             ?: Parsed.Malformed
@@ -4728,6 +4809,10 @@ object SyncProtocol {
     /** Round 71 — encodes a `presence_snapshot` frame (hub → client). */
     fun encodePresenceSnapshot(value: PresenceSnapshot): String =
         withType(value, "presence_snapshot").toString()
+
+    /** Direct-state sync — encodes a `direct_state` frame (hub → client). */
+    fun encodeDirectState(value: DirectState): String =
+        withType(value, "direct_state").toString()
 
     fun encodeCategoryMutes(value: CategoryMutes): String =
         withType(value, "category_mutes").toString()

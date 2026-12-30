@@ -97,6 +97,7 @@ class CarrierBlockNoticeGate(
                     now,
                     blockedUntil,
                     automaticBlockedUntil,
+                    carrierNoticeBody = body,
                 )
             // PII-free: the address never enters the log, only
             // the backoff shape does.

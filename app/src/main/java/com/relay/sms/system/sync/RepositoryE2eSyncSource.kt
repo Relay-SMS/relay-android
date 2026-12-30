@@ -657,6 +657,14 @@ class RepositoryE2eSyncSource @Inject constructor(
                         ),
                     )
                 }
+            SyncProtocol.SetEncryptionSetting.SETTING_PLAINTEXT_SYSTEM_STORAGE ->
+                { current ->
+                    current.copy(
+                        encryption = current.encryption.copy(
+                            plaintextSystemStorage = value,
+                        ),
+                    )
+                }
             else -> null
         }
         val fn = update ?: return ActionResult(
@@ -1145,6 +1153,7 @@ private fun AppSettings.toSynced(): SyncProtocol.EncryptionSettings =
         hdPhotosVideos = sending.chunkedHdSending,
         directExtras = encryption.directExtras,
         smsFallbackExtras = encryption.smsFallbackExtras,
+        plaintextSystemStorage = encryption.plaintextSystemStorage,
     )
 
 /** Display-settings sync — the phone's display values → their wire DTO. */
