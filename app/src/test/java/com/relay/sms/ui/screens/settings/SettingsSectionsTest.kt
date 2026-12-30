@@ -112,7 +112,8 @@ class SettingsSectionsTest {
                 SettingsItem.SECURITY_E2E_DIRECT_EXTRAS,
                 SettingsItem.SECURITY_E2E_SMS_FALLBACK_EXTRAS,
                 SettingsItem.SECURITY_E2E_AVATAR_SMS_FALLBACK,
-                SettingsItem.SECURITY_E2E_PLAINTEXT_SYSTEM_STORAGE,
+                // Plaintext system storage moved to Encryption
+                // (2026-12-30) — see the encryption test below.
             ).inOrder()
     }
 
@@ -161,13 +162,16 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `encryption holds exactly its two rows`() {
+    fun `encryption holds exactly its three rows`() {
         // Typing/presence/read receipts/avatar fallback moved to
-        // Sending → Relay only (2026-12-15).
+        // Sending → Relay only (2026-12-15). Plaintext system
+        // storage moved the other way, Sending → Encryption
+        // (2026-12-30), under auto-discover.
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.ENCRYPTION))
             .containsExactly(
                 SettingsItem.SECURITY_ENCRYPTION,
                 SettingsItem.SECURITY_E2E_AUTO_DISCOVER,
+                SettingsItem.SECURITY_E2E_PLAINTEXT_SYSTEM_STORAGE,
             ).inOrder()
     }
 

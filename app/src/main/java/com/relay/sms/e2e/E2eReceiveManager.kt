@@ -23,6 +23,7 @@ import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.lostphone.LostPhoneManager
 import com.relay.sms.system.notifications.IncomingMessageNotifier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
@@ -246,6 +247,15 @@ class E2eReceiveManager @Inject constructor(
     // other receive gates.
     private val telephonyReader: TelephonyReader? = null,
     private val blockedRepo: BlockedNumberRepository? = null,
+    // Lost phone (Pro) — the secret-phrase trigger on a decrypted
+    // 1:1 text. Texting the phrase from another Relay phone arrives
+    // encrypted, never as the plain SMS the trigger was specified
+    // around, so without this hook it rendered as an ordinary
+    // bubble and never fired. Lazy (the manager reaches settings +
+    // the security store) and nullable with a null default, same
+    // reason as [activatedNotifier]; Hilt provides the real
+    // manager. A null manager inserts the text as before.
+    private val lostPhoneManager: dagger.Lazy<LostPhoneManager>? = null,
     // Chunk recovery — the missing-chunk responder rides in
     // [activityDeps] (it was this constructor's 20th parameter;
     // see PeerActivityDeps.chunkRequestHandler).
@@ -940,6 +950,36 @@ class E2eReceiveManager @Inject constructor(
         return runCatching { E2eWireFormat.parsePayload(bytes) }.getOrNull()
     }
 
+    /**
+     * Lost phone (Pro): the exact secret phrase is a command,
+     * not a conversation — same contract as the plain-SMS
+     * branch in SmsDeliverReceiver. Checked BEFORE the insert
+     * so a matched phrase gets no bubble, no notification, and
+     * no readable plaintext provider row; the manager replies
+     * by plain SMS (or records which gate blocked it) and the
+     * sentinel marks the fragment set handled so repair never
+     * re-feeds it. A non-match (or a failed check) inserts
+     * exactly as before: wrong phrases are ordinary texts.
+     */
+    private suspend fun lostPhoneDecryptedTextHandled(
+        address: String,
+        plaintext: String,
+        telephonyUri: String?,
+        dateMs: Long,
+        subId: Int?,
+    ): Boolean {
+        val handled = runCatchingCancellable {
+            lostPhoneManager?.get()?.handleIncoming(address, plaintext, subId)
+        }.onFailure { Timber.w(it, "LostPhone: decrypted-text trigger check failed") }
+            .getOrNull() == true
+        if (handled) {
+            runCatchingCancellable {
+                mirror.upsertReactionSentinel(address, telephonyUri, dateMs)
+            }.onFailure { Timber.w(it, "LostPhone: sentinel write failed") }
+        }
+        return handled
+    }
+
     private suspend fun insertDecryptedText(
         address: String,
         plaintext: String,
@@ -974,6 +1014,13 @@ class E2eReceiveManager @Inject constructor(
         directText: Boolean = false,
         fragmentMessageId: String? = null,
     ): Boolean {
+        // Lost phone (Pro) first: a matched phrase is a command,
+        // not a bubble — see [lostPhoneDecryptedTextHandled].
+        // Returning true also acks a direct-carried phrase, so
+        // the sender spends no SMS fallback on it.
+        if (lostPhoneDecryptedTextHandled(address, plaintext, telephonyUri, dateMs, subId)) {
+            return true
+        }
         val insert = mirror.upsertIncomingSmsResult(
             address = address,
             body = plaintext,
@@ -1021,21 +1068,19 @@ class E2eReceiveManager @Inject constructor(
                 conversationId,
             )
         }
-        if (directText && readableStorage &&
+        // The Room row is in and will notify below, but if the
+        // transfer copy could not be written, refuse the ack so
+        // the sender's one SMS fallback leaves provider rows
+        // (fragments) rather than nothing. The fallback copy
+        // dedupes on the UUID, so the thread still shows the
+        // text exactly once.
+        val providerRowFailed = directText && readableStorage &&
             !writeDirectProviderRow(msgId, address, plaintext, dateMs, subId)
-        ) {
-            // The Room row is in and will notify below, but
-            // the transfer copy could not be written: refuse
-            // the ack so the sender's one SMS fallback leaves
-            // provider rows (fragments) rather than nothing.
-            // The fallback copy dedupes on the UUID, so the
-            // thread still shows the text exactly once.
+        if (providerRowFailed) {
             Timber.w("E2E: direct text provider row failed; ack withheld")
-            notifyInsertedText(address, plaintext, msgId, dateMs, newSession, now, e2eMessageId)
-            return false
         }
         notifyInsertedText(address, plaintext, msgId, dateMs, newSession, now, e2eMessageId)
-        return true
+        return !providerRowFailed
     }
 
     /**

@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.core.result.runCatchingCancellable
 import com.relay.sms.data.local.datastore.SecurityStore
 import com.relay.sms.data.location.LocationResolver
 import com.relay.sms.domain.licensing.ProEntitlement
@@ -25,7 +26,10 @@ import com.relay.sms.domain.sender.SmsSender
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.text.DateFormat
 import java.util.Date
@@ -56,6 +60,18 @@ enum class LostPhoneLocationAccess {
  * synchronously-published [ProEntitlement], and the phrase verifier
  * comes from [SecurityStore]. A body that cannot be a phrase never
  * pays the PBKDF2 cost ([LostPhonePolicy.couldBePhrase]).
+ *
+ * The same check also runs on a decrypted 1:1 Relay text
+ * (`E2eReceiveManager.insertDecryptedText`) and a text-only 1:1 MMS
+ * (`TraitementMmsRecu`): texting the phrase from another Relay
+ * phone — the phone an owner most likely borrows, a partner's —
+ * arrives encrypted, never as the plain SMS this feature was
+ * specified around, and a sender app or carrier can likewise turn
+ * the text into an MMS. Both arrivals used to render the phrase as
+ * an ordinary bubble and never trigger, with no status recorded —
+ * indistinguishable from a phrase that never arrived (Kristin's
+ * tests, 2026-12-28/29: status line never moved). Groups never
+ * trigger: the phrase is a 1:1 command.
  *
  * On an exact match the receiver writes the carrier text to the
  * system inbox plus a hidden sentinel (no bubble, no notification —
@@ -104,7 +120,11 @@ class LostPhoneManager @Inject constructor(
     /** Saves a new phrase verifier. Caller validates strength + confirmation. */
     suspend fun setPhrase(phrase: String) {
         val salt = LostPhonePolicy.newSalt()
-        val hash = LostPhonePolicy.hashPhrase(phrase, salt)
+        // PBKDF2 is CPU work; the setup screen calls from the main
+        // dispatcher and must not pay it there.
+        val hash = withContext(Dispatchers.Default) {
+            LostPhonePolicy.hashPhrase(phrase, salt)
+        }
         securityStore.setLostPhonePhrase(salt, hash, LostPhonePolicy.PBKDF2_ITERATIONS)
     }
 
@@ -115,20 +135,34 @@ class LostPhoneManager @Inject constructor(
      * half behind — enabled-without-phrase shows as off in setup and
      * a re-save fixes it, while phrase-without-enabled looks set up
      * and silently never triggers.
+     *
+     * The whole sequence is [NonCancellable]: the setup screen
+     * clears its fields and looks saved the moment Save is tapped,
+     * while the real save (two DataStore writes around a PBKDF2) is
+     * still running in the view-model scope — backing out of the
+     * screen in that window used to cancel it, leaving the OLD
+     * phrase (or none) armed while the owner believed the new one
+     * was set. A save the user asked for finishes.
      */
     suspend fun savePhrase(phrase: String, enableAfter: Boolean) {
-        if (enableAfter) setEnabled(true)
-        setPhrase(phrase)
+        withContext(NonCancellable) {
+            if (enableAfter) setEnabled(true)
+            setPhrase(phrase)
+        }
     }
 
     suspend fun clearPhrase() {
-        securityStore.clearLostPhonePhrase()
-        setEnabled(false)
+        withContext(NonCancellable) {
+            securityStore.clearLostPhonePhrase()
+            setEnabled(false)
+        }
     }
 
     suspend fun setEnabled(enabled: Boolean) {
-        settings.update {
-            it.copy(security = it.security.copy(lostPhoneEnabled = enabled))
+        withContext(NonCancellable) {
+            settings.update {
+                it.copy(security = it.security.copy(lostPhoneEnabled = enabled))
+            }
         }
     }
 
@@ -146,35 +180,58 @@ class LostPhoneManager @Inject constructor(
      * returns false and flows through the ordinary path untouched:
      * wrong phrases are stored, notified, never answered.
      */
-    // One early return per gate (pre-filter, unreadable state,
+    // One early return per gate (pre-filter, no verifier,
     // no match, gate-blocked) is the readable shape here.
     @Suppress("ReturnCount")
     suspend fun handleIncoming(address: String, body: String, subId: Int?): Boolean {
         if (!LostPhonePolicy.couldBePhrase(body)) return false
-        val snapshot = settings.hydratedOrNull()
-        val verifier = securityStore.lostPhoneSnapshot()
-        if (snapshot == null || verifier == null) return false
-        val matches = LostPhonePolicy.matches(
-            body,
-            verifier.salt,
-            verifier.hash,
-            verifier.iterations,
-        )
+        val verifier = securityStore.lostPhoneSnapshot() ?: return false
+        // PBKDF2 off the caller's thread: the plain receiver already
+        // runs on a background scope, the decrypted-text path may not.
+        val matches = withContext(Dispatchers.Default) {
+            LostPhonePolicy.matches(
+                body,
+                verifier.salt,
+                verifier.hash,
+                verifier.iterations,
+            )
+        }
         if (!matches) return false
 
+        // Matched. From here the phrase is handled no matter what:
+        // an unreadable settings store or a failed gate read must
+        // fail CLOSED (hidden, outcome recorded), never fall back
+        // to rendering the secret as an ordinary text. The settings
+        // snapshot is therefore read only now — before this, a null
+        // snapshot returned false before the match was even checked.
         val now = System.currentTimeMillis()
+        val snapshot = runCatchingCancellable { settings.hydratedOrNull() }
+            .onFailure { Timber.w(it, "LostPhone: settings read failed") }
+            .getOrNull()
         // Re-evaluate the entitlement against the clock: a process
         // that has been alive across a trial/plan boundary must not
         // answer (or refuse) on a stale publish.
         runCatching { com.relay.sms.licensing.LicenseStore.refresh() }
-        val pastReplies = securityStore.lostPhoneReplyTimes()
-        val gate = LostPhonePolicy.attemptOutcome(
-            enabled = snapshot.security.lostPhoneEnabled,
-            isPro = ProEntitlement.isPro,
-            isClientMode = snapshot.mode == DeviceMode.CLIENT,
-            pastReplyTimesMs = pastReplies,
-            nowMs = now,
-        )
+        // An unreadable reply-time list fails closed as rate
+        // limited: the rate bound is what stops a leaked phrase
+        // flooding the owner, so unknown history must not read as
+        // "no replies yet".
+        val pastReplies = runCatchingCancellable { securityStore.lostPhoneReplyTimes() }
+            .onFailure { Timber.w(it, "LostPhone: reply-times read failed") }
+            .getOrNull()
+        val gate = if (pastReplies == null) {
+            LostPhonePolicy.AttemptOutcome.RATE_LIMITED
+        } else {
+            LostPhonePolicy.attemptOutcome(
+                // Unreadable settings read as disabled, not as the
+                // unhydrated defaults: fail closed, recorded below.
+                enabled = snapshot?.security?.lostPhoneEnabled ?: false,
+                isPro = ProEntitlement.isPro,
+                isClientMode = snapshot?.mode == DeviceMode.CLIENT,
+                pastReplyTimesMs = pastReplies,
+                nowMs = now,
+            )
+        }
         if (gate != LostPhonePolicy.AttemptOutcome.REPLIED) {
             recordAttempt(now, gate)
             Timber.i("LostPhone: phrase matched, no reply (%s)", gate)
@@ -199,13 +256,19 @@ class LostPhoneManager @Inject constructor(
             // localMessageId -1: no Room row exists for this reply, and
             // SmsSentReceiver ignores negative ids. Diagnostics counts
             // the segment as plain SMS inside SmsSenderImpl.
-            val sent = smsSender.send(
-                localMessageId = -1L,
-                destination = address,
-                text = text,
-                subId = subId,
-            )
-            if (sent is Outcome.Failure) {
+            // A throwing sender is a failed send, recorded as such
+            // below — never an exception escaping to the caller,
+            // which would render the matched phrase as a text.
+            val sent = runCatching {
+                smsSender.send(
+                    localMessageId = -1L,
+                    destination = address,
+                    text = text,
+                    subId = subId,
+                )
+            }.onFailure { Timber.w(it, "LostPhone: reply send threw") }
+                .getOrNull()
+            if (sent == null || sent is Outcome.Failure) {
                 Timber.w("LostPhone: reply dispatch failed")
                 recordAttempt(now, LostPhonePolicy.AttemptOutcome.SEND_FAILED)
             } else {
@@ -213,7 +276,10 @@ class LostPhoneManager @Inject constructor(
                     securityStore.recordLostPhoneTrigger(
                         atMs = now,
                         sender = address,
-                        replyTimesMs = LostPhonePolicy.pruneReplyTimes(pastReplies, now) + now,
+                        replyTimesMs = LostPhonePolicy.pruneReplyTimes(
+                            pastReplies.orEmpty(),
+                            now,
+                        ) + now,
                     )
                 }.onFailure { Timber.w(it, "LostPhone: trigger record failed") }
                 recordAttempt(

@@ -1164,30 +1164,9 @@ private fun SendingSectionContent(
                     infoText = stringResource(R.string.e2e_settings_avatar_sms_info),
                 )
             }
-            item {
-                RelaySwitchRow(
-                    icon = Icons.Outlined.Lock,
-                    title = stringResource(
-                        R.string.e2e_settings_plaintext_storage_title,
-                    ),
-                    subtitle = stringResource(
-                        R.string.e2e_settings_plaintext_storage_subtitle,
-                    ),
-                    checked = encryption.plaintextSystemStorage,
-                    onCheckedChange = { v ->
-                        onUpdate {
-                            it.copy(
-                                encryption = it.encryption.copy(
-                                    plaintextSystemStorage = v,
-                                ),
-                            )
-                        }
-                    },
-                    infoText = stringResource(
-                        R.string.e2e_settings_plaintext_storage_info,
-                    ),
-                )
-            }
+            // "Keep encrypted texts readable in Android storage"
+            // moved to Settings → Encryption (2026-12-30), under
+            // auto-discover — same setting, copy and info popup.
             item {
                 RelaySwitchRow(
                     iconPainter = painterResource(R.drawable.ic_image_outline),

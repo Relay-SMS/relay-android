@@ -59,7 +59,10 @@ import com.relay.sms.ui.security.copyToClipboardSensitive
  * expandable list; tapping one opens its safety-number sheet,
  * where unverify lives), the discovery toggle (round 40 —
  * automatic Relay discovery, outbound probing only, default ON;
- * GAP 11 — hidden on a linked device, the hub owns probing).
+ * GAP 11 — hidden on a linked device, the hub owns probing),
+ * and the plaintext-storage toggle (2026-12-30, moved here from
+ * Settings → Sending → Relay only: "Keep encrypted texts
+ * readable in Android storage", same copy and info popup).
  *
  * When the identity fails to load, the fingerprint row is
  * replaced by an "Encryption unavailable" row carrying the
@@ -219,6 +222,12 @@ fun EncryptionScreen(
             // of writing a setting nothing acts on. Typing, presence,
             // read receipts and avatar SMS fallback live in
             // Settings → Sending → Relay only (Kristin, 2026-12-15).
+            // The plaintext-storage toggle below it (2026-12-30,
+            // moved from Sending → Relay only) hides in client
+            // mode for the same reason it was unreachable there
+            // before: Sending hides on a linked device too, and
+            // the hub phone owns Android's SMS storage — the
+            // setting itself still syncs to the tablet.
             RelaySettingsGroup {
                 if (!state.isClientMode) {
                     item {
@@ -228,6 +237,24 @@ fun EncryptionScreen(
                             subtitle = stringResource(R.string.e2e_settings_auto_discover_subtitle),
                             checked = state.autoDiscoverRelayContacts,
                             onCheckedChange = { viewModel.setAutoDiscoverRelayContacts(it) },
+                        )
+                    }
+                    item {
+                        RelaySwitchRow(
+                            icon = Icons.Outlined.Lock,
+                            title = stringResource(
+                                R.string.e2e_settings_plaintext_storage_title,
+                            ),
+                            subtitle = stringResource(
+                                R.string.e2e_settings_plaintext_storage_subtitle,
+                            ),
+                            checked = state.plaintextSystemStorage,
+                            onCheckedChange = {
+                                viewModel.setPlaintextSystemStorage(it)
+                            },
+                            infoText = stringResource(
+                                R.string.e2e_settings_plaintext_storage_info,
+                            ),
                         )
                     }
                 }

@@ -77,6 +77,10 @@ internal class E2eReceiveManagerHarness(
     // manager; the rest default to null (no stamp), like the
     // production manager.
     presenceManager: PresenceManager? = null,
+    // Lost phone (Pro): the decrypted-text trigger test passes a
+    // mock manager; the rest default to null (no trigger check),
+    // like the production manager's nullable deps.
+    lostPhoneManager: com.relay.sms.lostphone.LostPhoneManager? = null,
 ) {
     val aliceCrypto = FakeE2eCrypto("alice")
     val bobCrypto = FakeE2eCrypto("bob")
@@ -143,6 +147,7 @@ internal class E2eReceiveManagerHarness(
         recorder = recorder,
         mediaKeyRequester = mediaKeyRequester,
         captionRestorer = captionRestorer,
+        lostPhoneManager = lostPhoneManager?.let { dagger.Lazy { it } },
     )
 
     private var nextMsgId = 100L

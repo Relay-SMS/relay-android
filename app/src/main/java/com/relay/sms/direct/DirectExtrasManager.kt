@@ -18,6 +18,7 @@ import com.relay.sms.e2e.E2eFailureRecorder
 import com.relay.sms.e2e.E2eHandshakeHandler
 import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.E2eSendManager
+import com.relay.sms.sync.VpnAddressProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +77,14 @@ class DirectExtrasManager @Inject constructor(
     // reference back here); nullable for hand-built tests.
     internal val receiveManager:
     dagger.Lazy<com.relay.sms.e2e.E2eReceiveManager>? = null,
+    // The tunnel-address provider, or null in tests. When
+    // a VPN tunnel is the default route its address is the
+    // host candidate selection must send first — the same
+    // address linked-device dialing advertises and dials
+    // first (SYNC_PROTOCOL.md, "VPN / tunnel"); libwebrtc
+    // ranks the VPN interface below the underlying
+    // network, so priority order alone buries it.
+    internal val vpnAddressProvider: VpnAddressProvider? = null,
 ) {
     /** Plain diagnostic snapshot for the Details panel bottom. */
     data class DiagnosticStatus(
@@ -234,6 +243,15 @@ class DirectExtrasManager @Inject constructor(
         var lastSignalOmittedCandidates: Int = 0
         var lastSignalExpanded: Boolean = false
         var expandedRetryArmedAtMs: Long = 0L
+
+        // Whether the last signal carried the VPN tunnel
+        // host candidate: "none" (no tunnel was the
+        // default route), "not-gathered" (tunnel up, but
+        // libwebrtc gathered no host candidate on it), or
+        // "sent". Never the address itself. This is what
+        // separates a gathering failure from a selection
+        // failure on the next LTE + VPN test.
+        var tunnelCandidate: String? = null
     }
 
     internal val lock = Any()
@@ -836,12 +854,14 @@ class DirectExtrasManager @Inject constructor(
         }
         awaitGathering(canonical)
         val localSdp = runCatching { connection.localDescription?.description }.getOrNull()
+        val tunnelIp = currentTunnelIp()
         val answerSignal = localSdp?.let {
             DirectSignalCodec.fromSdp(
                 DirectSignalCodec.Kind.ANSWER,
                 signal.sessionId,
                 it,
                 expanded = expandedAnswer,
+                preferredHostAddress = tunnelIp,
             )
         }
         if (answerSignal == null) {
@@ -852,6 +872,7 @@ class DirectExtrasManager @Inject constructor(
             it.localCandidatesSent = signalCandidateSummary(answerSignal)
             it.lastSignalOmittedCandidates = answerSignal.omittedCandidates
             it.lastSignalExpanded = expandedAnswer
+            it.tunnelCandidate = tunnelCandidateLabel(tunnelIp, answerSignal)
         }
         if (expandedAnswer) {
             recorder.recordEvent(

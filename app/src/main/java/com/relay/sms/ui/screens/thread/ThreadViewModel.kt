@@ -2658,23 +2658,33 @@ class ThreadViewModel @Inject constructor(
 
     /**
      * The transport this thread's typing packets ride to the
-     * peer, for [TypingIndicatorPolicy.timingFor]. SMS today in
-     * every mode: hub mode sends the data SMS itself, and a
-     * client-mode (tablet) thread's `send_typing` frame is
-     * forwarded by the hub as that same SMS, so neither is a
-     * direct peer channel. When a live direct channel (WebRTC)
-     * carries this thread's extras, return
-     * [TypingIndicatorPolicy.TypingTransport.DIRECT] here while
-     * it is up — typing then starts immediately on the direct
-     * cadence, and falling back to SMS re-applies the delay and
-     * the slower heartbeat with no other change.
+     * peer, for [TypingIndicatorPolicy.timingFor]: DIRECT while
+     * a live direct channel (WebRTC) carries this 1:1 thread's
+     * extras — typing then starts immediately (no 1.8 s SMS
+     * start delay) and refreshes on the direct heartbeat, with
+     * no SMS cadence limit on the direct path — and SMS
+     * otherwise, where falling back re-applies the delay and
+     * the slower heartbeat with no other change. Groups are
+     * always SMS (no group direct channel).
+     *
+     * Client mode (tablet): the hub phone owns the channel, so
+     * this device's own manager never reads connected — the
+     * hub-synced state the composer placeholder already trusts
+     * ([UiState.directExtrasConnected], fed by `direct_state`
+     * frames) decides instead. Before 2026-12-30 the local
+     * check alone ran here, so tablet typing always took the
+     * SMS delay and heartbeat even while the hub forwarded it
+     * over the direct channel for free.
      */
     private fun typingTransport(): TypingIndicatorPolicy.TypingTransport {
         val address = _state.value.conversation
             ?.takeIf { !it.isGroup && it.addresses.size == 1 }
             ?.addresses?.firstOrNull()?.raw
-        val direct = address != null &&
+        val direct = address != null && if (_state.value.isClientMode) {
+            _state.value.directExtrasConnected
+        } else {
             directExtrasManagerOrNull()?.isConnected(address) == true
+        }
         return if (direct) {
             TypingIndicatorPolicy.TypingTransport.DIRECT
         } else {
@@ -2998,8 +3008,9 @@ class ThreadViewModel @Inject constructor(
      * when false), via [ClientTypingSender]. The channel send
      * suspends, so it runs in [viewModelScope] and this returns
      * `true` optimistically, like the group path: the heartbeat
-     * re-sends on the SMS cadence (the hub forwards the frame as
-     * a data SMS), so a failed frame is retried, not lost.
+     * re-sends on the transport's cadence ([typingTransport] —
+     * direct while the hub's channel is up, SMS otherwise), so
+     * a failed frame is retried, not lost.
      * NonCancellable so a STOP launched from [onCleared] still
      * lands after the scope starts closing — the receiver's
      * expiry is the fallback if the link is already down, not the
@@ -3074,9 +3085,11 @@ class ThreadViewModel @Inject constructor(
      * START when due. It also watches the gates — an emptied
      * draft or a lost session stops the signal instead of
      * heartbeating into the void. The cadence is the
-     * transport's ([typingHeartbeatDue]): 10 s on SMS — client
-     * mode included, since the hub forwards its frames as SMS —
-     * 5 s on a direct channel. Every mode stops the signal 5 s
+     * transport's ([typingHeartbeatDue]): 10 s on SMS, 5 s on
+     * a direct channel (client mode included while the hub's
+     * channel is up — see [typingTransport]). The loop has no
+     * refresh count cap: it re-sends for as long as typing
+     * continues. Every mode stops the signal 5 s
      * after the last keystroke
      * ([isTypingIdleTimedOut], 2026-12-15 SMS-cap audit): hub
      * mode used to heartbeat a stale non-empty draft every 5 s

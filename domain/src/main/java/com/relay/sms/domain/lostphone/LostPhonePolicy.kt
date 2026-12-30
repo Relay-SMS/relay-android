@@ -26,7 +26,8 @@ import kotlin.math.roundToInt
  * decision, the reply rate limit, and the reply text format.
  *
  * Deliberate properties:
- *  - EXACT match only (after trim/case/whitespace normalization). A
+ *  - EXACT match only (after trim/case/whitespace normalization, plus
+ *    the keyboard-artifact variants in [matches]). A
  *    contains/partial match would let a guessed fragment trigger a
  *    location disclosure, and a wrong phrase gets silence — there is
  *    no guessing oracle.
@@ -59,12 +60,18 @@ object LostPhonePolicy {
 
     /**
      * Canonical form for comparison and hashing: trimmed, lowercased,
-     * every run of whitespace collapsed to one space. Punctuation is
-     * kept — "correct horse!" is a different phrase from
-     * "correct horse", which is what exact match means.
+     * every run of whitespace collapsed to one space. Unicode spaces
+     * (a non-breaking space pasted or typed on some keyboards) count
+     * as whitespace — Kotlin's `\s` does not match them, so without
+     * the fold a phrase separated by non-breaking spaces read as one
+     * long word and could never trigger. Punctuation is kept here;
+     * the one keyboard artifact forgiven at verify time (a trailing
+     * sentence mark) lives in [matches], so a verifier stored before
+     * that forgiveness existed still verifies.
      */
     fun normalize(phrase: String): String =
-        phrase.trim().lowercase(Locale.ROOT).replace(WHITESPACE, " ")
+        phrase.replace(UNICODE_SPACES, " ")
+            .trim().lowercase(Locale.ROOT).replace(WHITESPACE, " ")
 
     /** Why a candidate phrase cannot be saved, or null when it can. */
     enum class PhraseProblem { TOO_FEW_WORDS, TOO_SHORT, TOO_LONG, REPEATED_WORD }
@@ -123,7 +130,21 @@ object LostPhonePolicy {
     fun newSalt(random: SecureRandom = SecureRandom()): ByteArray =
         ByteArray(SALT_BYTES).also { random.nextBytes(it) }
 
-    /** Constant-time verify of a candidate body against the stored verifier. */
+    /**
+     * Constant-time verify of a candidate body against the stored
+     * verifier. Exact after [normalize], plus ONE forgiven variant
+     * for artifacts the sending keyboard adds on its own — smart
+     * quotes/apostrophes where the phrase was saved with straight
+     * ones, zero-width characters, and a single trailing sentence
+     * mark (the double-space-to-period shortcut ends many typed
+     * phrases with a full stop the owner never chose). The variant
+     * is only hashed when the body actually carries such an
+     * artifact, so an ordinary text still pays one PBKDF2. This
+     * forgives presentation, never content: an extra word, a
+     * changed word, or internal punctuation still fails, and a
+     * phrase saved WITH a trailing mark or smart quote still
+     * verifies through the exact candidate.
+     */
     fun matches(
         candidateBody: String,
         salt: ByteArray,
@@ -131,8 +152,26 @@ object LostPhonePolicy {
         iterations: Int,
     ): Boolean {
         if (!couldBePhrase(candidateBody)) return false
-        val actual = hashPhrase(candidateBody, salt, iterations)
-        return MessageDigest.isEqual(actual, expectedHash)
+        val exact = hashPhrase(candidateBody, salt, iterations)
+        if (MessageDigest.isEqual(exact, expectedHash)) return true
+        val folded = foldKeyboardArtifacts(candidateBody)
+        if (folded == candidateBody || !couldBePhrase(folded)) return false
+        val variant = hashPhrase(folded, salt, iterations)
+        return MessageDigest.isEqual(variant, expectedHash)
+    }
+
+    /** [body] with keyboard-added presentation artifacts folded away. */
+    private fun foldKeyboardArtifacts(body: String): String {
+        val folded = StringBuilder(body.length)
+        for (ch in body) {
+            when (ch) {
+                '\u2018', '\u2019', '\u201A', '\u201B' -> folded.append('\'')
+                '\u201C', '\u201D', '\u201E', '\u201F' -> folded.append('"')
+                '\u200B', '\uFEFF', '\u2060' -> Unit
+                else -> folded.append(ch)
+            }
+        }
+        return folded.toString().trimEnd().trimEnd('.', '!', '?', '\u2026')
     }
 
     /**
@@ -208,6 +247,9 @@ object LostPhonePolicy {
     }
 
     private val WHITESPACE = Regex("\\s+")
+
+    /** Unicode space separators Kotlin's `\s` does not match. */
+    private val UNICODE_SPACES = Regex("[\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]")
 
     // Generator word list: short, unambiguous, easy to type from a
     // borrowed phone. 128 words, 5 picked distinct.

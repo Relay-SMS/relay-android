@@ -190,6 +190,36 @@ class EncryptionSettingsViewModelTest {
     }
 
     @Test
+    fun `plaintext system storage defaults on`() {
+        // Moved here from Settings → Sending (2026-12-30).
+        val state = viewModel().state.value
+
+        assertThat(state.plaintextSystemStorage).isTrue()
+    }
+
+    @Test
+    fun `plaintext system storage off in settings shows the toggle off`() {
+        appSettings = FakeAppSettingsSource(
+            AppSettings(
+                encryption = EncryptionSettings(plaintextSystemStorage = false),
+            ),
+        )
+
+        val state = viewModel().state.value
+
+        assertThat(state.plaintextSystemStorage).isFalse()
+    }
+
+    @Test
+    fun `flipping the plaintext storage toggle writes the setting`() {
+        val vm = viewModel()
+
+        vm.setPlaintextSystemStorage(false)
+
+        assertThat(appSettings.current.encryption.plaintextSystemStorage).isFalse()
+    }
+
+    @Test
     fun `typing and presence default on`() {
         val state = viewModel().state.value
 

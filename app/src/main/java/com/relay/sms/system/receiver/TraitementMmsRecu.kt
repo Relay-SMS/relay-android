@@ -25,6 +25,7 @@ import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eMediaCaptionRestorer
 import com.relay.sms.e2e.E2eMediaKeyRequester
+import com.relay.sms.lostphone.LostPhoneManager
 import com.relay.sms.pdu.RetrieveConf
 import com.relay.sms.system.notifications.ChunkNotificationGate
 import com.relay.sms.system.notifications.IncomingMessageNotifier
@@ -96,6 +97,13 @@ class TraitementMmsRecu @Inject constructor(
     // with a null default for hand-constructed tests; the
     // part is swallowed either way, never shown.
     private val handshakeHandler: com.relay.sms.e2e.E2eHandshakeHandler? = null,
+    // Lost phone (Pro) — the secret-phrase trigger on a text-only
+    // 1:1 MMS. A sender app or carrier can turn the phrase text
+    // into an MMS; without this hook it rendered as an ordinary
+    // bubble and never fired. Lazy + nullable with a null default,
+    // like [captionRestorer]; Hilt provides the real manager. A
+    // null manager writes the MMS as before.
+    private val lostPhoneManager: dagger.Lazy<LostPhoneManager>? = null,
 ) {
 
     data class Issue(val garderLePdu: Boolean, val consigner: Boolean)
@@ -124,29 +132,10 @@ class TraitementMmsRecu @Inject constructor(
             Timber.w("MMS sans expediteur (ni From, ni indice WAP-Push) : ecarte")
             return Issue(garderLePdu = false, consigner = false)
         }
-        // v1.26.1 (audit H5) — garde miroir de [MmsWapPushReceiver], posée ici parce que le WAP-Push ne porte
-        // pas toujours l'expéditeur. ⚠️ AVANT toute écriture sur le disque : écrit puis abandonné, le média
-        // d'un expéditeur bloqué restait dans `filesDir/mms_attachments/`, en clair, sans ligne ni purge pour
-        // y mener. v1.27.2 — repli ouvert commun aux trois receveurs (`isBlockedFailOpen`), sans avaler
-        // l'annulation. v1.28.3 (F26) — couvre aussi « bloquer les numéros inconnus ».
-        if (blockPolicy.doitEcarter(contenu.expediteur)) {
-            // Rejet DÉLIBÉRÉ, sur un `true` franc : le message ne doit pas être conservé. Une ERREUR de
-            // consultation rend `false` et n'arrive jamais ici.
-            Timber.i("Dropping downloaded MMS from blocked sender")
-            return Issue(garderLePdu = false, consigner = false)
-        }
-        // A text-only MMS whose body is a tapback ("Liked
-        // \"…\"", "Removed a like from \"…\"", the other
-        // reaction shapes the decoder knows) folds onto the
-        // quoted message — reaction emoji under that bubble,
-        // sender attributed — and writes no bubble of its own.
-        // No match (or any failure) falls through to the normal
-        // write, so the text shows as-is and nothing is lost.
-        if (interceptAvatarMms(contenu, subId) ||
-            (contenu.parties.isEmpty() && plierTapback(contenu))
-        ) {
-            return Issue(garderLePdu = false, consigner = true)
-        }
+        // The pre-write exits, in their original order: Lost
+        // Phone command, blocked sender, avatar/tapback
+        // intercept. Non-null = nothing more to write.
+        issueAvantEcriture(contenu, subId)?.let { return it }
         val groupe = membresDuGroupe(contenu, subId)
         return when (
             val resultat = integration.integrer(
@@ -176,6 +165,67 @@ class TraitementMmsRecu @Inject constructor(
             is Resultat.DejaComplet, is Resultat.Complete -> Issue(garderLePdu = false, consigner = true)
             Resultat.Disparu -> Issue(garderLePdu = false, consigner = true)
         }
+    }
+
+    /**
+     * The exits before any write, in order. Returns the
+     * [Issue] to answer with, or `null` to write the MMS
+     * normally.
+     */
+    private suspend fun issueAvantEcriture(contenu: ContenuMmsRecu, subId: Int?): Issue? {
+        // Lost phone (Pro) BEFORE the blocklist: the owner may
+        // text from a borrowed number, and the exact phrase is
+        // the authentication (see [lostPhoneMmsHandled]).
+        if (lostPhoneMmsHandled(contenu, subId)) {
+            return Issue(garderLePdu = false, consigner = true)
+        }
+        // v1.26.1 (audit H5) — garde miroir de [MmsWapPushReceiver], posée ici parce que le WAP-Push ne porte
+        // pas toujours l'expéditeur. ⚠️ AVANT toute écriture sur le disque : écrit puis abandonné, le média
+        // d'un expéditeur bloqué restait dans `filesDir/mms_attachments/`, en clair, sans ligne ni purge pour
+        // y mener. v1.27.2 — repli ouvert commun aux trois receveurs (`isBlockedFailOpen`), sans avaler
+        // l'annulation. v1.28.3 (F26) — couvre aussi « bloquer les numéros inconnus ».
+        if (blockPolicy.doitEcarter(contenu.expediteur)) {
+            // Rejet DÉLIBÉRÉ, sur un `true` franc : le message ne doit pas être conservé. Une ERREUR de
+            // consultation rend `false` et n'arrive jamais ici.
+            Timber.i("Dropping downloaded MMS from blocked sender")
+            return Issue(garderLePdu = false, consigner = false)
+        }
+        // A text-only MMS whose body is a tapback ("Liked
+        // \"…\"", "Removed a like from \"…\"", the other
+        // reaction shapes the decoder knows) folds onto the
+        // quoted message — reaction emoji under that bubble,
+        // sender attributed — and writes no bubble of its own.
+        // No match (or any failure) falls through to the normal
+        // write, so the text shows as-is and nothing is lost.
+        if (interceptAvatarMms(contenu, subId) ||
+            (contenu.parties.isEmpty() && plierTapback(contenu))
+        ) {
+            return Issue(garderLePdu = false, consigner = true)
+        }
+        return null
+    }
+
+    /**
+     * Lost phone (Pro): a text-only 1:1 MMS whose body is the
+     * exact secret phrase is a command, not a conversation —
+     * same contract as the plain-SMS branch. Handled = no
+     * bubble, no notification, PDU consumed; the manager
+     * replies by SMS or records the blocking gate. A non-match
+     * falls through untouched. Group MMS never triggers: the
+     * phrase is a 1:1 command.
+     */
+    private suspend fun lostPhoneMmsHandled(contenu: ContenuMmsRecu, subId: Int?): Boolean {
+        val legende = contenu.legende?.takeIf { it.isNotBlank() } ?: return false
+        if (contenu.parties.isNotEmpty()) return false
+        if (!contenu.sujet.isNullOrBlank() ||
+            contenu.destinataires.size + contenu.copies.size > 1
+        ) {
+            return false
+        }
+        return runCatchingCancellable {
+            lostPhoneManager?.get()?.handleIncoming(contenu.expediteur, legende, subId)
+        }.onFailure { Timber.w(it, "LostPhone: MMS trigger check failed") }
+            .getOrNull() == true
     }
 
     /**

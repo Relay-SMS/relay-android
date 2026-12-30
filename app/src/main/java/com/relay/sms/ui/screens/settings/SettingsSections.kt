@@ -240,6 +240,14 @@ enum class SettingsItem(
         SettingsSection.ENCRYPTION,
     ),
 
+    // Plaintext system storage (2026-12-30): moved from
+    // Settings → Sending → Relay only to the Encryption
+    // screen, under auto-discover. Same key, same behaviour.
+    SECURITY_E2E_PLAINTEXT_SYSTEM_STORAGE(
+        "encryption.plaintextSystemStorage",
+        SettingsSection.ENCRYPTION,
+    ),
+
     // Typing / presence / read receipts / avatar SMS fallback:
     // Settings → Sending → Relay only (Kristin, 2026-12-15).
     SECURITY_E2E_TYPING_INDICATORS(
@@ -273,10 +281,6 @@ enum class SettingsItem(
     // receipts, off by default.
     SECURITY_E2E_AVATAR_SMS_FALLBACK(
         "encryption.avatarSmsFallback",
-        SettingsSection.SENDING,
-    ),
-    SECURITY_E2E_PLAINTEXT_SYSTEM_STORAGE(
-        "encryption.plaintextSystemStorage",
         SettingsSection.SENDING,
     ),
 

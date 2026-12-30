@@ -219,6 +219,109 @@ class DirectSignalCodecTest {
     }
 
     @Test
+    fun `dual stack selection keeps ipv4 host and srflx`() {
+        // LTE + VPN into the home router, peer on home
+        // Wi-Fi (2026-12-30): libwebrtc ranks IPv6 first
+        // and each IPv6 candidate costs twice the bytes,
+        // so type-only interleave spent the whole budget
+        // on srflx-IPv6 + host-IPv6 and never signaled
+        // the IPv4 tunnel/LAN host pair that actually
+        // routes (the srflx pair needs NAT hairpin at
+        // the router). Family diversity must keep an
+        // IPv4 srflx and host, with one IPv6 candidate
+        // still riding along, inside the byte budget.
+        val candidates = listOf(
+            "a=candidate:1 1 udp 1686052607 2001:db8::1 " +
+                "62001 typ srflx",
+            "a=candidate:2 1 udp 2122260223 2001:db8::2 " +
+                "54321 typ host",
+            "a=candidate:3 1 udp 1677729535 203.0.113.9 " +
+                "62002 typ srflx",
+            "a=candidate:4 1 udp 2113937151 10.6.0.2 " +
+                "54322 typ host",
+        )
+        val signal = DirectSignalCodec.fromSdp(
+            DirectSignalCodec.Kind.OFFER,
+            sessionId = 1L,
+            sdp = sdpWithCandidates(candidates),
+        )!!
+        val addresses = signal.candidates.map { it.address }
+        assertTrue(addresses.contains("203.0.113.9"))
+        assertTrue(addresses.contains("10.6.0.2"))
+        assertTrue(addresses.any { ':' in it })
+        assertTrue(DirectSignalCodec.encode(signal).size <= 132)
+    }
+
+    @Test
+    fun `preferred tunnel host is sent first despite priority`() {
+        // The VPN interface ranks below the underlying
+        // cellular network in libwebrtc priority, so the
+        // tunnel host is the lowest-priority host here —
+        // and the only one the home-LAN peer can route
+        // to. Naming it preferred sends it first, the
+        // same tunnel-first rule linked-device dialing
+        // uses.
+        val candidates = listOf(
+            "a=candidate:1 1 udp 1686052607 2001:db8::1 " +
+                "62001 typ srflx",
+            "a=candidate:2 1 udp 2122260223 2001:db8::2 " +
+                "54321 typ host",
+            "a=candidate:3 1 udp 1677729535 198.51.100.7 " +
+                "62002 typ srflx",
+            "a=candidate:4 1 udp 2113937151 192.0.0.2 " +
+                "54322 typ host",
+            "a=candidate:5 1 udp 2013266431 10.6.0.2 " +
+                "54323 typ host",
+        )
+        val signal = DirectSignalCodec.fromSdp(
+            DirectSignalCodec.Kind.OFFER,
+            sessionId = 1L,
+            sdp = sdpWithCandidates(candidates),
+            preferredHostAddress = "10.6.0.2",
+        )!!
+        assertEquals("10.6.0.2", signal.candidates.first().address)
+        assertTrue(signal.preferredHostGathered)
+        assertTrue(signal.preferredHostSent)
+        assertTrue(DirectSignalCodec.encode(signal).size <= 132)
+    }
+
+    @Test
+    fun `preferred host not gathered is reported as such`() {
+        // Tunnel up but no host candidate on it: selection
+        // runs as without a preference, and the metadata
+        // says not-gathered rather than dropped.
+        val signal = DirectSignalCodec.fromSdp(
+            DirectSignalCodec.Kind.OFFER,
+            sessionId = 42L,
+            sdp = sdp(),
+            preferredHostAddress = "10.6.0.2",
+        )!!
+        assertEquals(2, signal.candidates.size)
+        assertTrue(!signal.preferredHostGathered)
+        assertTrue(!signal.preferredHostSent)
+    }
+
+    @Test
+    fun `ipv6 only selection is unchanged`() {
+        val candidates = listOf(
+            "a=candidate:1 1 udp 1686052607 2001:db8::1 " +
+                "62001 typ srflx",
+            "a=candidate:2 1 udp 2122260223 2001:db8::2 " +
+                "54321 typ host",
+        )
+        val signal = DirectSignalCodec.fromSdp(
+            DirectSignalCodec.Kind.OFFER,
+            sessionId = 1L,
+            sdp = sdpWithCandidates(candidates),
+        )!!
+        assertEquals(2, signal.candidates.size)
+        assertEquals(
+            DirectSignalCodec.CandidateType.SERVER_REFLEXIVE,
+            signal.candidates.first().type,
+        )
+    }
+
+    @Test
     fun `malformed signals are rejected`() {
         assertNull(DirectSignalCodec.decode(byteArrayOf(1, 2, 3)))
         assertNull(

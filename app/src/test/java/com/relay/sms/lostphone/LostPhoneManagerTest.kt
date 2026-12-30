@@ -26,9 +26,11 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -47,9 +49,11 @@ class LostPhoneManagerTest {
 
     private class FakeSettings(initial: AppSettings) : AppSettingsSource {
         private val mutable = MutableStateFlow(initial)
+        var unreadable: Boolean = false
         override val flow: Flow<AppSettings> = mutable
         override val state: StateFlow<AppSettings> = mutable
-        override suspend fun hydratedOrNull(): AppSettings = mutable.value
+        override suspend fun hydratedOrNull(): AppSettings? =
+            if (unreadable) null else mutable.value
         override suspend fun update(transform: (AppSettings) -> AppSettings) {
             mutable.value = transform(mutable.value)
         }
@@ -206,6 +210,56 @@ class LostPhoneManagerTest {
         assertThat(handled).isTrue()
         assertThat(h.sender.sent).hasSize(1)
         assertThat(h.sender.sent.single().second).contains("location unavailable")
+    }
+
+    @Test
+    fun `matched phrase with unreadable settings is hidden and recorded`() = runTest {
+        val h = harness()
+        h.manager.savePhrase(phrase, enableAfter = true)
+        // Settings store unreadable at trigger time: the match is
+        // checked first and fails closed (hidden + DISABLED), never
+        // rendered as an ordinary text with no status.
+        h.settings.unreadable = true
+
+        val handled = h.manager.handleIncoming("+15551234567", phrase, null)
+
+        assertThat(handled).isTrue()
+        assertThat(h.sender.sent).isEmpty()
+        assertThat(h.attempts).containsExactly("DISABLED")
+    }
+
+    @Test
+    fun `phrase with a keyboard-added full stop still triggers`() = runTest {
+        val h = harness()
+        h.manager.savePhrase(phrase, enableAfter = true)
+
+        val handled = h.manager.handleIncoming("+15551234567", "$phrase.", null)
+
+        assertThat(handled).isTrue()
+        assertThat(h.sender.sent).hasSize(1)
+    }
+
+    @Test
+    fun `save finishes even when the calling scope is cancelled`() = runTest {
+        val h = harness(enabled = false)
+        // The setup screen clears its fields at tap time; backing
+        // out cancels the view-model scope mid-save. The save must
+        // still land — otherwise the old phrase stays armed while
+        // the owner believes the new one is set.
+        val job = async {
+            h.manager.savePhrase(phrase, enableAfter = true)
+        }
+        // Let the save actually start (enter its NonCancellable
+        // sequence and suspend on the PBKDF2) before cancelling,
+        // like backing out of the setup screen mid-save.
+        runCurrent()
+        job.cancel()
+        job.join()
+
+        assertThat(h.settings.state.value.security.lostPhoneEnabled).isTrue()
+        val handled = h.manager.handleIncoming("+15551234567", phrase, null)
+        assertThat(handled).isTrue()
+        assertThat(h.sender.sent).hasSize(1)
     }
 
     @Test

@@ -64,6 +64,12 @@ import javax.inject.Inject
  * never acts on the local setting, so the switch would be a dead
  * control. Typing, presence and read receipts stay — they gate
  * what the tablet itself sends through the hub.
+ *
+ * The plaintext-storage toggle ([UiState.plaintextSystemStorage],
+ * "Keep encrypted texts readable in Android storage") moved
+ * here from Settings → Sending → Relay only (2026-12-30): same
+ * setting, default ON, hidden in client mode like discovery
+ * (Sending hid there too; the hub owns Android's SMS storage).
  */
 @HiltViewModel
 class EncryptionSettingsViewModel @Inject constructor(
@@ -155,6 +161,14 @@ class EncryptionSettingsViewModel @Inject constructor(
         val readReceipts: Boolean = true,
         /** Avatar SMS fallback, OFF by default (2026-12-15). */
         val avatarSmsFallback: Boolean = false,
+        /**
+         * Plaintext system storage, ON by default (2026-12-29;
+         * toggle moved to this screen 2026-12-30): encrypted
+         * texts also leave a readable copy in Android's SMS
+         * storage. See [com.relay.sms.domain.settings
+         * .EncryptionSettings.plaintextSystemStorage].
+         */
+        val plaintextSystemStorage: Boolean = true,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -210,6 +224,7 @@ class EncryptionSettingsViewModel @Inject constructor(
                 val presence = appSettings.encryption.presenceIndicators
                 val receipts = appSettings.encryption.readReceipts
                 val avatarFallback = appSettings.encryption.avatarSmsFallback
+                val plaintextStorage = appSettings.encryption.plaintextSystemStorage
                 val clientMode = appSettings.mode == DeviceMode.CLIENT
                 _state.update {
                     it.copy(
@@ -218,6 +233,7 @@ class EncryptionSettingsViewModel @Inject constructor(
                         presenceIndicators = presence,
                         readReceipts = receipts,
                         avatarSmsFallback = avatarFallback,
+                        plaintextSystemStorage = plaintextStorage,
                         isClientMode = clientMode,
                     )
                 }
@@ -237,6 +253,23 @@ class EncryptionSettingsViewModel @Inject constructor(
             // right away instead of waiting for the next cold start.
             if (enabled) {
                 appContext?.let { AutoProbeSweepWorker.scheduleInitial(it) }
+            }
+        }
+    }
+
+    /**
+     * Flips plaintext system storage (whether encrypted texts
+     * also leave a readable copy in Android's SMS storage).
+     * The same write the Sending toggle made before the move.
+     */
+    fun setPlaintextSystemStorage(enabled: Boolean) {
+        viewModelScope.launch(io) {
+            settings.update {
+                it.copy(
+                    encryption = it.encryption.copy(
+                        plaintextSystemStorage = enabled,
+                    ),
+                )
             }
         }
     }

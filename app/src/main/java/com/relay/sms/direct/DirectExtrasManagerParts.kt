@@ -123,6 +123,7 @@ internal fun DirectExtrasManager.beginAttemptDiagnostics(canonical: String) {
             it.pongsReceived = 0
             it.lastPresenceHeartbeatAtMs = 0L
             it.presenceHeartbeatsSent = 0
+            it.tunnelCandidate = null
             it.lastError = null
             it.lastErrorAtMs = 0L
         }
@@ -150,6 +151,33 @@ internal fun DirectExtrasManager.signalCandidateSummary(
         it.type.sdpName to it.address.contains(':')
     },
 )
+
+/**
+ * This phone's VPN tunnel IPv4 address when a tunnel is
+ * the default route, else null — the host address
+ * candidate selection sends first. Fail-soft: a provider
+ * quirk degrades to no preference, never a failed setup.
+ */
+internal fun DirectExtrasManager.currentTunnelIp(): String? =
+    runCatching { vpnAddressProvider?.currentTunnelIpv4() }.getOrNull()
+
+/**
+ * Advanced-log label for the tunnel host candidate in
+ * [signal]: "none" (no tunnel was the default route),
+ * "not-gathered" (tunnel up, libwebrtc gathered no host
+ * candidate on it), "gathered-not-sent" (selection still
+ * left it out — budget/cap), or "sent". Never the
+ * address itself.
+ */
+internal fun tunnelCandidateLabel(
+    tunnelIp: String?,
+    signal: DirectSignalCodec.Signal,
+): String = when {
+    tunnelIp == null -> "none"
+    signal.preferredHostSent -> "sent"
+    signal.preferredHostGathered -> "gathered-not-sent"
+    else -> "not-gathered"
+}
 
 /**
  * Current network label ("Wi-Fi + VPN", "Mobile data", …)
@@ -323,6 +351,7 @@ internal fun DirectExtrasManager.diagnosticSummary(canonical: String): String {
         " unstableStreak=${peer.unstableStreak}" +
         " expanded=${peer.lastSignalExpanded}" +
         " omittedCandidates=${peer.lastSignalOmittedCandidates}" +
+        " tunnelCandidate=${peer.tunnelCandidate ?: "unknown"}" +
         " expandedRetryArmed=${peer.expandedRetryArmedAtMs > 0L}" +
         " nextAutomaticRetryInSec=$retryInSec" +
         " lastPacketAgeSec=${age(peer.lastPacketAtMs)}" +
@@ -1109,12 +1138,14 @@ internal suspend fun DirectExtrasManager.startOffer(
     }
     awaitGathering(canonical)
     val localSdp = runCatching { connection.localDescription?.description }.getOrNull()
+    val tunnelIp = currentTunnelIp()
     val signal = localSdp?.let {
         DirectSignalCodec.fromSdp(
             DirectSignalCodec.Kind.OFFER,
             sessionId,
             it,
             expanded = expanded,
+            preferredHostAddress = tunnelIp,
         )
     }
     if (signal == null) {
@@ -1125,6 +1156,7 @@ internal suspend fun DirectExtrasManager.startOffer(
         it.localCandidatesSent = signalCandidateSummary(signal)
         it.lastSignalOmittedCandidates = signal.omittedCandidates
         it.lastSignalExpanded = expanded
+        it.tunnelCandidate = tunnelCandidateLabel(tunnelIp, signal)
     }
     if (expanded) {
         recorder.recordEvent(

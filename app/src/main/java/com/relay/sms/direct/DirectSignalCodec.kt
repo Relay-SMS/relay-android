@@ -74,6 +74,17 @@ object DirectSignalCodec {
         // failure with omitted candidates arms the one
         // expanded retry (Kristin, 2026-12-29).
         val omittedCandidates: Int = 0,
+        // Local metadata only, never encoded: whether the
+        // preferred (VPN tunnel) host address the caller
+        // named was among the gathered candidates, and
+        // whether selection sent it. Both false also when
+        // no preferred address was named; the caller knows
+        // which case it is in. This is the evidence that
+        // tells "libwebrtc never gathered the tunnel
+        // interface" apart from "selection dropped it"
+        // (LTE + VPN direct failure, 2026-12-30).
+        val preferredHostGathered: Boolean = false,
+        val preferredHostSent: Boolean = false,
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -143,6 +154,13 @@ object DirectSignalCodec {
         sessionId: Long,
         sdp: String,
         expanded: Boolean = false,
+        // The host address on the interface the caller
+        // knows is reachable when a VPN tunnel is the
+        // default route (the tunnel address — the same
+        // address linked-device dialing advertises, see
+        // VpnAddressProvider). Selection sends that host
+        // candidate first; null when no tunnel is up.
+        preferredHostAddress: String? = null,
     ): Signal? {
         val lines = sdp.lineSequence().map { it.trim() }.toList()
         fun attribute(name: String): String? = lines.firstOrNull {
@@ -162,8 +180,18 @@ object DirectSignalCodec {
             .filter { it.startsWith("a=candidate:") }
             .mapNotNull { parseCandidate(it.removePrefix("a=candidate:")) }
             .distinctBy { Triple(it.type, it.address, it.port) }
-        val candidates = selectCandidates(gathered, ufrag, password, expanded)
+        val candidates = selectCandidates(
+            gathered,
+            ufrag,
+            password,
+            expanded,
+            preferredHostAddress,
+        )
         if (candidates.isEmpty()) return null
+        fun isPreferred(candidate: Candidate): Boolean =
+            preferredHostAddress != null &&
+                candidate.type == CandidateType.HOST &&
+                candidate.address == preferredHostAddress
         return Signal(
             kind,
             sessionId,
@@ -173,39 +201,85 @@ object DirectSignalCodec {
             setup,
             candidates,
             omittedCandidates = gathered.size - candidates.size,
+            preferredHostGathered = gathered.any(::isPreferred),
+            preferredHostSent = candidates.any(::isPreferred),
         )
     }
 
     /**
      * Picks at most [MAX_CANDIDATES_SENT] candidates inside
-     * the two-fragment byte budget, preserving type
-     * diversity: server-reflexive and host candidates
-     * interleave (best priority first within each type), so
-     * a phone with many interfaces cannot crowd out the
-     * only srflx candidate (needed off-LAN) or every host
-     * candidate (needed on-LAN/VPN). A candidate that does
-     * not fit the remaining budget is skipped, not fatal —
-     * a smaller later one may still fit. At least one
-     * candidate is always kept, even if oversized
-     * credentials already blew the budget: a three-fragment
-     * offer beats no offer.
+     * the two-fragment byte budget, preserving type AND
+     * address-family diversity. Buckets interleave in the
+     * order srflx-IPv4, host-IPv4, srflx-IPv6, host-IPv6
+     * (best priority first within each bucket), so a phone
+     * with many interfaces cannot crowd out the only srflx
+     * candidate (needed off-LAN) or every host candidate
+     * (needed on-LAN/VPN).
+     *
+     * Family diversity is load-bearing, not cosmetic
+     * (LTE + VPN failure, 2026-12-30): libwebrtc ranks
+     * IPv6 above IPv4 and a VPN interface below the
+     * underlying cellular one, and an IPv6 candidate costs
+     * twice the bytes of an IPv4 one (24 vs 12). Under
+     * type-only interleave a dual-stack phone's whole
+     * budget went to one srflx-IPv6 plus one host-IPv6
+     * (fixed fields ~75 B + 24 + 24 = ~123 B of 132 B;
+     * nothing else fits), so the IPv4 tunnel host and the
+     * IPv4 LAN host — the only pair that routes between a
+     * phone tunneled into the home router and a peer on
+     * the home Wi-Fi, the srflx pair needing NAT hairpin
+     * at that router — were never signaled by either side.
+     * IPv4 buckets go first because they are half the
+     * bytes and carry the LAN/tunnel/NAT paths; one IPv6
+     * srflx still rides along as the IPv6 representative
+     * (its address/port are the host-IPv6 socket's, so it
+     * reaches what host-IPv6 reaches). A v6-only phone is
+     * unchanged: srflx-IPv6, then host-IPv6.
+     *
+     * [preferredHostAddress] (the VPN tunnel address, when
+     * a tunnel is the default route) goes first overall,
+     * ahead of priority: libwebrtc sorts the VPN interface
+     * below the underlying network, so the one host
+     * candidate the peer can actually route to ranked
+     * last among hosts. This mirrors linked-device
+     * dialing, which advertises the tunnel address and
+     * dials it first (SYNC_PROTOCOL.md, "VPN / tunnel").
+     * No match gathered is a no-op — selection then runs
+     * exactly as without a preference.
+     *
+     * A candidate that does not fit the remaining budget
+     * is skipped, not fatal — a smaller later one may
+     * still fit. At least one candidate is always kept,
+     * even if oversized credentials already blew the
+     * budget: a three-fragment offer beats no offer.
      */
     private fun selectCandidates(
         gathered: List<Candidate>,
         ufrag: String,
         password: String,
         expanded: Boolean = false,
+        preferredHostAddress: String? = null,
     ): List<Candidate> {
         if (gathered.isEmpty()) return emptyList()
-        val byType = CandidateType.entries.associateWith { type ->
-            gathered.filter { it.type == type }
-                .sortedByDescending { it.priority }
+        val preferred = gathered.firstOrNull { candidate ->
+            preferredHostAddress != null &&
+                candidate.type == CandidateType.HOST &&
+                candidate.address == preferredHostAddress
         }
+        val rest = gathered.filter { it != preferred }
+        fun bucket(type: CandidateType, ipv6: Boolean) = ArrayDeque(
+            rest.filter {
+                it.type == type && (':' in it.address) == ipv6
+            }.sortedByDescending { it.priority },
+        )
         val interleaved = buildList {
+            preferred?.let { add(it) }
             val queues = ArrayDeque(
                 listOf(
-                    ArrayDeque(byType.getValue(CandidateType.SERVER_REFLEXIVE)),
-                    ArrayDeque(byType.getValue(CandidateType.HOST)),
+                    bucket(CandidateType.SERVER_REFLEXIVE, ipv6 = false),
+                    bucket(CandidateType.HOST, ipv6 = false),
+                    bucket(CandidateType.SERVER_REFLEXIVE, ipv6 = true),
+                    bucket(CandidateType.HOST, ipv6 = true),
                 ),
             )
             while (queues.any { it.isNotEmpty() }) {

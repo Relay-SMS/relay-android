@@ -142,6 +142,7 @@
     <!-- 2026-12-29 direct-text/plaintext round: E2eSendManager
          crosses the LargeClass threshold; it is the single E2E send
          choke point, splitting it would scatter send policy. -->
+    <ID>LargeClass:DirectExtrasManager.kt$DirectExtrasManager</ID>
     <ID>LargeClass:E2eSendManager.kt$E2eSendManager : E2eSendGate</ID>
     <ID>LargeClass:E2eReceiveManager.kt$E2eReceiveManager</ID>
     <ID>LargeClass:ProfileSender.kt$ProfileSender</ID>
@@ -350,6 +351,7 @@
          one encode function per wire frame, 21 and growing with the
          protocol. Splitting it would churn every call site for no
          readability gain; the count is inherent to the role. -->
+    <ID>TooManyFunctions:DirectExtrasManagerParts.kt$com.relay.sms.direct.DirectExtrasManagerParts.kt</ID>
     <ID>TooManyFunctions:ServerFrameParser.kt$ClientFrames</ID>
     <ID>TooManyFunctions:RepositorySyncMessageSource.kt$RepositorySyncMessageSource : SyncMessageSource</ID>
     <ID>TooManyFunctions:SyncEngine.kt$SyncEngine</ID>

@@ -109,9 +109,14 @@ fun ConversationRow(
     isEncrypted: Boolean = false,
     /**
      * Round 62 — typing indicators: the peer is typing right now.
-     * The whole preview line (blocked prefix, draft, last-message
-     * preview) is replaced by just the 3 animated dots; the unread
-     * chip stays (it is not part of the preview line).
+     * The 3 animated dots sit in the name row, right after the
+     * name (Kristin 2026-12-30: centred in the reserved preview
+     * area they sat like a second line below the name, down by
+     * the avatar's bottom edge); the whole preview line (blocked
+     * prefix, draft, last-message preview) is replaced by the
+     * reserved-height empty area, so the row height, name and
+     * date do not move. The unread chip stays (it is not part
+     * of the preview line).
      */
     isTyping: Boolean = false,
     /**
@@ -172,8 +177,9 @@ fun ConversationRow(
     // current preview only fills one line. Otherwise sending
     // a one-word message after a multiline preview shrinks
     // the centered text column and the name / date / badge
-    // visibly drop. The typing dots use the same reserved
-    // height, so swapping preview text for dots is stable too.
+    // visibly drop. While typing the preview area keeps the
+    // same reserved height (empty — the dots ride the name
+    // row), so swapping preview text for dots is stable too.
     val reservedPreviewLines = conversationPreviewReservedLines(previewLines)
     val previewLineHeight = with(LocalDensity.current) { previewStyle.lineHeight.toPx().toDp() }
     val previewReservedHeight = previewLineHeight * reservedPreviewLines
@@ -239,16 +245,43 @@ fun ConversationRow(
                 MessageTextSize {
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = highlightedSearchText(title, searchQuery, searchHighlight),
-                                style = RelayText.ConvoName.scaledBy(textFactor),
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                // 8dp of air before the date: the name cuts off
-                                // earlier and never runs right up against it.
-                                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                            )
+                            // The name and (while typing) the dots share
+                            // one weighted inner row: the inner row
+                            // takes the space the name alone used to
+                            // take, so the muted icon and date stay
+                            // put, while the name itself only takes
+                            // its own width (fill = false) and the
+                            // dots sit right after it, aligned with
+                            // the name row. A long name still
+                            // ellipsizes inside the same bound, now
+                            // leaving room for the dots. Blocked rows
+                            // never show dots (name + Blocked only),
+                            // as before.
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = highlightedSearchText(
+                                        title,
+                                        searchQuery,
+                                        searchHighlight,
+                                    ),
+                                    style = RelayText.ConvoName.scaledBy(textFactor),
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    // 8dp of air before the dots / date:
+                                    // the name cuts off earlier and
+                                    // never runs right up against them.
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .padding(end = 8.dp),
+                                )
+                                if (isTyping && !conversation.blocked) {
+                                    TypingIndicatorDots()
+                                }
+                            }
                             if (conversation.muted) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_volume_mute),
@@ -299,16 +332,18 @@ fun ConversationRow(
                         Spacer(Modifier.size(3.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // Round 62 — typing indicators: the whole
-                            // preview line goes away and just the 3
-                            // animated dots show there (blocked prefix,
-                            // draft and last-message preview included).
-                            // The unread chip below stays — it is not
-                            // part of the preview line.
-                            // The dots sit in a Box exactly as tall
-                            // as the reserved preview area they
-                            // replace, so the row keeps its height
-                            // and the name / date stay put when the
-                            // peer starts typing.
+                            // preview line goes away (blocked prefix,
+                            // draft and last-message preview included)
+                            // and the 3 animated dots show in the
+                            // name row instead (2026-12-30 — centred
+                            // here they sat like a second line below
+                            // the name). The unread chip below stays
+                            // — it is not part of the preview line.
+                            // The empty Spacer is exactly as tall
+                            // as the reserved preview area it replaces,
+                            // so the row keeps its height and the
+                            // name / date stay put when the peer
+                            // starts typing.
                             if (conversation.blocked) {
                                 // Blocked row (Kristin 2026-12-10): name +
                                 // Blocked only, two lines together — no
@@ -323,12 +358,11 @@ fun ConversationRow(
                                     modifier = Modifier.weight(1f),
                                 )
                             } else if (isTyping) {
-                                Box(
-                                    modifier = Modifier.weight(1f).height(previewReservedHeight),
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    TypingIndicatorDots()
-                                }
+                                // Reserved height only — the dots
+                                // themselves ride the name row.
+                                Spacer(
+                                    Modifier.weight(1f).height(previewReservedHeight),
+                                )
                             } else {
                                 // v1.25.3 — « Bloqué » sur la ligne d'aperçu et non sur celle du titre : cette
                                 // dernière se termine par l'horodatage relatif (« jeu. », « 14:32 »), et le

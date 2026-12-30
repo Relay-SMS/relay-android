@@ -63,6 +63,45 @@ class LostPhonePolicyTest {
     }
 
     @Test
+    fun `hash verifies keyboard artifacts but never changed content`() {
+        val salt = LostPhonePolicy.newSalt()
+        val hash = LostPhonePolicy.hashPhrase(phrase, salt, iterations = 1_000)
+        // Double-space-to-period on the sending keyboard.
+        assertThat(LostPhonePolicy.matches("$phrase.", salt, hash, 1_000)).isTrue()
+        assertThat(LostPhonePolicy.matches("$phrase!", salt, hash, 1_000)).isTrue()
+        // Non-breaking spaces between the words.
+        assertThat(
+            LostPhonePolicy.matches(phrase.replace(' ', '\u00A0'), salt, hash, 1_000),
+        ).isTrue()
+        // A trailing mark forgives presentation only: extra words
+        // and changed words still fail, with or without the mark.
+        assertThat(LostPhonePolicy.matches("$phrase please.", salt, hash, 1_000)).isFalse()
+        assertThat(
+            LostPhonePolicy.matches("correct horse battery staples.", salt, hash, 1_000),
+        ).isFalse()
+    }
+
+    @Test
+    fun `smart quotes verify against a straight-quote phrase and vice versa`() {
+        val straight = "don't tell anyone the secret words"
+        val salt = LostPhonePolicy.newSalt()
+        val hash = LostPhonePolicy.hashPhrase(straight, salt, iterations = 1_000)
+        assertThat(
+            LostPhonePolicy.matches("don\u2019t tell anyone the secret words", salt, hash, 1_000),
+        ).isTrue()
+        // Saved with the smart quote (setup-field autocorrect), the
+        // exact candidate still verifies.
+        val smartHash = LostPhonePolicy.hashPhrase(
+            "don\u2019t tell anyone the secret words",
+            salt,
+            iterations = 1_000,
+        )
+        assertThat(
+            LostPhonePolicy.matches("don\u2019t tell anyone the secret words", salt, smartHash, 1_000),
+        ).isTrue()
+    }
+
+    @Test
     fun `different salt gives different hash`() {
         val a = LostPhonePolicy.hashPhrase(phrase, ByteArray(16) { 1 }, iterations = 1_000)
         val b = LostPhonePolicy.hashPhrase(phrase, ByteArray(16) { 2 }, iterations = 1_000)

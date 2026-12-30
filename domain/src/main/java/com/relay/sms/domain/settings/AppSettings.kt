@@ -776,8 +776,8 @@ data class EncryptionSettings(
      * keeps only the encoded fragments in system storage.
      * Vault conversations never get a readable copy either
      * way: move-in scrubs them, move-out restores them only
-     * when this is ON. Toggled in Settings → Sending →
-     * Relay only.
+     * when this is ON. Toggled in Settings → Encryption
+     * (moved from Sending → Relay only, 2026-12-30).
      */
     val plaintextSystemStorage: Boolean = true,
 )

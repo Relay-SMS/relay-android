@@ -424,6 +424,29 @@ class TraitementMmsRecuTest {
     )
 
     @Test
+    fun `a text-only MMS carrying the lost-phone phrase is handled, never written`() = runTest {
+        // Even from a blocked sender: the exact phrase is the
+        // authentication, like the plain-SMS branch.
+        coEvery { blocage.doitEcarter(ALICE) } returns true
+        val phrase = "correct horse battery staple"
+        val lostPhone = mockk<com.relay.sms.lostphone.LostPhoneManager> {
+            coEvery { handleIncoming(ALICE, phrase, 1) } returns true
+        }
+        val traitementLocal = TraitementMmsRecu(
+            blocage, reglages, identite, simSelf, integration, messages, notifier, echecs, cles,
+            null, null, null, null, dagger.Lazy { lostPhone },
+        )
+
+        val issue = traitementLocal.traiter(confAvecParties(partieTexte(phrase)), CLE, 1, null) {
+            true
+        }
+
+        assertThat(issue).isEqualTo(TraitementMmsRecu.Issue(garderLePdu = false, consigner = true))
+        coVerify(exactly = 1) { lostPhone.handleIncoming(ALICE, phrase, 1) }
+        coVerify(exactly = 0) { integration.integrer(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `a group tapback MMS folds onto the quoted message and writes no bubble`() = runTest {
         val mirror = mockk<ConversationMirror> {
             coEvery {
