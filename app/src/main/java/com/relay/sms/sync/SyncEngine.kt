@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.InputStream
@@ -255,6 +257,7 @@ class SyncEngine(
     private val e2eSource: E2eSyncSource? = null,
     private val broadcastFrame: (suspend (String) -> Unit)? = null,
     stickerPackSource: StickerPackSyncSource? = null,
+    private val directStateSource: DirectStateSyncSource? = null,
 ) {
     private val engineJob = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + engineJob)
@@ -384,6 +387,19 @@ class SyncEngine(
     /** Last conversation snapshot the live collector saw (by id). */
     private var lastConversations: Map<String, SyncedConversation> = emptyMap()
 
+    /**
+     * Direct-state sync — the last `direct_state` frame this
+     * session sent per hub conversation id. The collector
+     * diffs against it (only changed peers cross the link)
+     * and answers a peer that leaves the set with a
+     * `direct_enabled: false` tombstone built from it.
+     * Guarded by [directStateMutex]: the snapshot (stream
+     * job) and the collector (its own job) both write it.
+     */
+    private val lastDirectStates =
+        mutableMapOf<String, SyncProtocol.DirectState>()
+    private val directStateMutex = Mutex()
+
     /** Per-conversation max message id pushed this session (live path). */
     private val maxSentByConversation = ConcurrentHashMap<Long, Long>()
 
@@ -436,6 +452,7 @@ class SyncEngine(
         scope.launch { com.relay.sms.licensing.LicenseSync.collect(send) }
         scope.launch { collectOwnProfile() }
         scope.launch { collectPeerProfiles() }
+        scope.launch { collectDirectStates() }
         scope.launch { collectMediaKeyArrivals() }
         noteEngine?.start()
         stickerPackEngine?.start()
@@ -1162,6 +1179,32 @@ class SyncEngine(
     }
 
     /**
+     * Direct-state sync — handles a `direct_retry`, answered
+     * with `action_result` (action `direct_retry`, the
+     * conversation id and address echoed by [runAction], which
+     * also applies the Vault gate). The source runs the hub's
+     * manual retry path; the resulting state follows as
+     * `direct_state` frames from the collector.
+     */
+    fun onDirectRetry(request: SyncProtocol.DirectRetry) {
+        scope.launch {
+            runAction(
+                "direct_retry",
+                request.conversationId,
+                null,
+                address = request.address,
+            ) { conversationId ->
+                directStateSource?.retryDirect(conversationId, request.address)
+                    ?: ActionResult(
+                        ok = false,
+                        code = SyncProtocol.MessageFailed.INTERNAL,
+                        message = "Direct connection isn't available on this phone.",
+                    )
+            }
+        }
+    }
+
+    /**
      * Round 69 — handles a `send_read_receipt`: answered with
      * NOTHING, either way. The desktop sends this fire-and-forget
      * when it marks a 1:1 encrypted thread read, and the phone
@@ -1543,6 +1586,11 @@ class SyncEngine(
         // heartbeat — the backfill for the fire-and-forget
         // `presence` frames it missed while it was away.
         sendPresenceSnapshot()
+        // Direct-state sync — one `direct_state` per known
+        // encrypted 1:1 peer rides right after the presence
+        // snapshot, so a fresh connection learns the hub's
+        // direct-connection state without waiting for a change.
+        sendDirectStateSnapshot()
         // Round 73 — the Encryption settings ride right after
         // the presence snapshot, so a fresh connection learns
         // the phone's toggles without waiting for a change.
@@ -1664,6 +1712,89 @@ class SyncEngine(
         } catch (t: Throwable) {
             Timber.w(t, "SyncEngine: presence snapshot unreadable, skipping")
         }
+    }
+
+    /**
+     * Direct-state sync — sends one `direct_state` per known
+     * encrypted 1:1 peer after the presence snapshot. Every
+     * frame goes out even when the collector already sent the
+     * same state this session: the snapshot is the
+     * reconciler a reconnecting device reads, and a duplicate
+     * frame is idempotent at the receiver. Vault peers are
+     * withheld from a non-declaring session, like the
+     * presence snapshot. A failure here must never fail the
+     * message sync. A session without a direct-state source
+     * sends nothing.
+     */
+    private suspend fun sendDirectStateSnapshot() {
+        val source = directStateSource ?: return
+        try {
+            val states = source.directStates().filter { state ->
+                state.conversationId.toLongOrNull()
+                    ?.let { !vaultBlocked(it) } ?: false
+            }
+            directStateMutex.withLock {
+                for (state in states) {
+                    send(SyncProtocol.encodeDirectState(state))
+                    lastDirectStates[state.conversationId] = state
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "SyncEngine: direct states unreadable, skipping")
+        }
+    }
+
+    /**
+     * Direct-state sync — the live collector: the first
+     * emission is the baseline — silent (the snapshot sends
+     * the full set itself) — and every later change pushes
+     * only the peers whose frame changed, plus a
+     * `direct_enabled: false` tombstone for a peer that left
+     * the set (no longer encrypted, conversation gone, or
+     * this device left hub mode), so a linked device hides
+     * the row instead of keeping a stale connected frame.
+     * Vault peers are withheld from a non-declaring session;
+     * a tombstone only ever names a peer this session was
+     * already sent. A session without a direct-state source
+     * collects nothing.
+     */
+    private suspend fun collectDirectStates() {
+        val source = directStateSource ?: return
+        source.observeDirectStates().drop(1).distinctUntilChanged()
+            .collect { states ->
+                val visible = states.filter { state ->
+                    state.conversationId.toLongOrNull()
+                        ?.let { !vaultBlocked(it) } ?: false
+                }
+                directStateMutex.withLock {
+                    val current = visible.associateBy { it.conversationId }
+                    for ((conversationId, previous) in lastDirectStates) {
+                        if (conversationId !in current &&
+                            previous.directEnabled
+                        ) {
+                            send(
+                                SyncProtocol.encodeDirectState(
+                                    previous.copy(
+                                        state = SyncProtocol.DirectState
+                                            .NOT_CONNECTED,
+                                        retryAfterSeconds = null,
+                                        directEnabled = false,
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                    for (state in visible) {
+                        if (lastDirectStates[state.conversationId] != state) {
+                            send(SyncProtocol.encodeDirectState(state))
+                        }
+                    }
+                    lastDirectStates.clear()
+                    lastDirectStates.putAll(current)
+                }
+            }
     }
 
     /**

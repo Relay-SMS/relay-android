@@ -164,6 +164,7 @@ import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.brandBluePressed
 import com.relay.sms.ui.theme.onBrandBlue
 import com.relay.sms.ui.theme.resolveComposerButtonColors
+import com.relay.sms.ui.theme.resolvePinnedBannerColors
 import com.relay.sms.ui.util.daySeparatorLabel
 import com.relay.sms.ui.util.rememberSimLabeler
 import kotlinx.coroutines.delay
@@ -173,7 +174,8 @@ import kotlin.math.max
 
 /**
  * Feedback round 5 — pinned-message banner, measured off
- * `02___Thread_Pinned.png` (390x844, 1x): a solid brand-blue card
+ * `02___Thread_Pinned.png` (390x844, 1x): a solid coloured card
+ * (plain SMS green, encrypted blue, custom colour over both)
  * (16dp radius, 12dp side margins, 4dp under the header, ~63dp tall)
  * with the sender on the first line ("You" for your own messages) and an
  * X at the top-right, then the message text (one line, truncated) and the
@@ -198,20 +200,32 @@ internal fun PinnedMessageBanner(
     memberNames: Map<String, String>,
     formatters: com.relay.sms.ui.util.ChatFormatters,
     canUnpin: Boolean,
+    /**
+     * Per-conversation custom bubble colour (or the pinned
+     * message's gradient slice): wins over the plain-green /
+     * encrypted-blue banner rule, like the bubbles.
+     */
+    customBubbleColorArgb: Int? = null,
     onJump: () -> Unit,
     onUnpin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Round 20 — the banner is a [brandBlue] surface with [onBrandBlue]
-    // content: fixed brand blue + white, or the wallpaper pair when
-    // dynamic colours are on.
-    val bannerContent = onBrandBlue()
+    // Kristin 2026-12-29 — the banner follows the pinned message:
+    // plain SMS green, encrypted the current blue (brand or the
+    // app-wide dynamic colour), custom colour over both.
+    val bannerColors = resolvePinnedBannerColors(
+        encrypted = message.encrypted,
+        customBubbleColorArgb = customBubbleColorArgb,
+        defaultBlue = brandBlue(),
+        onDefaultBlue = onBrandBlue(),
+    )
+    val bannerContent = bannerColors.text
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(brandBlue())
+            .background(bannerColors.background)
             .clickable(onClick = onJump)
             .semantics { role = Role.Button }
             // Feedback round 7 — more air below the message text and date:

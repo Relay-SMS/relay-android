@@ -240,6 +240,56 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE e2e_message_id = :e2eMessageId")
     suspend fun findByE2eMessageId(e2eMessageId: String): List<MessageEntity>
 
+    /**
+     * Direct text (Slice 1) — the exactly-once dedupe lookup:
+     * the incoming encrypted row already carrying [e2eMessageId]
+     * in THIS conversation, if any. Scoped by conversation +
+     * direction + encryption, so the same UUID elsewhere (a
+     * group row, our own outgoing row) is a different message
+     * and never dedupes against this one. Read inside the
+     * insert transaction, so a direct copy and a late SMS
+     * fallback racing each other still insert exactly once.
+     */
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE conversation_id = :conversationId
+          AND e2e_message_id = :e2eMessageId
+          AND direction = 0 AND encrypted = 1 AND hidden = 0
+        LIMIT 1
+        """,
+    )
+    suspend fun findIncomingByE2eMessageId(
+        conversationId: Long,
+        e2eMessageId: String,
+    ): MessageEntity?
+
+    /**
+     * Direct text (Slice 1) — URI-less encrypted SMS rows in
+     * [conversationId] dated inside the import window: the
+     * Room twins a plaintext provider row (written for a
+     * direct-carried text, either direction) may belong to.
+     * The importer links the provider URI onto the twin and
+     * skips the row instead of importing a plain duplicate,
+     * covering the window between the provider insert and
+     * the link. Date-bounded so a long encrypted thread does
+     * not load whole on every sync page.
+     */
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE conversation_id = :conversationId
+          AND type = 0 AND encrypted = 1 AND hidden = 0
+          AND telephony_uri IS NULL
+          AND date BETWEEN :fromMs AND :toMs
+        """,
+    )
+    suspend fun findDirectTextProviderCandidates(
+        conversationId: Long,
+        fromMs: Long,
+        toMs: Long,
+    ): List<MessageEntity>
+
     /** Media delete — stamps the stable UUID on an existing row (retry / key arrival). */
     @Query("UPDATE messages SET e2e_message_id = :e2eMessageId WHERE id = :messageId")
     suspend fun setE2eMessageId(messageId: Long, e2eMessageId: String?)

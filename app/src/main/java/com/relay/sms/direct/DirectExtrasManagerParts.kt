@@ -315,6 +315,9 @@ internal fun DirectExtrasManager.diagnosticSummary(canonical: String): String {
         " connectedAgeSec=${age(peer.connectedAtMs)}" +
         " lifetimeSec=${peer.lastConnectionLifetimeMs / 1000L}" +
         " unstableStreak=${peer.unstableStreak}" +
+        " expanded=${peer.lastSignalExpanded}" +
+        " omittedCandidates=${peer.lastSignalOmittedCandidates}" +
+        " expandedRetryArmed=${peer.expandedRetryArmedAtMs > 0L}" +
         " nextAutomaticRetryInSec=$retryInSec" +
         " lastPacketAgeSec=${age(peer.lastPacketAtMs)}" +
         " lastOutboundAgeSec=${age(peer.lastOutboundPacketAtMs)}"
@@ -553,6 +556,8 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                 touchIdle(canonical)
                 val mutation = DirectMutationCodec.decodeMutation(bytes)
                 val ackOpId = DirectMutationCodec.decodeAck(bytes)
+                val directText = DirectTextCodec.decodeText(bytes)
+                val textAckOpId = DirectTextCodec.decodeAck(bytes)
                 when {
                     mutation != null -> appScope.launch {
                         // Apply first, ack only on success:
@@ -595,6 +600,44 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                     }
                     ackOpId != null -> synchronized(lock) {
                         pendingMutationAcks.remove(ackOpId)
+                    }?.complete(true)
+                    directText != null -> appScope.launch {
+                        // Insert first, ack only on the durable
+                        // insert (or a dedupe hit): the ack is
+                        // the sender's proof it can skip the
+                        // SMS fallback and mark DELIVERED.
+                        val inserted = runCatching {
+                            receiveManager?.get()?.onDirectText(
+                                canonical,
+                                directText,
+                            ) == true
+                        }.getOrDefault(false)
+                        if (inserted) {
+                            val replyChannel = synchronized(lock) {
+                                peerStates[canonical]?.channel
+                            }
+                            if (replyChannel != null) {
+                                stampOutboundPacket(canonical)
+                                runCatching {
+                                    replyChannel.send(
+                                        DataChannel.Buffer(
+                                            java.nio.ByteBuffer.wrap(
+                                                DirectTextCodec
+                                                    .encodeAck(directText.opId),
+                                            ),
+                                            true,
+                                        ),
+                                    )
+                                }
+                            }
+                            noteEvent(
+                                canonical,
+                                "Text received directly and stored",
+                            )
+                        }
+                    }
+                    textAckOpId != null -> synchronized(lock) {
+                        pendingTextAcks.remove(textAckOpId)
                     }?.complete(true)
                     else -> appScope.launch {
                         runCatching {
@@ -904,6 +947,7 @@ internal fun DirectExtrasManager.maybeAttempt(
         // route-triggered attempt racing the tap) cannot
         // send two offers. Released when startOffer returns;
         // by then the state is CONNECTING/CONNECTED/FAILED.
+        var expandedAttempt = false
         val claimed = synchronized(lock) {
             if (peer.attemptStarting) {
                 false
@@ -914,6 +958,21 @@ internal fun DirectExtrasManager.maybeAttempt(
                 if (!manual) {
                     automaticAttemptStartsMs.add(peer.lastAttemptStartedAtMs)
                 }
+                // Expansion is decided only after the
+                // normal gates above passed (cooldown,
+                // backoff, global budget, manual floor),
+                // and the arm is consumed by this attempt
+                // either way it ends.
+                expandedAttempt = DirectExtrasPolicy.expandedRetryDue(
+                    armedAtMs = peer.expandedRetryArmedAtMs,
+                    lastOmittedCandidates = peer.lastSignalOmittedCandidates,
+                    lastWasExpanded = peer.lastSignalExpanded,
+                    manual = manual,
+                    nowMs = peer.lastAttemptStartedAtMs,
+                )
+                if (expandedAttempt) peer.expandedRetryArmedAtMs = 0L
+                peer.lastSignalOmittedCandidates = 0
+                peer.lastSignalExpanded = false
                 true
             }
         }
@@ -931,7 +990,7 @@ internal fun DirectExtrasManager.maybeAttempt(
                     "Starting direct connection"
                 },
             )
-            startOffer(canonical, subId)
+            startOffer(canonical, subId, expandedAttempt)
         } finally {
             synchronized(lock) { peer.attemptStarting = false }
         }
@@ -946,7 +1005,11 @@ internal suspend fun DirectExtrasManager.refreshCapability(canonical: String): B
     return capable
 }
 
-internal suspend fun DirectExtrasManager.startOffer(canonical: String, subId: Int?) {
+internal suspend fun DirectExtrasManager.startOffer(
+    canonical: String,
+    subId: Int?,
+    expanded: Boolean = false,
+) {
     val sessionId = random.nextLong()
     val connection = createConnection(canonical) ?: run {
         markFailure(canonical, "factory unavailable")
@@ -986,7 +1049,12 @@ internal suspend fun DirectExtrasManager.startOffer(canonical: String, subId: In
     awaitGathering(canonical)
     val localSdp = runCatching { connection.localDescription?.description }.getOrNull()
     val signal = localSdp?.let {
-        DirectSignalCodec.fromSdp(DirectSignalCodec.Kind.OFFER, sessionId, it)
+        DirectSignalCodec.fromSdp(
+            DirectSignalCodec.Kind.OFFER,
+            sessionId,
+            it,
+            expanded = expanded,
+        )
     }
     if (signal == null) {
         fail(canonical, "offer had no usable candidates")
@@ -994,6 +1062,16 @@ internal suspend fun DirectExtrasManager.startOffer(canonical: String, subId: In
     }
     updateDiagnostics(canonical) {
         it.localCandidatesSent = signalCandidateSummary(signal)
+        it.lastSignalOmittedCandidates = signal.omittedCandidates
+        it.lastSignalExpanded = expanded
+    }
+    if (expanded) {
+        recorder.recordEvent(
+            "direct-expanded-retry",
+            "kind=offer candidatesSent=${signal.candidates.size}" +
+                " omitted=${signal.omittedCandidates}" +
+                diagnosticSummary(canonical),
+        )
     }
     val payload = DirectSignalCodec.encode(signal)
     synchronized(lock) {
@@ -1180,7 +1258,30 @@ internal fun DirectExtrasManager.onSignalSendRejected(address: String, resultNam
     }
 }
 
+/**
+ * Arms the one expanded-candidate retry after a capped
+ * setup failure that omitted candidates. Established
+ * drops never call this: their candidates demonstrably
+ * worked. An expanded failure does not re-arm, so the
+ * third fragment is spent at most once per episode
+ * automatically; manual Retry may still expand.
+ */
+internal fun DirectExtrasManager.armExpandedRetry(canonical: String) {
+    synchronized(lock) {
+        val peer = peerStates[canonical] ?: return
+        if (DirectExtrasPolicy.expandedRetryArms(
+                omittedCandidates = peer.lastSignalOmittedCandidates,
+                wasExpanded = peer.lastSignalExpanded,
+                setupFailed = true,
+            )
+        ) {
+            peer.expandedRetryArmedAtMs = System.currentTimeMillis()
+        }
+    }
+}
+
 internal fun DirectExtrasManager.markFailure(canonical: String, reason: String) {
+    armExpandedRetry(canonical)
     synchronized(lock) {
         peerStates.getOrPut(canonical) { DirectExtrasManager.PeerState() }.also {
             it.state = DirectExtrasPolicy.ConnectionState.FAILED
@@ -1252,6 +1353,7 @@ internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, fa
             System.currentTimeMillis() - closing.third,
         )
     }
+    if (failed && !establishedDrop) armExpandedRetry(canonical)
     runCatching { closing.first?.close() }
     runCatching { closing.first?.dispose() }
     runCatching { closing.second?.close() }

@@ -413,6 +413,7 @@ class ClientSyncEngineTest {
                 peerProfileStore = null,
                 stickerPackMirror = null,
                 securityStore = securityStore,
+                directStateStore = null,
             ),
         )
         engine.stallWatchdogTimeoutMs = 0L

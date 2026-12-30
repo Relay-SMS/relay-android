@@ -110,6 +110,8 @@ Slice 2 — no bytes cross the channel yet.
 | Server → client | `typing` | `{"type":"typing","conversation_id":"123","sender":"+14845551234","typing":true,"t":1732800000000}` |
 | Server → client | `presence` | `{"type":"presence","conversation_id":"123","sender":"+33612345678","viewing":true,"t":1732800000000,"state":"bottom","read_up_to":1732799999000,"e2e_message_id":"…"}` |
 | Server → client | `presence_snapshot` | `{"type":"presence_snapshot","entries":[{"conversation_id":"123","last_seen":1732800000000},{"conversation_id":"124","sender":"+33612345678","last_seen":1732800000000}]}` |
+| Server → client | `direct_state` | `{"type":"direct_state","conversation_id":"123","address":"+33612345678","state":"reconnecting","retry_after_seconds":240,"direct_enabled":true}` |
+| Client → server | `direct_retry` | `{"type":"direct_retry","conversation_id":"123","address":"+33612345678"}` |
 | Client → server | `send_read_receipt` | `{"type":"send_read_receipt","conversation_id":"123","read_up_to":1732800000000}` |
 | Client → server | `send_group_read_receipt` | `{"type":"send_group_read_receipt","conversation_id":"123","read_up_to":1732800000000}` |
 | Client → server | `send_typing` | `{"type":"send_typing","conversation_id":"123","typing":true}` |
@@ -404,7 +406,10 @@ direct-extras fields (2026-12-26): `direct_extras` (typing/
 presence/read over a direct phone-to-phone connection —
 default `true`) and `sms_fallback_extras` (extras fall back
 to SMS when no direct connection is available — default
-`false`, so they are skipped instead of spending segments).
+`false`, so they are skipped instead of spending segments), plus
+`plaintext_system_storage` (2026-12-29: encrypted texts leave a
+readable copy in Android SMS storage — default `true`; off keeps
+only encoded fragments there).
 The four
 original toggles are
 SEND-ONLY toggles: turning one OFF stops the phone (and, through
@@ -422,7 +427,8 @@ write-back, client → server only: `setting` is one of the
 snapshot field names (`auto_discover_relay_contacts`,
 `typing_indicators`, `presence_indicators`, `read_receipts`,
 `carrier_safe_mode`, `avatar_sms_fallback`, `hd_photos_videos`,
-`direct_extras`, `sms_fallback_extras`),
+`direct_extras`, `sms_fallback_extras`,
+`plaintext_system_storage`),
 `value` is the new state (REQUIRED — a missing flag is
 malformed). The phone applies it to its own settings (the same
 DataStore the mobile Encryption screen writes) and answers
@@ -2865,6 +2871,66 @@ Expiry itself stays on the hub: a linked device displays the
 timer but never expires its mirrored copies from it — the
 hub's purge deletions sync back as the usual
 `message_deleted` frames.
+
+## Direct-connection state sync (protocol version 1)
+
+The hub phone owns the direct (WebRTC extras) channel to each
+encrypted 1:1 peer; linked devices mirror its state so their
+composer placeholder ("Relay direct" while connected) and
+Details direct-connection row match the phone. Same envelope;
+the protocol version stays 1, and every addition is additive.
+
+- Phone → clients: one `direct_state` frame per known
+  encrypted 1:1 peer —
+  `{"type":"direct_state","conversation_id":"123","address":"+33612345678","state":"reconnecting","retry_after_seconds":240,"direct_enabled":true}`
+  — in the snapshot after every sync (right after
+  `presence_snapshot`; the snapshot is the full known set, so
+  a receiver replaces its map with it) and live whenever a
+  peer's state changes. Groups and non-Relay peers never get
+  a frame. `state` is `connected`, `connecting`,
+  `not_connected`, or `reconnecting` (no channel, automatic
+  reconnect spacing still running); a receiver that does not
+  know a future state value ignores the frame.
+  `retry_after_seconds` is always present, a whole-second
+  count (rounded up) until the next automatic attempt is
+  due while `reconnecting`, `null` otherwise — counted from
+  the receiver's receipt time, never an absolute hub clock.
+  `direct_enabled` mirrors the hub's "Send extras directly
+  phone-to-phone" toggle: turning it off, or a peer leaving
+  the encrypted 1:1 set, is answered with a `not_connected`
+  frame carrying `direct_enabled: false`, so the receiver
+  hides the row and clears any stale connected state instead
+  of keeping the last frame it saw. A Vault conversation's
+  frame goes only to sessions that declared
+  `supports_vault_conversations`, like `presence`. An older
+  client parses the frame as an unknown type and ignores it,
+  connection kept.
+- Clients → phone: the `direct_retry` frame —
+  `{"type":"direct_retry","conversation_id":"123","address":"+33612345678"}`
+  — a linked device's manual Retry connection tap. The hub
+  runs the same manual retry path as its own Details button:
+  one offer at most, the 30-second manual floor and every
+  other guard (direct off, carrier-safe mode, blocked peer,
+  peer without declared support, already
+  connecting/connected) still apply. Answered with
+  `action_result` (`action: "direct_retry"`, the conversation
+  id and address echoed): `ok: true` when the request was
+  handed to that path — the resulting state follows as
+  `direct_state` frames, and a guard refusal inside the path
+  reads as the state simply not moving, exactly as on the
+  phone — `ok: false` with a `code` and a user-facing
+  `message` on refusal: `unknown_conversation` (no such
+  conversation, a Vault conversation for a non-declaring
+  session, or the address is not that conversation's peer),
+  `not_one_to_one` (a group), `not_encrypted` (the peer is
+  not an encrypted Relay contact yet), `invalid_address`, or
+  `invalid_request` (direct turned off on the phone, or
+  carrier-safe mode on). `direct_retry` before auth is a
+  protocol violation, like every write-back. An older hub
+  answers it with `error` (unknown message type) and keeps
+  the connection; the retry simply does not happen from that
+  device, and no `direct_state` frames ever arrive, so the
+  row stays hidden there.
 
 ## Vault conversation sync (protocol version 1)
 

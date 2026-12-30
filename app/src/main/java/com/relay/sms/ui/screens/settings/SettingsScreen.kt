@@ -1166,6 +1166,30 @@ private fun SendingSectionContent(
             }
             item {
                 RelaySwitchRow(
+                    icon = Icons.Outlined.Lock,
+                    title = stringResource(
+                        R.string.e2e_settings_plaintext_storage_title,
+                    ),
+                    subtitle = stringResource(
+                        R.string.e2e_settings_plaintext_storage_subtitle,
+                    ),
+                    checked = encryption.plaintextSystemStorage,
+                    onCheckedChange = { v ->
+                        onUpdate {
+                            it.copy(
+                                encryption = it.encryption.copy(
+                                    plaintextSystemStorage = v,
+                                ),
+                            )
+                        }
+                    },
+                    infoText = stringResource(
+                        R.string.e2e_settings_plaintext_storage_info,
+                    ),
+                )
+            }
+            item {
+                RelaySwitchRow(
                     iconPainter = painterResource(R.drawable.ic_image_outline),
                     title = stringResource(R.string.settings_carrier_safe_title),
                     checked = sending.carrierSafeMode,

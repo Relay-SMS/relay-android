@@ -14,10 +14,12 @@ import com.relay.sms.core.result.runCatchingCancellable
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.repository.ConversationMirror
+import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.domain.e2e.E2eMessageMutationCodec
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.domain.reply.E2eReplyEnvelope
 import com.relay.sms.domain.reply.ReplyQuote
+import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
@@ -235,10 +237,67 @@ class E2eReceiveManager @Inject constructor(
     private val directExtrasManager: dagger.Lazy<
         com.relay.sms.direct.DirectExtrasManager,
         >? = null,
+    // Direct text (Slice 1): the plaintext provider-row
+    // writer and the blocked check for texts arriving over
+    // the direct channel. Nullable with null defaults, same
+    // reason as [activatedNotifier]; Hilt provides both. A
+    // null reader skips the provider row (the Room insert
+    // still acks); a null blocked repo fails open, like the
+    // other receive gates.
+    private val telephonyReader: TelephonyReader? = null,
+    private val blockedRepo: BlockedNumberRepository? = null,
     // Chunk recovery — the missing-chunk responder rides in
     // [activityDeps] (it was this constructor's 20th parameter;
     // see PeerActivityDeps.chunkRequestHandler).
 ) {
+    /** Plaintext system storage toggle; absent = ON. */
+    private suspend fun plaintextSystemStorage(): Boolean =
+        // Fail closed: settings present but unreadable keeps
+        // fragments; only hand-built tests (no settings) read
+        // as the default ON.
+        settings?.hydratedOrNull()?.encryption?.plaintextSystemStorage
+            ?: (settings == null)
+
+    /**
+     * Readable storage allowed for [conversationId]: toggle
+     * ON and the conversation is NOT in the Vault (Kristin,
+     * 2026-12-29 — Vault threads keep ciphertext fragments
+     * or, direct-carried, no provider row, whatever the
+     * toggle says). A Vault lookup failure suppresses:
+     * privacy fails closed.
+     */
+    private suspend fun readableStorageAllowed(
+        conversationId: Long?,
+    ): Boolean {
+        if (!plaintextSystemStorage()) return false
+        if (conversationId == null) return false
+        return runCatching {
+            messageDao.isConversationInVault(conversationId)
+        }.getOrNull() != true
+    }
+
+    /**
+     * Plaintext storage ON for an SMS-carried text: rewrite
+     * the completing fragment row to readable text and drop
+     * the set's other fragment rows. OFF — or a Vault
+     * conversation — leaves fragments.
+     */
+    private suspend fun applyPlaintextStorage(
+        address: String,
+        telephonyUri: String?,
+        fragmentMessageId: String?,
+        plaintext: String,
+        conversationId: Long?,
+    ) {
+        if (!readableStorageAllowed(conversationId)) return
+        telephonyReader?.replaceFragmentWithPlaintext(
+            telephonyUri,
+            address,
+            fragmentMessageId,
+            plaintext,
+        )
+    }
+
     private val processedLock = Any()
     private val processedSets = LinkedHashSet<Pair<String, String>>()
 
@@ -460,6 +519,7 @@ class E2eReceiveManager @Inject constructor(
                     subId,
                     now,
                     fromRepair,
+                    fragment.messageId,
                 )
                 if (result.newSession) {
                     handshakeHandler.retryDecryptFailed(address)
@@ -513,10 +573,20 @@ class E2eReceiveManager @Inject constructor(
         subId: Int?,
         now: Long,
         fromRepair: Boolean,
+        fragmentMessageId: String? = null,
     ) {
         when (payload.payloadType) {
             E2eWireFormat.PayloadType.TEXT ->
-                insertDecryptedText(address, plaintext, telephonyUri, dateMs, subId, result.newSession, now)
+                insertDecryptedText(
+                    address,
+                    plaintext,
+                    telephonyUri,
+                    dateMs,
+                    subId,
+                    result.newSession,
+                    now,
+                    fragmentMessageId = fragmentMessageId,
+                )
             // Item 7 — a 1:1 reply: the plaintext is the
             // reply envelope, not the body. A malformed
             // envelope falls back to the raw plaintext (a
@@ -534,6 +604,7 @@ class E2eReceiveManager @Inject constructor(
                         now,
                         replyQuote = envelope.quote,
                         e2eMessageId = envelope.e2eMessageId,
+                        fragmentMessageId = fragmentMessageId,
                     )
                 } else {
                     insertDecryptedText(
@@ -564,6 +635,7 @@ class E2eReceiveManager @Inject constructor(
                         result.newSession,
                         now,
                         e2eMessageId = identified.id,
+                        fragmentMessageId = fragmentMessageId,
                     )
                 } else {
                     Timber.i("E2E: malformed identified text dropped")
@@ -888,8 +960,21 @@ class E2eReceiveManager @Inject constructor(
          * identified reply) carried. Null for a legacy text.
          */
         e2eMessageId: String? = null,
-    ) {
-        val msgId = mirror.upsertIncomingSms(
+        /**
+         * Direct text (Slice 1): the text arrived over the
+         * direct channel, so no carrier SMS exists and the
+         * plaintext system-provider row is written here
+         * (linked by telephonyUri) — transferring to another
+         * SMS app then keeps the message like a plain SMS,
+         * where the encrypted-SMS path leaves ciphertext
+         * fragment rows in the provider instead. The return
+         * value is the ack verdict: `true` only after the
+         * durable insert (or a scoped-UUID dedupe hit).
+         */
+        directText: Boolean = false,
+        fragmentMessageId: String? = null,
+    ): Boolean {
+        val insert = mirror.upsertIncomingSmsResult(
             address = address,
             body = plaintext,
             date = dateMs,
@@ -899,6 +984,98 @@ class E2eReceiveManager @Inject constructor(
             replyQuote = replyQuote,
             e2eMessageId = e2eMessageId,
         )
+        val msgId = insert.id
+        if (msgId <= 0L) return false
+        // Vault suppression: readable provider storage never
+        // applies to a Vault conversation, toggle or not.
+        val conversationId = runCatching {
+            messageDao.findById(msgId)?.conversationId
+        }.getOrNull()
+        val readableStorage = readableStorageAllowed(conversationId)
+        // Exactly-once: this UUID already landed (direct copy
+        // vs late SMS fallback, either order). No second
+        // bubble, unread bump, or notification — and no
+        // provider row either: when SMS won, the provider
+        // already holds its fragment rows, like today. The
+        // ack still goes out: the message IS durably here.
+        if (insert.duplicate) {
+            // Late SMS copy of a direct text: with readable
+            // storage allowed, its fragment rows are redundant
+            // beside the readable row — drop them. In the
+            // Vault there is no readable row, so the fragments
+            // are the only provider copy and stay.
+            if (!directText && readableStorage) {
+                telephonyReader?.deleteFragmentRows(
+                    address,
+                    fragmentMessageId,
+                )
+            }
+            return true
+        }
+        if (!directText) {
+            applyPlaintextStorage(
+                address,
+                telephonyUri,
+                fragmentMessageId,
+                plaintext,
+                conversationId,
+            )
+        }
+        if (directText && readableStorage &&
+            !writeDirectProviderRow(msgId, address, plaintext, dateMs, subId)
+        ) {
+            // The Room row is in and will notify below, but
+            // the transfer copy could not be written: refuse
+            // the ack so the sender's one SMS fallback leaves
+            // provider rows (fragments) rather than nothing.
+            // The fallback copy dedupes on the UUID, so the
+            // thread still shows the text exactly once.
+            Timber.w("E2E: direct text provider row failed; ack withheld")
+            notifyInsertedText(address, plaintext, msgId, dateMs, newSession, now, e2eMessageId)
+            return false
+        }
+        notifyInsertedText(address, plaintext, msgId, dateMs, newSession, now, e2eMessageId)
+        return true
+    }
+
+    /**
+     * The plaintext system-inbox row for a direct-carried
+     * text, linked onto the Room row so the telephony import
+     * dedupes by URI instead of importing a plain duplicate
+     * (the import also links-and-skips a row it catches in
+     * the insert-to-link window). `false` when the provider
+     * refused the insert; a link failure after a successful
+     * insert still answers `true` — the row exists for
+     * transfer, and the import's link-and-skip heals the
+     * missing URI on its next pass.
+     */
+    private suspend fun writeDirectProviderRow(
+        msgId: Long,
+        address: String,
+        plaintext: String,
+        dateMs: Long,
+        subId: Int?,
+    ): Boolean {
+        val reader = telephonyReader ?: return true
+        val uri = runCatching {
+            reader.insertInboxSms(address, plaintext, dateMs, subId)
+        }.getOrNull() ?: return false
+        runCatching { messageDao.setTelephonyUri(msgId, uri.toString()) }
+            .onFailure { Timber.w(it, "E2E: direct text provider link failed") }
+        return true
+    }
+
+    /** Presence/typing stamps, activation notice, pending mutation, notification. */
+    @Suppress("LongParameterList")
+    private suspend fun notifyInsertedText(
+        address: String,
+        plaintext: String,
+        msgId: Long,
+        dateMs: Long,
+        newSession: Boolean,
+        now: Long,
+        e2eMessageId: String?,
+    ) {
         val conversationId = activityDeps.conversationRepo?.findMessageForResend(msgId)?.conversationId
             ?: return
         // Last-seen on receipt: the sender was active when they
@@ -965,6 +1142,89 @@ class E2eReceiveManager @Inject constructor(
         isDelete,
         System.currentTimeMillis(),
     )
+
+    /**
+     * One 1:1 text that arrived over the direct channel
+     * (Slice 1): the DTLS session (fingerprint exchanged
+     * inside the Olm-encrypted signal) is the authentication,
+     * and the envelope inserts through the same
+     * [insertDecryptedText] path as a decrypted SMS text —
+     * same row shape, same disappearing-timer snapshot from
+     * the insert trigger, same pending-mutation apply, same
+     * notification — plus the plaintext provider row a
+     * direct-carried text needs for SMS-app transfer.
+     * Returns `true` only after the durable insert or a
+     * scoped-UUID dedupe hit, which is what the direct ack
+     * claims; `false` (client mode, direct turned off, peer
+     * not ENCRYPTED, malformed or unidentified envelope)
+     * withholds the ack and the sender falls back to the
+     * encrypted SMS fragments exactly once. A blocked
+     * sender's text is dropped and acked: the discard is
+     * this phone's choice, and withholding the ack would
+     * only spend the sender's SMS to reach the same drop.
+     * Carrier-safe mode accepts: riding an already-open
+     * channel spends no SMS.
+     */
+    @Suppress("ReturnCount")
+    suspend fun onDirectText(
+        address: String,
+        text: com.relay.sms.direct.DirectTextCodec.Text,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val appSettings = settings?.hydratedOrNull() ?: AppSettings()
+        if (appSettings.mode == DeviceMode.CLIENT ||
+            !appSettings.encryption.directExtras
+        ) {
+            return false
+        }
+        if (runCatching { blockedRepo?.isBlocked(address) }.getOrNull() == true) {
+            return true
+        }
+        if (runCatching { peers.state(address) }.getOrNull() != StoredPeerState.ENCRYPTED) {
+            return false
+        }
+        // The sender's date is the row date (ordering +
+        // disappearing), clamped against a skewed peer clock:
+        // a live channel cannot carry a day-old text, and a
+        // future date would pin the thread preview ahead.
+        val dateMs = text.sentAtMs.coerceIn(now - DIRECT_TEXT_MAX_AGE_MS, now + DIRECT_TEXT_MAX_SKEW_MS)
+        return when (text.kind) {
+            com.relay.sms.direct.DirectTextCodec.Kind.IDENTIFIED -> {
+                val identified = E2eMessageMutationCodec
+                    .decodeIdentifiedBytes(text.payload) ?: return false
+                insertDecryptedText(
+                    address = address,
+                    plaintext = identified.body,
+                    telephonyUri = null,
+                    dateMs = dateMs,
+                    subId = null,
+                    newSession = false,
+                    now = now,
+                    e2eMessageId = identified.id,
+                    directText = true,
+                )
+            }
+            com.relay.sms.direct.DirectTextCodec.Kind.REPLY -> {
+                val envelope = E2eReplyEnvelope.decodeBytes(text.payload)
+                    ?: return false
+                // No UUID, no dedupe key: withhold the ack and
+                // let the SMS path carry it as a legacy reply.
+                val e2eMessageId = envelope.e2eMessageId ?: return false
+                insertDecryptedText(
+                    address = address,
+                    plaintext = envelope.body,
+                    telephonyUri = null,
+                    dateMs = dateMs,
+                    subId = null,
+                    newSession = false,
+                    now = now,
+                    replyQuote = envelope.quote,
+                    e2eMessageId = e2eMessageId,
+                    directText = true,
+                )
+            }
+        }
+    }
 
     private suspend fun handleReceivedMutation(
         address: String,
@@ -1100,6 +1360,7 @@ class E2eReceiveManager @Inject constructor(
                     dateMs,
                     subId,
                     now,
+                    fragmentMessageId = messageId,
                 )
             // Item 7 — a group reply: the plaintext is the reply
             // envelope. A malformed envelope falls back to the raw
@@ -1118,6 +1379,7 @@ class E2eReceiveManager @Inject constructor(
                         now,
                         replyQuote = envelope.quote,
                         e2eMessageId = envelope.e2eMessageId,
+                        fragmentMessageId = messageId,
                     )
                 } else {
                     insertDecryptedGroupText(
@@ -1129,6 +1391,7 @@ class E2eReceiveManager @Inject constructor(
                         dateMs,
                         subId,
                         now,
+                        fragmentMessageId = messageId,
                     )
                 }
             }
@@ -1148,6 +1411,7 @@ class E2eReceiveManager @Inject constructor(
                         subId,
                         now,
                         e2eMessageId = identified.id,
+                        fragmentMessageId = messageId,
                     )
                 } else {
                     Timber.i("E2E: malformed group identified text dropped")
@@ -1257,6 +1521,7 @@ class E2eReceiveManager @Inject constructor(
         replyQuote: ReplyQuote? = null,
         /** Edit/delete — the stable UUID, like [insertDecryptedText]. */
         e2eMessageId: String? = null,
+        fragmentMessageId: String? = null,
     ) {
         val conversationId = groupSessions.conversationIdForGroup(groupId, members) ?: return
         val msgId = mirror.upsertIncomingGroupSms(
@@ -1269,6 +1534,13 @@ class E2eReceiveManager @Inject constructor(
             encrypted = true,
             replyQuote = replyQuote,
             e2eMessageId = e2eMessageId,
+        )
+        applyPlaintextStorage(
+            address,
+            telephonyUri,
+            fragmentMessageId,
+            plaintext,
+            conversationId,
         )
         // Last-seen on receipt, group half: the sender is a group
         // member — stamp that member's last-seen with the message
@@ -1667,7 +1939,7 @@ class E2eReceiveManager @Inject constructor(
         dateMs: Long,
         subId: Int?,
     ) {
-        val msgId = mirror.upsertIncomingSms(
+        val msgId = mirror.upsertIncomingSmsResult(
             address = address,
             body = "",
             date = dateMs,
@@ -1675,7 +1947,7 @@ class E2eReceiveManager @Inject constructor(
             subId = subId,
             encrypted = true,
             read = true,
-        )
+        ).id
         messageDao.markDecryptFailed(msgId, base64Ciphertext)
     }
 
@@ -1721,6 +1993,12 @@ class E2eReceiveManager @Inject constructor(
     companion object {
         /** Completed sets remembered as handled (duplicate suppression for sender retries). */
         const val MAX_PROCESSED_SETS = 256
+
+        /** Direct text: oldest sender date accepted as the row date. */
+        const val DIRECT_TEXT_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+
+        /** Direct text: furthest future sender date accepted as the row date. */
+        const val DIRECT_TEXT_MAX_SKEW_MS = 60 * 60 * 1000L
 
         /**
          * Round 46 — DEACTIVATED grace window (1 hour), re-anchored in

@@ -11,20 +11,23 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
 /**
- * Kristin 2026-12-15: Carrier-safe pauses automatic Relay
- * traffic only — it never turns off HD photos & videos.
- * The HD toggle is the user's alone (limited-data plans
- * turn it off themselves).
+ * Kristin 2026-12-29 (reversing 2026-12-15): Carrier-safe
+ * pauses Relay extras AND HD sends during a carrier
+ * cooldown. Normal SMS/MMS texts are untouched.
  */
 class SendingSettingsCarrierSafeTest {
 
     @Test
-    fun `carrier-safe does not disable HD`() {
+    fun `carrier-safe pauses HD`() {
         val settings = SendingSettings(
             chunkedHdSending = true,
             carrierSafeMode = true,
         )
-        assertThat(settings.effectiveChunkedHdSending).isTrue()
+        assertThat(settings.effectiveChunkedHdSending).isFalse()
+        assertThat(
+            settings.copy(carrierSafeMode = false)
+                .effectiveChunkedHdSending,
+        ).isTrue()
     }
 
     @Test

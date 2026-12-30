@@ -262,7 +262,9 @@ class ClientSyncEngine @Inject constructor(
      * packs merge into the tablet's own pack store).
      */
     private val displaySeams: ClientDisplaySeams =
-        ClientDisplaySeams(null, null, null, null, null, null, null, null, null, null, null, null),
+        ClientDisplaySeams(
+            null, null, null, null, null, null, null, null, null, null, null, null, null,
+        ),
 ) {
 
     private val _ui = MutableStateFlow(ClientSyncUiState())
@@ -1362,6 +1364,11 @@ class ClientSyncEngine @Inject constructor(
             // [onPresenceFrame].
             is ServerFrame.Presence,
             is ServerFrame.PresenceSnapshot,
+            // Direct-state sync — the hub's per-peer direct
+            // state rides the same branch (one branch keeps
+            // this `when` under the complexity cap); the
+            // split lives in [onPresenceFrame].
+            is ServerFrame.DirectState,
             -> onPresenceFrame(frame)
 
             // Round 67 item 14 — custom categories on linked
@@ -1667,6 +1674,11 @@ class ClientSyncEngine @Inject constructor(
     private suspend fun onSyncStarted(value: SyncProtocol.SyncStarted) {
         val mode = value.mode
         runMode = mode
+        // Direct-state sync — a fresh run's snapshot re-fills
+        // the hub direct-state set after `sync_complete`, so
+        // clear first: a peer the hub no longer reports cannot
+        // keep a stale connected state from the last session.
+        displaySeams.directStateStore?.clear()
         // Full mode counts messages; `new_only` streams no messages,
         // so it counts conversations instead (else the progress would
         // sit at "0 of N messages" and then complete).
@@ -2212,6 +2224,12 @@ class ClientSyncEngine @Inject constructor(
         when (frame) {
             is ServerFrame.Presence -> onPresence(frame.value)
             is ServerFrame.PresenceSnapshot -> onPresenceSnapshot(frame.value)
+            // Direct-state sync — one peer's hub direct state
+            // into the store the thread UI reads. Best-effort:
+            // a missing store drops the frame silently.
+            is ServerFrame.DirectState ->
+                displaySeams.directStateStore
+                    ?.apply(frame.value, System.currentTimeMillis())
             else -> Unit
         }
     }
@@ -2525,6 +2543,7 @@ class ClientSyncEngine @Inject constructor(
                         avatarSmsFallback = value.avatarSmsFallback,
                         directExtras = value.directExtras,
                         smsFallbackExtras = value.smsFallbackExtras,
+                        plaintextSystemStorage = value.plaintextSystemStorage,
                     ),
                 )
             }
