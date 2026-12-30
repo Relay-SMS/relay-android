@@ -187,7 +187,7 @@
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
-    <string name="e2e_notice_carrier_blocked">Your carrier blocked a message to %1$s — Relay’s automatic signals are paused for 24 hours. Carrier-safe mode is on; your texts and HD media still send.</string>
+    <string name="e2e_notice_carrier_blocked">Your carrier is blocking some texts. Relay extras and HD are paused for 24 hours. Your own texts still send.</string>
     <string name="call_notice_missed">Missed call from %1$s</string>
     <string name="call_notice_incoming">Incoming call from %1$s</string>
     <string name="call_notice_incoming_duration">Incoming call from %1$s · %2$s</string>
@@ -301,12 +301,15 @@
     <string name="e2e_settings_avatar_sms_title">Send profile photos by SMS if needed</string>
     <string name="e2e_settings_avatar_sms_subtitle">Use SMS for profile photos when MMS is unavailable.</string>
     <string name="e2e_settings_avatar_sms_info">Profile photos normally go by MMS, which does not use text-message segments. If MMS cannot be used, Relay can split a small profile photo into many SMS pieces — typically about 27 segments for each person, and sometimes more. That can use up a carrier text limit quickly. Leave this off to skip the SMS pieces; your name still updates, profile photos still send by MMS when possible, and you still receive other people\'s profile photos.</string>
-    <string name="e2e_settings_direct_extras_title">Send extras directly phone-to-phone</string>
-    <string name="e2e_settings_direct_extras_subtitle">Use a direct internet connection for extras when possible.</string>
-    <string name="e2e_settings_direct_extras_info">When both phones support it, Relay connects them directly over the internet for typing, presence and read receipts, so those extras do not use SMS segments. Setting up the connection can still use some SMS segments. Because the connection is direct, your contact can see the IP address it comes from. If you use a VPN, they see the VPN\'s exit address instead of your home or mobile address. Turn this off to never connect directly for extras. Messages themselves still go by SMS/MMS either way.</string>
+    <string name="e2e_settings_direct_extras_title">Connect directly phone-to-phone</string>
+    <string name="e2e_settings_direct_extras_subtitle">Use a direct internet connection for extras and one-to-one texts when possible.</string>
+    <string name="e2e_settings_direct_extras_info">When both phones support it, Relay connects them directly over the internet for typing, presence and read receipts, so those extras do not use SMS segments. One-to-one encrypted texts can also travel over the connection while it is open, so they use no SMS segments either; if a direct text is not confirmed, it is sent by encrypted SMS instead. Media and group messages still go by SMS/MMS. Setting up the connection can still use some SMS segments. Because the connection is direct, your contact can see the IP address it comes from. If you use a VPN, they see the VPN\'s exit address instead of your home or mobile address. Turn this off to never connect directly.</string>
     <string name="e2e_settings_sms_fallback_extras_title">Send extras by SMS if direct fails</string>
     <string name="e2e_settings_sms_fallback_extras_subtitle">Use SMS for extras when a direct connection is unavailable.</string>
-    <string name="e2e_settings_sms_fallback_extras_info">With this on, extras that cannot travel over a direct connection are sent by SMS instead, like they were before direct connections. Each one uses text segments from your carrier plan, so they add up against a text limit. With this off, those extras are skipped until a direct connection works again. Your messages are never skipped either way.</string>
+    <string name="e2e_settings_sms_fallback_extras_info">With this on, extras that cannot travel over a direct connection are sent by SMS instead, like they were before direct connections. Each one uses text segments from your carrier plan, so they add up against a text limit. With this off, those extras are skipped until a direct connection works again. Your messages are never skipped either way: a one-to-one text that cannot travel directly is always sent by encrypted SMS, whatever this setting says.</string>
+    <string name="e2e_settings_plaintext_storage_title">Keep encrypted texts readable in Android storage</string>
+    <string name="e2e_settings_plaintext_storage_subtitle">Switching SMS apps keeps your encrypted texts readable.</string>
+    <string name="e2e_settings_plaintext_storage_info">Encrypted texts travel encrypted either way. With this on, Relay saves a readable copy in Android\'s SMS storage instead of the encoded fragments, so if you switch to another SMS app your encrypted conversations stay readable. That copy can be read by your default SMS app. Turn this off to keep only the encoded fragments in Android storage; switching apps then keeps fragments instead of readable texts. Vault conversations never get a readable copy: moving one into the Vault removes its readable copies, and moving it out restores them when this is on.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -1822,17 +1825,17 @@
     <string name="sticker_pack_bubble_waiting">Waiting for the rest of this pack…</string>
     <string name="sticker_chunk_waiting">Waiting for the rest of this sticker…</string>
     <string name="settings_chunked_hd_title">HD photos &amp; videos</string>
-    <string name="settings_chunked_hd_desc">When you send a large sticker, photo, GIF or video to someone on Relay, Relay splits it across several MMS messages and puts it back together on their phone. Limits are about 7 MB for a photo or GIF, 3.5 MB for a sticker and 14 MB for a video. Large photos are automatically compressed to HD (1920 px, about 500 KB) and larger videos transcoded to fit; oversize stickers and GIFs are refused. Files over 64 MB show a warning first and are then compressed or transcoded to fit where possible; files over 512 MB cannot be selected. This only works Relay-to-Relay and uses multiple MMS messages, so if your plan has limited SMS/MMS, you may want to turn this off — large items will then be compressed or refused as before. HD requires MMS/carrier data and does not fall back to data SMS. This toggle controls HD only — Carrier-safe mode never turns it off. If your plan has limited data, turn it off here.</string>
+    <string name="settings_chunked_hd_desc">When you send a large sticker, photo, GIF or video to someone on Relay, Relay splits it across several MMS messages and puts it back together on their phone. Limits are about 7 MB for a photo or GIF, 3.5 MB for a sticker and 14 MB for a video. Large photos are automatically compressed to HD (1920 px, about 500 KB) and larger videos transcoded to fit; oversize stickers and GIFs are refused. Files over 64 MB show a warning first and are then compressed or transcoded to fit where possible; files over 512 MB cannot be selected. This only works Relay-to-Relay and uses multiple MMS messages, so if your plan has limited SMS/MMS, you may want to turn this off — large items will then be compressed or refused as before. HD requires MMS/carrier data and does not fall back to data SMS. Carrier-safe mode pauses HD during a carrier cooldown. If your plan has limited data, turn it off here.</string>
     <string name="settings_carrier_safe_title">Carrier-safe mode</string>
-    <string name="settings_carrier_safe_desc">Turned on automatically after a carrier block. It pauses only Relay’s automatic traffic — presence, typing indicators, read receipts and similar signals — for 24 hours. It does not turn off HD photos &amp; videos or anything you send yourself. Carrier-safe turns itself off when texting works again or the cooldown ends; you can also turn it off here.</string>
+    <string name="settings_carrier_safe_desc">Turned on automatically after a carrier block. It pauses Relay extras — presence, typing indicators, read receipts and similar signals — and HD sends for 24 hours. Your own texts still send. Carrier-safe turns itself off when texting works again or the cooldown ends; you can also turn it off here.</string>
     <string name="chunked_hd_off">HD sending is off (Settings → Sending).</string>
     <string name="chunked_encrypt_failed">Couldn\'t encrypt this for sending, so it wasn\'t sent. Try again.</string>
     <string name="carrier_blocked_send_paused">Your carrier is blocking messages to this contact right now — try again later.</string>
     <string name="carrier_cooldown_title">Carrier cooldown</string>
-    <string name="carrier_cooldown_body">Your carrier sent a message-blocking notice for %1$s. This usually means your line was flagged for rapid or large sending. It is temporary, but can last 24–48 hours or longer.\n\nRelay has paused only its automatic traffic — presence, typing, read receipts and similar signals — for 24 hours. Carrier-safe mode does not turn off HD photos &amp; videos or anything you send yourself, though your carrier may block those too while the flag lasts.\n\nCarrier-safe mode turns itself off when texting works again or the cooldown ends. To turn it off sooner, go to Settings → Sending → Carrier-safe mode.</string>
-    <string name="carrier_cooldown_banner_body">Automatic Relay signals paused; your texts and HD media still send.</string>
-    <string name="carrier_cooldown_banner">Carrier cooldown — automatic Relay signals paused; your texts and HD media still send.</string>
-    <string name="carrier_cooldown_banner_automatic">Carrier cooldown — automatic Relay signals paused; your texts and HD media still send.</string>
+    <string name="carrier_cooldown_body">Your carrier sent a message-blocking notice for %1$s. This usually means your line was flagged for rapid or large sending. It is temporary, but can last 24–48 hours or longer.\n\nRelay has paused its extras — presence, typing, read receipts and similar signals — and HD sends for 24 hours. Your own texts still send, though your carrier may block those too while the flag lasts.\n\nCarrier-safe mode turns itself off when texting works again or the cooldown ends. To turn it off sooner, go to Settings → Sending → Carrier-safe mode.</string>
+    <string name="carrier_cooldown_banner_body">Relay extras and HD paused; your own texts still send.</string>
+    <string name="carrier_cooldown_banner">Carrier cooldown — Relay extras and HD paused; your own texts still send.</string>
+    <string name="carrier_cooldown_banner_automatic">Carrier cooldown — Relay extras and HD paused; your own texts still send.</string>
     <string name="sticker_too_large">This sticker is too large to send. If they had Relay, it could send in parts.</string>
     <string name="sticker_over_parts_cap">This sticker is too large to send, even in parts.</string>
     <string name="media_lower_quality_note">This is large, so it will be sent in lower quality — still better than a normal MMS.</string>
@@ -2102,7 +2105,7 @@
     <string name="about_help_pro_step3">If Pro ends, nothing is deleted — Pro features pause until you renew</string>
     <string name="about_help_carrier_title">Messages not sending?</string>
     <string name="about_help_carrier_step1">If your carrier flagged your line for rapid or large sending, blocking is temporary — usually 24–48 hours</string>
-    <string name="about_help_carrier_step2">Relay pauses only its automatic signals meanwhile — presence, typing and read receipts; your texts and HD media still send, though the carrier may block them</string>
+    <string name="about_help_carrier_step2">Relay pauses its extras and HD sends meanwhile — presence, typing and read receipts; your own texts still send, though the carrier may block them</string>
     <string name="about_help_carrier_step3">Carrier-safe mode turns on by itself and turns itself off when texting works again or the cooldown ends; you can also turn it off in Settings → Sending</string>
     <string name="details_sms_counter">SMS segments this cycle: %1$d</string>
     <string name="details_direct_retry">Retry direct connection</string>
@@ -2113,10 +2116,10 @@
     <string name="details_direct_connection_connecting">Connecting</string>
     <string name="details_direct_connection_not_connected">Not connected</string>
     <string name="details_direct_connection_reconnecting">Reconnecting in %1$d min</string>
-    <string name="details_direct_connection_explanation">When connected, typing, presence, read receipts, and message edits and deletes travel directly phone to phone. Messages and media still go by SMS/MMS.</string>
+    <string name="details_direct_connection_explanation">When connected, typing, presence, read receipts, message edits and deletes, and one-to-one encrypted texts travel directly phone to phone. Media and group messages still go by SMS/MMS.</string>
     <string name="details_direct_connection_retry">Retry connection</string>
     <string name="thread_sms_segments_pill">%1$d SMS</string>
-    <string name="thread_sms_segments_description">SMS segments this cycle for this conversation: %1$d</string>
+    <string name="thread_sms_segments_description">SMS segments sent to these numbers this cycle: %1$d</string>
     <string name="settings_diagnostics">Diagnostics</string>
     <string name="diagnostics_title">Relay messaging diagnostics</string>
     <string name="diagnostics_sms_segments">SMS segments sent</string>
@@ -2149,10 +2152,11 @@
     <string name="diagnostics_media_stickers">Stickers</string>
     <string name="diagnostics_media_other">Other media</string>
     <string name="diagnostics_avatar_mms">Avatar MMS sent</string>
-    <string name="diagnostics_direct_title">Direct extras</string>
+    <string name="diagnostics_direct_title">Direct connection</string>
     <string name="diagnostics_direct_setup_segments">Direct setup SMS segments</string>
     <string name="diagnostics_direct_extras_carried">Extras carried directly</string>
     <string name="diagnostics_direct_mutations_carried">Edits/deletes carried directly</string>
+    <string name="diagnostics_direct_texts_carried">Texts carried directly</string>
     <string name="diagnostics_direct_connected_minutes">Direct connected minutes</string>
     <string name="diagnostics_fallback_extras_sms_segments">Fallback extras SMS segments</string>
     <string name="diagnostics_fallback_extras_suppressed">Extras skipped instead of SMS</string>

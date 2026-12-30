@@ -149,7 +149,43 @@ class ConversationMirror @Inject constructor(
     private suspend fun nomDeGroupe(addresses: List<PhoneAddress>): String? =
         com.relay.sms.domain.model.GroupTitle.of(addresses.map { a -> a.raw to resolveDisplayName(a.raw) })
 
+    /**
+     * One incoming insert's outcome: the row [id], and whether
+     * it was a [duplicate] of an identified text already here
+     * (direct copy vs late SMS fallback — see
+     * [upsertIncomingSmsResult]). A duplicate inserted
+     * nothing, bumped no unread, and must not notify again.
+     */
+    data class IncomingInsert(val id: Long, val duplicate: Boolean)
+
     suspend fun upsertIncomingSms(
+        address: String,
+        body: String,
+        date: Long,
+        telephonyUri: String?,
+        subId: Int? = null,
+        encrypted: Boolean = false,
+        read: Boolean = false,
+        replyQuote: ReplyQuote? = null,
+        e2eMessageId: String? = null,
+    ): Long = upsertIncomingSmsResult(
+        address, body, date, telephonyUri, subId, encrypted, read, replyQuote, e2eMessageId,
+    ).id
+
+    /**
+     * [upsertIncomingSms] with the duplicate verdict. Direct
+     * text (Slice 1) — when [e2eMessageId] names a row this
+     * conversation already holds (the direct copy landed
+     * first and the SMS fallback arrived late, or the
+     * reverse), the insert is skipped inside the same
+     * transaction that would have inserted it: exactly one
+     * row, one unread bump, one notification, whichever
+     * transport won. The check is scoped to this
+     * conversation's incoming encrypted rows, so a UUID
+     * reused in a group or on our own outgoing row never
+     * dedupes against this one.
+     */
+    suspend fun upsertIncomingSmsResult(
         address: String,
         body: String,
         date: Long,
@@ -186,9 +222,18 @@ class ConversationMirror @Inject constructor(
          * plain and legacy encrypted texts.
          */
         e2eMessageId: String? = null,
-    ): Long = withContext(io) {
+    ): IncomingInsert = withContext(io) {
         database.withTransaction {
             val convId = ensureConversation(listOf(PhoneAddress.of(address)))
+            // Direct text exactly-once (see above): the scoped
+            // UUID check runs inside the insert transaction,
+            // so concurrent direct/SMS copies cannot both pass.
+            val existing = e2eMessageId?.let {
+                messageDao.findIncomingByE2eMessageId(convId, it)
+            }
+            if (existing != null) {
+                return@withTransaction IncomingInsert(existing.id, duplicate = true)
+            }
             // Item 7 — parse the incoming reply (visible block or
             // explicit snapshot) BEFORE the insert: the stored body
             // is the reply text alone, and the quote rides the row
@@ -250,11 +295,14 @@ class ConversationMirror @Inject constructor(
                     deltaUnread = if (read) 0 else +1,
                     unarchive = true,
                 )
-                insertedId
+                IncomingInsert(insertedId, duplicate = false)
             } else {
                 // Conflit : on rend l'id de la ligne DÉJÀ présente pour que l'appelant puisse
                 // quand même notifier, et on ne touche pas au compteur.
-                telephonyUri?.let { messageDao.findByTelephonyUri(it)?.id } ?: -1L
+                IncomingInsert(
+                    telephonyUri?.let { messageDao.findByTelephonyUri(it)?.id } ?: -1L,
+                    duplicate = false,
+                )
             }
         }
     }
@@ -331,6 +379,14 @@ class ConversationMirror @Inject constructor(
             if (conv?.groupLeftAt != null || conv?.groupBlockedAt != null) {
                 return@withTransaction -1L
             }
+            // Scoped-UUID dedupe, same rule as the 1:1 insert:
+            // a re-delivered identified group text (retry set
+            // after a restart) returns the existing row instead
+            // of a second bubble + unread bump.
+            val existing = e2eMessageId?.let {
+                messageDao.findIncomingByE2eMessageId(conversationId, it)
+            }
+            if (existing != null) return@withTransaction existing.id
             // Item 7 — same ingest step as the 1:1 path: the stored
             // body is the reply text alone, the quote rides the row
             // as a resolved id + snapshot.
@@ -2274,7 +2330,38 @@ class ConversationMirror @Inject constructor(
             // copy (same body, exact send millisecond, member
             // address) is skipped — the echo already shows it.
             val groupEchoes = messageDao.findGroupEchoCandidates(convId)
-            val dedupedPlainRows = withoutGroupEchoCopies(plainRows, groupEchoes)
+            // Direct text (Slice 1): a direct-carried text
+            // leaves a PLAINTEXT provider row (either
+            // direction) so transferring SMS apps keeps it,
+            // linked onto its encrypted Room row by
+            // telephony_uri — the UNIQUE index then makes this
+            // import a no-op. The one window that link cannot
+            // cover is a sync reading the provider row between
+            // its insert and the link: the row would import as
+            // a plain duplicate beside the encrypted original.
+            // A provider row proven to be that copy (same
+            // direction, body, exact sender millisecond and
+            // canonical address as a URI-less encrypted row
+            // here) is skipped and its URI linked onto the
+            // twin instead — healing the link the race beat.
+            // Tapback-shaped bodies take the same filter: a
+            // direct text reading as a reaction must not fold
+            // onto a target and leave a sentinel holding the
+            // URI the twin needs.
+            val directCandidates = messageDao
+                .findDirectTextProviderCandidates(
+                    convId,
+                    withConv.minOf { it.date },
+                    withConv.maxOf { it.date },
+                )
+                .toMutableList()
+            val dedupedTapbackRows =
+                withoutDirectTextCopies(messageDao, directCandidates, tapbackRows)
+            val dedupedPlainRows = withoutDirectTextCopies(
+                messageDao,
+                directCandidates,
+                withoutGroupEchoCopies(plainRows, groupEchoes),
+            )
             val insertedIds = messageDao.insertAll(dedupedPlainRows)
             var unreadDelta = dedupedPlainRows.withIndex().count { (idx, m) ->
                 insertedIds.getOrElse(idx) { -1L } > 0L &&
@@ -2291,7 +2378,7 @@ class ConversationMirror @Inject constructor(
                 }
                 .forEach { (_, m) -> importedEvidence += m.address }
             val foldedUris = HashSet<String>()
-            for (row in tapbackRows) {
+            for (row in dedupedTapbackRows) {
                 // Already mirrored (sentinel from an earlier fold,
                 // or a plain bubble from a fold that failed then):
                 // never re-fold on a reconciliation re-scan — replay
@@ -3741,4 +3828,40 @@ private suspend fun findMediaReactionTarget(
         if (kinds.isNotEmpty() && kindMatches) return entity
     }
     return null
+}
+
+/**
+ * Direct text (Slice 1) import filter: drops provider rows
+ * proven to be the plaintext copy of a URI-less encrypted
+ * Room row ([candidates], consumed once each), linking the
+ * provider URI onto the twin. File-scope (not a member) —
+ * [ConversationMirror] is at its Detekt function-count limit,
+ * and this keeps `bulkImportFromTelephony` under its
+ * complexity cap.
+ */
+private suspend fun withoutDirectTextCopies(
+    messageDao: MessageDao,
+    candidates: MutableList<MessageEntity>,
+    rows: List<MessageEntity>,
+): List<MessageEntity> {
+    if (candidates.isEmpty()) return rows
+    val kept = ArrayList<MessageEntity>(rows.size)
+    for (row in rows) {
+        val twin = candidates.firstOrNull { candidate ->
+            candidate.direction == row.direction &&
+                candidate.body == row.body &&
+                candidate.date == row.date &&
+                candidate.address.canonicalPhone() ==
+                row.address.canonicalPhone()
+        }
+        if (twin == null) {
+            kept += row
+        } else {
+            candidates.remove(twin)
+            row.telephonyUri?.let { uri ->
+                messageDao.setTelephonyUri(twin.id, uri)
+            }
+        }
+    }
+    return kept
 }

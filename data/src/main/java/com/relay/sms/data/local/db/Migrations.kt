@@ -1756,6 +1756,29 @@ object Migrations {
         }
     }
 
+    /**
+     * v56 -> v57 (direct text capability) — strictly additive:
+     * `e2e_peers.direct_text_capable` + `direct_text_announced`
+     * (`INTEGER NOT NULL DEFAULT 0`, the flags3 bit 1 pair).
+     * Existing rows project 0 / 0: the peer has not declared
+     * direct text and our declaration carrying flags3 bit 1
+     * has not gone out yet, so the next announce trigger
+     * re-declares (and the bounded re-declare proxy now keys
+     * on this newest bit).
+     */
+    val MIGRATION_56_57: Migration = object : Migration(56, 57) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `direct_text_capable` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `direct_text_announced` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1812,5 +1835,6 @@ object Migrations {
         MIGRATION_53_54,
         MIGRATION_54_55,
         MIGRATION_55_56,
+        MIGRATION_56_57,
     )
 }

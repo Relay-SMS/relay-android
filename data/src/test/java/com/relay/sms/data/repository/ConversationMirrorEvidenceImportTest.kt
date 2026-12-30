@@ -116,6 +116,7 @@ class ConversationMirrorEvidenceImportTest {
         coEvery { conversationDao.findById(CONV_ID) } returns convEntity()
         coEvery { conversationDao.update(any()) } just Runs
         coEvery { messageDao.findGroupEchoCandidates(any()) } returns emptyList()
+        coEvery { messageDao.findDirectTextProviderCandidates(any(), any(), any()) } returns emptyList()
         coEvery { messageDao.insertAll(any()) } answers {
             insertIds ?: List(firstArg<List<*>>().size) { it + 1L }
         }

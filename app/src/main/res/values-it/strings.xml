@@ -187,7 +187,7 @@
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
-    <string name="e2e_notice_carrier_blocked">Il tuo operatore ha bloccato un messaggio a %1$s: i segnali automatici di Relay sono in pausa per 24 ore. La modalità sicura per l’operatore è attiva; i tuoi testi e media HD si inviano ancora.</string>
+    <string name="e2e_notice_carrier_blocked">Il tuo operatore sta bloccando alcuni messaggi. Gli extra Relay e l’HD sono in pausa per 24 ore. I tuoi testi si inviano ancora.</string>
     <string name="call_notice_missed">Chiamata persa da %1$s</string>
     <string name="call_notice_incoming">Chiamata in arrivo da %1$s</string>
     <string name="call_notice_incoming_duration">Chiamata in arrivo da %1$s · %2$s</string>
@@ -303,12 +303,15 @@
     <string name="e2e_settings_avatar_sms_title">Invia le foto del profilo via SMS se necessario</string>
     <string name="e2e_settings_avatar_sms_subtitle">Usa gli SMS per le foto del profilo quando MMS non è disponibile.</string>
     <string name="e2e_settings_avatar_sms_info">Le foto del profilo normalmente vengono inviate via MMS, che non usa segmenti di messaggi di testo. Se MMS non può essere usato, Relay può dividere una piccola foto del profilo in molte parti SMS: in genere circa 27 segmenti per persona, a volte di più. Questo può esaurire rapidamente un limite di SMS dell’operatore. Lascia questa opzione disattivata per saltare le parti SMS; il tuo nome continuerà ad aggiornarsi, le foto del profilo continueranno a essere inviate via MMS quando possibile e continuerai a ricevere quelle degli altri.</string>
-    <string name="e2e_settings_direct_extras_title">Invia gli extra direttamente da telefono a telefono</string>
-    <string name="e2e_settings_direct_extras_subtitle">Usa una connessione internet diretta per gli extra quando possibile.</string>
-    <string name="e2e_settings_direct_extras_info">Quando entrambi i telefoni lo supportano, Relay li collega direttamente via internet per indicatori di digitazione, presenza e conferme di lettura, così questi extra non usano segmenti SMS. Stabilire la connessione può comunque usare alcuni segmenti SMS. Poiché la connessione è diretta, il tuo contatto può vedere l’indirizzo IP da cui proviene. Se usi una VPN, vede l’indirizzo di uscita della VPN invece di quello di casa o del cellulare. Disattiva questa opzione per non collegarti mai direttamente per gli extra. I messaggi in sé vanno comunque via SMS/MMS.</string>
+    <string name="e2e_settings_direct_extras_title">Collegati direttamente da telefono a telefono</string>
+    <string name="e2e_settings_direct_extras_subtitle">Usa una connessione internet diretta per gli extra e i testi individuali quando possibile.</string>
+    <string name="e2e_settings_direct_extras_info">Quando entrambi i telefoni lo supportano, Relay li collega direttamente via internet per indicatori di digitazione, presenza e conferme di lettura, così questi extra non usano segmenti SMS. Anche i testi individuali cifrati possono viaggiare sulla connessione mentre è aperta, senza usare segmenti SMS; se un testo diretto non viene confermato, viene inviato via SMS cifrato. Contenuti multimediali e messaggi di gruppo continuano ad andare via SMS/MMS. Stabilire la connessione può comunque usare alcuni segmenti SMS. Poiché la connessione è diretta, il tuo contatto può vedere l’indirizzo IP da cui proviene. Se usi una VPN, vede l’indirizzo di uscita della VPN invece di quello di casa o del cellulare. Disattiva questa opzione per non collegarti mai direttamente.</string>
     <string name="e2e_settings_sms_fallback_extras_title">Invia gli extra via SMS se la connessione diretta fallisce</string>
     <string name="e2e_settings_sms_fallback_extras_subtitle">Usa gli SMS per gli extra quando la connessione diretta non è disponibile.</string>
-    <string name="e2e_settings_sms_fallback_extras_info">Con questa opzione attiva, gli extra che non possono viaggiare su una connessione diretta vengono inviati via SMS, come prima delle connessioni dirette. Ognuno usa segmenti di testo del tuo piano dell’operatore, quindi si sommano a un limite di messaggi. Con questa opzione disattivata, quegli extra vengono saltati finché una connessione diretta non torna a funzionare. I tuoi messaggi non vengono mai saltati in nessun caso.</string>
+    <string name="e2e_settings_sms_fallback_extras_info">Con questa opzione attiva, gli extra che non possono viaggiare su una connessione diretta vengono inviati via SMS, come prima delle connessioni dirette. Ognuno usa segmenti di testo del tuo piano dell’operatore, quindi si sommano a un limite di messaggi. Con questa opzione disattivata, quegli extra vengono saltati finché una connessione diretta non torna a funzionare. I tuoi messaggi non vengono mai saltati in nessun caso: un testo individuale che non può viaggiare direttamente viene sempre inviato via SMS cifrato, qualunque cosa dica questa impostazione.</string>
+    <string name="e2e_settings_plaintext_storage_title">Mantieni i testi crittografati leggibili nell\'archiviazione Android</string>
+    <string name="e2e_settings_plaintext_storage_subtitle">Cambiando app SMS i testi crittografati restano leggibili.</string>
+    <string name="e2e_settings_plaintext_storage_info">I testi crittografati viaggiano crittografati in entrambi i casi. Con questa opzione attiva, Relay salva una copia leggibile invece dei frammenti codificati nell\'archiviazione SMS di Android, così cambiando app SMS le conversazioni crittografate restano leggibili. Quella copia può essere letta dalla tua app SMS predefinita. Disattivala per tenere solo i frammenti codificati nell\'archiviazione Android; cambiando app resteranno frammenti invece di testi leggibili. Le conversazioni nella cassaforte non hanno mai una copia leggibile: spostarle nella cassaforte rimuove le copie leggibili, e rimuoverle le ripristina se questa opzione è attiva.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -1392,15 +1395,15 @@
     <string name="settings_chunked_hd_title">Foto e video HD</string>
     <string name="settings_chunked_hd_desc">Quando invii un adesivo, una foto, una GIF o un video di grandi dimensioni a qualcuno su Relay, Relay lo divide in più messaggi MMS e lo ricompone sul suo telefono. I limiti sono circa 7 MB per una foto o una GIF, 3,5 MB per un adesivo e 14 MB per un video. Le foto grandi vengono compresse automaticamente in HD (1920 px, circa 500 KB) e i video più grandi transcodificati per adattarsi; adesivi e GIF troppo grandi vengono rifiutati. I file oltre 64 MB mostrano prima un avviso e vengono poi compressi o transcodificati per adattarsi quando possibile; i file oltre 512 MB non possono essere selezionati. Funziona solo da Relay a Relay e usa più messaggi MMS, quindi se il tuo piano ha SMS/MMS limitati potresti volerlo disattivare: i file grandi verranno compressi o rifiutati come prima. L’HD richiede MMS/dati dell’operatore e non ripiega sugli SMS dati. Questo interruttore controlla solo l’HD: la modalità sicura per l’operatore non lo disattiva mai. Se il tuo piano ha dati limitati, disattivalo qui.</string>
     <string name="settings_carrier_safe_title">Modalità sicura per l’operatore</string>
-    <string name="settings_carrier_safe_desc">Attivata automaticamente dopo un blocco dell’operatore. Mette in pausa solo il traffico automatico di Relay — presenza, indicatori di digitazione, conferme di lettura e segnali simili — per 24 ore. Non disattiva foto e video HD né ciò che invii tu. Si disattiva da sola quando i messaggi tornano a funzionare o la pausa finisce; puoi anche disattivarla qui.</string>
+    <string name="settings_carrier_safe_desc">Attivata automaticamente dopo un blocco dell’operatore. Mette in pausa gli extra Relay — presenza, indicatori di digitazione, conferme di lettura e segnali simili — e gli invii HD per 24 ore. I tuoi testi si inviano ancora. Si disattiva da sola quando i messaggi tornano a funzionare o la pausa finisce; puoi anche disattivarla qui.</string>
     <string name="chunked_hd_off">L\'invio HD è disattivato (Impostazioni → Invio).</string>
     <string name="chunked_encrypt_failed">Non è stato possibile cifrare questo per l\'invio, quindi non è stato inviato. Riprova.</string>
     <string name="carrier_blocked_send_paused">Il tuo operatore sta bloccando i messaggi a questo contatto in questo momento — riprova più tardi.</string>
     <string name="carrier_cooldown_title">Pausa operatore</string>
-    <string name="carrier_cooldown_body">Il tuo operatore ha segnalato un blocco per %1$s. Di solito significa che la tua linea è stata segnalata per invii rapidi o grandi. È temporaneo, ma può durare da 24 a 48 ore o più.\n\nRelay ha messo in pausa solo il suo traffico automatico — presenza, digitazione, conferme di lettura e segnali simili — per 24 ore. La modalità sicura per l’operatore non disattiva foto e video HD né ciò che invii tu, ma l’operatore potrebbe bloccarli finché dura la segnalazione.\n\nLa modalità si disattiva da sola quando i messaggi tornano a funzionare o la pausa finisce. Per disattivarla prima: Impostazioni → Invio → Modalità sicura per l’operatore.</string>
-    <string name="carrier_cooldown_banner_body">Segnali automatici di Relay in pausa; i tuoi testi e media HD si inviano ancora.</string>
-    <string name="carrier_cooldown_banner">Pausa operatore — segnali automatici di Relay in pausa; i tuoi testi e media HD si inviano ancora.</string>
-    <string name="carrier_cooldown_banner_automatic">Pausa operatore — segnali automatici di Relay in pausa; i tuoi testi e media HD si inviano ancora.</string>
+    <string name="carrier_cooldown_body">Il tuo operatore ha segnalato un blocco per %1$s. Di solito significa che la tua linea è stata segnalata per invii rapidi o grandi. È temporaneo, ma può durare da 24 a 48 ore o più.\n\nRelay ha messo in pausa i suoi extra — presenza, digitazione, conferme di lettura e segnali simili — e gli invii HD per 24 ore. I tuoi testi si inviano ancora, ma l’operatore potrebbe bloccarli finché dura la segnalazione.\n\nLa modalità si disattiva da sola quando i messaggi tornano a funzionare o la pausa finisce. Per disattivarla prima: Impostazioni → Invio → Modalità sicura per l’operatore.</string>
+    <string name="carrier_cooldown_banner_body">Extra Relay e HD in pausa; i tuoi testi si inviano ancora.</string>
+    <string name="carrier_cooldown_banner">Pausa operatore — extra Relay e HD in pausa; i tuoi testi si inviano ancora.</string>
+    <string name="carrier_cooldown_banner_automatic">Pausa operatore — extra Relay e HD in pausa; i tuoi testi si inviano ancora.</string>
     <string name="sticker_send_failed">Impossibile inviare questo adesivo.</string>
     <string name="sticker_too_large">Questo adesivo è troppo grande per essere inviato. Se avessero Relay, potrebbe essere inviato in più parti.</string>
     <string name="sticker_over_parts_cap">Questo adesivo è troppo grande da inviare, anche in parti.</string>
@@ -2110,7 +2113,7 @@
     <string name="about_help_pro_step3">Se Pro scade, nulla viene eliminato: le funzioni Pro si mettono in pausa fino al rinnovo</string>
     <string name="about_help_carrier_title">I messaggi non vengono inviati?</string>
     <string name="about_help_carrier_step1">Se l’operatore ha segnalato la linea per invii rapidi o grandi, il blocco è temporaneo: di solito 24–48 ore</string>
-    <string name="about_help_carrier_step2">Nel frattempo Relay mette in pausa solo i suoi segnali automatici — presenza, digitazione e conferme di lettura —; i tuoi testi e media HD si inviano ancora, ma l’operatore potrebbe bloccarli</string>
+    <string name="about_help_carrier_step2">Nel frattempo Relay mette in pausa i suoi extra e invii HD — presenza, digitazione e conferme di lettura —; i tuoi testi si inviano ancora, ma l’operatore potrebbe bloccarli</string>
     <string name="about_help_carrier_step3">La modalità Carrier-safe si attiva da sola e si disattiva quando i messaggi tornano a funzionare o la pausa finisce; puoi anche disattivarla in Impostazioni → Invio</string>
     <string name="details_sms_counter">Segmenti SMS in questo ciclo: %1$d</string>
     <string name="details_direct_retry">Riprova la connessione diretta</string>
@@ -2121,10 +2124,10 @@
     <string name="details_direct_connection_connecting">Connessione in corso</string>
     <string name="details_direct_connection_not_connected">Non connesso</string>
     <string name="details_direct_connection_reconnecting">Riconnessione tra %1$d min</string>
-    <string name="details_direct_connection_explanation">Quando è connesso, gli indicatori di digitazione, la presenza, le conferme di lettura e le modifiche ed eliminazioni dei messaggi viaggiano direttamente da telefono a telefono. Messaggi e contenuti multimediali continuano ad andare via SMS/MMS.</string>
+    <string name="details_direct_connection_explanation">Quando è connesso, indicatori di digitazione, presenza, conferme di lettura, modifiche ed eliminazioni dei messaggi e testi individuali cifrati viaggiano direttamente da telefono a telefono. Contenuti multimediali e messaggi di gruppo continuano ad andare via SMS/MMS.</string>
     <string name="details_direct_connection_retry">Riprova la connessione</string>
     <string name="thread_sms_segments_pill">%1$d SMS</string>
-    <string name="thread_sms_segments_description">Segmenti SMS in questo ciclo per questa conversazione: %1$d</string>
+    <string name="thread_sms_segments_description">Segmenti SMS inviati a questi numeri in questo ciclo: %1$d</string>
     <string name="settings_diagnostics">Diagnostica</string>
     <string name="diagnostics_title">Diagnostica messaggi Relay</string>
     <string name="diagnostics_sms_segments">Segmenti SMS inviati</string>
@@ -2157,10 +2160,11 @@
     <string name="diagnostics_media_stickers">Adesivi</string>
     <string name="diagnostics_media_other">Altri media</string>
     <string name="diagnostics_avatar_mms">MMS avatar inviati</string>
-    <string name="diagnostics_direct_title">Extra diretti</string>
+    <string name="diagnostics_direct_title">Connessione diretta</string>
     <string name="diagnostics_direct_setup_segments">Segmenti SMS di stabilimento diretto</string>
     <string name="diagnostics_direct_extras_carried">Extra trasportati direttamente</string>
     <string name="diagnostics_direct_mutations_carried">Modifiche/eliminazioni trasportate direttamente</string>
+    <string name="diagnostics_direct_texts_carried">Testi trasportati direttamente</string>
     <string name="diagnostics_direct_connected_minutes">Minuti collegato direttamente</string>
     <string name="diagnostics_fallback_extras_sms_segments">Segmenti SMS extra di riserva</string>
     <string name="diagnostics_fallback_extras_suppressed">Extra saltati invece di SMS</string>
