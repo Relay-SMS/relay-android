@@ -209,9 +209,9 @@ class SendSmsGroupE2eTest {
             .isNotEqualTo(bobFragments.first().localMessageId)
         // The plain sender never sees the message.
         assertThat(sender.plainSends).isEmpty()
-        // The fragment ciphertexts — not the plaintext — land in the
-        // system sent box, two per member.
-        assertThat(recorder.adressesEcrites).containsExactly(ALICE, ALICE, BOB, BOB)
+        // Plaintext system storage is on by default (2026-12-29):
+        // one readable sent-box row per member, not fragment rows.
+        assertThat(recorder.adressesEcrites).containsExactly(ALICE, BOB)
     }
 
     @Test

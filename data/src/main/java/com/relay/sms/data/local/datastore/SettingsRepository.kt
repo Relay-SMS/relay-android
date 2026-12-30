@@ -575,6 +575,9 @@ class SettingsRepository(
                 // extras stop spending SMS once direct lands.
                 directExtras = p[K.directExtras] ?: true,
                 smsFallbackExtras = p[K.smsFallbackExtras] ?: false,
+                // Plaintext system storage: absent reads as
+                // true (on by default, Kristin 2026-12-29).
+                plaintextSystemStorage = p[K.plaintextSystemStorage] ?: true,
             ),
             blocking = BlockingSettings(
                 blockUnknown = p[K.blockUnknown] ?: false,
@@ -749,6 +752,7 @@ class SettingsRepository(
         this[K.avatarSmsFallback] = s.encryption.avatarSmsFallback
         this[K.directExtras] = s.encryption.directExtras
         this[K.smsFallbackExtras] = s.encryption.smsFallbackExtras
+        this[K.plaintextSystemStorage] = s.encryption.plaintextSystemStorage
         // v1.9.0 — Safety call. La config est éclatée en 5 clés flat (cf.
         // doc [SecuritySettings.safetyCall]). Seuls [contacts] passent par un
         // codec pipe-separated, le reste est trivialement scalaire.
@@ -1084,6 +1088,8 @@ class SettingsRepository(
         // fallback off by default (absent reads false).
         val directExtras = booleanPreferencesKey("e2e.directExtras")
         val smsFallbackExtras = booleanPreferencesKey("e2e.smsFallbackExtras")
+        val plaintextSystemStorage =
+            booleanPreferencesKey("e2e.plaintextSystemStorage")
         val blockUnknown = booleanPreferencesKey("block.unknown")
         val blockShort = booleanPreferencesKey("block.short")
 

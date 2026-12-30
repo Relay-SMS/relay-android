@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test
  * Every test ends with a void assertion — JUnit silently skips a
  * `@Test` whose `runTest` body returns a value.
  */
+@Suppress("LargeClass") // One capability rule per bit, pinned case by case.
 class E2eMediaCapabilityManagerTest {
 
     private companion object {
@@ -57,6 +58,8 @@ class E2eMediaCapabilityManagerTest {
             val disappearingCapable: Boolean = false,
             val webrtcExtrasAnnounced: Boolean = false,
             val webrtcExtrasCapable: Boolean = false,
+            val directTextAnnounced: Boolean = false,
+            val directTextCapable: Boolean = false,
         )
 
         fun seedPeer(
@@ -101,6 +104,8 @@ class E2eMediaCapabilityManagerTest {
                 disappearingCapable = latest.disappearingCapable,
                 webrtcExtrasAnnounced = latest.webrtcExtrasAnnounced,
                 webrtcExtrasCapable = latest.webrtcExtrasCapable,
+                directTextAnnounced = latest.directTextAnnounced,
+                directTextCapable = latest.directTextCapable,
                 handshakeChannel = handshakeChannel,
                 updatedAt = NOW,
             )
@@ -192,6 +197,8 @@ class E2eMediaCapabilityManagerTest {
                 disappearingCapable = true,
                 webrtcExtrasAnnounced = true,
                 webrtcExtrasCapable = true,
+                directTextAnnounced = true,
+                directTextCapable = true,
             ),
         )
 
@@ -206,7 +213,7 @@ class E2eMediaCapabilityManagerTest {
     }
 
     @Test
-    fun `fully announced but peer never declared webrtc extras redeclares once asking announce back`() = runTest {
+    fun `fully announced but peer never declared direct text redeclares once asking announce back`() = runTest {
         val harness = Harness()
         harness.seedPeer(
             mediaAnnounced = true,
@@ -227,6 +234,7 @@ class E2eMediaCapabilityManagerTest {
             latest = Harness.LatestCapabilitySeed(
                 disappearingAnnounced = true,
                 webrtcExtrasAnnounced = true,
+                directTextAnnounced = true,
             ),
         )
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isTrue()
@@ -235,6 +243,7 @@ class E2eMediaCapabilityManagerTest {
             as E2eHandshake.HandshakePacket.Capability
         assertThat(decoded.compactBinaryCapable).isTrue()
         assertThat(decoded.webrtcExtrasCapable).isTrue()
+        assertThat(decoded.directTextCapable).isTrue()
         assertThat(decoded.announceBackRequested).isTrue()
         // Bounded: second trigger within the hour sends nothing.
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isFalse()
@@ -269,6 +278,7 @@ class E2eMediaCapabilityManagerTest {
             latest = Harness.LatestCapabilitySeed(
                 disappearingAnnounced = true,
                 webrtcExtrasAnnounced = true,
+                directTextAnnounced = true,
             ),
         )
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isFalse()
@@ -302,6 +312,8 @@ class E2eMediaCapabilityManagerTest {
                 disappearingCapable = true,
                 webrtcExtrasAnnounced = true,
                 webrtcExtrasCapable = true,
+                directTextAnnounced = true,
+                directTextCapable = true,
             ),
         )
         harness.manager.onDeclarationReceived(
@@ -313,9 +325,11 @@ class E2eMediaCapabilityManagerTest {
             ),
         )
         assertThat(harness.peerDao.peers[BOB]!!.compactBinaryCapable).isTrue()
-        // Monotonic for the newest bit too: a stale declaration
-        // (flags3 zero) never clears WebRTC extras capable.
+        // Monotonic for the newest bits too: a stale declaration
+        // (flags3 zero) never clears WebRTC extras or direct
+        // text capable.
         assertThat(harness.peerDao.peers[BOB]!!.webrtcExtrasCapable).isTrue()
+        assertThat(harness.peerDao.peers[BOB]!!.directTextCapable).isTrue()
     }
 
     @Test
@@ -343,6 +357,8 @@ class E2eMediaCapabilityManagerTest {
                 disappearingCapable = true,
                 webrtcExtrasAnnounced = true,
                 webrtcExtrasCapable = true,
+                directTextAnnounced = true,
+                directTextCapable = true,
             ),
         )
         harness.manager.onDeclarationReceived(
@@ -559,6 +575,7 @@ class E2eMediaCapabilityManagerTest {
             latest = Harness.LatestCapabilitySeed(
                 disappearingAnnounced = true,
                 webrtcExtrasAnnounced = true,
+                directTextAnnounced = true,
             ),
         )
 
@@ -804,5 +821,27 @@ class E2eMediaCapabilityManagerTest {
         // The announce-back carries flags3 and marks announced.
         assertThat(harness.sender.sentTexts).hasSize(1)
         assertThat(harness.peerDao.peers[BOB]!!.webrtcExtrasAnnounced).isTrue()
+    }
+
+    @Test
+    fun `onDeclarationReceived records a direct text declaration`() = runTest {
+        val harness = Harness()
+        harness.seedPeer(handshakeChannel = "TEXT_SMS")
+
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            declared = DeclaredCapabilities(
+                mediaCapable = true,
+                webrtcExtrasCapable = true,
+                directTextCapable = true,
+            ),
+        )
+
+        assertThat(harness.peerDao.peers[BOB]!!.directTextCapable).isTrue()
+        // The announce-back carries flags3 bit 1 and marks announced.
+        assertThat(harness.sender.sentTexts).hasSize(1)
+        assertThat(harness.peerDao.peers[BOB]!!.directTextAnnounced).isTrue()
     }
 }

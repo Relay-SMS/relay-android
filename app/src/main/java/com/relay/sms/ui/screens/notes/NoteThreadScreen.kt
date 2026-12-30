@@ -73,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -505,27 +506,6 @@ fun NoteThreadScreen(
                     }
                 }
             }
-            // Round 63 — the pinned-entry banner floats over the top
-            // of the list (the thread's shape), so the first entry
-            // peeks out from behind it. Lives in [NotePinnedBannerSlot]
-            // so this screen stays under the Detekt long-method limit.
-            // Below the floating header (the list Box is full-screen
-            // now), where the Scaffold padding used to put it.
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(top = topBarHeightDp),
-            ) {
-                NotePinnedBannerSlot(
-                    listState = listState,
-                    messages = messages,
-                    pinnedOutsideWindow = state.pinnedOutsideWindow,
-                    note = note,
-                    viewModel = viewModel,
-                    formatters = rememberChatFormatters(),
-                )
-            }
         }
         // The floating header + composer + snackbar overlays (see
         // [NoteThreadFloatingBars]).
@@ -546,6 +526,33 @@ fun NoteThreadScreen(
             bottomBarHeightDp = bottomBarHeightDp,
             snackbarHost = snackbarHost,
         )
+        // Round 63 — the pinned-entry banner floats over the top
+        // of the list (the thread's shape), so the first entry
+        // peeks out from behind it. Lives in [NotePinnedBannerSlot]
+        // so this screen stays under the Detekt long-method limit.
+        // Below the floating header (the list Box is full-screen
+        // now), where the Scaffold padding used to put it.
+        // Kristin 2026-12-29 — rendered after the floating bars
+        // in the root Box (zIndex), on top of the header's
+        // gradient feather, which reaches past the bar over the
+        // banner's spot and veiled it inside the list Box (the
+        // thread banner's fix).
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(1f)
+                .fillMaxWidth()
+                .padding(top = topBarHeightDp),
+        ) {
+            NotePinnedBannerSlot(
+                listState = listState,
+                messages = messages,
+                pinnedOutsideWindow = state.pinnedOutsideWindow,
+                note = note,
+                viewModel = viewModel,
+                formatters = rememberChatFormatters(),
+            )
+        }
     }
 
     NoteThreadDialogs(

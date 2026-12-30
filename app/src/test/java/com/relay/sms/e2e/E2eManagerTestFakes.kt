@@ -309,6 +309,14 @@ internal class FakeE2ePeerDao : E2ePeerDao {
             peers[address] = it.copy(webrtcExtrasAnnounced = announced, updatedAt = updatedAt)
         }
     }
+    override suspend fun setDirectTextCapable(address: String, capable: Boolean, updatedAt: Long) {
+        peers[address]?.let { peers[address] = it.copy(directTextCapable = capable, updatedAt = updatedAt) }
+    }
+    override suspend fun setDirectTextAnnounced(address: String, announced: Boolean, updatedAt: Long) {
+        peers[address]?.let {
+            peers[address] = it.copy(directTextAnnounced = announced, updatedAt = updatedAt)
+        }
+    }
     override suspend fun setHandshakeChannel(address: String, channel: String?, updatedAt: Long) {
         peers[address]?.let {
             peers[address] = it.copy(handshakeChannel = channel, updatedAt = updatedAt)

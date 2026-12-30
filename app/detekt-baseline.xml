@@ -139,6 +139,10 @@
     <ID>LargeClass:ClientSendManagerTest.kt$ClientSendManagerTest</ID>
     <ID>LargeClass:ClientSyncEngine.kt$ClientSyncEngine</ID>
     <ID>LargeClass:ClientSyncEngineTest.kt$ClientSyncEngineTest</ID>
+    <!-- 2026-12-29 direct-text/plaintext round: E2eSendManager
+         crosses the LargeClass threshold; it is the single E2E send
+         choke point, splitting it would scatter send policy. -->
+    <ID>LargeClass:E2eSendManager.kt$E2eSendManager : E2eSendGate</ID>
     <ID>LargeClass:E2eReceiveManager.kt$E2eReceiveManager</ID>
     <ID>LargeClass:ProfileSender.kt$ProfileSender</ID>
     <ID>LargeClass:RepositorySyncMessageSource.kt$RepositorySyncMessageSource : SyncMessageSource</ID>

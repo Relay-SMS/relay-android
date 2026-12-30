@@ -99,7 +99,11 @@ package com.relay.sms.e2e
  * flags2 and ignores the rest of the probe-sized padding, so it
  * never claims WebRTC extras — and no WebRTC extras signalling
  * is ever sent to a peer that did not declare flags3 bit 0.
- * Bits 1-7 of flags3 are reserved for future capabilities.
+ * Flags3 bit 1 declares direct text: "I can receive a 1:1
+ * encrypted text over the direct channel and ack it after
+ * the durable insert". Same rule — an older build ignores
+ * the bit, never claims it, and its texts keep the SMS path.
+ * Bits 2-7 of flags3 are reserved for future capabilities.
  *
  * The declaration is deliberately PROBE-SIZED (70 bytes, flags in
  * the first payload byte, the rest zeroes) — not the 6-byte header
@@ -211,9 +215,11 @@ object E2eHandshake {
      * disappearing-messages sync at bit 7), so flags3 — the
      * byte after flags2, at this offset + 2 — carries the next
      * capabilities: bit 0 ([WEBRTC_EXTRAS_FLAG]) says the
-     * sender can carry extras over WebRTC, and bits 1-7 are
-     * reserved (zero today) so a future capability can ride
-     * the same packet without a new type.
+     * sender can carry extras over WebRTC, bit 1
+     * ([DIRECT_TEXT_FLAG]) says the sender can receive a 1:1
+     * text over that channel, and bits 2-7 are reserved
+     * (zero today) so a future capability can ride the same
+     * packet without a new type.
      */
     private const val CAPABILITY_FLAGS_OFFSET: Int = HEADER_SIZE
 
@@ -273,6 +279,9 @@ object E2eHandshake {
 
     /** Flags3 (byte after flags2) bit 0: WebRTC extras transport. */
     private const val WEBRTC_EXTRAS_FLAG: Int = 0x01
+
+    /** Flags3 bit 1: 1:1 encrypted text over the direct channel. */
+    private const val DIRECT_TEXT_FLAG: Int = 0x02
 
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
@@ -457,6 +466,13 @@ object E2eHandshake {
              * no WebRTC extras signalling is sent to it.
              */
             val webrtcExtrasCapable: Boolean = false,
+            /**
+             * Direct text (flags3 bit 1). Defaults to false so
+             * a declaration built before direct text existed
+             * still decodes — an older build never claims it,
+             * so its texts keep the encrypted SMS path.
+             */
+            val directTextCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -536,7 +552,8 @@ object E2eHandshake {
      * byte with bits 0 (media), 1 (groups, round 49), 2 (group
      * media, round 54), 3 (chunk recovery), 4 (edit/delete)
      * 5 (media delete) and 6 (avatar MMS) set, the full flags2
-     * byte, flags3 bit 0 (WebRTC extras), and zeroes.
+     * byte, flags3 bits 0 (WebRTC extras) and 1 (direct
+     * text), and zeroes.
      * Sent after the
      * session is established, never before — a declaration from
      * a peer with no session is meaningless, and the receiver
@@ -562,7 +579,8 @@ object E2eHandshake {
                         (if (announceBackRequested) ANNOUNCE_BACK_REQUEST_FLAG else 0)
                     )
                     .toByte()
-            this[CAPABILITY_FLAGS_OFFSET + 2] = WEBRTC_EXTRAS_FLAG.toByte()
+            this[CAPABILITY_FLAGS_OFFSET + 2] =
+                (WEBRTC_EXTRAS_FLAG or DIRECT_TEXT_FLAG).toByte()
         }
     }
 
@@ -743,8 +761,9 @@ object E2eHandshake {
 
     /**
      * Decode a capability declaration: exactly [CAPABILITY_SIZE]
-     * bytes, flags, flags2 and flags3 bit 0 (WebRTC extras)
-     * read leniently — reserved bits (flags3 bits 1-7 today)
+     * bytes, flags, flags2 and flags3 bits 0-1 (WebRTC extras,
+     * direct text) read leniently — reserved bits (flags3
+     * bits 2-7 today)
      * are for future capabilities and must not break decoding
      * when a newer build sets them. A declaration from a build
      * before flags3 leaves that byte zero, so it decodes as
@@ -777,6 +796,8 @@ object E2eHandshake {
                 (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and DISAPPEARING_FLAG) != 0,
                 webrtcExtrasCapable =
                 (bytes[CAPABILITY_FLAGS_OFFSET + 2].toInt() and WEBRTC_EXTRAS_FLAG) != 0,
+                directTextCapable =
+                (bytes[CAPABILITY_FLAGS_OFFSET + 2].toInt() and DIRECT_TEXT_FLAG) != 0,
             )
         }
 

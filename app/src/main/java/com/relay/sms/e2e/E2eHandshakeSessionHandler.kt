@@ -390,10 +390,22 @@ internal class E2eHandshakeSessionHandler(
         // profile, so both announce only when changed /
         // not yet announced — unconditional re-declares here
         // spent Handshake + Profile segments on every rescue
-        // (2026-12-17). A first establishment or an identity
-        // change (reinstall: their state is wiped) declares
-        // and sends in full.
-        if (wasEncrypted && !identityChanged) {
+        // (2026-12-17). The same holds for a re-establishment
+        // after a DEACTIVATED teardown (Kristin, 2026-12-29:
+        // partner sent one plain text from another profile,
+        // reconnect cost 5 segments): the teardown flips only
+        // the peer state, so the announced/capable flags and
+        // the stored identity keys survive, and a bundle with
+        // those same keys proves the peer still holds our
+        // declaration — announceNow spent one duplicate
+        // segment. announceIfNeeded still covers a bit added
+        // since the last declaration and the announce-back
+        // re-declare. A first establishment (no stored keys)
+        // or an identity change (reinstall: their state is
+        // wiped) declares and sends in full.
+        val knownSameIdentity = peer?.theirCurveKey != null &&
+            peer.theirEdKey != null && !identityChanged
+        if ((wasEncrypted || knownSameIdentity) && !identityChanged) {
             mediaCapability.announceIfNeeded(address, subId, now)
             runCatching { profileSender?.announceIfChanged(address, subId) }
         } else {

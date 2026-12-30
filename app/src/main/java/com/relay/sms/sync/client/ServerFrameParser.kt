@@ -74,6 +74,9 @@ sealed interface ServerFrame {
     data class EndCallResult(val value: SyncProtocol.EndCallResult) : ServerFrame
     data class Typing(val value: SyncProtocol.Typing) : ServerFrame
     data class Presence(val value: SyncProtocol.Presence) : ServerFrame
+
+    /** Direct-state sync — the hub's per-peer direct-connection state. */
+    data class DirectState(val value: SyncProtocol.DirectState) : ServerFrame
     data class PresenceSnapshot(val value: SyncProtocol.PresenceSnapshot) : ServerFrame
     data class CustomCategories(val value: SyncProtocol.CustomCategories) : ServerFrame
 
@@ -394,6 +397,8 @@ object ServerFrameParser {
         "presence" -> decode<SyncProtocol.Presence>(obj)?.let(ServerFrame::Presence)
             ?: ServerFrame.Malformed
         "presence_snapshot" -> decodePresenceSnapshot(obj) ?: ServerFrame.Malformed
+        "direct_state" -> decode<SyncProtocol.DirectState>(obj)
+            ?.let(ServerFrame::DirectState) ?: ServerFrame.Malformed
         "custom_categories" -> decode<SyncProtocol.CustomCategories>(obj)
             ?.let(ServerFrame::CustomCategories) ?: ServerFrame.Malformed
         // Relay Pro — a frame with no rules array is not a
@@ -777,6 +782,19 @@ object ClientFrames {
      */
     fun encodeRetryE2eProbe(value: SyncProtocol.RetryE2eProbe): String =
         withType(value, "retry_e2e_probe").toString()
+
+    /**
+     * Direct-state sync — encodes a `direct_retry` (a linked
+     * device's manual Retry connection tap for one encrypted
+     * 1:1 conversation). The hub runs its own manual retry
+     * path and answers `action_result` (action `direct_retry`,
+     * conversation id + address echoed); the resulting state
+     * follows as `direct_state` frames. An older hub answers
+     * `error` (unknown message type) and keeps the
+     * connection — the retry simply does not happen.
+     */
+    fun encodeDirectRetry(value: SyncProtocol.DirectRetry): String =
+        withType(value, "direct_retry").toString()
 
     /**
      * Display-settings sync — encodes a `set_display_setting`

@@ -94,6 +94,18 @@ class E2eSendManager @Inject constructor(
     // encrypted messages for the diagnostics average. Nullable
     // default for hand-constructed tests; Hilt provides it.
     private val smsCounter: com.relay.sms.data.carrier.EncryptedSmsCounter? = null,
+    // Direct text (Slice 1): the already-open direct channel
+    // first, ack or SMS fallback. Lazy both ways (the direct
+    // manager holds a lazy reference back here); nullable
+    // for hand-built tests, which then always take SMS.
+    private val directExtras:
+    dagger.Lazy<com.relay.sms.direct.DirectExtrasManager>? = null,
+    // Plaintext system storage toggle (2026-12-29): ON
+    // leaves a readable provider row for encrypted texts,
+    // OFF leaves ciphertext fragments. Nullable for
+    // hand-built tests; absent reads as the default, ON.
+    private val settings:
+    com.relay.sms.domain.settings.AppSettingsSource? = null,
 ) : E2eSendGate {
 
     override suspend fun decideSend(address: String, body: String): E2eSendGate.Decision {
@@ -112,6 +124,7 @@ class E2eSendManager @Inject constructor(
                 editDeleteCapable = flags?.editDeleteCapable == true,
                 mediaDeleteCapable = flags?.mediaDeleteCapable == true,
                 compactBinaryCapable = flags?.compactBinaryCapable == true,
+                directTextCapable = flags?.directTextCapable == true,
             )
         }
     }
@@ -227,12 +240,111 @@ class E2eSendManager @Inject constructor(
             }
             dispatched += fragment
         }
-        recorder.insertSentSmsBatch(address, dispatched, date, subId)
+        // System-storage copy of the dispatched text
+        // (2026-12-29): plaintext storage ON leaves one
+        // readable sent-box row linked to the Room row so
+        // transferring SMS apps keeps the text; OFF (or a
+        // non-text payload, or no visible body) keeps the
+        // ciphertext fragment rows. A Vault conversation
+        // always keeps fragments, toggle or not (Kristin,
+        // 2026-12-29). A retry that already linked a
+        // plaintext row writes nothing more.
+        val storageRow = if (
+            payloadType in COUNTED_TEXT_TYPES &&
+            readableStorageAllowed(settings, messageDao, localMessageId)
+        ) {
+            runCatching { messageDao.findById(localMessageId) }.getOrNull()
+        } else {
+            null
+        }
+        val visibleBody = storageRow
+            ?.takeIf { it.telephonyUri.isNullOrBlank() }
+            ?.body
+            ?.takeIf { it.isNotBlank() }
+        when {
+            storageRow != null && !storageRow.telephonyUri.isNullOrBlank() -> Unit
+            visibleBody != null -> runCatching {
+                val uri = recorder.insertSentSms(
+                    address,
+                    visibleBody,
+                    date,
+                    subId = subId,
+                )
+                if (uri != null) messageDao.setTelephonyUri(localMessageId, uri)
+            }.onFailure {
+                Timber.w(it, "E2E: plaintext sent-box row failed")
+            }
+            else -> recorder.insertSentSmsBatch(address, dispatched, date, subId)
+        }
         Timber.i("E2E: encrypted send dispatched (%d fragment(s))", plan.fragments.size)
         if (payloadType in COUNTED_TEXT_TYPES) {
             smsCounter?.recordEncryptedMessage()
         }
         return Outcome.Success(Unit)
+    }
+
+    /**
+     * Direct text (Slice 1): delegates to the direct manager,
+     * which rides an already-open channel or refuses without
+     * spending anything. On the peer's ack the text is
+     * DELIVERED — stronger proof than a carrier delivery
+     * report — and the plaintext system-provider row is
+     * written and linked, so transferring to another SMS
+     * app keeps the message exactly like a plain SMS (the
+     * encrypted-SMS path instead leaves ciphertext fragment
+     * rows there). A provider-write failure never un-acks
+     * the delivery: the Room row is the message, the
+     * provider row is its transfer copy. `false` leaves the
+     * row PENDING for the caller's one SMS fallback.
+     */
+    override suspend fun sendDirectText(
+        localMessageId: Long,
+        address: String,
+        plainBody: String,
+        envelope: ByteArray,
+        isReply: Boolean,
+        date: Long,
+        subId: Int?,
+    ): Boolean {
+        val acked = runCatching {
+            directExtras?.get()?.sendTextDirect(
+                address = address,
+                isReply = isReply,
+                envelope = envelope,
+                sentAtMs = date,
+            ) == true
+        }.getOrDefault(false)
+        if (!acked) return false
+        // Plaintext storage OFF — or a Vault conversation:
+        // no provider row at all for a direct text — no
+        // carrier fragments exist to leave behind, and
+        // writing readable text would defeat the toggle
+        // (or the Vault).
+        if (readableStorageAllowed(settings, messageDao, localMessageId)) {
+            runCatching {
+                val uri = recorder.insertSentSms(
+                    address,
+                    plainBody,
+                    date,
+                    subId = subId,
+                )
+                if (uri != null) {
+                    messageDao.setTelephonyUri(localMessageId, uri)
+                }
+            }.onFailure {
+                Timber.w(it, "E2E: direct text provider row failed")
+            }
+        }
+        runCatching {
+            messageDao.promoteStatusMonotonic(
+                localMessageId,
+                com.relay.sms.domain.model.MessageStatus.DELIVERED,
+                com.relay.sms.domain.model.MessageStatus.DELIVERED.rawValue,
+            )
+        }.onFailure {
+            Timber.w(it, "E2E: direct text DELIVERED promotion failed")
+        }
+        return true
     }
 
     override fun probeForSend(address: String, subId: Int?) {
@@ -950,4 +1062,29 @@ class E2eSendManager @Inject constructor(
                 .substring(0, 6)
         }
     }
+}
+
+/**
+ * Readable provider storage for [localMessageId]: toggle ON
+ * and its conversation is NOT in the Vault. Lookup failures
+ * suppress — privacy fails closed. Settings absent
+ * (hand-built tests) reads as the toggle default, ON, like
+ * the receive path. Top-level so the manager stays under
+ * its function-count budget.
+ */
+private suspend fun readableStorageAllowed(
+    settings: com.relay.sms.domain.settings.AppSettingsSource?,
+    messageDao: MessageDao,
+    localMessageId: Long,
+): Boolean {
+    val toggle = settings?.hydratedOrNull()
+        ?.encryption?.plaintextSystemStorage
+        ?: (settings == null)
+    if (!toggle) return false
+    val conversationId = runCatching {
+        messageDao.findById(localMessageId)?.conversationId
+    }.getOrNull() ?: return false
+    return runCatching {
+        messageDao.isConversationInVault(conversationId)
+    }.getOrNull() != true
 }

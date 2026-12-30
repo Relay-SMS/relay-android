@@ -187,6 +187,7 @@ class SyncSessionHandler(
         when (parsed) {
             is SyncProtocol.Parsed.SetE2eVerified -> onSetE2eVerified(parsed.value)
             is SyncProtocol.Parsed.RetryE2eProbe -> onRetryE2eProbe(parsed.value)
+            is SyncProtocol.Parsed.DirectRetry -> onDirectRetry(parsed.value)
             is SyncProtocol.Parsed.SendReadReceipt -> onSendReadReceipt(parsed.value)
             is SyncProtocol.Parsed.SendGroupReadReceipt -> onSendGroupReadReceipt(parsed.value)
             is SyncProtocol.Parsed.SendTyping -> onSendTyping(parsed.value)
@@ -770,6 +771,17 @@ class SyncSessionHandler(
 
     private suspend fun onRetryE2eProbe(request: SyncProtocol.RetryE2eProbe) {
         withEngine { it.onRetryE2eProbe(request) }
+    }
+
+    /**
+     * Direct-state sync — the direct-retry frame needs auth
+     * too: an unauthenticated retry is a protocol violation,
+     * like an unauthenticated send. The engine runs it in its
+     * own job, never on the frame loop, and answers
+     * `action_result`.
+     */
+    private suspend fun onDirectRetry(request: SyncProtocol.DirectRetry) {
+        withEngine { it.onDirectRetry(request) }
     }
 
     /**

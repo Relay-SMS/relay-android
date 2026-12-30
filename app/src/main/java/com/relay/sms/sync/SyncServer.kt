@@ -157,6 +157,7 @@ class SyncServer @Inject constructor(
     private val noteSource: NoteSyncSource? = null,
     private val e2eSource: E2eSyncSource? = null,
     private val stickerPackSource: StickerPackSyncSource? = null,
+    private val directStateSource: DirectStateSyncSource? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val startStopMutex = Mutex()
@@ -818,6 +819,7 @@ class SyncServer @Inject constructor(
             // device's pick would land on the hub only.
             broadcastFrame = { frame -> broadcast(frame) },
             stickerPackSource = stickerPackSource,
+            directStateSource = directStateSource,
         )
         val handler = SyncSessionHandler(
             lookup = store,

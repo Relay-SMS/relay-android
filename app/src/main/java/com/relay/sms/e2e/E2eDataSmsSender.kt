@@ -289,6 +289,14 @@ class E2eDataSmsSenderImpl @Inject constructor(
     // Nullable default for hand-constructed tests; Hilt
     // provides the real counter.
     private val smsCounter: com.relay.sms.data.carrier.EncryptedSmsCounter? = null,
+    // Persisted deferrable-automatic budget (2026-12-29
+    // carrier audit). Nullable for hand-constructed tests;
+    // Hilt provides the shared clock.
+    private val signalClock: AutomaticSignalClock? = null,
+    // Carrier-episode extras gate (Kristin 2026-12-29):
+    // during a cooldown every Relay extra pauses at this
+    // choke point; normal SMS/MMS never passes through here.
+    private val carrierBlockStore: com.relay.sms.system.carrier.CarrierBlockStore? = null,
 ) : E2eDataSmsSender {
 
     /**
@@ -409,6 +417,28 @@ class E2eDataSmsSenderImpl @Inject constructor(
         port: Int?,
         radioSend: (manager: SmsManager, destination: String, sentIntent: PendingIntent?) -> Unit,
     ): Boolean {
+        // Deferrable automatic budget, checked before the
+        // main-thread offload so a dropped send reports
+        // false to the caller (announced flags stay clear
+        // and a later trigger re-fires). See
+        // AutomaticSendBudget for the carrier rationale.
+        if (isCarrierPausedExtra(kind) &&
+            carrierBlockStore?.isAutomaticBlocked() == true
+        ) {
+            recorder.recordEvent(
+                CARRIER_PAUSED_TAG,
+                "Automatic ${kind.name} send paused: carrier cooldown.",
+            )
+            return false
+        }
+        if (!AutomaticSendBudget.tryAcquire(signalClock, kind)) {
+            recorder.recordEvent(
+                BUDGET_DROPPED_TAG,
+                "Automatic ${kind.name} send dropped: " +
+                    "deferrable budget empty (carrier pacing).",
+            )
+            return false
+        }
         // Never block the main thread on the radio binder (ANR
         // 2026-12-04): queue the whole send — manager resolution,
         // formatting, radio call, recording — onto the offload
@@ -495,6 +525,26 @@ class E2eDataSmsSenderImpl @Inject constructor(
     }
 
     /**
+     * Relay extras paused during a carrier cooldown (Kristin
+     * 2026-12-29: stop all Relay extras, normal texts
+     * untouched). User-authored mutations, disappearing
+     * settings and group leave stay allowed — they are the
+     * user's own actions, and edit/delete already prefer the
+     * direct channel. Media-key fragments stay allowed so a
+     * transfer already dispatching is not orphaned; new HD
+     * sends gate at dispatch (effectiveChunkedHdSending).
+     */
+    private fun isCarrierPausedExtra(kind: DataSmsKind): Boolean =
+        when (kind) {
+            DataSmsKind.MESSAGE_MUTATION,
+            DataSmsKind.DISAPPEARING_SETTING,
+            DataSmsKind.GROUP_LEAVE,
+            DataSmsKind.MEDIA_KEY,
+            DataSmsKind.GROUP_MEDIA_KEY -> false
+            else -> true
+        }
+
+    /**
      * The Diagnostics breakdown bucket for one [kind]
      * (2026-12-16): which automatic-signal row this segment
      * lands in, so the screen can name what is spending the
@@ -535,6 +585,12 @@ class E2eDataSmsSenderImpl @Inject constructor(
     }
 
     private companion object {
+        /** Error-log tag for a carrier-paused extra send. */
+        const val CARRIER_PAUSED_TAG = "carrier-cooldown-paused"
+
+        /** Error-log tag for a budget-dropped automatic send. */
+        const val BUDGET_DROPPED_TAG = "automatic-budget-dropped"
+
         /** Error-log tag for every radio-accepted handshake send. */
         const val ACCEPTED_TAG = "e2e-sms-accepted"
 

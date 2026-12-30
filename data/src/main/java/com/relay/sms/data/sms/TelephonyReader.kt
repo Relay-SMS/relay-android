@@ -350,20 +350,200 @@ class TelephonyReader @Inject constructor(
         body: String,
         date: Long,
         subId: Int? = null,
+        // Vault move-out restore writes a historical copy:
+        // it must not resurrect an unread badge.
+        read: Boolean = false,
     ): Uri? {
         val cv = ContentValues().apply {
             put(Telephony.Sms.ADDRESS, address)
             put(Telephony.Sms.BODY, body)
             put(Telephony.Sms.DATE, date)
             put(Telephony.Sms.DATE_SENT, date)
-            put(Telephony.Sms.READ, 0)
-            put(Telephony.Sms.SEEN, 0)
+            put(Telephony.Sms.READ, if (read) 1 else 0)
+            put(Telephony.Sms.SEEN, if (read) 1 else 0)
             put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
             subId?.let { put(Telephony.Sms.SUBSCRIPTION_ID, it) }
         }
         // v1.27.11 — meme normalisation que pour l'envoi, et pour les memes deux raisons.
         return resolver.insert(Telephony.Sms.Inbox.CONTENT_URI, cv)
             ?.let { Uri.parse(canonicalTelephonyUri(it.toString())) }
+    }
+
+    /**
+     * Plaintext system storage (2026-12-29): rewrites the
+     * completing fragment's inbox row to the readable text
+     * and deletes the set's other fragment rows, so Android
+     * SMS storage holds one readable copy instead of encoded
+     * fragments. The row URI is unchanged, so the Room link
+     * and import dedupe keep working. Best-effort: a provider
+     * refusal leaves the fragments, exactly as before.
+     */
+    fun replaceFragmentWithPlaintext(
+        telephonyUri: String?,
+        address: String,
+        fragmentMessageId: String?,
+        plaintext: String,
+    ) {
+        if (telephonyUri != null) {
+            runCatching {
+                resolver.update(
+                    Uri.parse(telephonyUri),
+                    ContentValues().apply {
+                        put(Telephony.Sms.BODY, plaintext)
+                    },
+                    null,
+                    null,
+                )
+            }.onFailure {
+                Timber.w(it, "plaintext provider rewrite failed")
+            }
+        }
+        deleteFragmentRows(address, fragmentMessageId, keepUri = telephonyUri)
+    }
+
+    /**
+     * Deletes one fragment set's provider rows (body prefix
+     * `RLY1:<mid>:`) from [address], optionally keeping
+     * [keepUri] (the row rewritten to plaintext). Address is
+     * compared canonically in code; the LIKE only narrows by
+     * the set id.
+     */
+    fun deleteFragmentRows(
+        address: String,
+        fragmentMessageId: String?,
+        keepUri: String? = null,
+    ) {
+        if (fragmentMessageId.isNullOrBlank()) return
+        val prefix = "RLY1:$fragmentMessageId:"
+        val keepId = keepUri?.substringAfterLast('/')?.toLongOrNull()
+        runCatching {
+            resolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(
+                    Telephony.Sms._ID,
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                ),
+                "${Telephony.Sms.BODY} LIKE ?",
+                arrayOf("$prefix%"),
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    if (id == keepId) continue
+                    val rowAddress = cursor.getString(1) ?: continue
+                    val body = cursor.getString(2) ?: continue
+                    if (!body.startsWith(prefix)) continue
+                    if (!samePhoneAddress(rowAddress, address)) continue
+                    resolver.delete(
+                        Uri.withAppendedPath(
+                            Telephony.Sms.CONTENT_URI,
+                            id.toString(),
+                        ),
+                        null,
+                        null,
+                    )
+                }
+            }
+        }.onFailure { Timber.w(it, "fragment provider cleanup failed") }
+    }
+
+    /** Body of one provider SMS row, or null when gone/unreadable. */
+    fun providerSmsBody(uri: String): String? = runCatching {
+        resolver.query(
+            Uri.parse(uri),
+            arrayOf(Telephony.Sms.BODY),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+
+    /** Deletes one provider SMS row; true when a row went. */
+    fun deleteProviderSms(uri: String): Boolean = runCatching {
+        resolver.delete(Uri.parse(uri), null, null) > 0
+    }.getOrDefault(false)
+
+    /**
+     * Canonical URI of one provider SMS row matching address
+     * (canonically), body, date, and direction exactly — the
+     * dedupe identity for unlinked readable copies (group
+     * per-member rows, failed links). Null when none.
+     */
+    fun findProviderSmsMatching(
+        address: String,
+        body: String,
+        date: Long,
+        incoming: Boolean,
+    ): String? = matchingProviderSmsIds(address, body, date, incoming)
+        .firstOrNull()
+        ?.let { id ->
+            canonicalTelephonyUri(
+                Uri.withAppendedPath(
+                    Telephony.Sms.CONTENT_URI,
+                    id.toString(),
+                ).toString(),
+            )
+        }
+
+    /** Deletes at most one exact-matching provider SMS row. */
+    fun deleteOneProviderSmsMatching(
+        address: String,
+        body: String,
+        date: Long,
+        incoming: Boolean,
+    ): Boolean {
+        val id = matchingProviderSmsIds(address, body, date, incoming)
+            .firstOrNull() ?: return false
+        return deleteProviderSms(
+            Uri.withAppendedPath(
+                Telephony.Sms.CONTENT_URI,
+                id.toString(),
+            ).toString(),
+        )
+    }
+
+    private fun matchingProviderSmsIds(
+        address: String,
+        body: String,
+        date: Long,
+        incoming: Boolean,
+    ): List<Long> = runCatching {
+        val type = if (incoming) {
+            Telephony.Sms.MESSAGE_TYPE_INBOX
+        } else {
+            Telephony.Sms.MESSAGE_TYPE_SENT
+        }
+        val ids = ArrayList<Long>()
+        resolver.query(
+            Telephony.Sms.CONTENT_URI,
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+            ),
+            "${Telephony.Sms.DATE} = ? AND ${Telephony.Sms.TYPE} = ?",
+            arrayOf(date.toString(), type.toString()),
+            "${Telephony.Sms._ID} ASC",
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val rowAddress = cursor.getString(1) ?: continue
+                val rowBody = cursor.getString(2) ?: continue
+                if (rowBody != body) continue
+                if (!samePhoneAddress(rowAddress, address)) continue
+                ids += cursor.getLong(0)
+            }
+        }
+        ids
+    }.getOrDefault(emptyList())
+
+    /** NANP-canonical address equality, like the counter. */
+    private fun samePhoneAddress(a: String, b: String): Boolean {
+        fun digits(value: String): String =
+            value.filter { it.isDigit() }.removePrefix("1")
+        return digits(a) == digits(b) && digits(a).isNotEmpty()
     }
 
     fun markMessageRead(uri: Uri) {

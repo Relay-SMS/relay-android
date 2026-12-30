@@ -383,6 +383,8 @@ class E2ePeerRepository @Inject constructor(
         val disappearingAnnounced: Boolean = false,
         val webrtcExtrasCapable: Boolean = false,
         val webrtcExtrasAnnounced: Boolean = false,
+        val directTextCapable: Boolean = false,
+        val directTextAnnounced: Boolean = false,
     )
 
     suspend fun laterCapabilityFlags(address: String): LaterCapabilityFlags {
@@ -414,6 +416,8 @@ class E2ePeerRepository @Inject constructor(
             disappearingAnnounced = row?.disappearingAnnounced == true,
             webrtcExtrasCapable = row?.webrtcExtrasCapable == true,
             webrtcExtrasAnnounced = row?.webrtcExtrasAnnounced == true,
+            directTextCapable = row?.directTextCapable == true,
+            directTextAnnounced = row?.directTextAnnounced == true,
         )
     }
 
@@ -457,6 +461,8 @@ class E2ePeerRepository @Inject constructor(
         disappearingAnnounced: Boolean? = null,
         webrtcExtrasCapable: Boolean? = null,
         webrtcExtrasAnnounced: Boolean? = null,
+        directTextCapable: Boolean? = null,
+        directTextAnnounced: Boolean? = null,
         now: Long = System.currentTimeMillis(),
     ) {
         val key = address.canonicalPhone()
@@ -487,6 +493,8 @@ class E2ePeerRepository @Inject constructor(
         disappearingAnnounced?.let { peerDao.setDisappearingAnnounced(key, it, now) }
         webrtcExtrasCapable?.let { peerDao.setWebrtcExtrasCapable(key, it, now) }
         webrtcExtrasAnnounced?.let { peerDao.setWebrtcExtrasAnnounced(key, it, now) }
+        directTextCapable?.let { peerDao.setDirectTextCapable(key, it, now) }
+        directTextAnnounced?.let { peerDao.setDirectTextAnnounced(key, it, now) }
     }
 
     /**

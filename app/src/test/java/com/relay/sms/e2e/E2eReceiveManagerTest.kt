@@ -50,7 +50,7 @@ class E2eReceiveManagerTest {
 
         // One message, decrypted, encrypted-flagged.
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = "hello alice",
                 date = RECV_NOW,
@@ -81,7 +81,7 @@ class E2eReceiveManagerTest {
         harness.feed(harness.bobFragments("second", messageId = "d4e5f6"))
 
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = "second",
                 date = RECV_NOW,
@@ -109,7 +109,7 @@ class E2eReceiveManagerTest {
         // Nothing stored, nothing inserted, no session, no notice, no notify.
         assertThat(harness.fragmentDao.fragments).isEmpty()
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         assertThat(harness.peerDao.peers[RECV_BOB]).isNull()
         assertThat(harness.noticeDao.notices).isEmpty()
@@ -131,7 +131,7 @@ class E2eReceiveManagerTest {
         harness.feed(harness.bobFragments("hello alice"))
 
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = "hello alice",
                 date = RECV_NOW,
@@ -159,7 +159,7 @@ class E2eReceiveManagerTest {
         harness.feed(shuffled)
 
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = "x".repeat(300),
                 date = RECV_NOW,
@@ -179,7 +179,7 @@ class E2eReceiveManagerTest {
         harness.feed(fragments.dropLast(1))
 
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         assertThat(harness.fragmentDao.fragments).hasSize(fragments.size - 1)
@@ -194,7 +194,7 @@ class E2eReceiveManagerTest {
         harness.feed(fragments)
 
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 1) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
     }
@@ -219,7 +219,7 @@ class E2eReceiveManagerTest {
         harness.feed(harness.bobFragments("late on session 1", messageId = "333333"))
 
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = "late on session 1",
                 date = RECV_NOW,
@@ -254,7 +254,7 @@ class E2eReceiveManagerTest {
         val bodySlot = slot<String>()
         val cipherSlot = slot<String>()
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = capture(bodySlot),
                 date = RECV_NOW,
@@ -300,7 +300,7 @@ class E2eReceiveManagerTest {
             requester.onMediaKeyRequestReceived(RECV_BOB, requestJson, 3, RECV_NOW)
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
@@ -325,7 +325,7 @@ class E2eReceiveManagerTest {
         harness.feed(listOf(fragmentText))
 
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = "",
                 date = RECV_NOW,
@@ -371,7 +371,7 @@ class E2eReceiveManagerTest {
 
         // No row at all: no placeholder bubble, no kept ciphertext.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
@@ -392,7 +392,7 @@ class E2eReceiveManagerTest {
         harness.feed(listOf(fragmentText), fromRepair = true)
 
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
@@ -410,7 +410,7 @@ class E2eReceiveManagerTest {
         harness.feed(harness.bobFragments("missed while away"), fromRepair = true)
 
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 RECV_BOB,
                 "missed while away",
                 any(),
@@ -471,7 +471,7 @@ class E2eReceiveManagerTest {
         harness.feed(fragments)
 
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
         verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(RECV_BOB, 3) }
@@ -499,7 +499,7 @@ class E2eReceiveManagerTest {
 
         // No bubble: the reaction folded.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 1) {
             harness.mirror.applyIncomingReaction(
@@ -545,7 +545,7 @@ class E2eReceiveManagerTest {
 
         // No bubble: the reaction folded.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         // No notification for a re-fold — but the sentinel IS
         // written, so the next repair run skips the set.
@@ -568,7 +568,7 @@ class E2eReceiveManagerTest {
         )
 
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = "Reacted ❤️ to «Hello»",
                 date = RECV_NOW,
@@ -595,7 +595,7 @@ class E2eReceiveManagerTest {
         // The key is invisible: no thread message, no notification,
         // no decrypt-failure placeholder, no re-probe.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
             harness.notifier.notifyIncoming(any(), any(), any(), any())
@@ -615,7 +615,7 @@ class E2eReceiveManagerTest {
 
         assertThat(harness.mediaKeyDao.keys).isEmpty()
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
             harness.notifier.notifyIncoming(any(), any(), any(), any())

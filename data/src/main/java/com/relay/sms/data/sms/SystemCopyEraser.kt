@@ -65,7 +65,22 @@ class TelephonySystemCopyEraser @Inject constructor(
      * ou l'on a deliberement refuse de supprimer.
      */
     override fun erase(message: MessageEntity): Boolean {
-        val telephonyUri = lienSysteme(message) ?: return true
+        val telephonyUri = lienSysteme(message)
+        if (telephonyUri == null) {
+            // Encrypted group echo (2026-12-29): no linked
+            // row, but plaintext storage left one readable
+            // sent-box copy per member (same body, exact
+            // send millisecond). Remove those copies; with
+            // storage off there are fragment rows instead,
+            // unlinked and left as before.
+            if (message.encrypted &&
+                message.direction == MessageDirection.OUTGOING &&
+                message.body.isNotBlank()
+            ) {
+                eraseGroupEchoCopies(message)
+            }
+            return true
+        }
         val uri = canonicalUri(telephonyUri) ?: return false
         val identite = matchesSystemRow(uri, message)
         // La POLITIQUE est une table, ecrite une seule fois et testee pour elle-meme, cf.
@@ -78,11 +93,93 @@ class TelephonySystemCopyEraser @Inject constructor(
             }
             return issue
         }
-        return runCatching {
+        val fragmentPrefix = fragmentPrefixOf(uri)
+        val deleted = runCatching {
             context.contentResolver.delete(uri, null, null) > 0
         }.onFailure {
             Timber.w(it, "Failed to delete %s from system provider", telephonyUri)
         }.getOrDefault(false)
+        // Ciphertext storage: the linked row is one fragment
+        // of a set — the rest of the set goes with it, or
+        // delete/disappearing would leave encoded fragments
+        // behind in Android storage.
+        if (deleted && fragmentPrefix != null) {
+            eraseFragmentSiblings(message, fragmentPrefix)
+        }
+        return deleted
+    }
+
+    /** `RLY1:<mid>:` prefix of a fragment row, else null. */
+    private fun fragmentPrefixOf(uri: Uri): String? = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(Telephony.Sms.BODY),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val body = cursor.getString(0) ?: return@use null
+            val parts = body.split(":", limit = 3)
+            if (parts.size == 3 && parts[0] == "RLY1") {
+                "RLY1:${parts[1]}:"
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
+
+    private fun eraseFragmentSiblings(
+        message: MessageEntity,
+        prefix: String,
+    ) {
+        runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(
+                    Telephony.Sms._ID,
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                ),
+                "${Telephony.Sms.BODY} LIKE ?",
+                arrayOf("$prefix%"),
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val body = cursor.getString(2)
+                    if (body == null || !body.startsWith(prefix) ||
+                        !sameAddress(cursor.getString(1), message.address)
+                    ) {
+                        continue
+                    }
+                    context.contentResolver.delete(
+                        Uri.withAppendedPath(
+                            Telephony.Sms.CONTENT_URI,
+                            cursor.getLong(0).toString(),
+                        ),
+                        null,
+                        null,
+                    )
+                }
+            }
+        }.onFailure {
+            Timber.w(it, "fragment sibling cleanup failed")
+        }
+    }
+
+    private fun eraseGroupEchoCopies(message: MessageEntity) {
+        runCatching {
+            context.contentResolver.delete(
+                Telephony.Sms.CONTENT_URI,
+                "${Telephony.Sms.BODY} = ? AND " +
+                    "${Telephony.Sms.DATE} = ? AND " +
+                    "${Telephony.Sms.TYPE} = " +
+                    Telephony.Sms.MESSAGE_TYPE_SENT,
+                arrayOf(message.body, message.date.toString()),
+            )
+        }.onFailure {
+            Timber.w(it, "group echo provider cleanup failed")
+        }
     }
 
     /**
@@ -197,7 +294,15 @@ class TelephonySystemCopyEraser @Inject constructor(
                         // resynchronisation les ramenait en bulles fantomes une fois la
                         // conversation supprimee. Sur une conversation du coffre, ce refus rendait
                         // meme la purge definitivement incomplete.
-                        val corpsComparable = !isMms && !estSentinelleDeReaction(message)
+                        // Encrypted text with ciphertext storage:
+                        // the provider row is an encoded fragment,
+                        // never the Room plaintext — body cannot
+                        // be compared; date + direction + address
+                        // + the fragment marker carry identity.
+                        val fragmentRow = !isMms && message.encrypted &&
+                            (cursor.getString(1) ?: "").startsWith("RLY1:")
+                        val corpsComparable = !isMms &&
+                            !estSentinelleDeReaction(message) && !fragmentRow
                         // Une LISTE plutot qu'une conjonction : chaque critere se lit et se
                         // discute seul, et en ajouter un n'oblige pas a relire une condition qui
                         // s'allonge. Tous doivent tenir — l'identite se prouve, elle ne se vote

@@ -275,6 +275,10 @@ enum class SettingsItem(
         "encryption.avatarSmsFallback",
         SettingsSection.SENDING,
     ),
+    SECURITY_E2E_PLAINTEXT_SYSTEM_STORAGE(
+        "encryption.plaintextSystemStorage",
+        SettingsSection.SENDING,
+    ),
 
     // Backup — all three rows open screens that already exist.
     BACKUP_NOW("action.backupNow", SettingsSection.BACKUP),

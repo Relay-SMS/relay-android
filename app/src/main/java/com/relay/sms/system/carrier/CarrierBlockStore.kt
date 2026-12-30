@@ -88,7 +88,15 @@ class CarrierBlockStore internal constructor(
     ): Long = synchronized(entries) {
         reloadLocked()
         val key = address.canonicalPhone()
-        val until = now + AUTOMATIC_BLOCK_MS
+        // Extension cap (2026-12-29 audit): a notice arriving
+        // while an episode is already active does not push the
+        // pause past the first notice + 24h. User sends stay
+        // allowed during a block, so each refused text could
+        // otherwise collect a notice and extend the pause
+        // indefinitely. Recovery evidence still ends an
+        // episode early; a notice after expiry starts fresh.
+        val activeUntil = entries[GLOBAL_KEY]?.automaticBlockedUntil ?: 0L
+        val until = if (activeUntil > now) activeUntil else now + AUTOMATIC_BLOCK_MS
         entries[key] = Entry(
             blockedUntil = until,
             level = 1,
@@ -508,6 +516,15 @@ class CarrierBlockStore internal constructor(
             nowMs: () -> Long = System::currentTimeMillis,
         ): ChunkMmsGate.Permit = ChunkMmsGate.acquire(intervalMs, nowMs)
 
+        /** Test-only: internal pacing is process-wide static state. */
+        internal fun resetInternalPacingForTest() {
+            synchronized(paceLock) {
+                nextInternalSlotMs.clear()
+                nextGlobalInternalSlotMs = 0L
+                lastSignalMs.clear()
+            }
+        }
+
         /** Test-only: the pacer is process-wide static state. */
         internal fun resetChunkPacingForTest() {
             ChunkMmsGate.resetForTest()
@@ -542,12 +559,12 @@ class CarrierBlockStore internal constructor(
          * after it (user traffic has priority; internal
          * traffic queues behind it, never the reverse).
          *
-         * This is a per-peer INTERNAL rate limiter at the
-         * fragment-dispatch seam, not a global SMS+MMS
-         * limiter: plain SMS, handshake/probe texts, profile
-         * and avatar packets and data-SMS signals keep their
-         * own existing throttles (see the round report for
-         * the global design and its seams).
+         * Per-peer AND global INTERNAL rate limiter at the
+         * fragment-dispatch seam (global slot added
+         * 2026-12-29): plain SMS and data-SMS signals keep
+         * their own throttles; deferrable automatic kinds
+         * additionally draw from the persisted budget at
+         * the E2eDataSmsSender choke point.
          */
         const val INTERNAL_PACING_MS: Long = 600L
 
@@ -557,6 +574,17 @@ class CarrierBlockStore internal constructor(
         // Next free internal-send slot per canonical peer
         // address. Guarded by [paceLock] like the chunk slot.
         private val nextInternalSlotMs = mutableMapOf<String, Long>()
+
+        // Next free GLOBAL internal-send slot (2026-12-29
+        // carrier audit): per-peer pacing alone let parallel
+        // peers each sustain 60-100 encoded fragments/minute,
+        // so aggregate rate scaled with peer count. Every
+        // paced internal fragment also reserves this slot,
+        // capping the account-wide fragment rate.
+        private var nextGlobalInternalSlotMs = 0L
+
+        /** Global internal-fragment spacing across all peers. */
+        const val GLOBAL_INTERNAL_PACING_MS: Long = 500L
 
         // Last signal send per "address|kind", for the
         // coalescing window in [tryAcquireSignal].
@@ -574,8 +602,14 @@ class CarrierBlockStore internal constructor(
         ) {
             val waitMs = synchronized(paceLock) {
                 val key = address.canonicalPhone()
-                val slot = maxOf(nowMs, nextInternalSlotMs[key] ?: 0L)
+                val slot = maxOf(
+                    nowMs,
+                    nextInternalSlotMs[key] ?: 0L,
+                    nextGlobalInternalSlotMs,
+                )
                 nextInternalSlotMs[key] = slot + INTERNAL_PACING_MS +
+                    kotlin.random.Random.nextLong(INTERNAL_JITTER_MS + 1)
+                nextGlobalInternalSlotMs = slot + GLOBAL_INTERNAL_PACING_MS +
                     kotlin.random.Random.nextLong(INTERNAL_JITTER_MS + 1)
                 slot - nowMs
             }
@@ -595,6 +629,11 @@ class CarrierBlockStore internal constructor(
                 val until = nowMs + INTERNAL_PACING_MS
                 if (until > (nextInternalSlotMs[key] ?: 0L)) {
                     nextInternalSlotMs[key] = until
+                }
+                // Internal traffic yields after a user send
+                // globally too, not just to the same peer.
+                if (until > nextGlobalInternalSlotMs) {
+                    nextGlobalInternalSlotMs = until
                 }
             }
         }

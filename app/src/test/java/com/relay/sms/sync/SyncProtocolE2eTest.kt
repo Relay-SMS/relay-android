@@ -264,6 +264,7 @@ class SyncProtocolE2eTest {
                 hdPhotosVideos = false,
                 directExtras = false,
                 smsFallbackExtras = true,
+                plaintextSystemStorage = false,
             ),
         )
         val obj = Json.parseToJsonElement(encoded).jsonObject
@@ -275,6 +276,8 @@ class SyncProtocolE2eTest {
             .isEqualTo("false")
         assertThat(obj["sms_fallback_extras"]?.jsonPrimitive?.content)
             .isEqualTo("true")
+        assertThat(obj["plaintext_system_storage"]?.jsonPrimitive?.content)
+            .isEqualTo("false")
         // An older hub omits both: avatar off, HD on.
         val defaults = SyncProtocol.EncryptionSettings(
             autoDiscover = false,
@@ -288,6 +291,7 @@ class SyncProtocolE2eTest {
         // direct on, SMS fallback off.
         assertThat(defaults.directExtras).isTrue()
         assertThat(defaults.smsFallbackExtras).isFalse()
+        assertThat(defaults.plaintextSystemStorage).isTrue()
         assertThat(
             SyncProtocol.parse(
                 """{"type":"set_encryption_setting","setting":"hd_photos_videos","value":false}""",
@@ -331,6 +335,7 @@ class SyncProtocolE2eTest {
                 repairSmsSegments = 0,
                 directSetupSmsSegments = 2,
                 directExtrasCarried = 40,
+                directTextsCarried = 12,
                 directConnectedMinutes = 17,
                 fallbackExtrasSmsSegments = 1,
                 fallbackExtrasSuppressed = 6,
@@ -378,6 +383,8 @@ class SyncProtocolE2eTest {
             .isEqualTo("2")
         assertThat(obj["direct_extras_carried"]?.jsonPrimitive?.content)
             .isEqualTo("40")
+        assertThat(obj["direct_texts_carried"]?.jsonPrimitive?.content)
+            .isEqualTo("12")
         assertThat(obj["direct_connected_minutes"]?.jsonPrimitive?.content)
             .isEqualTo("17")
         assertThat(obj["fallback_extras_sms_segments"]?.jsonPrimitive?.content)
@@ -406,6 +413,8 @@ class SyncProtocolE2eTest {
                 "\"reset_day\":1}",
         )
         assertThat(legacy.perAddressSegments).isNull()
+        // A hub predating direct texts reads as zero carried.
+        assertThat(legacy.directTextsCarried).isEqualTo(0L)
         assertThat(legacy.isValid()).isTrue()
         // A negative per-address count is malformed.
         assertThat(

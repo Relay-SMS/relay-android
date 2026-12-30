@@ -312,6 +312,26 @@ class E2eGroupSessionManager @Inject constructor(
     // ----- The send gate (E2eGroupSendGate) -----
 
     /**
+     * Vault membership for readable-storage suppression: any
+     * Vault conversation containing [address] (its 1:1
+     * thread or a Vault group) suppresses the readable
+     * per-member copy. Lookup failure answers true.
+     */
+    override suspend fun isVaultRecipient(address: String): Boolean {
+        val canonical = address.canonicalPhone()
+        if (canonical.isBlank()) return true
+        return runCatching {
+            conversationDao.listAllIncludingArchived()
+                .filter { it.inVault }
+                .any { conversation ->
+                    conversation.addressesCsv
+                        .split(';', ',')
+                        .any { it.trim().canonicalPhone() == canonical }
+                }
+        }.getOrDefault(true)
+    }
+
+    /**
      * Whether this group text goes out encrypted, plain, or is
      * refused (over the cap while encrypted). A state-read
      * failure fails OPEN to [E2eGroupSendGate.Decision.Plain] —

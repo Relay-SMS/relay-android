@@ -473,29 +473,25 @@ class SendSmsUseCase @Inject constructor(
                         date = now,
                         subId = effectiveSubId,
                         requestDeliveryReport = deliveryReports,
+                        plainBody = groupPlainBody(earlyEchoId, finalBody, r.raw),
                     )
                 } else if (e2eEncrypted) {
-                    if (wireBytes != null) {
-                        e2eGate.sendEncryptedBytes(
-                            localMessageId = localId,
-                            address = r.raw,
-                            body = wireBytes,
-                            date = now,
-                            subId = effectiveSubId,
-                            requestDeliveryReport = deliveryReports,
-                            payloadType = wirePayloadType,
-                        )
-                    } else {
-                        e2eGate.sendEncrypted(
-                            localMessageId = localId,
-                            address = r.raw,
-                            body = wireBody,
-                            date = now,
-                            subId = effectiveSubId,
-                            requestDeliveryReport = deliveryReports,
-                            payloadType = wirePayloadType,
-                        )
-                    }
+                    dispatchEncrypted(
+                        localId = localId,
+                        address = r.raw,
+                        finalBody = finalBody,
+                        wireBytes = wireBytes,
+                        wireBody = wireBody,
+                        wirePayloadType = wirePayloadType,
+                        decision = e2eDecision,
+                        e2eMessageId = e2eMessageId,
+                        localMirrorBody = localMirrorBody,
+                        appendSignature = appendSignature,
+                        echoInGroup = echoInGroup,
+                        now = now,
+                        subId = effectiveSubId,
+                        deliveryReports = deliveryReports,
+                    )
                 } else {
                     sender.send(localId, r.raw, dispatchedPlainBody, effectiveSubId, deliveryReports)
                 }
@@ -546,6 +542,25 @@ class SendSmsUseCase @Inject constructor(
     }
 
     /** Records the group activation notice after a dispatched encrypted group send. */
+    // Plaintext system storage (2026-12-29): a group text
+    // (early echo present, so not a reaction) leaves a
+    // readable per-member sent-box row when the toggle is
+    // on; off keeps ciphertext fragment rows. A member in
+    // a Vault conversation always keeps fragments, toggle
+    // or not.
+    private suspend fun groupPlainBody(
+        earlyEchoId: Long?,
+        finalBody: String,
+        recipientAddress: String,
+    ): String? = if (earlyEchoId != null &&
+        (settings.hydratedOrNull()?.encryption?.plaintextSystemStorage ?: false) &&
+        !groupGate.isVaultRecipient(recipientAddress)
+    ) {
+        finalBody
+    } else {
+        null
+    }
+
     private suspend fun recordGroupActivation(
         groupEncrypted: Boolean,
         outcome: Outcome<SendReport>,
@@ -600,6 +615,112 @@ class SendSmsUseCase @Inject constructor(
             null
         }
     }
+
+    /**
+     * One encrypted 1:1 dispatch: direct text first when
+     * eligible (see [directTextEligible]), else the encrypted
+     * SMS fragments — exactly one of the two carries it.
+     */
+    @Suppress("LongParameterList")
+    private suspend fun dispatchEncrypted(
+        localId: Long,
+        address: String,
+        finalBody: String,
+        wireBytes: ByteArray?,
+        wireBody: String,
+        wirePayloadType: E2ePayloadType,
+        decision: E2eSendGate.Decision?,
+        e2eMessageId: String?,
+        localMirrorBody: String?,
+        appendSignature: Boolean,
+        echoInGroup: Boolean,
+        now: Long,
+        subId: Int?,
+        deliveryReports: Boolean,
+    ): Outcome<Unit> {
+        // Direct text (Slice 1): an identified 1:1
+        // text to a flags3-bit-1 peer tries the
+        // already-open direct channel first. The
+        // peer acks only after its durable insert,
+        // so an acked text spends no SMS and lands
+        // DELIVERED; anything else (not connected,
+        // direct off, client mode, blocked, no ack
+        // from an older build) falls through to the
+        // encrypted SMS fragments below exactly
+        // once, and the envelope UUID dedupes a
+        // late direct copy against them. Never a
+        // reaction (no UUID, no bubble), never a
+        // legacy envelope (no UUID to dedupe on),
+        // never the safety/emergency sends
+        // (`appendSignature` false — they must not
+        // wait out an ack timeout), never a group.
+        val directAcked = directTextEligible(
+            decision = decision,
+            e2eMessageId = e2eMessageId,
+            payloadType = wirePayloadType,
+            localMirrorBody = localMirrorBody,
+            appendSignature = appendSignature,
+            echoInGroup = echoInGroup,
+        ) && e2eGate.sendDirectText(
+            localMessageId = localId,
+            address = address,
+            plainBody = finalBody,
+            envelope = wireBytes ?: wireBody.toByteArray(Charsets.UTF_8),
+            isReply = wirePayloadType == E2ePayloadType.TEXT_REPLY,
+            date = now,
+            subId = subId,
+        )
+        return if (directAcked) {
+            Outcome.Success(Unit)
+        } else if (wireBytes != null) {
+            e2eGate.sendEncryptedBytes(
+                localMessageId = localId,
+                address = address,
+                body = wireBytes,
+                date = now,
+                subId = subId,
+                requestDeliveryReport = deliveryReports,
+                payloadType = wirePayloadType,
+            )
+        } else {
+            e2eGate.sendEncrypted(
+                localMessageId = localId,
+                address = address,
+                body = wireBody,
+                date = now,
+                subId = subId,
+                requestDeliveryReport = deliveryReports,
+                payloadType = wirePayloadType,
+            )
+        }
+    }
+
+    /**
+     * Direct text (Slice 1) eligibility, before the gate's
+     * own live checks (connected, direct on, client mode,
+     * blocked): an ENCRYPTED decision whose peer declared
+     * flags3 bit 1, an identified envelope (the UUID is the
+     * exactly-once dedupe key), an ordinary text or reply
+     * payload, and an ordinary send — no reaction sentinel,
+     * no safety/emergency send, no group echo.
+     */
+    private fun directTextEligible(
+        decision: E2eSendGate.Decision?,
+        e2eMessageId: String?,
+        payloadType: E2ePayloadType,
+        localMirrorBody: String?,
+        appendSignature: Boolean,
+        echoInGroup: Boolean,
+    ): Boolean =
+        (decision as? E2eSendGate.Decision.Encrypted)?.directTextCapable == true &&
+            e2eMessageId != null &&
+            (
+                payloadType == E2ePayloadType.IDENTIFIED_TEXT ||
+                    payloadType == E2ePayloadType.TEXT_REPLY
+                ) &&
+            localMirrorBody == null &&
+            appendSignature &&
+            !echoInGroup
 
     /**
      * The wire form of one encrypted text: legacy, or
@@ -929,6 +1050,7 @@ class SendSmsUseCase @Inject constructor(
         date: Long,
         subId: Int?,
         requestDeliveryReport: Boolean,
+        plainBody: String? = null,
     ): Outcome<Unit> {
         val dispatched = ArrayList<String>(fragments.size)
         for ((index, fragment) in fragments.withIndex()) {
@@ -947,7 +1069,26 @@ class SendSmsUseCase @Inject constructor(
             }
             dispatched += fragment
         }
-        sentSmsRecorder.insertSentSmsBatch(destination, dispatched, date, subId)
+        // Plaintext system storage (2026-12-29): one readable
+        // sent-box row per member instead of fragment rows;
+        // the import's group-echo dedupe already skips these
+        // beside the echo. OFF keeps fragments.
+        val plaintext = plainBody?.takeIf { it.isNotBlank() }
+        if (plaintext != null) {
+            sentSmsRecorder.insertSentSms(
+                address = destination,
+                body = plaintext,
+                date = date,
+                subId = subId,
+            )
+        } else {
+            sentSmsRecorder.insertSentSmsBatch(
+                destination,
+                dispatched,
+                date,
+                subId,
+            )
+        }
         return Outcome.Success(Unit)
     }
 

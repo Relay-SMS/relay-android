@@ -37,8 +37,11 @@ import javax.inject.Singleton
 
 /**
  * 1:1 direct extras over a WebRTC data channel: typing,
- * presence, and read packets only. Messages and media never
- * enter this class.
+ * presence, and read packets, plus edit/delete mutations
+ * and (Slice 1) 1:1 encrypted texts riding a channel that
+ * is already open. Media never enters this class, and a
+ * text never starts a connection — not connected means the
+ * encrypted SMS path, exactly as before.
  *
  * Signaling rides the existing pairwise Olm session as an
  * encrypted payload, so SDP/ICE data (which contains IP
@@ -82,6 +85,13 @@ class DirectExtrasManager @Inject constructor(
         val directEnabled: Boolean = true,
         val smsFallbackEnabled: Boolean = false,
         val clientMode: Boolean = false,
+        // Direct-state sync (2026-12-29): this snapshot came
+        // from the hub phone's `direct_state` frame, not this
+        // device's own manager — a linked tablet renders the
+        // hub's state (composer placeholder, Details row,
+        // Retry through the hub) even though clientMode is
+        // true. Only the client direct-state store sets it.
+        val hubSynced: Boolean = false,
         val carrierSafeMode: Boolean = false,
         val lastRoute: DirectExtrasPolicy.Route? = null,
         val lastEvent: String = "No direct attempt yet",
@@ -201,10 +211,20 @@ class DirectExtrasManager @Inject constructor(
         var lastIceDisconnectedMs: Long = 0L
         var lastBackoffLogAtMs: Long = 0L
         var lastBackoffLogKey: String? = null
+
+        // Expanded-candidate retry (Kristin, 2026-12-29):
+        // candidates the last signal omitted, whether that
+        // signal was already expanded, and when a capped
+        // setup failure armed the one expanded retry.
+        var lastSignalOmittedCandidates: Int = 0
+        var lastSignalExpanded: Boolean = false
+        var expandedRetryArmedAtMs: Long = 0L
     }
 
     internal val lock = Any()
     internal val pendingMutationAcks =
+        mutableMapOf<Long, CompletableDeferred<Boolean>>()
+    internal val pendingTextAcks =
         mutableMapOf<Long, CompletableDeferred<Boolean>>()
     internal val peerStates = mutableMapOf<String, PeerState>()
 
@@ -508,6 +528,91 @@ class DirectExtrasManager @Inject constructor(
     }
 
     /**
+     * Sends one identified 1:1 text envelope over the live
+     * direct channel and waits for the peer's ack. `true`
+     * only when the peer acked its durable insert, so the
+     * caller can skip SMS entirely and mark the row
+     * DELIVERED; `false` (peer never declared flags3 bit 1,
+     * direct off, client mode, blocked, not connected, ICE
+     * interrupted, send refused, or no ack inside
+     * [DirectExtrasPolicy.TEXT_ACK_TIMEOUT_MS] — an older
+     * direct build drops the unknown type and never acks)
+     * means the caller falls back to the encrypted SMS
+     * fragments exactly once. The envelope UUID dedupes a
+     * late direct copy against that fallback, so the text
+     * lands exactly once either way. Never starts a
+     * connection, and carrier-safe mode does not block
+     * riding a channel that is already open (it spends no
+     * SMS) — it only stops new setup, which this never does.
+     * The SMS fallback extras toggle does not apply: a user
+     * message always falls back to SMS, never pauses.
+     */
+    @Suppress("ReturnCount")
+    suspend fun sendTextDirect(
+        address: String,
+        isReply: Boolean,
+        envelope: ByteArray,
+        sentAtMs: Long,
+    ): Boolean {
+        val canonical = address.canonicalPhone()
+        if (canonical.isEmpty()) return false
+        val appSettings = settings.state.value
+        if (!appSettings.encryption.directExtras ||
+            appSettings.mode == DeviceMode.CLIENT
+        ) {
+            return false
+        }
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            return false
+        }
+        val capable = runCatching {
+            peers.laterCapabilityFlags(canonical).directTextCapable
+        }.getOrDefault(false)
+        if (!capable) return false
+        val channel = synchronized(lock) {
+            val peer = peerStates[canonical] ?: return false
+            if (peer.state != DirectExtrasPolicy.ConnectionState.CONNECTED ||
+                peer.iceDisconnectedAtMs > 0L
+            ) {
+                return false
+            }
+            peer.channel
+        } ?: return false
+        val opId = random.nextLong()
+        val ack = CompletableDeferred<Boolean>()
+        synchronized(lock) { pendingTextAcks[opId] = ack }
+        val packet = runCatching {
+            DirectTextCodec.encodeText(
+                opId,
+                sentAtMs,
+                if (isReply) DirectTextCodec.Kind.REPLY else DirectTextCodec.Kind.IDENTIFIED,
+                envelope,
+            )
+        }.getOrNull()
+        if (packet == null || !sendOnChannel(channel, packet)) {
+            synchronized(lock) { pendingTextAcks.remove(opId) }
+            return false
+        }
+        stampOutboundPacket(canonical)
+        touchIdle(canonical)
+        val acked = kotlinx.coroutines.withTimeoutOrNull(
+            DirectExtrasPolicy.TEXT_ACK_TIMEOUT_MS,
+        ) { ack.await() } == true
+        synchronized(lock) { pendingTextAcks.remove(opId) }
+        if (acked) {
+            smsCounter?.recordDirectTextCarried()
+            noteEvent(canonical, "Text carried directly, peer acked")
+        } else {
+            noteEvent(
+                canonical,
+                "Direct text not acked; falling back to SMS once",
+                error = true,
+            )
+        }
+        return acked
+    }
+
+    /**
      * Manual retry from Details: bypasses only the automatic
      * 30-minute failure cooldown so network combinations can
      * be tried deliberately (both Wi-Fi, both mobile data,
@@ -654,6 +759,25 @@ class DirectExtrasManager @Inject constructor(
             )
             return
         }
+        // Expanded answer only when our last capped
+        // answer omitted candidates and failed inside
+        // the arm window; the arm is consumed here so an
+        // expanded failure cannot re-arm itself. Answer
+        // spacing above already bounded this attempt.
+        val expandedAnswer = synchronized(lock) {
+            val peer = peerStates.getOrPut(canonical) { PeerState() }
+            val due = DirectExtrasPolicy.expandedRetryDue(
+                armedAtMs = peer.expandedRetryArmedAtMs,
+                lastOmittedCandidates = peer.lastSignalOmittedCandidates,
+                lastWasExpanded = peer.lastSignalExpanded,
+                manual = false,
+                nowMs = System.currentTimeMillis(),
+            )
+            if (due) peer.expandedRetryArmedAtMs = 0L
+            peer.lastSignalOmittedCandidates = 0
+            peer.lastSignalExpanded = false
+            due
+        }
         val connection = createConnection(canonical) ?: run {
             markFailure(canonical, "factory unavailable")
             return
@@ -702,6 +826,7 @@ class DirectExtrasManager @Inject constructor(
                 DirectSignalCodec.Kind.ANSWER,
                 signal.sessionId,
                 it,
+                expanded = expandedAnswer,
             )
         }
         if (answerSignal == null) {
@@ -710,6 +835,16 @@ class DirectExtrasManager @Inject constructor(
         }
         updateDiagnostics(canonical) {
             it.localCandidatesSent = signalCandidateSummary(answerSignal)
+            it.lastSignalOmittedCandidates = answerSignal.omittedCandidates
+            it.lastSignalExpanded = expandedAnswer
+        }
+        if (expandedAnswer) {
+            recorder.recordEvent(
+                "direct-expanded-retry",
+                "kind=answer candidatesSent=${answerSignal.candidates.size}" +
+                    " omitted=${answerSignal.omittedCandidates}" +
+                    diagnosticSummary(canonical),
+            )
         }
         val payload = DirectSignalCodec.encode(answerSignal)
         synchronized(lock) {
@@ -798,6 +933,7 @@ class DirectExtrasManager @Inject constructor(
             // cooldown; only a later pre-connect failure
             // starts a new one.
             peer.lastFailureAtMs = 0L
+            peer.expandedRetryArmedAtMs = 0L
             peer.timeoutJob?.cancel()
             listOfNotNull(peer.latestPresence, peer.latestRead)
         }

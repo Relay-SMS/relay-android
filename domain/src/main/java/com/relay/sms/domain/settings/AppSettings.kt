@@ -494,11 +494,13 @@ data class SendingSettings(
     val defaultRegionIso: String? = null,
 ) {
     /**
-     * HD actually available: the user's HD preference only.
-     * Carrier-safe deliberately does not subtract from it.
+     * HD actually available (Kristin 2026-12-29, reversing
+     * 2026-12-15): Carrier-safe pauses HD sends along with
+     * Relay extras during a carrier cooldown. Normal SMS/MMS
+     * texts are untouched — only the chunked-HD path gates.
      */
     val effectiveChunkedHdSending: Boolean
-        get() = chunkedHdSending
+        get() = chunkedHdSending && !carrierSafeMode
 }
 
 enum class MmsImageQuality { HIGH, BALANCED, ECONOMY }
@@ -744,9 +746,11 @@ data class EncryptionSettings(
      * of SMS when both phones support it. The connection is
      * direct, so the contact can see the IP address it comes
      * from — with a VPN, the VPN's exit address. OFF means
-     * never connect directly for extras. Toggled in Settings
+     * never connect directly. Toggled in Settings
      * → Sending → Relay only, next to typing/presence/read.
-     * Messages themselves are unaffected either way.
+     * A 1:1 encrypted text may also ride an already-open
+     * connection (Slice 1, ack or encrypted-SMS fallback);
+     * media and group messages are unaffected either way.
      */
     val directExtras: Boolean = true,
     /**
@@ -757,9 +761,25 @@ data class EncryptionSettings(
      * restores the historical behaviour — extras go by SMS
      * and each one consumes text segments. Toggled in
      * Settings → Sending → Relay only, below [directExtras].
-     * User messages are never skipped either way.
+     * User messages are never skipped either way: a 1:1
+     * text that cannot travel directly always falls back to
+     * encrypted SMS, whatever this toggle says.
      */
     val smsFallbackExtras: Boolean = false,
+    /**
+     * Plaintext system storage (Kristin, 2026-12-29), ON by
+     * default: encrypted texts also leave a readable copy in
+     * Android's SMS storage, so switching to another SMS app
+     * keeps the conversation readable instead of encoded
+     * fragments. The text still travels encrypted; the copy
+     * on the phone is readable by the default SMS app. OFF
+     * keeps only the encoded fragments in system storage.
+     * Vault conversations never get a readable copy either
+     * way: move-in scrubs them, move-out restores them only
+     * when this is ON. Toggled in Settings → Sending →
+     * Relay only.
+     */
+    val plaintextSystemStorage: Boolean = true,
 )
 
 enum class LockMode { OFF, PIN, PATTERN, BIOMETRIC }

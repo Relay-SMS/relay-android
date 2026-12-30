@@ -447,6 +447,7 @@ class E2eHandshakeHandlerSessionTest {
                     slimTransferCapable = true,
                     disappearingCapable = true,
                     webrtcExtrasCapable = true,
+                    directTextCapable = true,
                 ),
                 announceBackRequested = false,
                 channel = HandshakeChannel.DATA_SMS,
@@ -486,6 +487,7 @@ class E2eHandshakeHandlerSessionTest {
                     slimTransferCapable = true,
                     disappearingCapable = true,
                     webrtcExtrasCapable = true,
+                    directTextCapable = true,
                 ),
                 announceBackRequested = false,
                 channel = HandshakeChannel.TEXT_SMS,
@@ -505,6 +507,29 @@ class E2eHandshakeHandlerSessionTest {
         // on it: the channel is proven for our declaration.
         assertThat(harness.peerDao.peers[HANDLER_BOB]!!.handshakeChannel).isEqualTo("DATA_SMS")
         coVerify { harness.mediaCapability.announceNow(HANDLER_BOB, null, HANDLER_NOW) }
+    }
+
+    @Test
+    fun `a same-identity bundle after deactivation does not re-declare capability`() = runTest {
+        val harness = E2eHandshakeHandlerHarness()
+        // Deactivated peer (plain SMS flipped the state to
+        // UNKNOWN): stored identity keys and announced flags
+        // survive the teardown, so the peer already holds our
+        // declaration (Kristin, 2026-12-29 reconnect cost).
+        val bobKeys = harness.bobCrypto.identityKeys()
+        harness.peerDao.peers[HANDLER_BOB] = E2ePeerEntity(
+            address = HANDLER_BOB,
+            state = E2ePeerState.UNKNOWN,
+            theirCurveKey = Base64.getEncoder().encodeToString(bobKeys.curve25519),
+            theirEdKey = Base64.getEncoder().encodeToString(bobKeys.ed25519),
+            updatedAt = HANDLER_NOW,
+        )
+
+        harness.handler.handleDataSms(HANDLER_BOB, harness.bundleFrom(harness.bobCrypto), null, HANDLER_NOW)
+
+        coVerify { harness.mediaCapability.announceIfNeeded(HANDLER_BOB, null, HANDLER_NOW) }
+        coVerify(exactly = 0) { harness.mediaCapability.announceNow(any(), any(), any()) }
+        assertThat(harness.peerDao.peers[HANDLER_BOB]!!.state).isEqualTo(E2ePeerState.ENCRYPTED)
     }
 
     @Test

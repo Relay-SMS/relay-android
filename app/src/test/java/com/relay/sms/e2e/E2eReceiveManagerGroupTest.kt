@@ -123,7 +123,9 @@ class E2eReceiveManagerGroupTest {
         )
 
         init {
-            coEvery { mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any()) } returns MSG_ID
+            coEvery {
+                mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
+            } returns ConversationMirror.IncomingInsert(MSG_ID, duplicate = false)
             coEvery {
                 mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
             } returns MSG_ID
@@ -251,7 +253,7 @@ class E2eReceiveManagerGroupTest {
         // Never the 1:1 insert: a group message has no 1:1
         // conversation to fall back to.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -273,7 +275,7 @@ class E2eReceiveManagerGroupTest {
             harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
     }
@@ -387,7 +389,7 @@ class E2eReceiveManagerGroupTest {
             )
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -536,7 +538,7 @@ class E2eReceiveManagerGroupTest {
             harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
     }
@@ -645,7 +647,7 @@ class E2eReceiveManagerGroupTest {
         }
         // Silent, like a media key: no message, no notification.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
     }
@@ -669,7 +671,7 @@ class E2eReceiveManagerGroupTest {
             )
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 

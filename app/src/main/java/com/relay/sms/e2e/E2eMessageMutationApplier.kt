@@ -7,7 +7,10 @@
 
 package com.relay.sms.e2e
 
+import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
+import android.provider.Telephony
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
@@ -584,6 +587,10 @@ class E2eMessageMutationApplier @Inject constructor(
     ): Boolean {
         val changed = messageDao.applyE2eEdit(row.id, body, editedAt, revision)
         if (changed == 0) return false
+        // Plaintext system storage: the readable provider
+        // copy follows the edit. A fragment row (storage
+        // off) is left encoded, exactly as it was.
+        updateProviderCopy(row, body)
         // Replies quoting this row show the edited excerpt, the
         // list preview follows the new body, and a posted
         // notification never keeps showing the old text.
@@ -595,6 +602,45 @@ class E2eMessageMutationApplier @Inject constructor(
         messageDao.refreshConversationPreview(row.conversationId)
         notifications.cancelForMessage(row.conversationId, row.id)
         return true
+    }
+
+    private suspend fun updateProviderCopy(row: MessageEntity, body: String) {
+        val uri = row.telephonyUri?.takeIf { it.isNotBlank() } ?: return
+        val resolver = context?.contentResolver ?: return
+        // Vault suppression: a readable copy must not exist
+        // (or be refreshed) for a Vault conversation. A
+        // stray one the move-in scrub missed is deleted
+        // here instead of edited.
+        val inVault = runCatching {
+            conversationDao.findById(row.conversationId)?.inVault
+        }.getOrNull() != false
+        runCatching {
+            val current = resolver.query(
+                Uri.parse(uri),
+                arrayOf(Telephony.Sms.BODY),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+            if (current != null && !current.startsWith("RLY1:")) {
+                if (inVault) {
+                    if (resolver.delete(Uri.parse(uri), null, null) > 0) {
+                        messageDao.setTelephonyUri(row.id, null)
+                    }
+                } else {
+                    resolver.update(
+                        Uri.parse(uri),
+                        ContentValues().apply {
+                            put(Telephony.Sms.BODY, body)
+                        },
+                        null,
+                        null,
+                    )
+                }
+            }
+        }.onFailure { Timber.w(it, "E2E: provider copy edit failed") }
     }
 
     /**
