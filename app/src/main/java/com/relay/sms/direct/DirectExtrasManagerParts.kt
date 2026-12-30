@@ -117,6 +117,12 @@ internal fun DirectExtrasManager.beginAttemptDiagnostics(canonical: String) {
             it.selectedPair = null
             it.lastIceError = null
             it.lastIceErrorAtMs = 0L
+            it.lastPingSentAtMs = 0L
+            it.lastPongAtMs = 0L
+            it.pingsSent = 0
+            it.pongsReceived = 0
+            it.lastPresenceHeartbeatAtMs = 0L
+            it.presenceHeartbeatsSent = 0
             it.lastError = null
             it.lastErrorAtMs = 0L
         }
@@ -320,7 +326,11 @@ internal fun DirectExtrasManager.diagnosticSummary(canonical: String): String {
         " expandedRetryArmed=${peer.expandedRetryArmedAtMs > 0L}" +
         " nextAutomaticRetryInSec=$retryInSec" +
         " lastPacketAgeSec=${age(peer.lastPacketAtMs)}" +
-        " lastOutboundAgeSec=${age(peer.lastOutboundPacketAtMs)}"
+        " lastOutboundAgeSec=${age(peer.lastOutboundPacketAtMs)}" +
+        " presenceHeartbeats=${peer.presenceHeartbeatsSent}" +
+        " keepalivePings=${peer.pingsSent}" +
+        " keepalivePongs=${peer.pongsReceived}" +
+        " lastPongAgeSec=${age(peer.lastPongAtMs)}"
 }
 
 internal fun DirectExtrasManager.observer(canonical: String): PeerConnection.Observer =
@@ -549,11 +559,62 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                 val data = buffer?.data ?: return
                 val bytes = ByteArray(data.remaining()).also { data.get(it) }
                 if (!DirectExtrasPolicy.isDirectPacket(bytes)) return
+                // Keepalive first, and deliberately apart
+                // from real traffic: ping/pong must not
+                // reset the idle teardown (two phones
+                // pinging each other would keep a dead
+                // thread's connection alive forever) and
+                // must not stamp the real-packet age the
+                // advanced log reads for silence.
+                val pingSeq = DirectKeepaliveCodec.decodePing(bytes)
+                if (pingSeq != null) {
+                    val replyChannel = synchronized(lock) {
+                        peerStates[canonical]?.channel
+                    }
+                    if (replyChannel != null) {
+                        sendOnChannel(
+                            replyChannel,
+                            DirectKeepaliveCodec.encodePong(pingSeq),
+                        )
+                    }
+                    return
+                }
+                if (DirectKeepaliveCodec.decodePong(bytes) != null) {
+                    synchronized(lock) {
+                        peerStates[canonical]?.also {
+                            it.lastPongAtMs = System.currentTimeMillis()
+                            it.pongsReceived++
+                        }
+                    }
+                    return
+                }
+                // A presence heartbeat repeat refreshes the
+                // peer's presence expiry through the handler
+                // below, but must not reset idle teardown:
+                // two phones left open in a thread would
+                // otherwise keep the connection (and both
+                // radios) alive indefinitely. A changed
+                // presence packet is real activity and
+                // touches idle like any other packet.
+                val heartbeatRepeat = synchronized(lock) {
+                    val peer = peerStates[canonical]
+                    val repeat = peer != null &&
+                        DirectHeartbeatPolicy.isPresenceHeartbeatRepeat(
+                            peer.lastInboundPresence,
+                            bytes,
+                        )
+                    if (bytes.size >= 6 &&
+                        bytes[5] == 0x06.toByte()
+                    ) {
+                        peer?.lastInboundPresence = bytes.copyOf()
+                    }
+                    repeat
+                }
                 synchronized(lock) {
                     peerStates[canonical]?.lastPacketAtMs =
                         System.currentTimeMillis()
                 }
-                touchIdle(canonical)
+                if (!heartbeatRepeat) touchIdle(canonical)
                 val mutation = DirectMutationCodec.decodeMutation(bytes)
                 val ackOpId = DirectMutationCodec.decodeAck(bytes)
                 val directText = DirectTextCodec.decodeText(bytes)
@@ -1338,6 +1399,8 @@ internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, fa
         peer.timeoutJob?.cancel()
         peer.idleJob?.cancel()
         peer.recoveryJob?.cancel()
+        peer.keepaliveJob?.cancel()
+        peer.keepaliveJob = null
         peer.iceDisconnectedAtMs = 0L
         peer.state = if (isFailure) {
             peer.lastFailureAtMs = System.currentTimeMillis()

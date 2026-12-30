@@ -390,6 +390,91 @@ class DirectExtrasPolicyTest {
     }
 
     @Test
+    fun `presence heartbeat is due only while viewing`() {
+        val beat = DirectExtrasPolicy.PRESENCE_HEARTBEAT_MS
+        val now = 1_000_000L
+        // Viewing, cadence reached: due.
+        assertTrue(
+            DirectHeartbeatPolicy.presenceHeartbeatDue(now, true, now - beat),
+        )
+        // Viewing, inside the cadence: not due.
+        assertFalse(
+            DirectHeartbeatPolicy.presenceHeartbeatDue(now, true, now - 1_000L),
+        )
+        // Away never heartbeats, however long the silence:
+        // SMS presence stays no-heartbeat and the direct
+        // heartbeat must not leak presence after leaving.
+        assertFalse(
+            DirectHeartbeatPolicy.presenceHeartbeatDue(now, false, now - 10 * beat),
+        )
+        // No baseline (never connected): not due.
+        assertFalse(DirectHeartbeatPolicy.presenceHeartbeatDue(now, true, 0L))
+    }
+
+    @Test
+    fun `keepalive ping is due only after outbound silence`() {
+        val quiet = DirectExtrasPolicy.KEEPALIVE_QUIET_MS
+        val now = 1_000_000L
+        // Real outbound traffic just went out: no ping.
+        assertFalse(
+            DirectHeartbeatPolicy.keepalivePingDue(now, now - 1_000L, 0L),
+        )
+        // Outbound quiet for a full window: due, even if
+        // inbound presence heartbeats are arriving (the
+        // one-sided viewing case needs traffic back).
+        assertTrue(
+            DirectHeartbeatPolicy.keepalivePingDue(now, now - quiet, 0L),
+        )
+        // Pinged inside the window: never a burst, even
+        // when the peer never pongs.
+        assertFalse(
+            DirectHeartbeatPolicy.keepalivePingDue(
+                now,
+                now - 3 * quiet,
+                now - 1_000L,
+            ),
+        )
+        // Still quiet a window after the last ping: due
+        // again, once per window.
+        assertTrue(
+            DirectHeartbeatPolicy.keepalivePingDue(
+                now,
+                now - 3 * quiet,
+                now - quiet,
+            ),
+        )
+        // No outbound baseline (never connected): not due.
+        assertFalse(DirectHeartbeatPolicy.keepalivePingDue(now, 0L, 0L))
+    }
+
+    @Test
+    fun `presence heartbeat repeat is identical presence bytes`() {
+        val viewing = byteArrayOf(0x52, 0x4C, 0x59, 0x48, 2, 0x06, 1)
+        val away = byteArrayOf(0x52, 0x4C, 0x59, 0x48, 2, 0x06, 0)
+        val typing = byteArrayOf(0x52, 0x4C, 0x59, 0x48, 1, 0x04, 1)
+        // Identical presence again: heartbeat repeat, so
+        // idle teardown is not reset by it.
+        assertTrue(
+            DirectHeartbeatPolicy.isPresenceHeartbeatRepeat(
+                viewing,
+                viewing.copyOf(),
+            ),
+        )
+        // State change is real activity, not a repeat.
+        assertFalse(
+            DirectHeartbeatPolicy.isPresenceHeartbeatRepeat(viewing, away),
+        )
+        // First presence ever is not a repeat.
+        assertFalse(
+            DirectHeartbeatPolicy.isPresenceHeartbeatRepeat(null, viewing),
+        )
+        // Non-presence packets never read as repeats.
+        assertFalse(
+            DirectHeartbeatPolicy.isPresenceHeartbeatRepeat(typing, typing),
+        )
+    }
+
+    @Test
     fun `signal resend is once and only while connecting`() {
         val connecting = DirectExtrasPolicy.ConnectionState.CONNECTING
         assertTrue(

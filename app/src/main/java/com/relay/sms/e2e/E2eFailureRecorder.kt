@@ -65,11 +65,13 @@ import javax.inject.Singleton
  * messages, loader messages, Keystore/Room errors, and code
  * locations from the stack trace) — the same content the crash
  * reports already carry — or a fixed event message. Event
- * messages DO carry the sender's address (a phone number already
- * in the user's threads) where the event is per-sender: without
- * it, a log full of "a probe arrived" cannot say from whom,
- * which is the whole question when a third phone cannot complete
- * a handshake. Never a key, a payload byte, or message content.
+ * messages may name the sender's address where the event is
+ * per-sender, but the formatter strips phone numbers from
+ * every diagnostic entry before it is written
+ * ([CrashReportFormatter.stripNumbers], Kristin
+ * 2026-12-29): the log is what a user pastes to support,
+ * so a contact's number must not ride along. Never a key,
+ * a payload byte, or message content.
  *
  * Dedupe: one record per distinct root cause per process. The
  * provider's failure and the ViewModel's failure are often the
@@ -150,7 +152,8 @@ class E2eFailureRecorder @Inject constructor(
      * Success events have no Throwable, so the entry is built
      * from a synthetic marker carrying only the fixed [message]
      * — no keys, no payload bytes, no message content (the
-     * sender's address may appear, see the class KDoc) — through
+     * sender's address is stripped by the formatter, see
+     * the class KDoc) — through
      * the same [CrashReportFormatter.formatDiagnostic] path, with
      * the tag as the list title (the detail text carries the tag
      * line, the marker message, and the call path). Skips the write
@@ -205,8 +208,9 @@ class E2eFailureRecorder @Inject constructor(
 /**
  * Marker throwable for success-event diagnostics: carries only
  * a fixed message — never keys, payload bytes, or message
- * content (the sender's address may appear, see the
- * [E2eFailureRecorder] KDoc). The formatter prints its class +
+ * content (the sender's address is stripped by the
+ * formatter, see the [E2eFailureRecorder] KDoc). The
+ * formatter prints its class +
  * message + the call path, which is the diagnostic payload for
  * an event entry.
  */

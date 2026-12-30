@@ -118,16 +118,67 @@ object CrashReportFormatter {
      * the caller's [tag] and the exception class, then the full
      * stack trace with its causes — the chain is the diagnostic
      * payload, so the wrapper and the failure it wraps both show.
+     *
+     * Phone numbers are stripped from the whole entry
+     * ([stripNumbers]): diagnostic messages historically
+     * named the peer address ("sent to …", "received from
+     * …"), and the log is exactly what a user pastes to
+     * support or shares in a screenshot, so a contact's
+     * number must not ride along (Kristin, 2026-12-29).
+     * Sanitizing here, at the one formatter every
+     * diagnostic writer shares, covers future writers too.
+     * Entries already on a device keep their old text;
+     * only new entries are stripped.
      */
     fun formatDiagnostic(tag: String, timestampMillis: Long, throwable: Throwable): String {
-        return buildString {
-            appendLine("Relay diagnostic — $tag")
-            appendLine("Date: ${formatDate(timestampMillis)}")
-            appendLine("Exception: ${throwable.javaClass.name}")
-            appendLine()
-            append(stackTrace(throwable))
-        }
+        return stripNumbers(
+            buildString {
+                appendLine("Relay diagnostic — $tag")
+                appendLine("Date: ${formatDate(timestampMillis)}")
+                appendLine("Exception: ${throwable.javaClass.name}")
+                appendLine()
+                append(stackTrace(throwable))
+            },
+        )
     }
+
+    // Phone-number shapes, most specific first. Each is
+    // anchored so diagnostic numbers that are not phone
+    // numbers survive: ages (lastPacketAgeSec=22899),
+    // counts (chars=160), codes (code 701), and the ISO
+    // date header (2026-12-30T04:43:05.923Z) match none
+    // of these.
+    private val INTERNATIONAL_NUMBER =
+        Regex("""\+\d[\d\s().-]{6,}\d""")
+    private val PARENTHESIZED_NUMBER =
+        Regex("""\(\d{3}\)\s?\d{3}[-.\s]\d{4}\b""")
+    private val SEPARATED_NUMBER =
+        Regex("""\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b""")
+    private val BARE_LONG_NUMBER = Regex("""\b\d{10,15}\b""")
+
+    // Short codes and other 5-9 digit addresses only in
+    // address position ("from 69525", "sent to 69525",
+    // "refused for 69525"), so a bare age or count of the
+    // same length elsewhere is never stripped.
+    private val ADDRESSED_SHORT_NUMBER =
+        Regex("""\b(from|to|for) \+?\d{5,9}\b""")
+
+    private val IPV4_ADDRESS =
+        Regex("""\b\d{1,3}(?:\.\d{1,3}){3}\b""")
+
+    /**
+     * Replaces phone numbers (and IPv4 addresses, which
+     * identify a network the same way) with `[number]` /
+     * `[address]`. Pure and total: safe on any diagnostic
+     * text, including stack traces.
+     */
+    fun stripNumbers(text: String): String = text
+        .replace(INTERNATIONAL_NUMBER, "[number]")
+        .replace(PARENTHESIZED_NUMBER, "[number]")
+        .replace(SEPARATED_NUMBER, "[number]")
+        .replace(BARE_LONG_NUMBER, "[number]")
+        .replace(ADDRESSED_SHORT_NUMBER, "$1 [number]")
+        .replace(IPV4_ADDRESS, "[address]")
 
     /** What `Throwable.printStackTrace` writes, causes included. */
     private fun stackTrace(throwable: Throwable): String =

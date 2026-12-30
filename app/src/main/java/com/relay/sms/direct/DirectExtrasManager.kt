@@ -154,6 +154,7 @@ class DirectExtrasManager @Inject constructor(
         var timeoutJob: Job? = null
         var idleJob: Job? = null
         var recoveryJob: Job? = null
+        var keepaliveJob: Job? = null
         var iceDisconnectedAtMs: Long = 0L
         var gathering: CompletableDeferred<Unit>? = null
 
@@ -196,6 +197,20 @@ class DirectExtrasManager @Inject constructor(
         // "peer went silent" from "we stopped sending".
         var lastPacketAtMs: Long = 0L
         var lastOutboundPacketAtMs: Long = 0L
+
+        // Keepalive accounting, kept apart from the real
+        // packet stamps above so the advanced log can tell
+        // "path alive, peer quiet" (pongs flowing) from
+        // "path dead" (pings sent, no pong) instead of the
+        // ping traffic masking the silence it probes.
+        var keepaliveSeq: Long = 0L
+        var lastPingSentAtMs: Long = 0L
+        var lastPongAtMs: Long = 0L
+        var pingsSent: Int = 0
+        var pongsReceived: Int = 0
+        var lastPresenceHeartbeatAtMs: Long = 0L
+        var presenceHeartbeatsSent: Int = 0
+        var lastInboundPresence: ByteArray? = null
 
         // Advanced-log diagnosis of ~30s consent loss
         // (Kristin, 2026-12-29): network/app state at
@@ -957,9 +972,10 @@ class DirectExtrasManager @Inject constructor(
             }
         }
         touchIdle(canonical)
+        armKeepalive(canonical)
     }
 
-    private fun sendOnChannel(channel: DataChannel, packet: ByteArray): Boolean =
+    internal fun sendOnChannel(channel: DataChannel, packet: ByteArray): Boolean =
         runCatching {
             channel.state() == DataChannel.State.OPEN &&
                 channel.send(DataChannel.Buffer(ByteBuffer.wrap(packet), true))

@@ -317,6 +317,11 @@ class E2eProbeManagerTest {
         // The gate is before account creation: a disabled feature
         // creates no identity.
         assertThat(harness.accountDao.stored).isNull()
+        // Discovery off is the user's own setting working as
+        // chosen: no diagnostic entry at all (Kristin,
+        // 2026-12-29 — every thread open/send logged one).
+        verify(exactly = 0) { harness.recorder.recordEvent(any(), any()) }
+        verify(exactly = 0) { harness.recorder.record(any(), any()) }
     }
 
     @Test

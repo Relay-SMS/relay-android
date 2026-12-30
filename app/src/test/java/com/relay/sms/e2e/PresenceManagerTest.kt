@@ -86,6 +86,31 @@ class PresenceManagerTest {
     }
 
     @Test
+    fun `direct heartbeat VIEWING persists at most once a minute`() = runTest {
+        val store = FakePresenceLastSeenStore()
+        val manager = PresenceManager(this, store, null)
+
+        // Heartbeats every 10s while the peer views over
+        // direct: in-memory last-seen tracks every beat,
+        // the persisted copy writes once.
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 100_000L)
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 110_000L)
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 120_000L)
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(120_000L)
+        assertThat(store.recorded).containsExactly(conversationId to 100_000L)
+
+        // A minute after the last persist, the next beat
+        // writes again; STOP always writes.
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 160_000L)
+        manager.onPresenceReceived(conversationId, viewing = false, nowMs = 165_000L)
+        assertThat(store.recorded).containsExactly(
+            conversationId to 100_000L,
+            conversationId to 160_000L,
+            conversationId to 165_000L,
+        ).inOrder()
+    }
+
+    @Test
     fun `STOP clears the active mark but keeps the timestamp`() = runTest {
         val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)

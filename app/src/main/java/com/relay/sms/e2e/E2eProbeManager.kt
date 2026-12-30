@@ -1042,7 +1042,15 @@ class E2eProbeManager @Inject constructor(
                 // flooded the error log with dozens of identical
                 // entries per repair pass and buried real
                 // failures. The sent probe is already logged.
-                if (result.reason == ProbeGate.ProbeTooSoon) return
+                // 2026-12-29 — discovery off is the user's own
+                // setting working as chosen (Kristin): every
+                // thread open/send logged a refusal, which is
+                // noise, not diagnosis. Log nothing for it.
+                if (result.reason == ProbeGate.ProbeTooSoon ||
+                    result.reason == ProbeGate.DiscoveryOff
+                ) {
+                    return
+                }
                 val triggerText = trigger?.let { " (trigger=${it.label})" } ?: ""
                 val forAddress = address?.let { " for $it" } ?: ""
                 recorder.recordEvent(

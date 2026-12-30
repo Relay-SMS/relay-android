@@ -13,14 +13,20 @@ package com.relay.sms.e2e
  * so the frame budget, the active window and the last-seen
  * buckets are unit-testable on the JVM.
  *
- * No-heartbeat presence (Kristin, 2026-12-16): a VIEWING frame
- * goes out ONCE when the user opens a thread with an ENCRYPTED
- * (Relay) peer, and a STOP goes out ONCE when the thread is
- * left (navigate away, screen off, other app). No periodic
- * beats — diagnostics showed heartbeat presence alone could
- * run up hundreds of automatic segments. Real activity
- * (sending a message) refreshes VIEWING, coalesced to one per
- * [VIEWING_COALESCE_MS].
+ * No-heartbeat presence over SMS (Kristin, 2026-12-16): a
+ * VIEWING frame goes out ONCE when the user opens a thread
+ * with an ENCRYPTED (Relay) peer, and a STOP goes out ONCE
+ * when the thread is left (navigate away, screen off, other
+ * app). No periodic beats over SMS — diagnostics showed
+ * heartbeat presence alone could run up hundreds of
+ * automatic segments. Real activity (sending a message)
+ * refreshes VIEWING, coalesced to one per
+ * [VIEWING_COALESCE_MS]. The one exception (Kristin,
+ * 2026-12-29): while a direct (WebRTC) channel is already
+ * connected, the viewing packet re-sends over it every
+ * ~10s — no SMS spend, and it may keep the direct path
+ * alive. That loop lives in the direct manager, never
+ * falls back to SMS, and stops with the channel.
  *
  * The receiver counts the peer as "Active now" for
  * [ACTIVE_WINDOW_MS] (10 minutes) after the last VIEWING it

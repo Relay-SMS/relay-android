@@ -216,6 +216,45 @@ object DirectExtrasPolicy {
      */
     const val TEXT_ACK_TIMEOUT_MS: Long = 5_000L
 
+    /**
+     * Keepalive ping cadence (Kristin log, 2026-12-29:
+     * ICE disconnected ~20-27s after connect on a ~26s
+     * cycle, host-to-host over Wi-Fi + VPN). A ping is due
+     * only after this much inbound silence, so it lands
+     * well inside the observed disconnect window without
+     * adding traffic while real packets are flowing. The
+     * check runs at half the quiet window; the worst case
+     * is one tiny packet per quiet window per connected
+     * peer, and only until the idle teardown — ping/pong
+     * never extend it. Battery tradeoff, stated plainly:
+     * up to ~30 extra radio wakes across a five-minute
+     * idle tail, against setup SMS (offer + answer, 2
+     * segments each side) for every reconnect the ping
+     * prevents.
+     */
+    const val KEEPALIVE_QUIET_MS: Long = 10_000L
+
+    /** How often the keepalive loop checks for due pings. */
+    const val KEEPALIVE_CHECK_MS: Long = 5_000L
+
+    /**
+     * Presence heartbeat cadence over direct only (Kristin,
+     * 2026-12-29): while this phone is viewing the thread
+     * and the direct channel is connected, the latest
+     * viewing presence packet re-sends at this cadence.
+     * It costs no SMS — the channel is already open — and
+     * the traffic itself may keep the path (radio, VPN/NAT
+     * mapping) alive through the ~26s disconnect cycle in
+     * her log. It also keeps "Active now" honest past the
+     * receiver's 10-minute expiry for a long stare, which
+     * the no-heartbeat SMS design deliberately gave up.
+     * SMS presence stays no-heartbeat exactly as before:
+     * this loop only ever sends on the open channel, and
+     * when the channel drops the heartbeat stops with it
+     * instead of falling back to SMS.
+     */
+    const val PRESENCE_HEARTBEAT_MS: Long = 10_000L
+
     enum class Route {
         DIRECT,
         SMS_FALLBACK,
@@ -472,6 +511,8 @@ object DirectExtrasPolicy {
             DirectMutationCodec.TYPE_ACK,
             DirectTextCodec.TYPE_TEXT,
             DirectTextCodec.TYPE_TEXT_ACK,
+            DirectKeepaliveCodec.TYPE_PING,
+            DirectKeepaliveCodec.TYPE_PONG,
             -> true
             else -> false
         }

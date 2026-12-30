@@ -136,4 +136,52 @@ class CrashReportFormatterTest {
         assertThat(text).contains("java.lang.RuntimeException: wrapper")
         assertThat(text).contains("Caused by: java.lang.IllegalStateException: root")
     }
+
+    @Test
+    fun `diagnostic entries strip phone numbers in every shape`() {
+        // Fake numbers in the shapes diagnostic writers
+        // have emitted: bare, +1, parenthesized, separated,
+        // and a short code in address position.
+        val text = CrashReportFormatter.formatDiagnostic(
+            "e2e-sms-accepted",
+            1_000L,
+            RuntimeException(
+                "Text SMS accepted by radio to 5551234567 " +
+                    "(kind=WEBRTC_SIGNAL, chars=160). " +
+                    "Capability declaration sent to +15551234567. " +
+                    "Handshake SMS sent to (555) 123-4567. " +
+                    "Automatic probe refused for 555-123-4567: " +
+                    "discovery is off. Probe received from 69525.",
+            ),
+        )
+        assertThat(text).doesNotContain("5551234567")
+        assertThat(text).doesNotContain("+15551234567")
+        assertThat(text).doesNotContain("(555) 123-4567")
+        assertThat(text).doesNotContain("555-123-4567")
+        assertThat(text).doesNotContain("69525")
+        assertThat(text).contains("sent to [number]")
+        assertThat(text).contains("received from [number]")
+        // Non-phone diagnostic numbers survive.
+        assertThat(text).contains("chars=160")
+    }
+
+    @Test
+    fun `stripNumbers keeps ages counts codes and dates`() {
+        val line = "Date: 2026-12-30T04:43:05.923Z " +
+            "processAgeSec=44721 attemptAgeSec=42 " +
+            "iceError=code 701: STUN binding request timed out. " +
+            "lastPacketAgeSec=22899 lifetimeSec=32 " +
+            "iceTransitions=[connected@+10s,disconnected@+32s]"
+        assertThat(CrashReportFormatter.stripNumbers(line))
+            .isEqualTo(line)
+    }
+
+    @Test
+    fun `stripNumbers removes IPv4 addresses`() {
+        assertThat(
+            CrashReportFormatter.stripNumbers(
+                "candidate 192.168.1.40 unreachable",
+            ),
+        ).isEqualTo("candidate [address] unreachable")
+    }
 }

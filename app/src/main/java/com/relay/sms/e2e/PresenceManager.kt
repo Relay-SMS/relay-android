@@ -140,6 +140,17 @@ class PresenceManager @Inject constructor(
     private val expiryJobs = mutableMapOf<Long, Job>()
 
     /**
+     * When each conversation's last-seen was last persisted.
+     * Direct presence heartbeats arrive every ~10s while the
+     * peer views the thread (2026-12-29); persisting every
+     * beat is write amplification for a timestamp whose
+     * in-memory copy is already exact, so VIEWING persists
+     * at most once a minute per conversation. A STOP always
+     * persists: it is the final word. Guarded by [lock].
+     */
+    private val lastPersistedMs = mutableMapOf<Long, Long>()
+
+    /**
      * Round 73 — when THIS phone last asked each peer for its
      * boot status: conversation id → the request's epoch millis
      * ([BootStatusRequester] notes it when the request goes
@@ -216,7 +227,15 @@ class PresenceManager @Inject constructor(
         // cross-restart copy (the next receipt retries it).
         // Round 73 — a boot-answer STOP persists nothing: there
         // is no timestamp to keep.
-        if (effective.viewing || stampLastSeen) {
+        val persistDue = synchronized(lock) {
+            val lastPersisted = lastPersistedMs[conversationId]
+            val due = !effective.viewing ||
+                lastPersisted == null ||
+                nowMs - lastPersisted >= PERSIST_THROTTLE_MS
+            if (due) lastPersistedMs[conversationId] = nowMs
+            due
+        }
+        if ((effective.viewing || stampLastSeen) && persistDue) {
             lastSeenStore?.record(conversationId, nowMs)
         }
     }
@@ -806,5 +825,10 @@ class PresenceManager @Inject constructor(
                 }
             }
         }
+    }
+
+    private companion object {
+        /** VIEWING last-seen persists at most this often. */
+        const val PERSIST_THROTTLE_MS: Long = 60_000L
     }
 }
