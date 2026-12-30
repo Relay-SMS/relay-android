@@ -79,10 +79,17 @@ fun E2eNoticeRow(
         E2eNoticeKind.GROUP_LEFT_SELF -> stringResource(R.string.e2e_notice_group_left_self)
         E2eNoticeKind.GROUP_MEMBER_REJOINED ->
             stringResource(R.string.e2e_notice_group_member_rejoined, memberName)
-        // Carrier blocking: names the 1:1 peer (contactName) —
-        // the notice carries no subject.
-        E2eNoticeKind.CARRIER_BLOCKED ->
-            stringResource(R.string.e2e_notice_carrier_blocked, contactName)
+        // Carrier blocking (Kristin 2026-12-29): the carrier's
+        // own notice verbatim, small and system-style, with
+        // Relay's explanation under it. Legacy pills carry no
+        // body and show the explanation alone.
+        E2eNoticeKind.CARRIER_BLOCKED -> {
+            val explanation =
+                stringResource(R.string.e2e_notice_carrier_blocked)
+            val verbatim = com.relay.sms.e2e.E2eNoticeStore
+                .carrierNoticeBody(notice.subject)
+            if (verbatim == null) explanation else "$verbatim\n\n$explanation"
+        }
         // Call history: contactName follows the current
         // address-book/Relay name rule; the subject carries the
         // dedupe key + talk duration, never a name.

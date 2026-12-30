@@ -69,7 +69,7 @@ class CarrierBlockNoticeGateTest {
         val h = Harness()
         every { h.reader.insertInboxSms(any(), any(), any(), any()) } returns null
         coEvery { h.repo.findOneToOneConversationId(address) } returns 7L
-        coEvery { h.noticeStore.recordCarrierBlocked(7L, now, any(), any()) } returns true
+        coEvery { h.noticeStore.recordCarrierBlocked(7L, now, any(), any(), noticeBody) } returns true
 
         val handled = h.gate.handle(address, noticeBody, now, null, now)
 
@@ -77,7 +77,7 @@ class CarrierBlockNoticeGateTest {
         verify(exactly = 1) {
             h.reader.insertInboxSms(address, noticeBody, now, null)
         }
-        coVerify(exactly = 1) { h.noticeStore.recordCarrierBlocked(7L, now, any(), any()) }
+        coVerify(exactly = 1) { h.noticeStore.recordCarrierBlocked(7L, now, any(), any(), noticeBody) }
         assertThat(h.blockStore.isBlocked(address, now)).isTrue()
         assertThat(h.carrierSafeEnabled).isTrue()
     }
@@ -91,16 +91,16 @@ class CarrierBlockNoticeGateTest {
         val handled = h.gate.handle(address, noticeBody, now, null, now)
 
         assertThat(handled).isTrue()
-        coVerify(exactly = 0) { h.noticeStore.recordCarrierBlocked(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { h.noticeStore.recordCarrierBlocked(any(), any(), any(), any(), any()) }
         assertThat(h.blockStore.isBlocked(address, now)).isTrue()
     }
 
     @Test
-    fun `repeated notices only refresh the backoff`() = runTest {
+    fun `repeated notices do not extend the backoff`() = runTest {
         val h = Harness()
         every { h.reader.insertInboxSms(any(), any(), any(), any()) } returns null
         coEvery { h.repo.findOneToOneConversationId(address) } returns 7L
-        coEvery { h.noticeStore.recordCarrierBlocked(7L, any(), any(), any()) } returnsMany
+        coEvery { h.noticeStore.recordCarrierBlocked(7L, any(), any(), any(), any()) } returnsMany
             listOf(true, false, false)
 
         repeat(3) { i ->
@@ -108,10 +108,11 @@ class CarrierBlockNoticeGateTest {
             assertThat(h.gate.handle(address, noticeBody, at, null, at)).isTrue()
         }
 
-        // One episode: base pause from the last notice, no
-        // escalation from the burst itself.
+        // One episode, extension-capped (2026-12-29 audit): the
+        // pause ends 24h after the FIRST notice; repeats inside
+        // the episode never push it later.
         assertThat(h.blockStore.blockedUntil(address, now))
-            .isEqualTo(now + 2 * 60_000L + CarrierBlockStore.BASE_BLOCK_MS)
+            .isEqualTo(now + CarrierBlockStore.BASE_BLOCK_MS)
     }
 
     @Test
@@ -135,6 +136,6 @@ class CarrierBlockNoticeGateTest {
 
         assertThat(handled).isTrue()
         assertThat(h.blockStore.isBlocked(address, now)).isFalse()
-        coVerify(exactly = 0) { h.noticeStore.recordCarrierBlocked(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { h.noticeStore.recordCarrierBlocked(any(), any(), any(), any(), any()) }
     }
 }

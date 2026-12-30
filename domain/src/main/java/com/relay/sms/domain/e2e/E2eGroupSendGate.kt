@@ -251,6 +251,19 @@ interface E2eGroupSendGate {
         messageId: String? = null,
     ): GroupMediaPrepareResult
 
+    /**
+     * Whether [address] belongs to a Vault conversation
+     * (its 1:1 thread, or a Vault group containing it).
+     * Readable Android storage is suppressed for Vault
+     * threads whatever the toggle says, so an encrypted
+     * group send leaves ciphertext fragments — not a
+     * readable per-member copy — for such a member. The
+     * default (tests, [NoOp]) answers false; a lookup
+     * failure in the real gate answers true (privacy fails
+     * closed).
+     */
+    suspend fun isVaultRecipient(address: String): Boolean = false
+
     companion object {
         /**
          * Plain-only gate: every send is [Decision.Plain],

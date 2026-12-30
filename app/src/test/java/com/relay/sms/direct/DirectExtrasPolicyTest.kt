@@ -561,4 +561,60 @@ class DirectExtrasPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `expanded retry arms only on capped setup failure with omissions`() {
+        assertTrue(
+            DirectExtrasPolicy.expandedRetryArms(
+                omittedCandidates = 2,
+                wasExpanded = false,
+                setupFailed = true,
+            ),
+        )
+        // Nothing omitted: expansion buys nothing.
+        assertFalse(
+            DirectExtrasPolicy.expandedRetryArms(0, false, true),
+        )
+        // Expanded failure never re-arms itself.
+        assertFalse(
+            DirectExtrasPolicy.expandedRetryArms(2, true, true),
+        )
+        // Established drop / clean close is not setup failure.
+        assertFalse(
+            DirectExtrasPolicy.expandedRetryArms(2, false, false),
+        )
+    }
+
+    @Test
+    fun `expanded retry due inside arm window or on manual retry`() {
+        val armedAt = 1_000_000L
+        fun due(
+            armed: Long = armedAt,
+            omitted: Int = 2,
+            wasExpanded: Boolean = false,
+            manual: Boolean = false,
+            now: Long = armedAt + 31L * 60L * 1000L,
+        ) = DirectExtrasPolicy.expandedRetryDue(
+            armedAtMs = armed,
+            lastOmittedCandidates = omitted,
+            lastWasExpanded = wasExpanded,
+            manual = manual,
+            nowMs = now,
+        )
+        // Automatic after the 30-minute failure cooldown.
+        assertTrue(due())
+        // Arm expires: capped attempt goes first again.
+        assertFalse(
+            due(now = armedAt + DirectExtrasPolicy.EXPANDED_RETRY_ARM_MS + 1),
+        )
+        assertFalse(due(armed = 0L))
+        assertFalse(due(omitted = 0))
+        assertFalse(due(wasExpanded = true))
+        // Manual tap is deliberate: expands whenever the
+        // last signal omitted candidates, even past the
+        // arm window or after an expanded failure.
+        assertTrue(due(armed = 0L, manual = true))
+        assertTrue(due(wasExpanded = true, manual = true))
+        assertFalse(due(omitted = 0, manual = true))
+    }
 }

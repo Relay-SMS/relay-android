@@ -89,19 +89,22 @@ class CarrierBlockStoreTest {
     }
 
     @Test
-    fun `a burst inside the episode refreshes without escalating`() {
+    fun `a burst inside the episode does not extend the pause`() {
         val store = CarrierBlockStore(null)
         store.recordNotice(address, now)
-        // Three more notices seconds later (the device burst):
-        // the window slides, the duration does not grow.
+        // More notices inside the episode (2026-12-29 audit):
+        // the pause ends 24h after the FIRST notice, so
+        // refused user texts collecting notices cannot push
+        // it out indefinitely.
         val until = store.recordNotice(address, now + 5 * minute)
+        val late = store.recordNotice(address, now + 23 * 60 * minute)
 
         assertThat(until)
-            .isEqualTo(now + 5 * minute + CarrierBlockStore.BASE_BLOCK_MS)
+            .isEqualTo(now + CarrierBlockStore.BASE_BLOCK_MS)
+        assertThat(late)
+            .isEqualTo(now + CarrierBlockStore.BASE_BLOCK_MS)
         assertThat(store.automaticBlockedUntil(now))
-            .isEqualTo(
-                now + 5 * minute + CarrierBlockStore.AUTOMATIC_BLOCK_MS,
-            )
+            .isEqualTo(now + CarrierBlockStore.AUTOMATIC_BLOCK_MS)
     }
 
     @Test
@@ -367,7 +370,8 @@ class CarrierBlockStoreTest {
     // process-wide by design.
 
     @Test
-    fun `internal fragments to one peer are spaced, other peers are not`() = runTest {
+    fun `internal fragments are spaced per peer and globally`() = runTest {
+        CarrierBlockStore.resetInternalPacingForTest()
         val peer = "+15550001111"
         CarrierBlockStore.paceInternalSend(peer, now)
         assertThat(currentTime).isEqualTo(0L)
@@ -375,14 +379,17 @@ class CarrierBlockStoreTest {
         // (plus jitter, so at least the base interval).
         CarrierBlockStore.paceInternalSend(peer, now)
         assertThat(currentTime).isAtLeast(CarrierBlockStore.INTERNAL_PACING_MS)
-        // A different peer has its own window: no wait.
+        // A different peer still waits for the global slot
+        // (2026-12-29 audit): aggregate fragment rate must
+        // not scale with peer count.
         val before = currentTime
         CarrierBlockStore.paceInternalSend("+15550002222", now + before)
-        assertThat(currentTime).isEqualTo(before)
+        assertThat(currentTime).isGreaterThan(before)
     }
 
     @Test
     fun `internal traffic yields after a user send`() = runTest {
+        CarrierBlockStore.resetInternalPacingForTest()
         val peer = "+15550003333"
         CarrierBlockStore.noteUserSend(peer, now)
         CarrierBlockStore.paceInternalSend(peer, now)
@@ -391,6 +398,7 @@ class CarrierBlockStoreTest {
 
     @Test
     fun `typing signals coalesce inside the window`() {
+        CarrierBlockStore.resetInternalPacingForTest()
         val peer = "+15550004444"
         assertThat(
             CarrierBlockStore.tryAcquireSignal(peer, "typing", 1_000L, now),

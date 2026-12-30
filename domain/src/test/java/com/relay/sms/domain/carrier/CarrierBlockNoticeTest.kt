@@ -109,4 +109,46 @@ class CarrierBlockNoticeTest {
         assertThat(CarrierBlockNotice.isCarrierBlockNotice("")).isFalse()
         assertThat(CarrierBlockNotice.isCarrierBlockNotice("See you at 7!")).isFalse()
     }
+
+    @Test
+    fun `an ordinary outgoing text with a drive link does not match`() {
+        // 2026-12-29 field report: a friend's own sent text was
+        // believed treated as carrier blocking. It cannot match
+        // this detector — no blocking phrase, and the normalized
+        // body is over the notice length cap — and outgoing rows
+        // never reach the detector at all (live receiver is
+        // incoming-only; bulk import gates on INCOMING). The
+        // cooldown she saw must have come from a real carrier
+        // notice reply (hidden pre-audit) or an earlier episode.
+        // Link id replaced with a same-shape placeholder.
+        assertThat(
+            CarrierBlockNotice.isCarrierBlockNotice(
+                "Hey this is Henry. This is the messages for Dan " +
+                    "for the commercial he needed. Thanks " +
+                    "https://drive.google.com/drive/folders/" +
+                    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA?usp=drive_link",
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `substring lookalikes do not match`() {
+        // Word boundaries (2026-12-29 audit): these contain
+        // "blocking is active" only as a substring.
+        assertThat(
+            CarrierBlockNotice.isCarrierBlockNotice(
+                "Free Msg: unblocking is active",
+            ),
+        ).isFalse()
+        assertThat(
+            CarrierBlockNotice.isCarrierBlockNotice(
+                "Free Msg: blocking is actively being investigated",
+            ),
+        ).isFalse()
+        assertThat(
+            CarrierBlockNotice.isCarrierBlockNotice(
+                "Free Msgx: blocking is active",
+            ),
+        ).isFalse()
+    }
 }

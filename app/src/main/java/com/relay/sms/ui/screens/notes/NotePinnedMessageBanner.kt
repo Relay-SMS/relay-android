@@ -56,6 +56,7 @@ import com.relay.sms.ui.theme.RelayMotion
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
+import com.relay.sms.ui.theme.resolvePinnedBannerColors
 import com.relay.sms.ui.util.ChatFormatters
 import java.util.Date
 
@@ -77,18 +78,29 @@ import java.util.Date
 fun NotePinnedMessageBanner(
     message: NoteMessage,
     pinnedAt: Long,
+    /** The note's custom bubble colour: wins over the blue, like the entries. */
+    customBubbleColorArgb: Int? = null,
     formatters: ChatFormatters,
     onJump: () -> Unit,
     onUnpin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bannerContent = onBrandBlue()
+    // Notes are encrypted, so the banner is the current blue
+    // (app-wide dynamic colour included) unless the note has a
+    // custom colour — the thread banner's rule.
+    val bannerColors = resolvePinnedBannerColors(
+        encrypted = true,
+        customBubbleColorArgb = customBubbleColorArgb,
+        defaultBlue = brandBlue(),
+        onDefaultBlue = onBrandBlue(),
+    )
+    val bannerContent = bannerColors.text
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(brandBlue())
+            .background(bannerColors.background)
             .clickable(onClick = onJump)
             .semantics { role = Role.Button }
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
@@ -223,6 +235,7 @@ fun NotePinnedBannerSlot(
         NotePinnedMessageBanner(
             message = pinned.first,
             pinnedAt = pinned.second,
+            customBubbleColorArgb = note?.bubbleColorArgb,
             formatters = formatters,
             onJump = { viewModel.jumpToPinnedMessage() },
             onUnpin = { viewModel.togglePinnedMessage(pinned.first.id) },

@@ -177,6 +177,22 @@ class RepositoryE2eSyncSourceEncryptionSettingsTest {
         assertThat(updated.encryption.directExtras).isTrue()
     }
 
+    @Test fun `setEncryptionSetting turns plaintext storage off`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        val transform = slot<(AppSettings) -> AppSettings>()
+        coEvery { harness.settings.update(capture(transform)) } just Runs
+
+        val result = harness.source.setEncryptionSetting(
+            "plaintext_system_storage",
+            false,
+        )
+
+        assertThat(result.ok).isTrue()
+        val updated = transform.captured(AppSettings())
+        assertThat(updated.encryption.plaintextSystemStorage).isFalse()
+        assertThat(updated.encryption.directExtras).isTrue()
+    }
+
     @Test fun `setEncryptionSetting refuses an unknown key`() = runTest {
         val harness = RepositoryE2eSyncSourceHarness()
 

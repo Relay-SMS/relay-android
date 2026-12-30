@@ -53,8 +53,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 68 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(68)
+    fun `total item count is 69 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(69)
     }
 
     @Test
@@ -112,6 +112,7 @@ class SettingsSectionsTest {
                 SettingsItem.SECURITY_E2E_DIRECT_EXTRAS,
                 SettingsItem.SECURITY_E2E_SMS_FALLBACK_EXTRAS,
                 SettingsItem.SECURITY_E2E_AVATAR_SMS_FALLBACK,
+                SettingsItem.SECURITY_E2E_PLAINTEXT_SYSTEM_STORAGE,
             ).inOrder()
     }
 

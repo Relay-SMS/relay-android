@@ -51,6 +51,11 @@
          splitting it would scatter conversation operations across
          two repositories for no benefit. -->
     <ID>LargeClass:ConversationRepositoryImpl.kt$ConversationRepositoryImpl : ConversationRepository</ID>
+    <!-- 2026-12-29 plaintext-storage/vault round: TelephonyReader
+         crosses the 600-line LargeClass threshold; it is the system
+         SMS/MMS provider's single reader, splitting it would scatter
+         provider queries for no benefit. -->
+    <ID>LargeClass:TelephonyReader.kt$TelephonyReader : SentSmsRecorder</ID>
     <ID>LoopWithTooManyJumpStatements:BackupService.kt$BackupService$for</ID>
     <ID>LoopWithTooManyJumpStatements:BlockedNumbersImporter.kt$BlockedNumbersImporter$for</ID>
     <ID>LoopWithTooManyJumpStatements:ConversationMirror.kt$ConversationMirror$for</ID>

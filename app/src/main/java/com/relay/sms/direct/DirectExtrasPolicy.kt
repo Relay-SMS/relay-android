@@ -13,7 +13,10 @@ package com.relay.sms.direct
  * direct channel; when it is not connected they travel by SMS
  * only when the user explicitly force-enabled SMS fallback
  * extras. Otherwise they pause instead of silently spending
- * carrier texts. Messages and media are never routed here.
+ * carrier texts. Media is never routed here; a 1:1 encrypted
+ * text may ride an already-open channel (Slice 1) but never
+ * starts one, and its SMS fallback is unconditional — a user
+ * message is never paused by the extras rules.
  *
  * Groups are deliberately outside this slice: group extras
  * keep today's SMS behavior until a mesh design is measured.
@@ -130,6 +133,57 @@ object DirectExtrasPolicy {
         nowMs - it < AUTOMATIC_ATTEMPT_WINDOW_MS
     } < MAX_AUTOMATIC_ATTEMPTS_PER_HOUR
 
+    /**
+     * How long a capped setup failure that omitted
+     * candidates arms the one expanded retry (Kristin,
+     * 2026-12-29): the retry may include the 5th/6th
+     * candidates and spend a third fragment, but only
+     * once per failure episode and only soon after —
+     * the failure cooldown is 30 minutes, so an
+     * automatic expanded retry lands 30–60 minutes
+     * after the failure; past that the network has
+     * likely changed and a capped attempt goes first
+     * again. Manual Retry is deliberate and may expand
+     * whenever the last signal omitted candidates.
+     */
+    const val EXPANDED_RETRY_ARM_MS: Long = 60L * 60L * 1000L
+
+    /** Whether a setup failure arms the expanded retry. */
+    fun expandedRetryArms(
+        omittedCandidates: Int,
+        wasExpanded: Boolean,
+        setupFailed: Boolean,
+    ): Boolean = setupFailed && omittedCandidates > 0 && !wasExpanded
+
+    /**
+     * Whether the next attempt may expand its candidate
+     * set. Automatic: only inside the arm window after
+     * a capped failure that omitted candidates, and the
+     * arm is consumed by that attempt, so an expanded
+     * failure never re-arms itself. Manual: the tap is
+     * deliberate, so it may expand whenever the last
+     * signal omitted candidates. Either way the normal
+     * gates still apply first — failure cooldown and
+     * unstable backoff and the global hourly budget for
+     * automatic attempts, the 30-second floor for
+     * manual ones; expansion changes only which
+     * candidates ride the signal.
+     */
+    fun expandedRetryDue(
+        armedAtMs: Long,
+        lastOmittedCandidates: Int,
+        lastWasExpanded: Boolean,
+        manual: Boolean,
+        nowMs: Long,
+    ): Boolean = if (manual) {
+        lastOmittedCandidates > 0
+    } else {
+        armedAtMs > 0L &&
+            nowMs - armedAtMs <= EXPANDED_RETRY_ARM_MS &&
+            lastOmittedCandidates > 0 &&
+            !lastWasExpanded
+    }
+
     /** Setup must connect inside this window or fall back. */
     const val CONNECT_TIMEOUT_MS: Long = 30_000L
 
@@ -148,6 +202,19 @@ object DirectExtrasPolicy {
      * mutation-over-direct or the channel is dying.
      */
     const val MUTATION_ACK_TIMEOUT_MS: Long = 3_000L
+
+    /**
+     * How long a 1:1 text sent over direct waits for the
+     * peer's ack before falling back to the encrypted SMS
+     * fragments exactly once. Longer than the mutation wait:
+     * the receiver acks only after the durable Room insert
+     * plus the plaintext provider row, and a needless timeout
+     * spends the very SMS segments direct exists to save
+     * (the UUID dedupe makes the late copy harmless either
+     * way). Still short enough that a dying channel delays
+     * the SMS send by seconds, not minutes.
+     */
+    const val TEXT_ACK_TIMEOUT_MS: Long = 5_000L
 
     enum class Route {
         DIRECT,
@@ -390,10 +457,10 @@ object DirectExtrasPolicy {
         "$state@+${ageSec(nowMs, attemptStartedAtMs) ?: 0L}s"
 
     /**
-     * Only 1:1 extras and edit/delete mutation/ack
-     * packets may ride direct. Group forms, profile,
-     * boot-status, and every other handshake packet stay
-     * on their existing SMS paths.
+     * Only 1:1 extras, edit/delete mutation/ack, and 1:1
+     * text/ack packets may ride direct. Group forms,
+     * profile, boot-status, and every other handshake
+     * packet stay on their existing SMS paths.
      */
     fun isDirectPacket(data: ByteArray): Boolean {
         if (data.size < 6) return false
@@ -403,6 +470,8 @@ object DirectExtrasPolicy {
             0x04.toByte(), 0x06.toByte(), 0x07.toByte(),
             DirectMutationCodec.TYPE_MUTATION,
             DirectMutationCodec.TYPE_ACK,
+            DirectTextCodec.TYPE_TEXT,
+            DirectTextCodec.TYPE_TEXT_ACK,
             -> true
             else -> false
         }

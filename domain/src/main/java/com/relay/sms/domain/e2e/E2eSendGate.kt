@@ -66,6 +66,15 @@ interface E2eSendGate {
              * text) instead of the JSON forms.
              */
             val compactBinaryCapable: Boolean = false,
+            /**
+             * Direct text (flags3 bit 1): the peer can receive
+             * a 1:1 encrypted text over an already-open direct
+             * channel and ack it after the durable insert.
+             * Only then may the send try direct first; no ack
+             * (old build, dying channel) falls back to the
+             * encrypted SMS fragments exactly once.
+             */
+            val directTextCapable: Boolean = false,
         ) : Decision
 
         /**
@@ -140,6 +149,35 @@ interface E2eSendGate {
         attempt,
         payloadType,
     )
+
+    /**
+     * Tries to carry one identified 1:1 text over an
+     * already-open direct channel (Slice 1). [envelope] is
+     * the exact identified / reply envelope bytes the SMS
+     * path would encrypt as its plaintext ([isReply] says
+     * which); [plainBody] is the visible text, for the
+     * plaintext system-provider row a direct-carried text
+     * leaves behind so transferring SMS apps keeps it.
+     * Returns `true` only when the peer acked the durable
+     * insert — the row is then DELIVERED and no SMS is
+     * spent. `false` (not capable, direct off, client mode,
+     * blocked, not connected, no ack) means the caller sends
+     * the encrypted SMS fragments exactly once; the envelope
+     * UUID dedupes a late direct copy against that fallback.
+     * Never starts a connection: a text rides a channel that
+     * is already up or it goes by SMS. Default `false`:
+     * gates without direct support (tests, [NoOp]) always
+     * take the SMS path, byte-identically to before.
+     */
+    suspend fun sendDirectText(
+        localMessageId: Long,
+        address: String,
+        plainBody: String,
+        envelope: ByteArray,
+        isReply: Boolean,
+        date: Long,
+        subId: Int?,
+    ): Boolean = false
 
     /**
      * Fire-and-forget probe trigger for the send path: a 1:1 send to a

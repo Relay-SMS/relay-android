@@ -66,8 +66,16 @@ import javax.inject.Singleton
  * An older build ignores flags3 (it is padding to its decoder),
  * so declaring to it is harmless — it just never declares back,
  * and no WebRTC extras signalling is ever sent to it. The
- * bounded re-declare proxy (see [announceIfNeeded]) is this
- * newest bit, moved here from disappearing.
+ * bounded re-declare proxy (see [announceIfNeeded]) was this
+ * bit, moved here from disappearing.
+ *
+ * Direct text — flags3 bit 1, with its own announced flag
+ * like every later bit: a peer announced before direct text
+ * existed still gets the declaration carrying it. An older
+ * build ignores the bit, so declaring to it is harmless —
+ * it just never declares back, and its 1:1 texts keep the
+ * encrypted SMS path. The bounded re-declare proxy is this
+ * newest bit now, moved here from WebRTC extras.
  *
  * Three send triggers, all best-effort and idempotent (a duplicate
  * declaration is a no-op on receipt — the flag just sets again):
@@ -156,6 +164,7 @@ data class DeclaredCapabilities(
     val slimTransferCapable: Boolean = false,
     val disappearingCapable: Boolean = false,
     val webrtcExtrasCapable: Boolean = false,
+    val directTextCapable: Boolean = false,
 )
 
 @Singleton
@@ -166,7 +175,7 @@ class E2eMediaCapabilityManager @Inject constructor(
     private val recorder: E2eFailureRecorder,
 ) {
     // Bounded re-declare when we are fully announced but the
-    // peer never declared WebRTC extras back (deadlock: both
+    // peer never declared direct text back (deadlock: both
     // sides announced before the bit existed / declaration or
     // announce-back lost, Kristin 2026-12-22/23 media key
     // still 2 segments, capability 0). At most one accepted
@@ -206,19 +215,20 @@ class E2eMediaCapabilityManager @Inject constructor(
         return runCatching {
             if (peers.state(address) != E2ePeerState.ENCRYPTED) return@runCatching false
             // The re-declare proxy is the NEWEST bit
-            // (WebRTC extras, flags3 bit 0), moved here from
-            // disappearing: a peer fully announced before
+            // (direct text, flags3 bit 1), moved here from
+            // WebRTC extras: a peer fully announced before
             // this bit existed must still get one declaration
             // carrying it (asking for an announce-back), or
-            // neither side ever learns the other can carry
-            // extras over WebRTC. Bounded like before: at
-            // most one accepted re-declare per peer per hour
-            // in this process, so an old build that never
-            // declares flags3 bit 0 costs at most that.
-            val peerCapable = peers.laterCapabilityFlags(address).webrtcExtrasCapable
+            // neither side ever learns the other can carry a
+            // text over the direct channel. Bounded like
+            // before: at most one accepted re-declare per
+            // peer per hour in this process, so an old build
+            // that never declares flags3 bit 1 costs at most
+            // that.
+            val peerCapable = peers.laterCapabilityFlags(address).directTextCapable
             if (!isFullyAnnounced(address)) {
                 // Ask for announce-back whenever the peer has
-                // not declared WebRTC extras: a plain
+                // not declared direct text: a plain
                 // declaration to a fully-announced peer on an
                 // older build gets no reply, leaving capable
                 // false forever.
@@ -327,6 +337,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 slimTransferCapable = declared.slimTransferCapable || existing.slimTransferCapable,
                 disappearingCapable = declared.disappearingCapable || existing.disappearingCapable,
                 webrtcExtrasCapable = declared.webrtcExtrasCapable || existing.webrtcExtrasCapable,
+                directTextCapable = declared.directTextCapable || existing.directTextCapable,
                 now = now,
             )
             Timber.i(
@@ -339,7 +350,8 @@ class E2eMediaCapabilityManager @Inject constructor(
                     "compactBinary=${declared.compactBinaryCapable}, " +
                     "slimTransfer=${declared.slimTransferCapable}, " +
                     "disappearing=${declared.disappearingCapable}, " +
-                    "webrtcExtras=${declared.webrtcExtrasCapable})",
+                    "webrtcExtras=${declared.webrtcExtrasCapable}, " +
+                    "directText=${declared.directTextCapable})",
             )
             // No receipt event here: [E2eHandshakeHandler] already
             // recorded this packet under `e2e-capability-received`
@@ -370,7 +382,7 @@ class E2eMediaCapabilityManager @Inject constructor(
             later.groupRejoinAnnounced && later.transferKeyAnnounced &&
             later.compactMediaKeyAnnounced && later.compactBinaryAnnounced &&
             later.slimTransferAnnounced && later.disappearingAnnounced &&
-            later.webrtcExtrasAnnounced
+            later.webrtcExtrasAnnounced && later.directTextAnnounced
     }
 
     /**
@@ -439,6 +451,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 slimTransferAnnounced = true,
                 disappearingAnnounced = true,
                 webrtcExtrasAnnounced = true,
+                directTextAnnounced = true,
                 now = now,
             )
             Timber.i("E2E: capability declaration sent")
@@ -458,7 +471,7 @@ class E2eMediaCapabilityManager @Inject constructor(
     }
 
     private companion object {
-        /** Minimum spacing between accepted WebRTC-extras re-declares per peer. */
+        /** Minimum spacing between accepted direct-text re-declares per peer. */
         const val REDECLARE_MIN_INTERVAL_MS = 60L * 60L * 1000L
 
         /** Error-log tag for a sent capability declaration. */

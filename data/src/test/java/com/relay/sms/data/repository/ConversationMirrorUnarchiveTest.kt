@@ -22,6 +22,7 @@ import com.relay.sms.domain.notification.ConversationNotificationCanceller
 import com.relay.sms.domain.repository.ContactRepository
 import io.mockk.Runs
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -239,5 +240,44 @@ class ConversationMirrorUnarchiveTest {
 
         assertThat(touched).isNotEmpty()
         assertThat(touched.all { it.archived }).isTrue()
+    }
+
+    @Test
+    fun `a duplicate e2e uuid in the same conversation inserts nothing`() = runTest {
+        stubArchivedConversation()
+        // The direct copy already landed; the late SMS fallback
+        // copy of the same UUID must dedupe inside the insert
+        // transaction: no second row, no unread bump, no touch.
+        val existing = MessageEntity(
+            id = 77L,
+            conversationId = CONV_ID,
+            telephonyUri = "content://sms/77",
+            address = ALICE,
+            body = "direct hello",
+            type = com.relay.sms.domain.model.MessageType.SMS,
+            direction = com.relay.sms.domain.model.MessageDirection.INCOMING,
+            date = 2_000L,
+            dateSent = null,
+            status = com.relay.sms.domain.model.MessageStatus.RECEIVED,
+            encrypted = true,
+            e2eMessageId = "uuid-1",
+        )
+        coEvery {
+            messageDao.findIncomingByE2eMessageId(CONV_ID, "uuid-1")
+        } returns existing
+
+        val result = mirror().upsertIncomingSmsResult(
+            address = ALICE,
+            body = "direct hello",
+            date = 2_000L,
+            telephonyUri = null,
+            encrypted = true,
+            e2eMessageId = "uuid-1",
+        )
+
+        assertThat(result.id).isEqualTo(77L)
+        assertThat(result.duplicate).isTrue()
+        coVerify(exactly = 0) { messageDao.insert(any<MessageEntity>()) }
+        coVerify(exactly = 0) { conversationDao.update(any()) }
     }
 }

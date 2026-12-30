@@ -124,6 +124,7 @@ class ConversationMirrorE2eImportTest {
         coEvery { conversationDao.findById(CONV_ID) } returns convEntity()
         coEvery { conversationDao.update(any()) } just Runs
         coEvery { messageDao.findGroupEchoCandidates(any()) } returns emptyList()
+        coEvery { messageDao.findDirectTextProviderCandidates(any(), any(), any()) } returns emptyList()
         coEvery { messageDao.insertAll(any()) } answers { List(firstArg<List<*>>().size) { it + 1L } }
     }
 
@@ -266,5 +267,50 @@ class ConversationMirrorE2eImportTest {
         )
 
         assertThat(inserted.captured.map { it.body }).containsExactly("hello", "reply")
+    }
+
+    @Test
+    fun `direct text provider copy links to its twin and is skipped`() = runTest {
+        stubConversation()
+        // The Room twin of a direct-carried text whose provider
+        // row insert raced the link: URI-less, encrypted,
+        // plaintext body, exact sender date.
+        val twin = MessageEntity(
+            id = 42L,
+            conversationId = CONV_ID,
+            telephonyUri = null,
+            address = ALICE,
+            body = "direct hello",
+            type = MessageType.SMS,
+            direction = MessageDirection.INCOMING,
+            date = 1000L,
+            dateSent = null,
+            status = MessageStatus.RECEIVED,
+            encrypted = true,
+            e2eMessageId = "uuid-1",
+        )
+        coEvery {
+            messageDao.findDirectTextProviderCandidates(any(), any(), any())
+        } returns listOf(twin)
+        coEvery { messageDao.setTelephonyUri(any(), any()) } just Runs
+        val inserted = slot<List<MessageEntity>>()
+        coEvery { messageDao.insertAll(capture(inserted)) } answers {
+            List(firstArg<List<*>>().size) { it + 1L }
+        }
+
+        mirror().bulkImportFromTelephony(
+            listOf(
+                row("direct hello", date = 1000L),
+                row("plain other", date = 2000L),
+            ),
+        )
+
+        // Only the plain row imports; the provider copy is
+        // linked onto the twin instead of double-importing.
+        assertThat(inserted.captured.map { it.body })
+            .containsExactly("plain other")
+        coVerify(exactly = 1) {
+            messageDao.setTelephonyUri(42L, "content://sms/1000")
+        }
     }
 }

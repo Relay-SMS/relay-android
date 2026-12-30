@@ -108,6 +108,29 @@ internal fun resolveBubbleColors(
 }
 
 /**
+ * Pinned-message banner colours (Kristin, 2026-12-29): the banner
+ * follows the pinned message's own transport, like the outgoing
+ * bubble rule — a plain SMS pin is the fixed green, an encrypted
+ * pin the current blue ([defaultBlue] — [brandBlue], so the
+ * app-wide dynamic colour applies), and a custom colour (the
+ * per-conversation bubble colour, or the pinned message's gradient
+ * slice when one is set) wins over both. Unlike a bubble the
+ * banner is a coloured card whoever sent the message, so there is
+ * no incoming-grey arm: direction does not enter the rule.
+ */
+internal fun resolvePinnedBannerColors(
+    encrypted: Boolean,
+    customBubbleColorArgb: Int?,
+    defaultBlue: Color,
+    onDefaultBlue: Color,
+): BubbleColors = when {
+    customBubbleColorArgb != null ->
+        BubbleColors(Color(customBubbleColorArgb), Color.White)
+    encrypted -> BubbleColors(defaultBlue, onDefaultBlue)
+    else -> BubbleColors(PlainOutgoingGreen, OnPlainOutgoingGreen)
+}
+
+/**
  * Round 48 — a composer button's resolved colours: its fill, its
  * pressed fill, and the glyph on top. The three are resolved
  * together because the glyph depends on the fill (the scheme

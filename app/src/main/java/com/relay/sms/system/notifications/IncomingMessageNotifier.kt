@@ -349,6 +349,17 @@ class IncomingMessageNotifier @Inject constructor(
             .setAutoCancel(true)
             .setContentIntent(openIntent)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            // 2026-12-29 — no system-generated contextual actions: Android's
+            // notification assistant scans the body and adds its own chips
+            // (a copy chip for a verification code), duplicating Relay's
+            // own "Copy code" / smart action below — Kristin saw the same
+            // code pill twice above Reply / Copy code / Mark as read,
+            // because the body rides both setContentText and the
+            // MessagingStyle message and the assistant extracted it from
+            // each. Relay already offers every action the chips would,
+            // under its own hidePreview gate, so the system copies are
+            // pure duplication.
+            .setAllowSystemGeneratedContextualActions(false)
             // v1.3.3 bug #6 — Z4 audit fix : on N'utilise PAS `setGroup(...)` (qui peut
             // créer un summary phantome sur OneUI/MIUI et complique le cleanup). À la
             // place, on poste les notifs avec un TAG dérivé du conversationId. Lookup

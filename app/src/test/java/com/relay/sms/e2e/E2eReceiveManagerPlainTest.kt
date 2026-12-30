@@ -138,7 +138,7 @@ class E2eReceiveManagerPlainTest {
 
         // The message still lands, decrypted.
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = "second",
                 date = RECV_NOW,

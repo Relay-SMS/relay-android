@@ -69,6 +69,11 @@ object DirectSignalCodec {
         val fingerprint: ByteArray,
         val setup: String,
         val candidates: List<Candidate>,
+        // Local metadata only, never encoded: how many
+        // gathered candidates selection left out. A setup
+        // failure with omitted candidates arms the one
+        // expanded retry (Kristin, 2026-12-29).
+        val omittedCandidates: Int = 0,
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -97,7 +102,35 @@ object DirectSignalCodec {
     private const val MAGIC: Byte = 0xD1.toByte()
     private const val VERSION: Byte = 1
     private const val FINGERPRINT_BYTES = 32
-    private const val MAX_CANDIDATES = 6
+
+    /**
+     * Candidates we send. Four IPv4 candidates keep the whole
+     * signal inside two SMS fragments after Olm overhead;
+     * six could spill to a third fragment. Selection also
+     * enforces [MAX_SIGNAL_PLAINTEXT_BYTES] because IPv6
+     * candidates are twice the size of IPv4 ones.
+     */
+    private const val MAX_CANDIDATES_SENT = 4
+
+    /** Older builds may still send six; receiving is free. */
+    private const val MAX_CANDIDATES_RECEIVED = 6
+
+    /**
+     * Expanded-retry cap: after a capped setup fails with
+     * candidates omitted, one retry may include the 5th/6th
+     * candidates and spend a third fragment. Rare by
+     * construction — see DirectExtrasPolicy.
+     */
+    private const val MAX_CANDIDATES_EXPANDED = 6
+
+    /**
+     * Plaintext budget for a two-fragment signal: two
+     * fragments carry 213 payload bytes and the Olm envelope
+     * takes roughly 75, leaving about 138. Kept a few bytes
+     * under that so envelope variance cannot spill a third
+     * fragment.
+     */
+    private const val MAX_SIGNAL_PLAINTEXT_BYTES = 132
     private const val MAX_UFRAG_CHARS = 32
     private const val MAX_PASSWORD_CHARS = 64
     private val SETUPS = setOf("actpass", "active", "passive")
@@ -105,7 +138,12 @@ object DirectSignalCodec {
     /** Extracts the compact signal from a gathered local SDP. */
     // Guard-clause shape: one early return per malformed field.
     @Suppress("ReturnCount")
-    fun fromSdp(kind: Kind, sessionId: Long, sdp: String): Signal? {
+    fun fromSdp(
+        kind: Kind,
+        sessionId: Long,
+        sdp: String,
+        expanded: Boolean = false,
+    ): Signal? {
         val lines = sdp.lineSequence().map { it.trim() }.toList()
         fun attribute(name: String): String? = lines.firstOrNull {
             it.startsWith("a=$name:")
@@ -120,19 +158,98 @@ object DirectSignalCodec {
         }
         if (setup !in SETUPS) return null
         val fingerprint = parseFingerprint(fingerprintText) ?: return null
-        val candidates = lines
+        val gathered = lines
             .filter { it.startsWith("a=candidate:") }
             .mapNotNull { parseCandidate(it.removePrefix("a=candidate:")) }
             .distinctBy { Triple(it.type, it.address, it.port) }
-            .sortedWith(
-                compareBy<Candidate> {
-                    if (it.type == CandidateType.SERVER_REFLEXIVE) 0 else 1
-                }.thenByDescending { it.priority },
-            )
-            .take(MAX_CANDIDATES)
+        val candidates = selectCandidates(gathered, ufrag, password, expanded)
         if (candidates.isEmpty()) return null
-        return Signal(kind, sessionId, ufrag, password, fingerprint, setup, candidates)
+        return Signal(
+            kind,
+            sessionId,
+            ufrag,
+            password,
+            fingerprint,
+            setup,
+            candidates,
+            omittedCandidates = gathered.size - candidates.size,
+        )
     }
+
+    /**
+     * Picks at most [MAX_CANDIDATES_SENT] candidates inside
+     * the two-fragment byte budget, preserving type
+     * diversity: server-reflexive and host candidates
+     * interleave (best priority first within each type), so
+     * a phone with many interfaces cannot crowd out the
+     * only srflx candidate (needed off-LAN) or every host
+     * candidate (needed on-LAN/VPN). A candidate that does
+     * not fit the remaining budget is skipped, not fatal —
+     * a smaller later one may still fit. At least one
+     * candidate is always kept, even if oversized
+     * credentials already blew the budget: a three-fragment
+     * offer beats no offer.
+     */
+    private fun selectCandidates(
+        gathered: List<Candidate>,
+        ufrag: String,
+        password: String,
+        expanded: Boolean = false,
+    ): List<Candidate> {
+        if (gathered.isEmpty()) return emptyList()
+        val byType = CandidateType.entries.associateWith { type ->
+            gathered.filter { it.type == type }
+                .sortedByDescending { it.priority }
+        }
+        val interleaved = buildList {
+            val queues = ArrayDeque(
+                listOf(
+                    ArrayDeque(byType.getValue(CandidateType.SERVER_REFLEXIVE)),
+                    ArrayDeque(byType.getValue(CandidateType.HOST)),
+                ),
+            )
+            while (queues.any { it.isNotEmpty() }) {
+                val queue = queues.removeFirst()
+                if (queue.isNotEmpty()) add(queue.removeFirst())
+                queues.addLast(queue)
+            }
+        }
+        // Fixed fields: magic/version/kind, session id,
+        // length-prefixed ufrag/password, fingerprint,
+        // setup, candidate count.
+        var size = 3 + Long.SIZE_BYTES +
+            1 + ufrag.toByteArray(Charsets.UTF_8).size +
+            1 + password.toByteArray(Charsets.UTF_8).size +
+            FINGERPRINT_BYTES + 1 + 1
+        val maxCandidates = if (expanded) {
+            MAX_CANDIDATES_EXPANDED
+        } else {
+            MAX_CANDIDATES_SENT
+        }
+        val byteBudget = if (expanded) {
+            Int.MAX_VALUE
+        } else {
+            MAX_SIGNAL_PLAINTEXT_BYTES
+        }
+        val selected = mutableListOf<Candidate>()
+        val iterator = interleaved.iterator()
+        while (iterator.hasNext() && selected.size < maxCandidates) {
+            val candidate = iterator.next()
+            val candidateBytes = candidateEncodedBytes(candidate)
+            val fits = selected.isEmpty() ||
+                size + candidateBytes <= byteBudget
+            if (fits) {
+                selected += candidate
+                size += candidateBytes
+            }
+        }
+        return selected
+    }
+
+    /** Type, address-size, address, port, priority. */
+    private fun candidateEncodedBytes(candidate: Candidate): Int =
+        1 + 1 + (if (':' in candidate.address) 16 else 4) +
+            Short.SIZE_BYTES + Int.SIZE_BYTES
 
     /** Rebuilds the deterministic data-channel-only SDP template. */
     fun toSdp(signal: Signal): String {
@@ -170,7 +287,7 @@ object DirectSignalCodec {
         require(signal.icePassword.length in 1..MAX_PASSWORD_CHARS)
         require(signal.fingerprint.size == FINGERPRINT_BYTES)
         require(signal.setup in SETUPS)
-        require(signal.candidates.size in 1..MAX_CANDIDATES)
+        require(signal.candidates.size in 1..MAX_CANDIDATES_RECEIVED)
         val out = ByteArrayOutputStream()
         out.write(MAGIC.toInt())
         out.write(VERSION.toInt())
@@ -217,7 +334,7 @@ object DirectSignalCodec {
             else -> error("setup")
         }
         val count = input.byte().toInt() and 0xFF
-        require(count in 1..MAX_CANDIDATES)
+        require(count in 1..MAX_CANDIDATES_RECEIVED)
         val candidates = List(count) {
             val type = CandidateType.fromCode(input.byte()) ?: error("candidate type")
             val addressSize = input.byte().toInt() and 0xFF

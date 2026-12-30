@@ -46,14 +46,20 @@ object CarrierBlockNotice {
     fun isCarrierBlockNotice(body: String): Boolean {
         val normalized = normalize(body)
         if (normalized.isEmpty() || normalized.length > MAX_NOTICE_CHARS) return false
-        val blockingActive = BLOCKING_ACTIVE_PHRASES.any { it in normalized }
+        // Word boundaries (2026-12-29 audit): pad so phrases
+        // match whole words only — "unblocking is active" and
+        // "blocking is actively" must not match by substring.
+        val padded = " $normalized "
+        val blockingActive = BLOCKING_ACTIVE_PHRASES.any { " $it " in padded }
         if (!blockingActive) return false
-        val carrierPrefix = CARRIER_PREFIXES.any { normalized.startsWith(it) }
+        val carrierPrefix = CARRIER_PREFIXES.any {
+            normalized == it || normalized.startsWith("$it ")
+        }
         if (carrierPrefix) return true
         // No prefix: only the full canonical phrase pair counts.
         // Either phrase alone is something a person could type.
-        return UNABLE_TO_SEND_PHRASE in normalized &&
-            CANONICAL_BLOCKING_PHRASE in normalized
+        return " $UNABLE_TO_SEND_PHRASE " in padded &&
+            " $CANONICAL_BLOCKING_PHRASE " in padded
     }
 
     /**

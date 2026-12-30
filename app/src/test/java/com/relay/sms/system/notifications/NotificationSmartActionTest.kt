@@ -12,6 +12,7 @@ import com.relay.sms.domain.smartactions.SmartAction
 import com.relay.sms.domain.smartactions.SmartActionMatch
 import com.relay.sms.domain.smartactions.TrackingCarrier
 import org.junit.jupiter.api.Test
+import java.io.File
 
 /**
  * Round 53 — the notification's single smart action
@@ -59,5 +60,39 @@ class NotificationSmartActionTest {
     @Test fun `a tie goes to the detector match`() {
         assertThat(pickNotificationSmartAction(emailMatch(5, 20), 5 to "+33612345678"))
             .isEqualTo(SmartAction.Email("bob@example.com"))
+    }
+
+    // 2026-12-29 — Kristin saw the same verification-code pill twice in
+    // the shade, above Reply / Copy code / Mark as read. Those chips
+    // were not Relay's: Android's notification assistant generates
+    // contextual actions from the body (which rides both setContentText
+    // and the MessagingStyle message, so it extracted the code twice),
+    // duplicating Relay's own "Copy code" action. The notifier opts out
+    // of system-generated contextual actions; this wiring guard keeps
+    // the opt-out from dropping out in a later edit. Source scan, same
+    // pattern as BanniereRoleSmsCablageTest — the builder itself cannot
+    // run on plain JVM.
+    @Test fun `incoming notification opts out of system contextual actions`() {
+        val source = notifierSource()
+        assertThat(source.exists()).isTrue()
+        assertThat(source.readText())
+            .contains(".setAllowSystemGeneratedContextualActions(false)")
+    }
+
+    private fun notifierSource(): File {
+        val relative =
+            "src/main/java/com/relay/sms/system/notifications/IncomingMessageNotifier.kt"
+        var dir: File? = File("").absoluteFile
+        while (dir != null) {
+            val inModule = File(dir, relative)
+            if (inModule.isFile) return inModule
+            val inRepo = File(dir, "app/$relative")
+            if (inRepo.isFile) return inRepo
+            // Local harness: the repo is a sibling of the working dir.
+            val sibling = File(dir, "relay-rename/app/$relative")
+            if (sibling.isFile) return sibling
+            dir = dir.parentFile
+        }
+        error("IncomingMessageNotifier.kt not found from ${File("").absolutePath}")
     }
 }

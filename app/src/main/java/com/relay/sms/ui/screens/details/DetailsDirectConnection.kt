@@ -117,11 +117,13 @@ internal fun directConnectionDisplay(
  * ENCRYPTED peer counts as a Relay contact here: direct signaling
  * rides the encrypted session, so a peer still being checked
  * (PROBING / UNKNOWN) or proven not on Relay (NOT_RELAY) has no
- * direct state to show yet. Client mode hides it too — the hub
- * phone owns the channel, so this device's local snapshot would
- * read "Not connected" even while the hub is connected (the same
- * gap the composer placeholder and desktop Details have until a
- * hub-to-linked per-peer direct-state sync exists).
+ * direct state to show yet. Client mode hides the LOCAL
+ * snapshot — the hub phone owns the channel, so this device's
+ * own manager would read "Not connected" even while the hub is
+ * connected — but a hub-synced snapshot (the `direct_state`
+ * frame, [DirectExtrasManager.DiagnosticStatus.hubSynced])
+ * shows: it IS the hub's state, the same one the phone's row
+ * renders.
  */
 internal fun detailsDirectRowVisible(
     isGroup: Boolean,
@@ -132,7 +134,7 @@ internal fun detailsDirectRowVisible(
         peerState == E2ePeerState.ENCRYPTED &&
         status != null &&
         status.directEnabled &&
-        !status.clientMode
+        (!status.clientMode || status.hubSynced)
 
 /**
  * Whether the manual Retry connection button is live: the same
@@ -146,7 +148,12 @@ internal fun directRetryEnabled(
     status: DirectExtrasManager.DiagnosticStatus,
 ): Boolean =
     status.directEnabled &&
-        !status.clientMode &&
+        // A hub-synced snapshot's Retry rides the
+        // `direct_retry` frame to the hub, which enforces
+        // its own guards (carrier-safe included — the frame
+        // does not carry it, so a stale tap answers
+        // `action_result` instead of starting an offer).
+        (!status.clientMode || status.hubSynced) &&
         !status.carrierSafeMode &&
         status.peerCapable != false &&
         status.state != DirectExtrasPolicy.ConnectionState.CONNECTING &&

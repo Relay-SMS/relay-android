@@ -27,6 +27,7 @@ class DetailsDirectConnectionTest {
         peerCapable: Boolean? = true,
         directEnabled: Boolean = true,
         clientMode: Boolean = false,
+        hubSynced: Boolean = false,
         carrierSafeMode: Boolean = false,
         retryAfterMs: Long = 0L,
     ) = DirectExtrasManager.DiagnosticStatus(
@@ -34,6 +35,7 @@ class DetailsDirectConnectionTest {
         peerCapable = peerCapable,
         directEnabled = directEnabled,
         clientMode = clientMode,
+        hubSynced = hubSynced,
         carrierSafeMode = carrierSafeMode,
         retryAfterMs = retryAfterMs,
     )
@@ -104,6 +106,45 @@ class DetailsDirectConnectionTest {
     }
 
     @Test
+    fun `row shows in client mode for a hub-synced snapshot`() {
+        // Direct-state sync: the tablet renders the hub's
+        // state through the same row. The toggle-off frame
+        // still hides it, and groups/non-Relay still hide it.
+        assertThat(
+            detailsDirectRowVisible(
+                isGroup = false,
+                peerState = E2ePeerState.ENCRYPTED,
+                status = status(clientMode = true, hubSynced = true),
+            ),
+        ).isTrue()
+        assertThat(
+            detailsDirectRowVisible(
+                isGroup = false,
+                peerState = E2ePeerState.ENCRYPTED,
+                status = status(
+                    clientMode = true,
+                    hubSynced = true,
+                    directEnabled = false,
+                ),
+            ),
+        ).isFalse()
+        assertThat(
+            detailsDirectRowVisible(
+                isGroup = true,
+                peerState = E2ePeerState.ENCRYPTED,
+                status = status(clientMode = true, hubSynced = true),
+            ),
+        ).isFalse()
+        assertThat(
+            detailsDirectRowVisible(
+                isGroup = false,
+                peerState = E2ePeerState.NOT_RELAY,
+                status = status(clientMode = true, hubSynced = true),
+            ),
+        ).isFalse()
+    }
+
+    @Test
     fun `connected and connecting read as themselves`() {
         assertThat(
             directConnectionDisplay(
@@ -165,6 +206,19 @@ class DetailsDirectConnectionTest {
             directRetryEnabled(status(directEnabled = false)),
         ).isFalse()
         assertThat(directRetryEnabled(status(clientMode = true))).isFalse()
+        // A hub-synced snapshot's Retry rides to the hub.
+        assertThat(
+            directRetryEnabled(status(clientMode = true, hubSynced = true)),
+        ).isTrue()
+        assertThat(
+            directRetryEnabled(
+                status(
+                    clientMode = true,
+                    hubSynced = true,
+                    state = DirectExtrasPolicy.ConnectionState.CONNECTED,
+                ),
+            ),
+        ).isFalse()
         assertThat(
             directRetryEnabled(status(carrierSafeMode = true)),
         ).isFalse()

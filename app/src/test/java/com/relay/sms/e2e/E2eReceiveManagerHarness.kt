@@ -148,8 +148,8 @@ internal class E2eReceiveManagerHarness(
     private var nextMsgId = 100L
 
     init {
-        coEvery { mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
-            nextMsgId++
+        coEvery { mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            ConversationMirror.IncomingInsert(nextMsgId++, duplicate = false)
         }
         coEvery { mirror.applyIncomingReaction(any(), any(), any(), any(), any(), any(), any()) } returns null
         // Round 68 — a folded E2E reaction writes its sentinel.

@@ -3,6 +3,7 @@ package com.relay.sms.security
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.core.result.map
+import com.relay.sms.data.sms.VaultPlaintextStorage
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.licensing.VaultAccessPolicy
@@ -68,6 +69,11 @@ class VaultManager @Inject constructor(
     @IoDispatcher private val io: CoroutineDispatcher,
     // v1.28.4 (F13) — on n'entre pas au coffre pendant qu'on le vide. Voir [VaultPurgeBarrier].
     private val barriere: VaultPurgeBarrier,
+    // Readable Android storage (2026-12-29): move-in scrubs
+    // plaintext provider copies of encrypted texts, move-out
+    // restores them when the toggle is on. Nullable for
+    // hand-built tests; Hilt provides the real reconciler.
+    private val plaintextStorage: VaultPlaintextStorage? = null,
 ) : VaultMover {
 
     // v1.11.0 audit SEC-V2 — AtomicBoolean au lieu de `@Volatile Boolean`.
@@ -154,8 +160,21 @@ class VaultManager @Inject constructor(
      * que l'utilisateur y aurait mise indépendamment. Le déplacement reste atomique
      * ([ConversationRepository.bulkMoveToVault]).
      */
-    private suspend fun deplacerAvecLesMembres(ids: List<Long>, intoVault: Boolean): Int =
-        conversationRepo.bulkMoveToVault(avecLesMembres(ids), intoVault)
+    private suspend fun deplacerAvecLesMembres(ids: List<Long>, intoVault: Boolean): Int {
+        val tous = avecLesMembres(ids)
+        val moved = conversationRepo.bulkMoveToVault(tous, intoVault)
+        // Readable-storage transition, after the flag flip so
+        // a live receive/send racing the move already sees
+        // the new placement. Both directions are idempotent
+        // (scrub deletes what exists, restore dedupes), so a
+        // repeated move heals a half-finished transition.
+        if (intoVault) {
+            plaintextStorage?.scrubConversations(tous)
+        } else {
+            plaintextStorage?.restoreConversations(tous)
+        }
+        return moved
+    }
 
     private suspend fun avecLesMembres(ids: List<Long>): List<Long> {
         val tous = LinkedHashSet(ids)

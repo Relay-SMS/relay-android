@@ -12,9 +12,11 @@ import com.relay.sms.domain.sync.DuplicateDeletionSink
 import com.relay.sms.domain.sync.ScheduledSyncSink
 import com.relay.sms.e2e.TypingSyncSink
 import com.relay.sms.sync.ChatBackgroundSyncForwarder
+import com.relay.sms.sync.DirectStateSyncSource
 import com.relay.sms.sync.DuplicateDeletionForwarder
 import com.relay.sms.sync.ScheduledSyncForwarder
 import com.relay.sms.sync.TypingSyncForwarder
+import com.relay.sms.system.sync.RepositoryDirectStateSyncSource
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -79,4 +81,19 @@ abstract class SyncSinkModule {
      */
     @Binds @Singleton
     abstract fun bindDuplicateDeletionSink(impl: DuplicateDeletionForwarder): DuplicateDeletionSink
+
+    /**
+     * Direct-state sync (2026-12-29) — the hub's per-peer
+     * direct-connection state for linked devices
+     * (SYNC_PROTOCOL.md, `direct_state` / `direct_retry`):
+     * the sync server depends on the [DirectStateSyncSource]
+     * seam only, and this binds it to the repository-backed
+     * source. The source takes the direct manager lazily, so
+     * the server → source → manager → forwarder → server loop
+     * is not a Dagger cycle.
+     */
+    @Binds @Singleton
+    abstract fun bindDirectStateSyncSource(
+        impl: RepositoryDirectStateSyncSource,
+    ): DirectStateSyncSource
 }

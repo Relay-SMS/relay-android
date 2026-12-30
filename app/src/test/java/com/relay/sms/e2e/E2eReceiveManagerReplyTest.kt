@@ -43,7 +43,7 @@ class E2eReceiveManagerReplyTest {
         harness.feed(harness.bobFragments(envelope, payloadType = PayloadType.TEXT_REPLY))
 
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = REPLY,
                 date = RECV_NOW,
@@ -68,7 +68,7 @@ class E2eReceiveManagerReplyTest {
         harness.feed(harness.bobFragments(raw, payloadType = PayloadType.TEXT_REPLY))
 
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = RECV_BOB,
                 body = raw,
                 date = RECV_NOW,

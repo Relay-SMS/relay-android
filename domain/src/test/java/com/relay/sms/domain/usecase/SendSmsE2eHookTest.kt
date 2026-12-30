@@ -67,6 +67,7 @@ class SendSmsE2eHookTest {
     private class FakeGate(
         var decision: E2eSendGate.Decision = E2eSendGate.Decision.Plain,
         var sendOutcome: Outcome<Unit> = Outcome.Success(Unit),
+        var directAcked: Boolean = false,
     ) : E2eSendGate {
         data class EncryptedCall(
             val localMessageId: Long,
@@ -81,6 +82,7 @@ class SendSmsE2eHookTest {
         val decidedFor = mutableListOf<String>()
         val probed = mutableListOf<String>()
         val encryptedCalls = mutableListOf<EncryptedCall>()
+        val directCalls = mutableListOf<String>()
 
         override suspend fun decideSend(address: String, body: String): E2eSendGate.Decision {
             decidedFor += address
@@ -101,6 +103,19 @@ class SendSmsE2eHookTest {
                 localMessageId, address, body, subId, requestDeliveryReport, attempt, payloadType,
             )
             return sendOutcome
+        }
+
+        override suspend fun sendDirectText(
+            localMessageId: Long,
+            address: String,
+            plainBody: String,
+            envelope: ByteArray,
+            isReply: Boolean,
+            date: Long,
+            subId: Int?,
+        ): Boolean {
+            directCalls += address
+            return directAcked
         }
 
         override fun probeForSend(address: String, subId: Int?) {
@@ -179,6 +194,64 @@ class SendSmsE2eHookTest {
         assertThat(mirror.lignes.single().encrypted).isTrue()
         assertThat(mirror.statuts).hasSize(1)
         assertThat(mirror.statuts.single().second).isEqualTo(MessageStatus.FAILED)
+    }
+
+    // ──────────────────────────── Direct text (Slice 1) ────────────────────────────
+
+    @Test
+    fun `direct acked text spends no SMS`() {
+        val gate = FakeGate(
+            decision = E2eSendGate.Decision.Encrypted(
+                editDeleteCapable = true,
+                directTextCapable = true,
+            ),
+            directAcked = true,
+        )
+        val sender = RecordingSender()
+
+        val outcome = send(listOf(ALICE), gate = gate, sender = sender)
+
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        assertThat(gate.directCalls).containsExactly(ALICE)
+        // Acked on direct: no encrypted SMS dispatch, no plain send.
+        assertThat(gate.encryptedCalls).isEmpty()
+        assertThat(sender.callCount).isEqualTo(0)
+    }
+
+    @Test
+    fun `direct text without ack falls back to encrypted SMS exactly once`() {
+        val gate = FakeGate(
+            decision = E2eSendGate.Decision.Encrypted(
+                editDeleteCapable = true,
+                directTextCapable = true,
+            ),
+            directAcked = false,
+        )
+
+        val outcome = send(listOf(ALICE), gate = gate)
+
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        assertThat(gate.directCalls).containsExactly(ALICE)
+        assertThat(gate.encryptedCalls).hasSize(1)
+        assertThat(gate.encryptedCalls.single().payloadType)
+            .isEqualTo(E2ePayloadType.IDENTIFIED_TEXT)
+    }
+
+    @Test
+    fun `peer without direct text capability never tries direct`() {
+        val gate = FakeGate(
+            decision = E2eSendGate.Decision.Encrypted(
+                editDeleteCapable = true,
+                directTextCapable = false,
+            ),
+            directAcked = true,
+        )
+
+        val outcome = send(listOf(ALICE), gate = gate)
+
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        assertThat(gate.directCalls).isEmpty()
+        assertThat(gate.encryptedCalls).hasSize(1)
     }
 
     // ──────────────────────────── The plain path ────────────────────────────

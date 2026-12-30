@@ -216,6 +216,56 @@ class BubbleEncryptionColorsTest {
     }
 
     @Test
+    fun `pinned plain SMS banner is green, encrypted pin is blue`() {
+        // Kristin 2026-12-29: the pinned banner follows the pinned
+        // message's transport, whoever sent it.
+        val plain = resolvePinnedBannerColors(
+            encrypted = false,
+            customBubbleColorArgb = null,
+            defaultBlue = BrandBlue,
+            onDefaultBlue = Color.White,
+        )
+        val encrypted = resolvePinnedBannerColors(
+            encrypted = true,
+            customBubbleColorArgb = null,
+            defaultBlue = BrandBlue,
+            onDefaultBlue = Color.White,
+        )
+
+        assertThat(plain.background).isEqualTo(PlainOutgoingGreen)
+        assertThat(plain.text).isEqualTo(Color.White)
+        assertThat(encrypted.background).isEqualTo(BrandBlue)
+        assertThat(encrypted.text).isEqualTo(Color.White)
+    }
+
+    @Test
+    fun `pinned banner custom color wins plain and encrypted, dynamic blue applies`() {
+        val dynamicPrimary = Color(0xFF6750A4)
+        val customPlain = resolvePinnedBannerColors(
+            encrypted = false,
+            customBubbleColorArgb = CUSTOM_ARGB,
+            defaultBlue = dynamicPrimary,
+            onDefaultBlue = Color.White,
+        )
+        val customEncrypted = resolvePinnedBannerColors(
+            encrypted = true,
+            customBubbleColorArgb = CUSTOM_ARGB,
+            defaultBlue = dynamicPrimary,
+            onDefaultBlue = Color.White,
+        )
+        val dynamicEncrypted = resolvePinnedBannerColors(
+            encrypted = true,
+            customBubbleColorArgb = null,
+            defaultBlue = dynamicPrimary,
+            onDefaultBlue = Color.White,
+        )
+
+        assertThat(customPlain.background).isEqualTo(CUSTOM_COLOR)
+        assertThat(customEncrypted.background).isEqualTo(CUSTOM_COLOR)
+        assertThat(dynamicEncrypted.background).isEqualTo(dynamicPrimary)
+    }
+
+    @Test
     fun `custom color wins for sent media`() {
         val colors = resolve(
             isOutgoing = true,

@@ -144,18 +144,29 @@ class E2eNoticeStore @Inject constructor(
         now: Long = System.currentTimeMillis(),
         blockedUntil: Long = 0L,
         automaticBlockedUntil: Long = 0L,
+        carrierNoticeBody: String? = null,
     ): Boolean {
         val latest = noticesForConversation(conversationId)
             .lastOrNull { it.kind == E2eNoticeKind.CARRIER_BLOCKED }
-        // The subject carries both cooldown ends
-        // ("hdUntil|automaticUntil", epoch ms) so linked
-        // tablet/desktop — which sync this notice over the
-        // device link — show the same composer warning and
-        // expiries. The PEER is never notified: the carrier
-        // notice may only reach the sender, and telling the
-        // peer would add traffic during the cooldown.
+        // The subject carries both cooldown ends plus the
+        // carrier's own notice verbatim
+        // ("hdUntil|automaticUntil|body", epoch ms; body last
+        // so pipes inside it survive a limited split) so the
+        // thread — and linked tablet/desktop, which sync this
+        // notice over the device link — shows the carrier's
+        // words small and system-style with Relay's
+        // explanation under them (Kristin 2026-12-29), plus
+        // the same composer warning and expiries. The PEER is
+        // never notified: the carrier notice may only reach
+        // the sender, and telling the peer would add traffic
+        // during the cooldown.
         val subject = if (blockedUntil > 0 || automaticBlockedUntil > 0) {
-            "$blockedUntil|$automaticBlockedUntil"
+            val body = carrierNoticeBody?.trim().orEmpty()
+            if (body.isEmpty()) {
+                "$blockedUntil|$automaticBlockedUntil"
+            } else {
+                "$blockedUntil|$automaticBlockedUntil|$body"
+            }
         } else {
             null
         }
@@ -300,6 +311,11 @@ class E2eNoticeStore @Inject constructor(
                 parts.getOrNull(1)?.toLongOrNull() ?: 0L,
             )
         }
+
+        /** The carrier's verbatim notice from the subject, if carried. */
+        fun carrierNoticeBody(subject: String?): String? =
+            subject?.split('|', limit = 3)?.getOrNull(2)
+                ?.trim()?.takeIf { it.isNotEmpty() }
 
         fun isCarrierBlockedExpired(notice: E2eNoticeEntity, now: Long): Boolean =
             isCarrierBlockedExpired(notice.kind, notice.date, notice.subject, now)

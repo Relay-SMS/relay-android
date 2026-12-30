@@ -63,6 +63,38 @@ class EncryptedSmsCounterTest {
     }
 
     @Test
+    fun `automatic segments never attribute to a different number`() {
+        // Kristin, 2026-12-29: a non-Relay thread's pill read
+        // 4 for a 2-segment text. Attribution is per canonical
+        // address, never per conversation and never by suffix:
+        // automatic segments sent to another number (or to a
+        // same-suffix number in a different area code) must
+        // not land on this thread, while a segment sent to
+        // this number from any conversation (a group signal
+        // to this member, a discovery probe) does count here.
+        val counter = counter { LocalDate.of(2026, 12, 29) }
+        counter.recordSegment(EncryptedSmsCategory.PLAIN_SMS, "+16475550101")
+        counter.recordSegment(EncryptedSmsCategory.PLAIN_SMS, "6475550101")
+        counter.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+12155550101",
+            InternalSignalBucket.DIRECT_SETUP,
+        )
+        counter.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "+15557654321",
+            InternalSignalBucket.PROBES,
+        )
+        assertThat(counter.segmentsFor(listOf("+16475550101"))).isEqualTo(2L)
+        counter.recordSegment(
+            EncryptedSmsCategory.INTERNAL,
+            "6475550101",
+            InternalSignalBucket.PROBES,
+        )
+        assertThat(counter.segmentsFor(listOf("+16475550101"))).isEqualTo(3L)
+    }
+
+    @Test
     fun `counts persist across instances`() {
         val first = counter { LocalDate.of(2026, 12, 15) }
         first.recordSegment(EncryptedSmsCategory.PLAIN_SMS, "+15551234567")
@@ -355,6 +387,7 @@ class EncryptedSmsCounterTest {
             InternalSignalBucket.TYPING,
         )
         repeat(5) { counter.recordDirectExtraCarried() }
+        repeat(4) { counter.recordDirectTextCarried() }
         // 90s + 45s of connection = 2 whole minutes.
         counter.recordDirectConnectedDuration(90_000L)
         counter.recordDirectConnectedDuration(45_000L)
@@ -372,6 +405,7 @@ class EncryptedSmsCounterTest {
         assertThat(snapshot.internalBreakdown.values.sum())
             .isEqualTo(snapshot.internalSegments)
         assertThat(snapshot.directExtrasCarried).isEqualTo(5L)
+        assertThat(snapshot.directTextsCarried).isEqualTo(4L)
         assertThat(snapshot.directConnectedMinutes).isEqualTo(2L)
         assertThat(snapshot.fallbackExtrasSmsSegments).isEqualTo(1L)
         assertThat(snapshot.fallbackExtrasSuppressed).isEqualTo(3L)
@@ -382,6 +416,7 @@ class EncryptedSmsCounterTest {
         val reloaded = counter { today }.snapshot()
         assertThat(reloaded.directSetupSmsSegments).isEqualTo(2L)
         assertThat(reloaded.directExtrasCarried).isEqualTo(5L)
+        assertThat(reloaded.directTextsCarried).isEqualTo(4L)
         assertThat(reloaded.directConnectedMinutes).isEqualTo(2L)
         assertThat(reloaded.fallbackExtrasSmsSegments).isEqualTo(1L)
         assertThat(reloaded.fallbackExtrasSuppressed).isEqualTo(3L)
@@ -391,17 +426,20 @@ class EncryptedSmsCounterTest {
         val reset = counter.snapshot()
         assertThat(reset.directSetupSmsSegments).isEqualTo(0L)
         assertThat(reset.directExtrasCarried).isEqualTo(0L)
+        assertThat(reset.directTextsCarried).isEqualTo(0L)
         assertThat(reset.directConnectedMinutes).isEqualTo(0L)
         assertThat(reset.fallbackExtrasSmsSegments).isEqualTo(0L)
         assertThat(reset.fallbackExtrasSuppressed).isEqualTo(0L)
 
         // And the automatic cycle rollover clears them too.
         counter.recordDirectExtraCarried()
+        counter.recordDirectTextCarried()
         counter.recordDirectConnectedDuration(120_000L)
         counter.recordFallbackExtraSuppressed()
         today = LocalDate.of(2027, 1, 15)
         val rolled = counter.snapshot()
         assertThat(rolled.directExtrasCarried).isEqualTo(0L)
+        assertThat(rolled.directTextsCarried).isEqualTo(0L)
         assertThat(rolled.directConnectedMinutes).isEqualTo(0L)
         assertThat(rolled.fallbackExtrasSuppressed).isEqualTo(0L)
     }
@@ -419,6 +457,7 @@ class EncryptedSmsCounterTest {
         assertThat(snapshot.internalSegments).isEqualTo(4L)
         assertThat(snapshot.directSetupSmsSegments).isEqualTo(0L)
         assertThat(snapshot.directExtrasCarried).isEqualTo(0L)
+        assertThat(snapshot.directTextsCarried).isEqualTo(0L)
         assertThat(snapshot.directConnectedMinutes).isEqualTo(0L)
         assertThat(snapshot.fallbackExtrasSmsSegments).isEqualTo(0L)
         assertThat(snapshot.fallbackExtrasSuppressed).isEqualTo(0L)

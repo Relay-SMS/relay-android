@@ -357,6 +357,16 @@ data class E2ePeerEntity(
     /** True once WE sent our declaration carrying flags3 bit 0. */
     @ColumnInfo(name = "webrtc_extras_announced", defaultValue = "0")
     val webrtcExtrasAnnounced: Boolean = false,
+    /**
+     * Direct text transport: peer declared flags3 bit 1.
+     * False by default: an older build never claims it and
+     * its 1:1 texts keep the encrypted SMS path.
+     */
+    @ColumnInfo(name = "direct_text_capable", defaultValue = "0")
+    val directTextCapable: Boolean = false,
+    /** True once WE sent our declaration carrying flags3 bit 1. */
+    @ColumnInfo(name = "direct_text_announced", defaultValue = "0")
+    val directTextAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

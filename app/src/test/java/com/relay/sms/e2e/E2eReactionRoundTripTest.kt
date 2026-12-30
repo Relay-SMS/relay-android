@@ -273,7 +273,7 @@ class E2eReactionRoundTripTest {
         // Bob folded the tapback onto the message whose body starts
         // with "Hello" — no new message row, no bubble.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 1) {
             harness.mirror.applyIncomingReaction(
@@ -307,7 +307,7 @@ class E2eReactionRoundTripTest {
 
         // The removal decodes as a removal and folds — still no bubble.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 1) {
             harness.mirror.applyIncomingReaction(
@@ -333,15 +333,18 @@ class E2eReactionRoundTripTest {
             harness.mirror.applyIncomingReaction(any(), any(), any(), any(), any(), any(), any())
         } returns null
         coEvery {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
-        } returns 100L
+            harness.mirror.upsertIncomingSmsResult(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns com.relay.sms.data.repository.ConversationMirror.IncomingInsert(
+            100L,
+            duplicate = false,
+        )
 
         harness.aliceReacts("Liked \"Hello\"")
 
         // The decrypted body is stored verbatim so nothing is silently
         // lost — the plain path's fall-through.
         coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingSms(
+            harness.mirror.upsertIncomingSmsResult(
                 address = ALICE,
                 body = "Liked \"Hello\"",
                 date = NOW,

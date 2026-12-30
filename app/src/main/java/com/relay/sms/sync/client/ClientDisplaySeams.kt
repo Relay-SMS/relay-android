@@ -112,4 +112,14 @@ class ClientDisplaySeams @Inject constructor(
     val peerProfileStore: PeerProfileStore?,
     val stickerPackMirror: ClientStickerPackMirror?,
     val securityStore: SecurityStore?,
+    // Direct-state sync — the hub direct-state store the
+    // `direct_state` frames feed: the same snapshot shape
+    // the thread UI already reads on the hub, so a linked
+    // tablet shows "Relay direct" and the Details
+    // direct-connection row from the hub's state. Null by
+    // default in hand-built engines: the frames are dropped
+    // — a display-only miss, the same precedent as the
+    // other seams. (Last parameter, no default — the
+    // round-67 Hilt trap in the class KDoc.)
+    val directStateStore: ClientDirectStateStore?,
 )

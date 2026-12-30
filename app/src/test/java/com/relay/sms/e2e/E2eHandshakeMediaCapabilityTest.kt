@@ -200,9 +200,11 @@ class E2eHandshakeMediaCapabilityTest {
 
         // Flags3 is the third payload byte: flags [6] and
         // flags2 [7] are full, so the bit lives at offset + 2.
-        assertThat(bytes[FLAGS3_OFFSET]).isEqualTo(0x01.toByte())
+        // Bit 1 (direct text) rides the same byte.
+        assertThat(bytes[FLAGS3_OFFSET]).isEqualTo(0x03.toByte())
         val decoded = E2eHandshake.decode(bytes) as HandshakePacket.Capability
         assertThat(decoded.webrtcExtrasCapable).isTrue()
+        assertThat(decoded.directTextCapable).isTrue()
         // Still probe-sized: an old build reads flags/flags2,
         // ignores this padding byte, and never claims it.
         assertThat(bytes.size).isEqualTo(70)
@@ -217,6 +219,7 @@ class E2eHandshakeMediaCapabilityTest {
         val decoded = E2eHandshake.decode(bytes) as HandshakePacket.Capability
 
         assertThat(decoded.webrtcExtrasCapable).isFalse()
+        assertThat(decoded.directTextCapable).isFalse()
         // The rest of the declaration still decodes.
         assertThat(decoded.mediaCapable).isTrue()
         assertThat(decoded.disappearingCapable).isTrue()
@@ -225,13 +228,15 @@ class E2eHandshakeMediaCapabilityTest {
     @Test
     fun `flags3 reserved bits are ignored on decode`() {
         val reservedOnly = E2eHandshake.encodeCapabilityDeclaration()
-        reservedOnly[FLAGS3_OFFSET] = 0xFE.toByte() // bits 1-7, bit 0 clear
+        reservedOnly[FLAGS3_OFFSET] = 0xFC.toByte() // bits 2-7, bits 0-1 clear
         val allSet = E2eHandshake.encodeCapabilityDeclaration()
-        allSet[FLAGS3_OFFSET] = 0xFF.toByte() // bit 0 + every reserved bit
+        allSet[FLAGS3_OFFSET] = 0xFF.toByte() // bits 0-1 + every reserved bit
 
         val reserved = E2eHandshake.decode(reservedOnly) as HandshakePacket.Capability
         assertThat(reserved.webrtcExtrasCapable).isFalse()
+        assertThat(reserved.directTextCapable).isFalse()
         val all = E2eHandshake.decode(allSet) as HandshakePacket.Capability
         assertThat(all.webrtcExtrasCapable).isTrue()
+        assertThat(all.directTextCapable).isTrue()
     }
 }
