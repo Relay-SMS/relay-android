@@ -1271,12 +1271,13 @@ internal fun ComposingRow(
                             },
                         )
                     }
-                    // Kristin 2026-12-30 — settled direct border
-                    // tint + the sweep beam, overlaid on the pill
-                    // (no layout shift; hidden while recording,
-                    // when the strip replaces the pill).
+                    // Kristin 2026-12-30 — the sweep beam overlaid
+                    // on the pill (no layout shift; hidden while
+                    // recording, when the strip replaces the pill).
+                    // Transition-only: settled direct keeps the
+                    // pill's normal border, no blue outline
+                    // (Kristin 2026-12-31).
                     DirectComposerBorder(
-                        direct = directComposer,
                         state = directAnimation,
                         modifier = Modifier.matchParentSize(),
                     )

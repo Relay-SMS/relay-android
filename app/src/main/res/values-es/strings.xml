@@ -1430,6 +1430,7 @@
     <string name="transfer_retry">Reintentar</string>
     <string name="large_file_warning_title">Archivo grande</string>
     <string name="large_file_warning_body">Este archivo supera los 64 MB. Prepararlo puede tardar un rato y puede fallar. Relay lo comprimirá o transcodificará para ajustarlo cuando sea posible.</string>
+    <string name="large_file_warning_body_direct">Este archivo supera los 64 MB. Prepararlo puede tardar un rato y puede fallar. Relay lo comprimirá o transcodificará para ajustarlo cuando sea posible. Los archivos grandes se envían mucho más rápido por Relay direct cuando ambos teléfonos están en línea.</string>
     <string name="large_file_proceed">Continuar</string>
     <string name="large_file_too_large">Este archivo supera los 512 MB y no se puede seleccionar.</string>
     <string name="hd_cancel_transfer">Cancelar transferencia</string>

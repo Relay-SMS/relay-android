@@ -1817,6 +1817,30 @@ object Migrations {
         }
     }
 
+    /**
+     * v59 -> v60 (direct media stream v2 capability) — strictly
+     * additive: `e2e_peers.direct_media_stream_v2_capable` +
+     * `direct_media_stream_v2_announced`
+     * (`INTEGER NOT NULL DEFAULT 0`, the flags3 bit 3 pair).
+     * Existing rows project 0 / 0: the peer has not declared
+     * direct media stream v2 and our declaration carrying
+     * flags3 bit 3 has not gone out yet, so the next announce
+     * trigger re-declares (and the bounded re-declare proxy
+     * now keys on this newest bit).
+     */
+    val MIGRATION_59_60: Migration = object : Migration(59, 60) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `direct_media_stream_v2_capable` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `direct_media_stream_v2_announced` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1876,5 +1900,6 @@ object Migrations {
         MIGRATION_56_57,
         MIGRATION_57_58,
         MIGRATION_58_59,
+        MIGRATION_59_60,
     )
 }

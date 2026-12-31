@@ -583,6 +583,9 @@ internal fun CompressingVideoTile(
     videoImageLoader: ImageLoader,
     modifier: Modifier = Modifier,
     onCancel: (() -> Unit)? = null,
+    /** Whole-file direct stream: smooth MB pill instead of Compressing. */
+    streamBytes: HdTransferBytes? = null,
+    streamIsVideo: Boolean = true,
 ) {
     val compressing = stringResource(R.string.video_compressing)
     Row(
@@ -623,28 +626,40 @@ internal fun CompressingVideoTile(
                     modifier = Modifier.align(Alignment.TopEnd),
                 )
             }
-            FixedTypeSize {
-                Row(
+            if (streamBytes != null) {
+                HdTransferStatusPill(
+                    isVideo = streamIsVideo,
+                    incoming = false,
+                    bytes = streamBytes,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 8.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.5f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                        .clearAndSetSemantics { contentDescription = compressing },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 1.5.dp,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = compressing,
-                        color = Color.White,
-                        style = RelayText.BubbleMeta,
-                    )
+                        .padding(end = 16.dp, bottom = 8.dp),
+                )
+            }
+            if (streamBytes == null) {
+                FixedTypeSize {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.5f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .clearAndSetSemantics { contentDescription = compressing },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 1.5.dp,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = compressing,
+                            color = Color.White,
+                            style = RelayText.BubbleMeta,
+                        )
+                    }
                 }
             }
         }

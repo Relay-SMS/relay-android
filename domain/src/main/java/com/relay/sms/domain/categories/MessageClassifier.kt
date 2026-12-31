@@ -671,14 +671,29 @@ object MessageClassifier {
      * only for a stranger 1:1, evaluated with the CURRENT contact status
      * — a sender added to contacts later un-sticks via this check.
      * Anything else falls back to the fresh classification.
+     *
+     * Kristin 2026-12-31 — a fresh OTP or Transactions verdict wins
+     * over the sticky value at render too, mirroring [nextStickyCategory]:
+     * the bank thread stored Promotional under the old OTP detector
+     * (which missed its warning shape) stayed Promotional after the
+     * detector fix even though the copy pill worked, because the
+     * stored value buried the fresh OTP. Sticky exists to stop a
+     * plain follow-up downgrading a promo thread, never to bury a
+     * priority category the latest message just earned. An explicit
+     * user assignment still wins above this rule (the list layer
+     * ignores the classifier entirely for assigned conversations).
      */
     fun effectiveCategory(
         stickyCategory: MessageCategory?,
         fresh: MessageCategory,
         isContact: Boolean,
         isGroup: Boolean,
-    ): MessageCategory =
-        if (stickyCategory != null && !isContact && !isGroup) stickyCategory else fresh
+    ): MessageCategory = when {
+        fresh == MessageCategory.OTP ||
+            fresh == MessageCategory.TRANSACTIONS -> fresh
+        stickyCategory != null && !isContact && !isGroup -> stickyCategory
+        else -> fresh
+    }
 
     /**
      * Folds the body for matching: lowercase + accents stripped, every

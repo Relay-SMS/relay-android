@@ -56,6 +56,7 @@ import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.lostphone.LostPhoneLocationAccess
 import com.relay.sms.lostphone.LostPhoneManager
 import com.relay.sms.system.settings.ouvrirLaFicheDeLApplication
+import com.relay.sms.ui.components.RelayDestructivePillButton
 import com.relay.sms.ui.components.RelayHint
 import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelayProViewOnlyNotice
@@ -354,12 +355,15 @@ fun LostPhoneSetupScreen(
                     enabled = canEdit,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
-                Spacer(Modifier.height(8.dp))
-                RelayTextButton(
+                Spacer(Modifier.height(16.dp))
+                // Full-length delete like Categories: 53dp,
+                // 17sp Medium, same 16dp inset as Change above
+                // (Kristin 2026-12-31: white text got lost).
+                RelayDestructivePillButton(
                     text = stringResource(R.string.lost_phone_remove_phrase),
                     onClick = { viewModel.removePhrase() },
                     enabled = canEdit,
-                    modifier = Modifier.padding(start = 16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
 

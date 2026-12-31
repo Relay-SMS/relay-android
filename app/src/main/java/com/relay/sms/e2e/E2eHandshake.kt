@@ -224,7 +224,9 @@ object E2eHandshake {
      * ([DIRECT_TEXT_FLAG]) says the sender can receive a 1:1
      * text over that channel, bit 2 ([DIRECT_MEDIA_FLAG])
      * says it can receive 1:1 encrypted media over that
-     * channel, and bits 3-7 are reserved
+     * channel, bit 3 ([DIRECT_MEDIA_STREAM_V2_FLAG]) says
+     * it can receive that media as a whole-file stream
+     * instead of MMS-sized chunks, and bits 4-7 are reserved
      * (zero today) so a future capability can ride the same
      * packet without a new type.
      */
@@ -292,6 +294,9 @@ object E2eHandshake {
 
     /** Flags3 bit 2: 1:1 encrypted media over the direct channel. */
     private const val DIRECT_MEDIA_FLAG: Int = 0x04
+
+    /** Flags3 bit 3: 1:1 encrypted media as a whole-file direct stream. */
+    private const val DIRECT_MEDIA_STREAM_V2_FLAG: Int = 0x08
 
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
@@ -490,6 +495,14 @@ object E2eHandshake {
              * claims it, so its media keeps key SMS + MMS.
              */
             val directMediaCapable: Boolean = false,
+            /**
+             * Direct media stream v2 (flags3 bit 3). Defaults
+             * to false so a declaration built before whole-file
+             * direct streaming existed still decodes — an older
+             * build never claims it, so its direct media keeps
+             * the chunked transfer.
+             */
+            val directMediaStreamV2Capable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -569,8 +582,9 @@ object E2eHandshake {
      * byte with bits 0 (media), 1 (groups, round 49), 2 (group
      * media, round 54), 3 (chunk recovery), 4 (edit/delete)
      * 5 (media delete) and 6 (avatar MMS) set, the full flags2
-     * byte, flags3 bits 0 (WebRTC extras), 1 (direct text)
-     * and 2 (direct media), and zeroes.
+     * byte, flags3 bits 0 (WebRTC extras), 1 (direct text),
+     * 2 (direct media) and 3 (direct media stream v2), and
+     * zeroes.
      * Sent after the
      * session is established, never before — a declaration from
      * a peer with no session is meaningless, and the receiver
@@ -597,7 +611,11 @@ object E2eHandshake {
                     )
                     .toByte()
             this[CAPABILITY_FLAGS_OFFSET + 2] =
-                (WEBRTC_EXTRAS_FLAG or DIRECT_TEXT_FLAG or DIRECT_MEDIA_FLAG).toByte()
+                (
+                    WEBRTC_EXTRAS_FLAG or DIRECT_TEXT_FLAG or DIRECT_MEDIA_FLAG or
+                        DIRECT_MEDIA_STREAM_V2_FLAG
+                    )
+                    .toByte()
         }
     }
 
@@ -778,9 +796,9 @@ object E2eHandshake {
 
     /**
      * Decode a capability declaration: exactly [CAPABILITY_SIZE]
-     * bytes, flags, flags2 and flags3 bits 0-2 (WebRTC extras,
-     * direct text, direct media) read leniently — reserved
-     * bits (flags3 bits 3-7 today)
+     * bytes, flags, flags2 and flags3 bits 0-3 (WebRTC extras,
+     * direct text, direct media, direct media stream v2) read
+     * leniently — reserved bits (flags3 bits 4-7 today)
      * are for future capabilities and must not break decoding
      * when a newer build sets them. A declaration from a build
      * before flags3 leaves that byte zero, so it decodes as
@@ -817,6 +835,8 @@ object E2eHandshake {
                 (bytes[CAPABILITY_FLAGS_OFFSET + 2].toInt() and DIRECT_TEXT_FLAG) != 0,
                 directMediaCapable =
                 (bytes[CAPABILITY_FLAGS_OFFSET + 2].toInt() and DIRECT_MEDIA_FLAG) != 0,
+                directMediaStreamV2Capable =
+                (bytes[CAPABILITY_FLAGS_OFFSET + 2].toInt() and DIRECT_MEDIA_STREAM_V2_FLAG) != 0,
             )
         }
 
