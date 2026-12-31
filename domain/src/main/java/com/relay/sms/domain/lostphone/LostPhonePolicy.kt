@@ -212,6 +212,7 @@ object LostPhonePolicy {
         REPLIED_LOCATION_UNAVAILABLE,
         SEND_FAILED,
         RATE_LIMITED,
+        ALREADY_REPLIED_RECENTLY,
         NOT_PRO,
         CLIENT_MODE,
         DISABLED,
@@ -297,6 +298,18 @@ data class LostPhoneFix(
  */
 object LostPhoneReply {
 
+    /** Every reply starts with this; the receive side keys on it. */
+    const val PREFIX = "Relay lost phone:"
+
+    /**
+     * Whether [body] is a Lost Phone location reply. The receive
+     * side exempts these from the peer-left-Relay fallback: the
+     * reply is machine-sent plain SMS when the encrypted route
+     * was unavailable, and must never deactivate the session or
+     * hide behind a DEACTIVATED notice.
+     */
+    fun isReply(body: String): Boolean = body.startsWith(PREFIX)
+
     fun format(
         fix: LostPhoneFix?,
         nowMs: Long,
@@ -305,7 +318,7 @@ object LostPhoneReply {
     ): String {
         val battery = batteryPercent?.let { " batt $it%" } ?: ""
         if (fix == null) {
-            return "Relay lost phone: location unavailable $timeLabel$battery"
+            return "$PREFIX location unavailable $timeLabel$battery"
         }
         val lat = String.format(Locale.ROOT, "%.5f", fix.latitude)
         val lon = String.format(Locale.ROOT, "%.5f", fix.longitude)
@@ -319,7 +332,7 @@ object LostPhoneReply {
         val ageMs = nowMs - fix.fixTimeMs
         val age = if (ageMs > FRESH_MS) " last known ${ageLabel(ageMs)} ago" else ""
         val link = "https://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=16/$lat/$lon"
-        return "Relay lost phone: $lat,$lon$accuracy $timeLabel$age$battery $link"
+        return "$PREFIX $lat,$lon$accuracy $timeLabel$age$battery $link"
     }
 
     /** GSM-7 segment count for [text] (160 chars single, 153 concatenated). */

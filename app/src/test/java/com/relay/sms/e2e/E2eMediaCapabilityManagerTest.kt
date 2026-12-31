@@ -60,6 +60,8 @@ class E2eMediaCapabilityManagerTest {
             val webrtcExtrasCapable: Boolean = false,
             val directTextAnnounced: Boolean = false,
             val directTextCapable: Boolean = false,
+            val directMediaAnnounced: Boolean = false,
+            val directMediaCapable: Boolean = false,
         )
 
         fun seedPeer(
@@ -106,6 +108,8 @@ class E2eMediaCapabilityManagerTest {
                 webrtcExtrasCapable = latest.webrtcExtrasCapable,
                 directTextAnnounced = latest.directTextAnnounced,
                 directTextCapable = latest.directTextCapable,
+                directMediaAnnounced = latest.directMediaAnnounced,
+                directMediaCapable = latest.directMediaCapable,
                 handshakeChannel = handshakeChannel,
                 updatedAt = NOW,
             )
@@ -199,6 +203,8 @@ class E2eMediaCapabilityManagerTest {
                 webrtcExtrasCapable = true,
                 directTextAnnounced = true,
                 directTextCapable = true,
+                directMediaAnnounced = true,
+                directMediaCapable = true,
             ),
         )
 
@@ -213,7 +219,7 @@ class E2eMediaCapabilityManagerTest {
     }
 
     @Test
-    fun `fully announced but peer never declared direct text redeclares once asking announce back`() = runTest {
+    fun `fully announced but peer never declared direct media redeclares once asking announce back`() = runTest {
         val harness = Harness()
         harness.seedPeer(
             mediaAnnounced = true,
@@ -235,6 +241,7 @@ class E2eMediaCapabilityManagerTest {
                 disappearingAnnounced = true,
                 webrtcExtrasAnnounced = true,
                 directTextAnnounced = true,
+                directMediaAnnounced = true,
             ),
         )
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isTrue()
@@ -244,6 +251,7 @@ class E2eMediaCapabilityManagerTest {
         assertThat(decoded.compactBinaryCapable).isTrue()
         assertThat(decoded.webrtcExtrasCapable).isTrue()
         assertThat(decoded.directTextCapable).isTrue()
+        assertThat(decoded.directMediaCapable).isTrue()
         assertThat(decoded.announceBackRequested).isTrue()
         // Bounded: second trigger within the hour sends nothing.
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isFalse()
@@ -279,6 +287,7 @@ class E2eMediaCapabilityManagerTest {
                 disappearingAnnounced = true,
                 webrtcExtrasAnnounced = true,
                 directTextAnnounced = true,
+                directMediaAnnounced = true,
             ),
         )
         assertThat(harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)).isFalse()
@@ -314,6 +323,8 @@ class E2eMediaCapabilityManagerTest {
                 webrtcExtrasCapable = true,
                 directTextAnnounced = true,
                 directTextCapable = true,
+                directMediaAnnounced = true,
+                directMediaCapable = true,
             ),
         )
         harness.manager.onDeclarationReceived(
@@ -330,6 +341,7 @@ class E2eMediaCapabilityManagerTest {
         // text capable.
         assertThat(harness.peerDao.peers[BOB]!!.webrtcExtrasCapable).isTrue()
         assertThat(harness.peerDao.peers[BOB]!!.directTextCapable).isTrue()
+        assertThat(harness.peerDao.peers[BOB]!!.directMediaCapable).isTrue()
     }
 
     @Test
@@ -359,6 +371,8 @@ class E2eMediaCapabilityManagerTest {
                 webrtcExtrasCapable = true,
                 directTextAnnounced = true,
                 directTextCapable = true,
+                directMediaAnnounced = true,
+                directMediaCapable = true,
             ),
         )
         harness.manager.onDeclarationReceived(
@@ -576,6 +590,7 @@ class E2eMediaCapabilityManagerTest {
                 disappearingAnnounced = true,
                 webrtcExtrasAnnounced = true,
                 directTextAnnounced = true,
+                directMediaAnnounced = true,
             ),
         )
 

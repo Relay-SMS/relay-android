@@ -10,6 +10,7 @@ package com.relay.sms.domain.usecase
 
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.e2e.DirectMediaGate
 import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.E2eMessageMutationCodec
@@ -104,6 +105,8 @@ class RetrySendUseCase @Inject constructor(
     /** Dynamic MMS payload budget; see [SendMediaMmsUseCase]. */
     private val payloadBudget: com.relay.sms.domain.mms.MmsPayloadBudgetProvider =
         com.relay.sms.domain.mms.MmsPayloadBudgetProvider.Conservative,
+    /** Direct media (flags3 bit 2); see [SendMediaMmsUseCase]. */
+    private val directGate: DirectMediaGate = DirectMediaGate.NoOp,
 ) {
     suspend operator fun invoke(messageId: Long): Outcome<Unit> {
         val msg = conversationRepo.findMessageForResend(messageId)
@@ -420,14 +423,27 @@ class RetrySendUseCase @Inject constructor(
                     mirror.stampE2eMessageId(msg.id, prepared.messageId)
                 }
                 try {
-                    // Voix chiffrée : sendMediaMms, pas sendVoiceMms
-                    // — ce dernier force le genre AUDIO dans le SMIL,
-                    // alors que la partie chiffrée est un octet-stream
-                    // OTHER (cf. SendVoiceMmsUseCase).
-                    // Round 69 — an encrypted re-send carries NO
-                    // plain caption: it rides the first file's key
-                    // message, like the first send.
-                    mmsDispatcher.sendMediaMms(
+                    // Direct media first when the gate deferred
+                    // the key SMS (a retry is a fresh attempt;
+                    // chunks already acked direct are not
+                    // re-sent, only this row's parts move).
+                    val directOutcome = tryDirectMediaDispatch(
+                        directGate = directGate,
+                        mirror = mirror,
+                        prepared = prepared,
+                        address = msg.address,
+                        localMessageId = msg.id,
+                        plaintext = rebuild.attachments.map {
+                            com.relay.sms.domain.mms.MediaAttachmentSpec(
+                                it.file,
+                                it.mimeType,
+                            )
+                        },
+                        caption = rebuild.textBody,
+                        dateMs = msg.date,
+                        subId = msg.subId,
+                    )
+                    directOutcome ?: mmsDispatcher.sendMediaMms(
                         localMessageId = msg.id,
                         recipients = recipients,
                         attachments = prepared.attachments,
@@ -435,6 +451,13 @@ class RetrySendUseCase @Inject constructor(
                         subId = msg.subId,
                         requestDeliveryReport = false,
                     )
+                    // Voix chiffrée : sendMediaMms, pas sendVoiceMms
+                    // — ce dernier force le genre AUDIO dans le SMIL,
+                    // alors que la partie chiffrée est un octet-stream
+                    // OTHER (cf. SendVoiceMmsUseCase).
+                    // Round 69 — an encrypted re-send carries NO
+                    // plain caption: it rides the first file's key
+                    // message, like the first send.
                 } finally {
                     // Les fichiers chiffrés sont lus par le builder
                     // pendant la remise ; après, ils sont morts.

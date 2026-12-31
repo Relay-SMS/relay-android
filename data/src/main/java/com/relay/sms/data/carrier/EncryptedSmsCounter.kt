@@ -167,6 +167,12 @@ data class EncryptedSmsSnapshot(
     val directMutationsCarried: Long = 0L,
     /** 1:1 texts acked over direct instead of encrypted SMS fragments. */
     val directTextsCarried: Long = 0L,
+    /** Media dispatches (one MMS unit / HD chunk) acked over direct. */
+    val directMediaCarried: Long = 0L,
+    /** Ciphertext media bytes acked over direct. */
+    val directMediaBytesCarried: Long = 0L,
+    /** Direct-eligible media dispatches that fell back to MMS once. */
+    val directMediaFallbacks: Long = 0L,
     val directConnectedMinutes: Long = 0L,
     val fallbackExtrasSmsSegments: Long = 0L,
     val fallbackExtrasSuppressed: Long = 0L,
@@ -298,6 +304,9 @@ class EncryptedSmsCounter internal constructor(
     private var directExtrasCarried = 0L
     private var directMutationsCarried = 0L
     private var directTextsCarried = 0L
+    private var directMediaCarried = 0L
+    private var directMediaBytesCarried = 0L
+    private var directMediaFallbacks = 0L
 
     // Milliseconds, so short connections still accumulate;
     // the snapshot exposes whole minutes.
@@ -447,6 +456,35 @@ class EncryptedSmsCounter internal constructor(
     }
 
     /**
+     * Counts one media dispatch acked over a direct
+     * connection (one MMS unit, or one HD chunk) and its
+     * ciphertext bytes. Acked only, like direct texts: a
+     * dispatch that fell back to MMS is counted by
+     * [recordDirectMediaFallback] and the MMS counter, never
+     * as a saving that did not happen.
+     */
+    @Synchronized
+    fun recordDirectMediaCarried(bytes: Long) {
+        rollCycleIfNeeded()
+        directMediaCarried++
+        directMediaBytesCarried += bytes.coerceAtLeast(0L)
+        persist()
+    }
+
+    /**
+     * Counts one direct-eligible media dispatch that fell
+     * back to its single MMS (attempt failed, refused, or
+     * dropped before the ack). Ordinary MMS to a peer
+     * without direct-media capability never counts here.
+     */
+    @Synchronized
+    fun recordDirectMediaFallback() {
+        rollCycleIfNeeded()
+        directMediaFallbacks++
+        persist()
+    }
+
+    /**
      * Adds one direct connection's lifetime (or one elapsed
      * slice of a live one) to the connected-time total.
      * Summed across peers; negative values count as zero.
@@ -541,6 +579,9 @@ class EncryptedSmsCounter internal constructor(
             directExtrasCarried = directExtrasCarried,
             directMutationsCarried = directMutationsCarried,
             directTextsCarried = directTextsCarried,
+            directMediaCarried = directMediaCarried,
+            directMediaBytesCarried = directMediaBytesCarried,
+            directMediaFallbacks = directMediaFallbacks,
             directConnectedMinutes = directConnectedMs / 60_000L,
             fallbackExtrasSmsSegments = fallbackExtrasSmsSegments,
             fallbackExtrasSuppressed = fallbackExtrasSuppressed,
@@ -648,6 +689,9 @@ class EncryptedSmsCounter internal constructor(
         directExtrasCarried = 0L
         directMutationsCarried = 0L
         directTextsCarried = 0L
+        directMediaCarried = 0L
+        directMediaBytesCarried = 0L
+        directMediaFallbacks = 0L
         directConnectedMs = 0L
         fallbackExtrasSmsSegments = 0L
         fallbackExtrasSuppressed = 0L
@@ -766,6 +810,9 @@ class EncryptedSmsCounter internal constructor(
             "directExtrasCarried" -> directExtrasCarried = count
             "directMutationsCarried" -> directMutationsCarried = count
             "directTextsCarried" -> directTextsCarried = count
+            "directMediaCarried" -> directMediaCarried = count
+            "directMediaBytesCarried" -> directMediaBytesCarried = count
+            "directMediaFallbacks" -> directMediaFallbacks = count
             "directConnectedMs" -> directConnectedMs = count
             "fallbackExtrasSms" -> fallbackExtrasSmsSegments = count
             "fallbackExtrasSuppressed" -> fallbackExtrasSuppressed = count
@@ -797,6 +844,12 @@ class EncryptedSmsCounter internal constructor(
                     .append(directMutationsCarried).append('\n')
                 append("directTextsCarried\t")
                     .append(directTextsCarried).append('\n')
+                append("directMediaCarried\t")
+                    .append(directMediaCarried).append('\n')
+                append("directMediaBytesCarried\t")
+                    .append(directMediaBytesCarried).append('\n')
+                append("directMediaFallbacks\t")
+                    .append(directMediaFallbacks).append('\n')
                 append("directConnectedMs\t").append(directConnectedMs)
                     .append('\n')
                 append("fallbackExtrasSms\t")

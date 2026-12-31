@@ -425,6 +425,12 @@ abstract class AppDatabase : RoomDatabase() {
         // the flags3 bit 1 pair). Strictly additive: existing
         // rows project 0 / 0 = peer not declared, declaration
         // carrying flags3 bit 1 not sent yet.
-        const val SCHEMA_VERSION = 57
+        // v58 (direct media capability): two capability columns
+        // on `e2e_peers` (`direct_media_capable` /
+        // `direct_media_announced`, INTEGER NOT NULL DEFAULT 0,
+        // the flags3 bit 2 pair). Strictly additive: existing
+        // rows project 0 / 0 = peer not declared, declaration
+        // carrying flags3 bit 2 not sent yet.
+        const val SCHEMA_VERSION = 58
     }
 }

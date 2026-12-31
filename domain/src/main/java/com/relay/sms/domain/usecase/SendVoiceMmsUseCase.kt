@@ -11,6 +11,7 @@ package com.relay.sms.domain.usecase
 import com.relay.sms.core.mms.MmsConstants
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.e2e.DirectMediaGate
 import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.MediaFileInput
@@ -81,6 +82,8 @@ class SendVoiceMmsUseCase @Inject constructor(
     /** Dynamic MMS payload budget; see [SendMediaMmsUseCase]. */
     private val payloadBudget: MmsPayloadBudgetProvider =
         MmsPayloadBudgetProvider.Conservative,
+    /** Direct media (flags3 bit 2); see [SendMediaMmsUseCase]. */
+    private val directGate: DirectMediaGate = DirectMediaGate.NoOp,
 ) {
     private val envoi = EnvoiParDestinataire(blockedRepo, mirror)
 
@@ -194,7 +197,28 @@ class SendVoiceMmsUseCase @Inject constructor(
                 envoi = { localId, r ->
                     val encrypted = prepared[r.raw]
                     try {
-                        if (encrypted != null) {
+                        val directOutcome = encrypted?.let { enc ->
+                            tryDirectMediaDispatch(
+                                directGate = directGate,
+                                mirror = mirror,
+                                prepared = enc,
+                                address = r.raw,
+                                localMessageId = localId,
+                                plaintext = listOf(
+                                    com.relay.sms.domain.mms.MediaAttachmentSpec(
+                                        durableAudio,
+                                        mimeType,
+                                        durationMs = durationMs,
+                                    ),
+                                ),
+                                caption = null,
+                                dateMs = now,
+                                subId = effectiveSubId,
+                            )
+                        }
+                        if (directOutcome != null) {
+                            directOutcome
+                        } else if (encrypted != null) {
                             // Voix chiffrée : sendMediaMms, pas
                             // sendVoiceMms — ce dernier force le
                             // genre AUDIO dans le SMIL, alors que

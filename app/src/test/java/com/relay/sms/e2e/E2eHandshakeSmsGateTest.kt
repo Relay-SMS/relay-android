@@ -38,8 +38,16 @@ import org.junit.jupiter.api.Test
 class E2eHandshakeSmsGateTest {
 
     /** A settings source fixed at [mode], always hydrated. */
-    private class FakeSettings(private val mode: DeviceMode) : AppSettingsSource {
-        private val value = AppSettings().copy(mode = mode)
+    private class FakeSettings(
+        private val mode: DeviceMode,
+        readableStorage: Boolean = false,
+    ) : AppSettingsSource {
+        private val value = AppSettings().copy(
+            mode = mode,
+            encryption = AppSettings().encryption.copy(
+                plaintextSystemStorage = readableStorage,
+            ),
+        )
         override val flow: Flow<AppSettings> = flowOf(value)
         override val state: StateFlow<AppSettings> = MutableStateFlow(value)
         override suspend fun hydratedOrNull(): AppSettings = value
@@ -51,7 +59,13 @@ class E2eHandshakeSmsGateTest {
         reader: TelephonyReader,
         handler: E2eHandshakeHandler,
         recorder: E2eFailureRecorder = mockk(relaxed = true),
-    ) = E2eHandshakeSmsGate(reader, FakeSettings(mode), handler, recorder)
+        readableStorage: Boolean = false,
+    ) = E2eHandshakeSmsGate(
+        reader,
+        FakeSettings(mode, readableStorage),
+        handler,
+        recorder,
+    )
 
     /**
      * A well-formed handshake SMS body. The handler is mocked, so
@@ -120,6 +134,21 @@ class E2eHandshakeSmsGateTest {
         assertThat(handled).isTrue()
         verify(exactly = 1) { reader.insertInboxSms(ADDRESS, body, NOW, null) }
         coVerify(exactly = 0) { handler.handleSms(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `readable storage on leaves no garbled inbox row`() = runTest {
+        val reader = mockk<TelephonyReader>()
+        val handler = mockk<E2eHandshakeHandler>()
+        coEvery { handler.handleSms(any(), any(), any(), any()) } returns true
+        val body = handshakeBody()
+
+        val handled = gate(DeviceMode.HUB, reader, handler, readableStorage = true)
+            .handle(ADDRESS, body, NOW, null)
+
+        assertThat(handled).isTrue()
+        verify(exactly = 0) { reader.insertInboxSms(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { handler.handleSms(ADDRESS, body, null, any()) }
     }
 
     // ──────────────────── Receipt logging ────────────────────

@@ -15,6 +15,7 @@ import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.datastore.SecurityStore
 import com.relay.sms.data.location.LocationResolver
+import com.relay.sms.domain.e2e.E2eSendGate
 import com.relay.sms.domain.licensing.Entitlement
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.sender.SmsSender
@@ -87,6 +88,8 @@ class LostPhoneManagerTest {
         enabled: Boolean = false,
         mode: DeviceMode = DeviceMode.HUB,
         pro: Boolean = true,
+        replyTimes: List<Long> = emptyList(),
+        gate: E2eSendGate? = null,
     ): Harness {
         ProEntitlement.publish(Entitlement(pro = pro))
         val settings = FakeSettings(
@@ -108,7 +111,7 @@ class LostPhoneManagerTest {
             )
         }
         coEvery { securityStore.lostPhoneSnapshot() } answers { verifier }
-        coEvery { securityStore.lostPhoneReplyTimes() } returns emptyList()
+        coEvery { securityStore.lostPhoneReplyTimes() } returns replyTimes
         coEvery { securityStore.recordLostPhoneTrigger(any(), any(), any()) } just Runs
         coEvery { securityStore.recordLostPhoneAttempt(any(), any()) } answers {
             attempts += secondArg<String>()
@@ -130,7 +133,14 @@ class LostPhoneManagerTest {
         every { context.getSystemService(BatteryManager::class.java) } returns null
         val sender = FakeSender()
         return Harness(
-            manager = LostPhoneManager(context, settings, securityStore, location, sender),
+            manager = LostPhoneManager(
+                context,
+                settings,
+                securityStore,
+                location,
+                sender,
+                gate?.let { g -> dagger.Lazy { g } },
+            ),
             settings = settings,
             sender = sender,
             attempts = attempts,
@@ -273,4 +283,37 @@ class LostPhoneManagerTest {
         assertThat(handled).isTrue()
         assertThat(h.attempts).containsExactly("SEND_FAILED")
     }
+
+    @Test
+    fun `reply to encrypted peer goes encrypted, never plain`() = runTest {
+        val gate = mockk<E2eSendGate>()
+        coEvery { gate.decideSend(any(), any()) } returns
+            E2eSendGate.Decision.Encrypted()
+        coEvery {
+            gate.sendEncrypted(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns Outcome.Success(Unit)
+        val h = harness(gate = gate)
+        h.manager.savePhrase(phrase, enableAfter = true)
+
+        val handled = h.manager.handleIncoming("+15551234567", phrase, null)
+
+        assertThat(handled).isTrue()
+        assertThat(h.sender.sent).isEmpty()
+        assertThat(h.attempts).containsExactly("REPLIED_LOCATION_UNAVAILABLE")
+    }
+
+    @Test
+    fun `second phrase inside interval reads already replied, not rate limited`() =
+        runTest {
+            val h = harness(
+                replyTimes = listOf(System.currentTimeMillis() - 60_000L),
+            )
+            h.manager.savePhrase(phrase, enableAfter = true)
+
+            val handled = h.manager.handleIncoming("+15551234567", phrase, null)
+
+            assertThat(handled).isTrue()
+            assertThat(h.sender.sent).isEmpty()
+            assertThat(h.attempts).containsExactly("ALREADY_REPLIED_RECENTLY")
+        }
 }

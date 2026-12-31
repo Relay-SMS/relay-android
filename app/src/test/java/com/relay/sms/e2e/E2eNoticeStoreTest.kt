@@ -436,6 +436,25 @@ class E2eNoticeStoreTest {
     }
 
     @Test
+    fun `recordDirectConnectFailed dedupes inside the window`() = runTest {
+        val dao = FakeE2eNoticeDao()
+        val store = E2eNoticeStore(dao)
+        val hour = 60 * 60 * 1000L
+
+        assertThat(store.recordDirectConnectFailed(conversationId, now)).isTrue()
+        assertThat(
+            store.recordDirectConnectFailed(conversationId, now + hour),
+        ).isFalse()
+        assertThat(dao.notices).hasSize(1)
+        assertThat(dao.notices.single().kind)
+            .isEqualTo(E2eNoticeKind.DIRECT_CONNECT_FAILED)
+
+        val later = now + E2eNoticeStore.DIRECT_CONNECT_FAILED_DEDUPE_MS
+        assertThat(store.recordDirectConnectFailed(conversationId, later)).isTrue()
+        assertThat(dao.notices).hasSize(2)
+    }
+
+    @Test
     fun `clearCarrierBlocked deletes carrier pills only, expiry aside`() = runTest {
         val dao = FakeE2eNoticeDao()
         val store = E2eNoticeStore(dao)

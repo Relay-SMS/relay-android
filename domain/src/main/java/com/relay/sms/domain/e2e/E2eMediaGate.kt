@@ -79,6 +79,19 @@ interface E2eMediaGate {
              * deletable once it lands.
              */
             val messageId: String? = null,
+            /**
+             * Direct media (flags3 bit 2): non-null when the
+             * media-key SMS was DEFERRED because the peer is
+             * direct-media eligible — the key payloads
+             * (parallel to [attachments], empty for a
+             * suppressed transfer-envelope chunk) ride the
+             * direct header instead, and [DirectMediaGate]
+             * sends them by SMS only if direct fails and the
+             * caller falls back to MMS. Null means the keys
+             * already went out by SMS exactly as before and
+             * no direct attempt may happen.
+             */
+            val directKeyPayloads: List<ByteArray>? = null,
         ) : PrepareResult
 
         /**

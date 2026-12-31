@@ -171,6 +171,7 @@ internal class E2eReceiveManagerHarness(
         // Default: the just-arrived plain text is the first of its
         // streak (the round-48 override needs 3 to fire).
         coEvery { messageDao.countPlainIncomingSinceLastEncrypted(any(), any()) } returns 1
+        coEvery { conversationRepo.findOneToOneConversationId(any()) } returns null
         coEvery { conversationRepo.findMessageForResend(any()) } answers {
             messageInConv(firstArg())
         }

@@ -110,4 +110,17 @@ enum class E2eNoticeKind {
      * compares against.
      */
     DISAPPEARING_CHANGED,
+
+    /**
+     * Direct connection could not be established for a
+     * media/thread attempt that actually ran and failed
+     * inside its bounded budget: "Couldn't establish a
+     * direct connection. Check your internet connection,
+     * or tap Retry in Details." The media itself still
+     * went by MMS. Deduped per conversation (see
+     * `E2eNoticeStore.recordDirectConnectFailed`) so a
+     * chunked transfer or repeated thread opens inside the
+     * failure cooldown leave one pill, not a stack.
+     */
+    DIRECT_CONNECT_FAILED,
 }

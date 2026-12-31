@@ -388,6 +388,9 @@ class EncryptedSmsCounterTest {
         )
         repeat(5) { counter.recordDirectExtraCarried() }
         repeat(4) { counter.recordDirectTextCarried() }
+        counter.recordDirectMediaCarried(100_000L)
+        counter.recordDirectMediaCarried(50_000L)
+        counter.recordDirectMediaFallback()
         // 90s + 45s of connection = 2 whole minutes.
         counter.recordDirectConnectedDuration(90_000L)
         counter.recordDirectConnectedDuration(45_000L)
@@ -406,6 +409,9 @@ class EncryptedSmsCounterTest {
             .isEqualTo(snapshot.internalSegments)
         assertThat(snapshot.directExtrasCarried).isEqualTo(5L)
         assertThat(snapshot.directTextsCarried).isEqualTo(4L)
+        assertThat(snapshot.directMediaCarried).isEqualTo(2L)
+        assertThat(snapshot.directMediaBytesCarried).isEqualTo(150_000L)
+        assertThat(snapshot.directMediaFallbacks).isEqualTo(1L)
         assertThat(snapshot.directConnectedMinutes).isEqualTo(2L)
         assertThat(snapshot.fallbackExtrasSmsSegments).isEqualTo(1L)
         assertThat(snapshot.fallbackExtrasSuppressed).isEqualTo(3L)

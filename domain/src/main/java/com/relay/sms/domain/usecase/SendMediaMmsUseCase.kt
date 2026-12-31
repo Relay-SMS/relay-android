@@ -10,6 +10,7 @@ package com.relay.sms.domain.usecase
 
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.e2e.DirectMediaGate
 import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.MediaFileInput
@@ -108,6 +109,14 @@ class SendMediaMmsUseCase @Inject constructor(
      */
     private val payloadBudget: MmsPayloadBudgetProvider =
         MmsPayloadBudgetProvider.Conservative,
+    /**
+     * Direct media (flags3 bit 2): when the media gate
+     * deferred the key SMS for an eligible peer, the
+     * ciphertext parts attempt the direct channel before
+     * any MMS dispatch. Default [DirectMediaGate.NoOp]
+     * keeps tests on the MMS path; Hilt binds the real gate.
+     */
+    private val directGate: DirectMediaGate = DirectMediaGate.NoOp,
 ) {
     private val envoi = EnvoiParDestinataire(blockedRepo, mirror)
 
@@ -334,7 +343,25 @@ class SendMediaMmsUseCase @Inject constructor(
                 envoi = { localId, r ->
                     val pieces = prepared[r.raw]?.attachments ?: pduAttachments
                     try {
-                        sender.sendMediaMms(
+                        // Direct media first when the gate
+                        // deferred the key SMS: Delivered /
+                        // Cancelled / Failed are final, a
+                        // fallback (keys now sent by SMS)
+                        // dispatches this MMS exactly once.
+                        val directOutcome = prepared[r.raw]?.let { enc ->
+                            tryDirectMediaDispatch(
+                                directGate = directGate,
+                                mirror = mirror,
+                                prepared = enc,
+                                address = r.raw,
+                                localMessageId = localId,
+                                plaintext = mirrorSpecs,
+                                caption = textBody.takeIf { it.isNotBlank() },
+                                dateMs = now,
+                                subId = effectiveSubId,
+                            )
+                        }
+                        directOutcome ?: sender.sendMediaMms(
                             localMessageId = localId,
                             recipients = listOf(r.raw),
                             attachments = pieces,

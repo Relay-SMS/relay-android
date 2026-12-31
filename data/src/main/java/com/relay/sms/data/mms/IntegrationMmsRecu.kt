@@ -130,11 +130,30 @@ class IntegrationMmsRecu @VisibleForTesting constructor(
         cle: String?,
         pduPresent: () -> Boolean,
     ): Resultat {
-        if (cle != null) {
-            // Lecture rapide hors transaction : épargne l'écriture des pièces d'un doublon complet. Elle ne
-            // fait pas foi — c'est `inscrireMmsRecu`, dans sa transaction, qui tranche.
-            messageDao.findIdByTransactionKey(cle)?.let { return completer(it, contenu) }
+        // Lecture rapide hors transaction : épargne l'écriture des pièces d'un doublon complet. Elle ne
+        // fait pas foi — c'est `inscrireMmsRecu`, dans sa transaction, qui tranche.
+        val dejaEcrit = cle?.let { messageDao.findIdByTransactionKey(it) }
+        // Direct media hybrid resume: the same ciphertext parts
+        // may already be stored from the direct channel when
+        // this MMS is the sender's one fallback after a lost
+        // ack (or the reverse). The relay-media part name is
+        // the dedupe key — a 1:1 dispatch whose every part is
+        // an encrypted part already on file is the same
+        // message, never a second bubble. A deleted/cancelled
+        // row took its attachments with it, so a legitimate
+        // re-send still writes; chunk recovery asks only for
+        // missing chunks, whose names are absent here.
+        val dejaDirect = if (dejaEcrit == null) {
+            messageDirectDejaEcrit(contenu, membres)
+        } else {
+            null
         }
+        val early = when {
+            dejaEcrit != null -> completer(dejaEcrit, contenu)
+            dejaDirect != null -> Resultat.DejaComplet(dejaDirect)
+            else -> null
+        }
+        if (early != null) return early
         val pieces = ecrire(contenu.parties)
         // Round 16 — the system thread ID, for a GROUP MMS only, from the
         // provider row itself: the message is written into `content://mms`
@@ -249,6 +268,32 @@ class IntegrationMmsRecu @VisibleForTesting constructor(
      * [LecteurRetrieveConf.partiesMedia] — la légende et la mise en page n'en sont pas —, et chaque fichier
      * présent. Incomplet, il est complété d'un bloc.
      */
+    /**
+     * Direct-media dedupe (see [integrer]): the stored
+     * message id when every part is a relay-media part
+     * already on file, else null.
+     */
+    private suspend fun messageDirectDejaEcrit(
+        contenu: ContenuMmsRecu,
+        membres: List<PhoneAddress>?,
+    ): Long? {
+        if (membres != null || contenu.parties.isEmpty()) return null
+        if (!contenu.parties.all {
+                RelayMediaFilename.isEncryptedPart(it.mime, it.name)
+            }
+        ) {
+            return null
+        }
+        val existing = contenu.parties.map { partie ->
+            partie.name?.let { attachmentDao.findByFileName(it) }
+        }
+        return if (existing.all { it != null }) {
+            existing.first()?.messageId
+        } else {
+            null
+        }
+    }
+
     private suspend fun completer(messageId: Long, contenu: ContenuMmsRecu): Resultat {
         val presentes = attachmentDao.findForMessage(messageId)
         val complet = presentes.size >= contenu.parties.size &&

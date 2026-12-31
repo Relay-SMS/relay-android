@@ -1779,6 +1779,29 @@ object Migrations {
         }
     }
 
+    /**
+     * v57 -> v58 (direct media capability) — strictly additive:
+     * `e2e_peers.direct_media_capable` + `direct_media_announced`
+     * (`INTEGER NOT NULL DEFAULT 0`, the flags3 bit 2 pair).
+     * Existing rows project 0 / 0: the peer has not declared
+     * direct media and our declaration carrying flags3 bit 2
+     * has not gone out yet, so the next announce trigger
+     * re-declares (and the bounded re-declare proxy now keys
+     * on this newest bit).
+     */
+    val MIGRATION_57_58: Migration = object : Migration(57, 58) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `direct_media_capable` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `direct_media_announced` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1836,5 +1859,6 @@ object Migrations {
         MIGRATION_54_55,
         MIGRATION_55_56,
         MIGRATION_56_57,
+        MIGRATION_57_58,
     )
 }

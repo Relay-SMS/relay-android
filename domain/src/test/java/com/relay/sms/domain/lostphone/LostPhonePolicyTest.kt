@@ -215,4 +215,11 @@ class LostPhonePolicyTest {
         )
         assertThat(LostPhoneReply.gsmSegments(text)).isEqualTo(1)
     }
+
+    @Test
+    fun `reply prefix recognized for deactivation exemption`() {
+        assertThat(LostPhoneReply.isReply("Relay lost phone: 40.0,-75.0")).isTrue()
+        assertThat(LostPhoneReply.isReply("Relay lost phone")).isFalse()
+        assertThat(LostPhoneReply.isReply("hello there")).isFalse()
+    }
 }

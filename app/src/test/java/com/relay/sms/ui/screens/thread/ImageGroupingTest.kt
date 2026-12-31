@@ -631,8 +631,10 @@ class ImageGroupingTest {
         val second = msg(2, at(10) + 30_000)
         assertThat(imageGroupMemberShowTimestamp(true, first, second)).isTrue()
         assertThat(imageGroupMemberShowTimestamp(true, second, null)).isTrue()
-        // Collapsed members keep the run rule.
-        assertThat(imageGroupMemberShowTimestamp(false, first, second)).isFalse()
+        // A photo followed by a photo keeps its own time
+        // (2026-12-30); collapsed members render nothing, so
+        // this only matters for an unstacked pair.
+        assertThat(imageGroupMemberShowTimestamp(false, first, second)).isTrue()
         assertThat(imageGroupMemberShowTimestamp(false, second, null)).isTrue()
         val group = computeImageGroups(listOf(first, second)).getValue(1L)
         assertThat(imageGroupShowTimestamp(group, null)).isTrue()
@@ -640,6 +642,13 @@ class ImageGroupingTest {
         // collapsed timestamp; the stack pill shows none.
         val after = text(3, at(10) + 40_000)
         assertThat(imageGroupShowTimestamp(group, after)).isFalse()
+        // Kristin 2026-12-30: a same-sender PHOTO right after
+        // the stack does not take its time — the stack keeps
+        // its last photo's date, and an unstacked photo
+        // followed by a photo keeps its own too.
+        val photoAfter = msg(4, at(10) + 40_000)
+        assertThat(imageGroupShowTimestamp(group, photoAfter)).isTrue()
+        assertThat(imageGroupMemberShowTimestamp(false, first, photoAfter)).isTrue()
     }
 
     @Test
