@@ -1822,6 +1822,32 @@ class ClientSyncEngineTest {
                         date = 1_800_000_001_000L,
                         subject = "+14845551234",
                     ),
+                    // Direct-failure pills keep their kind
+                    // across the link (tablet parity).
+                    SyncedE2eNotice(
+                        id = "44",
+                        conversationId = "123",
+                        kind = "direct_no_internet",
+                        date = 1_800_000_002_000L,
+                    ),
+                    SyncedE2eNotice(
+                        id = "45",
+                        conversationId = "123",
+                        kind = "direct_peer_offline",
+                        date = 1_800_000_003_000L,
+                    ),
+                    SyncedE2eNotice(
+                        id = "46",
+                        conversationId = "123",
+                        kind = "direct_media_no_internet",
+                        date = 1_800_000_004_000L,
+                    ),
+                    SyncedE2eNotice(
+                        id = "47",
+                        conversationId = "123",
+                        kind = "direct_connect_failed",
+                        date = 1_800_000_005_000L,
+                    ),
                 ),
             ),
         )
@@ -1874,6 +1900,30 @@ class ClientSyncEngineTest {
                         kind = E2eNoticeKind.GROUP_KEY_CHANGED,
                         date = 1_800_000_001_000L,
                         subject = "4845551234",
+                    ),
+                    E2eNoticeEntity(
+                        id = 44L,
+                        conversationId = 11L,
+                        kind = E2eNoticeKind.DIRECT_NO_INTERNET,
+                        date = 1_800_000_002_000L,
+                    ),
+                    E2eNoticeEntity(
+                        id = 45L,
+                        conversationId = 11L,
+                        kind = E2eNoticeKind.DIRECT_PEER_OFFLINE,
+                        date = 1_800_000_003_000L,
+                    ),
+                    E2eNoticeEntity(
+                        id = 46L,
+                        conversationId = 11L,
+                        kind = E2eNoticeKind.DIRECT_MEDIA_NO_INTERNET,
+                        date = 1_800_000_004_000L,
+                    ),
+                    E2eNoticeEntity(
+                        id = 47L,
+                        conversationId = 11L,
+                        kind = E2eNoticeKind.DIRECT_CONNECT_FAILED,
+                        date = 1_800_000_005_000L,
                     ),
                 ),
             )

@@ -20,7 +20,17 @@ package com.relay.sms.domain.otp
  * straight to the clipboard / UI and never write it to a log, a database or
  * analytics. This detector itself logs nothing.
  *
- * # Two tiers, in order
+ * # Tiers, in order
+ *
+ * 0. **WebOTP suffix** — the standardized last line
+ *    `@example.com #123456`. The format exists for
+ *    exactly this, so it wins over every heuristic and
+ *    rescues bank shapes whose warning wording pushes
+ *    the digits far from the first code word
+ *    ("Best Bank security code - We will NOT ask for
+ *    this code. DO NOT give this code to anyone:
+ *    123456" + token + `@example.com #123456`,
+ *    Kristin 2026-12-31).
  *
  * 1. **Explicit code context** — a code word sits next to the digits, in
  *    either order ("Your verification code is 123456", "123456 is your
@@ -163,13 +173,27 @@ object OtpCodeDetector {
     private val DIGIT_RUN_REGEX = Regex("""\d+""")
 
     /**
+     * The WebOTP bound-domain suffix as its own last
+     * line: `@example.com #123456`. Anchored to a line
+     * start and the end of the body (the spec puts it
+     * last), 4–8 digits, domain-shaped host only — an
+     * email address or a `#123456` hashtag in prose is
+     * not this.
+     */
+    private val WEB_OTP_SUFFIX_REGEX = Regex(
+        """(?m)^@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\s+#(\d{4,8})\s*$""",
+    )
+
+    /**
      * Returns the detected code digits (separators removed), or `null` when
      * the body carries no login/authentication code.
      */
     fun detect(body: String): String? {
         if (body.isBlank()) return null
         val text = if (body.length > MAX_BODY_LENGTH) body.substring(0, MAX_BODY_LENGTH) else body
-        findContextCode(text)?.let { return it }
+        val explicit = WEB_OTP_SUFFIX_REGEX.find(text)?.groupValues?.get(1)
+            ?: findContextCode(text)
+        explicit?.let { return it }
         if (TEMP_PIN_VALIDITY_REGEX.containsMatchIn(text)) {
             findContextCode(text, TEMP_PIN_REGEX)?.let { return it }
         }
@@ -180,23 +204,28 @@ object OtpCodeDetector {
 
     /**
      * A code word with the digits right after it ("Your code is 123456") or
-     * right before it ("123456 is your verification code"). The first
-     * keyword in the message wins — senders put the code next to the first
-     * mention, and a later number is usually something else (an expiry, a
-     * helpline).
+     * right before it ("123456 is your verification code"). Every keyword
+     * occurrence is tried in order, first yielding code wins: a warning
+     * preamble ("security code - we will NOT ask for this code…") puts the
+     * first mention far from the digits, and a later mention may sit right
+     * next to them. Each occurrence still only reads its own
+     * [MAX_CONTEXT_DISTANCE] window, so a distant expiry or helpline
+     * number is never pulled in.
      */
     private fun findContextCode(text: String, keywordRegex: Regex = KEYWORD_REGEX): String? {
-        val keyword = keywordRegex.find(text) ?: return null
-        // Digits after the keyword, within [MAX_CONTEXT_DISTANCE] chars.
-        val after = text.substring(
-            keyword.range.last + 1,
-            minOf(text.length, keyword.range.last + 1 + MAX_CONTEXT_DISTANCE),
-        )
-        firstCodeRun(after)?.let { return it }
-        // Digits before the keyword, same window ("123456 is your code").
-        val beforeStart = maxOf(0, keyword.range.first - MAX_CONTEXT_DISTANCE)
-        val before = text.substring(beforeStart, keyword.range.first)
-        return lastCodeRun(before)
+        for (keyword in keywordRegex.findAll(text)) {
+            // Digits after the keyword, within [MAX_CONTEXT_DISTANCE] chars.
+            val after = text.substring(
+                keyword.range.last + 1,
+                minOf(text.length, keyword.range.last + 1 + MAX_CONTEXT_DISTANCE),
+            )
+            firstCodeRun(after)?.let { return it }
+            // Digits before the keyword, same window ("123456 is your code").
+            val beforeStart = maxOf(0, keyword.range.first - MAX_CONTEXT_DISTANCE)
+            val before = text.substring(beforeStart, keyword.range.first)
+            lastCodeRun(before)?.let { return it }
+        }
+        return null
     }
 
     /**

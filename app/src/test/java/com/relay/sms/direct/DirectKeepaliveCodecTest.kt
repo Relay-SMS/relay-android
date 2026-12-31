@@ -58,7 +58,7 @@ class DirectKeepaliveCodecTest {
         )
         assertFalse(
             DirectExtrasPolicy.isDirectPacket(
-                byteArrayOf(0x52, 0x4C, 0x59, 0x48, 1, 0x19, 1),
+                byteArrayOf(0x52, 0x4C, 0x59, 0x48, 1, 0x7F, 1),
             ),
         )
     }

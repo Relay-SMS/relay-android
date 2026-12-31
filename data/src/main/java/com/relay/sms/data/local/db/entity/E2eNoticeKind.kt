@@ -113,14 +113,48 @@ enum class E2eNoticeKind {
 
     /**
      * Direct connection could not be established for a
-     * media/thread attempt that actually ran and failed
-     * inside its bounded budget: "Couldn't establish a
-     * direct connection. Check your internet connection,
-     * or tap Retry in Details." The media itself still
-     * went by MMS. Deduped per conversation (see
-     * `E2eNoticeStore.recordDirectConnectFailed`) so a
-     * chunked transfer or repeated thread opens inside the
+     * media attempt that actually ran and failed inside
+     * its bounded budget, and the media fell back to
+     * MMS: "Couldn't establish a direct connection —
+     * they may be offline. Texts still send as encrypted
+     * SMS, and the media is going by MMS instead."
+     * (Wording revised 2026-12-31; the stored name is
+     * kept so existing rows re-render with the clearer
+     * text.) Deduped per conversation over the
+     * direct-failure family (see
+     * `E2eNoticeStore.recordDirectFailure`) so a chunked
+     * transfer or repeated thread opens inside the
      * failure cooldown leave one pill, not a stack.
      */
     DIRECT_CONNECT_FAILED,
+
+    /**
+     * This phone had no usable internet/data path and
+     * no local transport, so a direct attempt could not
+     * even be tried (no setup SMS spent): "No internet
+     * connection, so Relay direct can't connect. Texts
+     * still send as encrypted SMS." Never recorded for
+     * Wi-Fi/Ethernet without internet — a same-network
+     * peer can still connect by host candidates.
+     */
+    DIRECT_NO_INTERNET,
+
+    /**
+     * A bounded direct attempt (thread open or manual
+     * Retry) actually ran and the peer never answered:
+     * "Couldn't establish a direct connection — they
+     * may be offline. Texts still send as encrypted
+     * SMS, or tap Retry in Details." Never recorded
+     * for a suppressed attempt or an established drop.
+     */
+    DIRECT_PEER_OFFLINE,
+
+    /**
+     * The media variant of [DIRECT_NO_INTERNET]: no
+     * path to try, and the media fell back to MMS:
+     * "No internet connection, so Relay direct can't
+     * connect. Texts still send as encrypted SMS, and
+     * the media is going by MMS instead."
+     */
+    DIRECT_MEDIA_NO_INTERNET,
 }

@@ -39,6 +39,25 @@ class MessageClassifierTest {
         ).isEqualTo(MessageCategory.OTP)
     }
 
+    @Test fun `bank warning shape with webotp suffix is otp`() {
+        // Kristin, 2026-12-31 (fake code): the warning
+        // preamble defeated the first-keyword window and
+        // the identical suffix run defeated standalone,
+        // so the conversation filed Promotional/All-only
+        // with no OTP tab or copy pill.
+        assertThat(
+            MessageClassifier.classify(
+                body = "Best Bank security code - We will NOT ask " +
+                    "for this code. DO NOT give this code to " +
+                    "anyone: 123456\nToken: abcdef\n" +
+                    "@example.com #123456",
+                sender = shortCode,
+                isContact = false,
+                isGroup = false,
+            ),
+        ).isEqualTo(MessageCategory.OTP)
+    }
+
     @Test fun `bare code message is otp`() {
         assertThat(
             MessageClassifier.classify(

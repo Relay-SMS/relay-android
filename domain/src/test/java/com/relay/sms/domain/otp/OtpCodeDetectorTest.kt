@@ -215,4 +215,39 @@ class OtpCodeDetectorTest {
             OtpCodeDetector.detect("Your temporary PIN 1234 unlocks a special offer."),
         ).isNull()
     }
+
+    // Bank warning shape (Kristin, 2026-12-31, fake code):
+    // the warning preamble pushes the digits far past the
+    // first keyword's window, and the identical WebOTP
+    // suffix run disqualifies the standalone tier. The
+    // suffix is the standardized signal and must win.
+    @Test fun `bank warning shape with webotp suffix is a code`() {
+        val body = "Best Bank security code - We will NOT ask for this code. " +
+            "DO NOT give this code to anyone: 123456\n" +
+            "Token: abcdef\n" +
+            "@example.com #123456"
+        assertThat(OtpCodeDetector.detect(body)).isEqualTo("123456")
+    }
+
+    @Test fun `webotp suffix alone is a code`() {
+        assertThat(
+            OtpCodeDetector.detect("Use this to sign in.\n@example.com #123456"),
+        ).isEqualTo("123456")
+    }
+
+    @Test fun `later keyword occurrence next to digits is a code`() {
+        val body = "Security code safety: we will never ask for it. " +
+            "Never share it with anyone who calls you. " +
+            "Your verification code is 123456."
+        assertThat(OtpCodeDetector.detect(body)).isEqualTo("123456")
+    }
+
+    @Test fun `email and hashtag are not a webotp suffix`() {
+        assertThat(
+            OtpCodeDetector.detect("Order 789: mail user@example.com about #123456"),
+        ).isNull()
+        assertThat(
+            OtpCodeDetector.detect("See @example.com #123456 for details, ref 789"),
+        ).isNull()
+    }
 }

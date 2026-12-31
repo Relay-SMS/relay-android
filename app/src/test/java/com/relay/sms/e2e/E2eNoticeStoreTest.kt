@@ -436,22 +436,61 @@ class E2eNoticeStoreTest {
     }
 
     @Test
-    fun `recordDirectConnectFailed dedupes inside the window`() = runTest {
+    fun `recordDirectFailure dedupes same kind inside the window`() = runTest {
+        val dao = FakeE2eNoticeDao()
+        val store = E2eNoticeStore(dao)
+        val hour = 60 * 60 * 1000L
+        val kind = E2eNoticeKind.DIRECT_PEER_OFFLINE
+
+        assertThat(store.recordDirectFailure(conversationId, kind, now)).isTrue()
+        assertThat(
+            store.recordDirectFailure(conversationId, kind, now + hour),
+        ).isFalse()
+        assertThat(dao.notices).hasSize(1)
+        assertThat(dao.notices.single().kind).isEqualTo(kind)
+
+        val later = now + E2eNoticeStore.DIRECT_CONNECT_FAILED_DEDUPE_MS
+        assertThat(
+            store.recordDirectFailure(conversationId, kind, later),
+        ).isTrue()
+        assertThat(dao.notices).hasSize(2)
+    }
+
+    @Test
+    fun `recordDirectFailure kind change inside window records at once`() = runTest {
         val dao = FakeE2eNoticeDao()
         val store = E2eNoticeStore(dao)
         val hour = 60 * 60 * 1000L
 
-        assertThat(store.recordDirectConnectFailed(conversationId, now)).isTrue()
+        // No internet on this phone, then an hour later
+        // the path is back but the peer never answers:
+        // the second pill is new information, not spam.
         assertThat(
-            store.recordDirectConnectFailed(conversationId, now + hour),
+            store.recordDirectFailure(
+                conversationId,
+                E2eNoticeKind.DIRECT_NO_INTERNET,
+                now,
+            ),
+        ).isTrue()
+        assertThat(
+            store.recordDirectFailure(
+                conversationId,
+                E2eNoticeKind.DIRECT_PEER_OFFLINE,
+                now + hour,
+            ),
+        ).isTrue()
+        // The new kind then dedupes against itself.
+        assertThat(
+            store.recordDirectFailure(
+                conversationId,
+                E2eNoticeKind.DIRECT_PEER_OFFLINE,
+                now + 2 * hour,
+            ),
         ).isFalse()
-        assertThat(dao.notices).hasSize(1)
-        assertThat(dao.notices.single().kind)
-            .isEqualTo(E2eNoticeKind.DIRECT_CONNECT_FAILED)
-
-        val later = now + E2eNoticeStore.DIRECT_CONNECT_FAILED_DEDUPE_MS
-        assertThat(store.recordDirectConnectFailed(conversationId, later)).isTrue()
-        assertThat(dao.notices).hasSize(2)
+        assertThat(dao.notices.map { it.kind }).containsExactly(
+            E2eNoticeKind.DIRECT_NO_INTERNET,
+            E2eNoticeKind.DIRECT_PEER_OFFLINE,
+        ).inOrder()
     }
 
     @Test
