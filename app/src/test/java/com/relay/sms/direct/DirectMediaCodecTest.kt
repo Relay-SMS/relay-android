@@ -145,6 +145,123 @@ class DirectMediaCodecTest {
     }
 
     @Test
+    fun `transfer cancel round trips and op cancel stays distinct`() {
+        // Kristin 2026-12-31: receiver cancel over direct.
+        val tid = "0123456789abcdef"
+        val packet = DirectMediaCodec.encodeTransferCancel(tid)
+        assertEquals(tid, DirectMediaCodec.decodeTransferCancel(packet))
+        // An older build's op-cancel decoder rejects it by size.
+        assertEquals(null, DirectMediaCodec.decodeCancel(packet))
+        // An op cancel is not a transfer cancel.
+        val opPacket = DirectMediaCodec.encodeCancel(42L)
+        assertEquals(42L, DirectMediaCodec.decodeCancel(opPacket))
+        assertEquals(null, DirectMediaCodec.decodeTransferCancel(opPacket))
+        // Malformed tids never decode.
+        assertEquals(
+            null,
+            DirectMediaCodec.decodeTransferCancel(
+                DirectMediaCodec.encodeCancel(0L) +
+                    "not-a-tid".toByteArray(Charsets.US_ASCII),
+            ),
+        )
+    }
+
+    @Test
+    fun `whole file stream begin data ack cancel round trip`() {
+        val sha = ByteArray(32) { it.toByte() }
+        val begin = DirectMediaCodec.BeginV2(
+            opId = 7L,
+            transferId = "0123456789abcdef0123456789abcdef",
+            sentAtMs = 1_700_000_000_000L,
+            partName = "relay-media-0123456789abcdef.bin",
+            totalBytes = 12 * 1024 * 1024,
+            sha256 = sha,
+            keyPayload = byteArrayOf(4, 5, 6),
+        )
+        val encoded = DirectMediaCodec.encodeBeginV2(begin)
+        assertTrue(DirectMediaCodec.isMediaPacket(encoded))
+        assertTrue(DirectMediaCodec.isStreamPacket(encoded))
+        assertTrue(DirectExtrasPolicy.isDirectPacket(encoded))
+        // A v1 decoder never mistakes it for a chunked BEGIN.
+        assertNull(DirectMediaCodec.decodeBegin(encoded))
+        val decoded = DirectMediaCodec.decodeBeginV2(encoded)
+        assertEquals(7L, decoded?.opId)
+        assertEquals(begin.transferId, decoded?.transferId)
+        assertEquals(12 * 1024 * 1024, decoded?.totalBytes)
+        assertArrayEquals(sha, decoded?.sha256)
+        assertArrayEquals(byteArrayOf(4, 5, 6), decoded?.keyPayload)
+
+        val frame = ByteArray(DirectMediaCodec.DATA_V2_CHUNK_BYTES) { 1 }
+        val data = DirectMediaCodec.decodeDataV2(
+            DirectMediaCodec.encodeDataV2(7L, 65_536, frame),
+        )
+        assertEquals(65_536, data?.offset)
+        assertEquals(frame.size, data?.bytes?.size)
+        // V1 DATA never decodes as stream DATA and vice versa.
+        assertNull(
+            DirectMediaCodec.decodeDataV2(
+                DirectMediaCodec.encodeData(7L, 0, 0, byteArrayOf(1)),
+            ),
+        )
+        assertNull(
+            DirectMediaCodec.decodeData(
+                DirectMediaCodec.encodeDataV2(7L, 0, byteArrayOf(1)),
+            ),
+        )
+        val ack = DirectMediaCodec.decodeAck(
+            DirectMediaCodec.encodeAck(
+                7L,
+                DirectMediaCodec.AckPhase.FINAL,
+                DirectMediaCodec.AckStatus.OK,
+                DirectMediaCodec.VERSION_V2,
+            ),
+        )
+        assertEquals(DirectMediaCodec.AckStatus.OK, ack?.status)
+        assertEquals(
+            7L,
+            DirectMediaCodec.decodeCancel(
+                DirectMediaCodec.encodeCancel(
+                    7L,
+                    DirectMediaCodec.VERSION_V2,
+                ),
+            ),
+        )
+        // Malformed / oversize stream declarations refuse.
+        assertNull(DirectMediaCodec.decodeBeginV2(encoded.dropLast(1).toByteArray()))
+        assertTrue(
+            runCatching {
+                DirectMediaCodec.encodeBeginV2(
+                    DirectMediaCodec.BeginV2(
+                        7L,
+                        begin.transferId,
+                        1_000L,
+                        begin.partName,
+                        DirectMediaCodec.MAX_STREAM_BYTES + 1,
+                        sha,
+                        byteArrayOf(1),
+                    ),
+                )
+            }.isFailure,
+        )
+    }
+
+    @Test
+    fun `stream deadline is size aware and retry needs over half`() {
+        assertTrue(
+            DirectMediaPolicy.streamDeadlineMs(12L * 1024 * 1024) >
+                DirectMediaPolicy.streamDeadlineMs(1024L * 1024),
+        )
+        assertTrue(
+            DirectMediaPolicy.streamDeadlineMs(16L * 1024 * 1024) <=
+                5L * 60L * 1000L,
+        )
+        assertFalse(DirectMediaPolicy.shouldRetryStream(0.5, false))
+        assertTrue(DirectMediaPolicy.shouldRetryStream(0.51, false))
+        assertTrue(DirectMediaPolicy.shouldRetryStream(1.0, false))
+        assertFalse(DirectMediaPolicy.shouldRetryStream(1.0, true))
+    }
+
+    @Test
     fun `notice dedupe window`() {
         assertTrue(DirectMediaPolicy.noticeDue(0L, 1_000L))
         assertFalse(

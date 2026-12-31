@@ -53,6 +53,20 @@ class DirectComposerAnimationTest {
             .isEqualTo(DirectComposerTransition.None)
     }
 
+    @Test fun `ring starts outside the button so it is visible`() {
+        // HTML .send-pulse-ring: inset -4px, 2px border, scale
+        // 0.95 -> 1.35. On the 48dp mic/send circle the stroke
+        // centre starts at 25.65dp radius — outside the 24dp
+        // button edge, never hidden under the opaque circle —
+        // and emanates to 36.45dp.
+        assertThat(directRingRadiusDp(48f, DIRECT_RING_START_SCALE))
+            .isWithin(0.001f).of(25.65f)
+        assertThat(directRingRadiusDp(48f, DIRECT_RING_START_SCALE))
+            .isGreaterThan(24f)
+        assertThat(directRingRadiusDp(48f, DIRECT_RING_END_SCALE))
+            .isWithin(0.001f).of(36.45f)
+    }
+
     @Test fun `dropping out of direct gets the quiet fallback`() {
         assertThat(directComposerTransition(true, current = false, 60_000L))
             .isEqualTo(DirectComposerTransition.ExitDirect)

@@ -269,15 +269,28 @@ class E2eMediaGateImpl @Inject constructor(
             // key-SMS path (the codec caps are defensive;
             // a legit MMS unit is far under them).
             val deferKeys = directGate != null &&
-                prepared.size <= DirectMediaCodec.MAX_PARTS &&
-                total <= DirectMediaCodec.MAX_TOTAL_BYTES &&
                 prepared.all {
-                    it.file.length() <= DirectMediaCodec.MAX_PART_BYTES &&
-                        it.keyPayload.size <=
+                    it.keyPayload.size <=
                         DirectMediaCodec.MAX_KEY_PAYLOAD_BYTES
                 } &&
                 runCatching {
-                    directGate?.get()?.isEligible(address) == true
+                    val gate = directGate?.get()
+                    val chunkedOp = prepared.size <=
+                        DirectMediaCodec.MAX_PARTS &&
+                        total <= DirectMediaCodec.MAX_TOTAL_BYTES &&
+                        prepared.all {
+                            it.file.length() <=
+                                DirectMediaCodec.MAX_PART_BYTES
+                        } &&
+                        gate?.isEligible(address) == true
+                    // Whole-file streaming (Kristin,
+                    // 2026-12-31): a single file over the v1
+                    // op caps defers its one key payload into
+                    // the BEGIN v2 header instead of an SMS.
+                    val wholeFile = prepared.size == 1 &&
+                        total <= DirectMediaCodec.MAX_STREAM_BYTES &&
+                        gate?.isStreamingEligible(address) == true
+                    chunkedOp || wholeFile
                 }.getOrDefault(false)
             var keyFailure: String? = null
             for (item in prepared) {

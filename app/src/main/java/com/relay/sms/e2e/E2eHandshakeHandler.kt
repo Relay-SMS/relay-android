@@ -406,7 +406,8 @@ class E2eHandshakeHandler @Inject constructor(
                         "disappearing=${packet.disappearingCapable}; " +
                         "webrtc extras=${packet.webrtcExtrasCapable}; " +
                         "direct text=${packet.directTextCapable}; " +
-                        "direct media=${packet.directMediaCapable}.",
+                        "direct media=${packet.directMediaCapable}; " +
+                        "direct media stream v2=${packet.directMediaStreamV2Capable}.",
                 )
                 mediaCapability.onDeclarationReceived(
                     address,
@@ -430,6 +431,7 @@ class E2eHandshakeHandler @Inject constructor(
                         webrtcExtrasCapable = packet.webrtcExtrasCapable,
                         directTextCapable = packet.directTextCapable,
                         directMediaCapable = packet.directMediaCapable,
+                        directMediaStreamV2Capable = packet.directMediaStreamV2Capable,
                     ),
                     announceBackRequested = packet.announceBackRequested,
                     channel = channel,

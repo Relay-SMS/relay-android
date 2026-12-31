@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test
 class MessageClassifierRound35Test {
 
     private val regularNumber = PhoneAddress.of("+15551234567")
+    private val shortCode = PhoneAddress.of("12345")
     private val otherNumber = PhoneAddress.of("0612345678")
 
     // ──────── Spam protection (round 35) — the six samples ────────
@@ -579,6 +580,24 @@ class MessageClassifierRound35Test {
         )
         assertThat(MessageClassifier.classifyConversation(conversation))
             .isEqualTo(MessageCategory.PROMOTIONAL)
+    }
+
+    @Test fun `fresh bank otp wins over sticky promotional`() {
+        // Kristin 2026-12-31 (fake code): the bank thread stored
+        // Promotional under the old detector; after the detector
+        // fix the copy pill worked but the conversation still
+        // filed Promotional, because the sticky value buried the
+        // fresh OTP at render.
+        val conversation = conversation(
+            preview = "Best Bank security code - We will NOT ask " +
+                "for this code. DO NOT give this code to " +
+                "anyone: 123456\nToken: abcdef\n" +
+                "@example.com #123456",
+            addresses = listOf(shortCode),
+            stickyCategory = MessageCategory.PROMOTIONAL,
+        )
+        assertThat(MessageClassifier.classifyConversation(conversation))
+            .isEqualTo(MessageCategory.OTP)
     }
 
     @Test fun `sticky promotional does not apply to a contact`() {

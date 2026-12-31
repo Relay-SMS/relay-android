@@ -66,6 +66,42 @@ object DirectMediaPolicy {
     /** Backpressure poll cadence while above the high-water mark. */
     const val BUFFERED_POLL_MS: Long = 10L
 
+    /**
+     * Whole-file streaming backpressure (Kristin,
+     * 2026-12-31): queue up to 2 MiB in the channel, resume
+     * feeding once it drains to 512 KiB — at a 150 ms RTT
+     * the window alone allows ~13 MB/s, so the link, not
+     * the window, is the bound.
+     */
+    const val STREAM_BUFFERED_HIGH_WATER_BYTES: Long = 2L * 1024L * 1024L
+    const val STREAM_BUFFERED_LOW_WATER_BYTES: Long = 512L * 1024L
+
+    /**
+     * Size-aware whole-file stream deadline: a fixed grace
+     * plus a minimum sustained rate, capped — a dying path
+     * falls back in bounded time instead of crawling, and a
+     * healthy 12 MB stream is nowhere near it.
+     */
+    fun streamDeadlineMs(totalBytes: Long): Long {
+        val rateMs = totalBytes * 1000L / STREAM_MIN_RATE_BYTES_PER_SEC
+        return (STREAM_DEADLINE_BASE_MS + rateMs)
+            .coerceAtMost(STREAM_DEADLINE_CAP_MS)
+    }
+
+    private const val STREAM_DEADLINE_BASE_MS: Long = 30_000L
+    private const val STREAM_DEADLINE_CAP_MS: Long = 5L * 60L * 1000L
+    private const val STREAM_MIN_RATE_BYTES_PER_SEC: Long = 100_000L
+
+    /**
+     * Direct dies mid-stream: one whole-file direct retry
+     * when more than half the bytes had left the channel
+     * (the retry's BEGIN dedupes a lost-final-ack insert);
+     * below half, chunked MMS restart is cheaper than
+     * re-streaming into a path that just died.
+     */
+    fun shouldRetryStream(progressFraction: Double, alreadyRetried: Boolean): Boolean =
+        !alreadyRetried && progressFraction > 0.5
+
     /** Partial reassemblies kept per peer; more BEGINs refuse. */
     const val MAX_PARTIALS_PER_PEER: Int = 2
 

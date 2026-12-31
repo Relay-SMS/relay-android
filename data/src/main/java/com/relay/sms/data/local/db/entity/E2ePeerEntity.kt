@@ -377,6 +377,16 @@ data class E2ePeerEntity(
     /** True once WE sent our declaration carrying flags3 bit 2. */
     @ColumnInfo(name = "direct_media_announced", defaultValue = "0")
     val directMediaAnnounced: Boolean = false,
+    /**
+     * Direct media stream v2: peer declared flags3 bit 3.
+     * False by default: an older build never claims it and
+     * its direct media keeps the chunked transfer.
+     */
+    @ColumnInfo(name = "direct_media_stream_v2_capable", defaultValue = "0")
+    val directMediaStreamV2Capable: Boolean = false,
+    /** True once WE sent our declaration carrying flags3 bit 3. */
+    @ColumnInfo(name = "direct_media_stream_v2_announced", defaultValue = "0")
+    val directMediaStreamV2Announced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

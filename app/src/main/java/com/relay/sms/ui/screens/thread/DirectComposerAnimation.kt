@@ -9,12 +9,10 @@ package com.relay.sms.ui.screens.thread
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -37,7 +36,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.placeholderColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,15 +51,18 @@ import kotlinx.coroutines.launch
  *  - the placeholder glides "Relay message" up and out (300–780ms)
  *    while "Relay direct" glides up and in overlapping it
  *    (460–1060ms);
- *  - the send/mic circle pulses to 1.07 with a glow ring expanding
- *    and fading, 900–1450ms;
- *  - settled direct keeps a quiet blue border tint on the pill;
+ *  - the send/mic circle pulses to 1.07 with a ring emanating
+ *    from 4dp outside it, expanding and fading, 900–1450ms;
+ *  - settled direct keeps NO blue border on the pill (Kristin
+ *    2026-12-31, overriding the mockup's settled-direct tint: the
+ *    sweep is transition-only and the settled pill returns to its
+ *    normal border);
  *  - dropping back to encrypted SMS is a quiet 200ms placeholder
  *    crossfade — no sweep, no pulse.
  *
  * It plays only on the transition INTO direct while the thread is
  * open. Recomposing, or re-entering a thread that is already direct,
- * shows the settled tint with no replay: the first composition never
+ * shows the normal pill with no replay: the first composition never
  * animates, and a flip inside [DIRECT_COMPOSER_SETTLE_MS] of first
  * composition is entry hydration (the direct state starts false and
  * resolves once the conversation loads), not a connection the user
@@ -86,6 +87,26 @@ internal const val DIRECT_PLACEHOLDER_ENTER_MS = 600
 /** Send/mic pulse: 900ms delay + 550ms. */
 internal const val DIRECT_PULSE_DELAY_MS = 900
 internal const val DIRECT_PULSE_MS = 550
+
+/**
+ * Emanating ring, exact HTML `.send-pulse-ring`: the ring box sits
+ * at `inset: -4px` around the button with a 2px border, so its
+ * stroke centre is 3dp outside the button's edge; it animates
+ * opacity 0.9 -> 0 and scale 0.95 -> 1.35 over 550ms ease-out at
+ * the 900ms delay, border `rgba(96,165,250,0.95)`. Starting
+ * outside the button is what makes it visible — a ring drawn at
+ * button size starts under the opaque circle and only emerges as
+ * it has already faded (Kristin 2026-12-31: pulse seen, no ring).
+ */
+internal const val DIRECT_RING_OUTSET_DP = 4f
+internal const val DIRECT_RING_STROKE_DP = 2f
+internal const val DIRECT_RING_START_SCALE = 0.95f
+internal const val DIRECT_RING_END_SCALE = 1.35f
+internal const val DIRECT_RING_START_OPACITY = 0.9f
+
+/** Ring stroke-centre radius in dp for a button of [buttonSizeDp]. */
+internal fun directRingRadiusDp(buttonSizeDp: Float, scale: Float): Float =
+    (buttonSizeDp / 2f + DIRECT_RING_OUTSET_DP - DIRECT_RING_STROKE_DP / 2f) * scale
 
 /** Quiet fallback crossfade back to "Relay message". */
 internal const val DIRECT_FALLBACK_MS = 200
@@ -160,31 +181,30 @@ internal fun rememberDirectComposerAnimation(direct: Boolean): DirectComposerAni
 private val DirectEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private val GlideEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
+/** CSS `ease-out`, the ring keyframes' timing function. */
+private val RingEasing = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+
 /**
- * Border overlay for the composer pill: the settled blue tint while
- * [direct], plus the travelling beam on each enter trigger. Drawn
- * inside the pill's own bounds (24dp corners, matching the field) so
- * nothing shifts layout; the beam is a horizontal gradient stroked
- * around the ring, its bright segment crossing left to right over
- * [DIRECT_SWEEP_MS] exactly as the mockup's beam crosses the pill.
+ * Border overlay for the composer pill: ONLY the travelling beam
+ * on each enter trigger. Settled direct draws nothing — Kristin
+ * 2026-12-31 does not want the mockup's settled blue border around
+ * the input once direct, so the pill returns to its normal border
+ * when the sweep ends. Drawn inside the pill's own bounds (24dp
+ * corners, matching the field) so nothing shifts layout; the beam
+ * is a horizontal gradient stroked around the ring, its bright
+ * segment crossing left to right over [DIRECT_SWEEP_MS] exactly as
+ * the mockup's beam crosses the pill.
  */
 @Composable
 internal fun DirectComposerBorder(
-    direct: Boolean,
     state: DirectComposerAnimationState,
     modifier: Modifier = Modifier,
 ) {
     // Exact HTML glass gradient: rgba(37,99,235,.35) ->
-    // #60A5FA -> #93C5FD -> rgba(37,99,235,.35); settled
-    // rgba(37,99,235,.45) + 1px rgba(37,99,235,.12) ring.
+    // #60A5FA -> #93C5FD -> rgba(37,99,235,.35).
     val blue = Color(0xFF2563EB)
     val beamBright = Color(0xFF60A5FA)
     val beamPale = Color(0xFF93C5FD)
-    val tintAlpha by animateFloatAsState(
-        targetValue = if (direct) 0.45f else 0f,
-        animationSpec = tween(DIRECT_FALLBACK_MS),
-        label = "directBorderTint",
-    )
     val sweep = remember { Animatable(0f) }
     var sweeping by remember { mutableStateOf(false) }
     LaunchedEffect(state.enterTrigger) {
@@ -194,28 +214,11 @@ internal fun DirectComposerBorder(
         sweep.animateTo(1f, tween(DIRECT_SWEEP_MS, easing = DirectEasing))
         sweeping = false
     }
-    if (tintAlpha <= 0f && !sweeping) return
+    if (!sweeping) return
     Canvas(modifier = modifier) {
         val strokePx = 1.5.dp.toPx()
         val inset = strokePx / 2f
         val corner = CornerRadius(24.dp.toPx())
-        if (tintAlpha > 0f) {
-            // HTML settled shadow ring: 0 0 0 1px rgba(37,99,235,.12).
-            drawRoundRect(
-                color = blue.copy(alpha = tintAlpha * (0.12f / 0.45f)),
-                topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
-                size = Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()),
-                cornerRadius = corner,
-                style = Stroke(1.dp.toPx()),
-            )
-            drawRoundRect(
-                color = blue.copy(alpha = tintAlpha),
-                topLeft = Offset(inset, inset),
-                size = Size(size.width - strokePx, size.height - strokePx),
-                cornerRadius = corner,
-                style = Stroke(strokePx),
-            )
-        }
         if (sweeping) {
             // Beam 65% of the pill wide, travelling from fully left
             // of the pill to past its right edge (mockup keyframes:
@@ -384,8 +387,12 @@ internal fun DirectComposerPlaceholder(
 /**
  * Wraps the send/mic circle for the pulse handoff: 900ms after the
  * enter trigger the circle scales to 1.07 and back over 550ms while
- * a blue ring expands from just inside it to 1.35×, fading out. The
- * wrapped button keeps its own press scale and gestures untouched.
+ * the HTML ring emanates from 4dp outside it — scale 0.95 -> 1.35,
+ * opacity 0.9 -> 0, 550ms ease-out, 2dp border
+ * `rgba(96,165,250,0.95)` (the CSS transform scales the border
+ * width too). Drawn behind the button with no layout size of its
+ * own, so nothing shifts; the wrapped button keeps its own press
+ * scale and gestures untouched.
  */
 @Composable
 internal fun DirectComposerPulse(
@@ -393,38 +400,39 @@ internal fun DirectComposerPulse(
     buttonSize: Dp,
     content: @Composable () -> Unit,
 ) {
-    val blue = brandBlue()
+    val ringColor = Color(0xFF60A5FA)
     val scale = remember { Animatable(1f) }
-    val ringScale = remember { Animatable(0.95f) }
+    val ringScale = remember { Animatable(DIRECT_RING_START_SCALE) }
     val ringAlpha = remember { Animatable(0f) }
     LaunchedEffect(state.enterTrigger) {
         if (state.enterTrigger == 0) return@LaunchedEffect
         delay(DIRECT_PULSE_DELAY_MS.toLong())
-        ringAlpha.snapTo(0.9f)
-        ringScale.snapTo(0.95f)
+        ringAlpha.snapTo(DIRECT_RING_START_OPACITY)
+        ringScale.snapTo(DIRECT_RING_START_SCALE)
         launch {
-            ringAlpha.animateTo(0f, tween(DIRECT_PULSE_MS))
+            ringAlpha.animateTo(0f, tween(DIRECT_PULSE_MS, easing = RingEasing))
         }
         launch {
-            ringScale.animateTo(1.35f, tween(DIRECT_PULSE_MS))
+            ringScale.animateTo(
+                DIRECT_RING_END_SCALE,
+                tween(DIRECT_PULSE_MS, easing = RingEasing),
+            )
         }
         scale.animateTo(1.07f, tween(DIRECT_PULSE_MS * 2 / 5, easing = GlideEasing))
         scale.animateTo(1f, tween(DIRECT_PULSE_MS * 3 / 5, easing = GlideEasing))
     }
-    Box(contentAlignment = Alignment.Center) {
-        if (ringAlpha.value > 0f) {
-            Canvas(
-                modifier = Modifier
-                    .size(buttonSize)
-                    .scale(ringScale.value),
-            ) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.drawBehind {
+            if (ringAlpha.value > 0f) {
                 drawCircle(
-                    color = blue.copy(alpha = ringAlpha.value),
-                    radius = size.minDimension / 2f - 1.dp.toPx(),
-                    style = Stroke(2.dp.toPx()),
+                    color = ringColor.copy(alpha = 0.95f * ringAlpha.value),
+                    radius = directRingRadiusDp(buttonSize.value, ringScale.value).dp.toPx(),
+                    style = Stroke((DIRECT_RING_STROKE_DP * ringScale.value).dp.toPx()),
                 )
             }
-        }
+        },
+    ) {
         Box(modifier = Modifier.scale(scale.value)) {
             content()
         }

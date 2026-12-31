@@ -58,7 +58,30 @@ object DirectMediaCodec {
     /** DATA payload per packet; backpressure paces the rest. */
     const val DATA_CHUNK_BYTES: Int = 16 * 1024
 
+    /**
+     * Whole-file streaming (Kristin, 2026-12-31): one op is
+     * the WHOLE ciphertext file, no MMS-sized units and no
+     * per-unit stop-and-wait — the v1 shape made a 12 MB
+     * video crawl through ~57 sequential chunk cycles.
+     * BEGIN v2 (version byte 0x02, flags3 bit 3) carries the
+     * transfer id, total bytes, SHA-256 of the ciphertext
+     * and the ONE media-key payload (the caption rides
+     * inside that key payload, encrypted, exactly as the
+     * MMS path — never in the clear here). DATA v2 frames
+     * are transport framing only. The receiver streams to a
+     * temp file, verifies the hash, inserts once, then
+     * final-acks. MMS chunking remains only the fallback.
+     */
+    const val VERSION_V2: Byte = 0x02
+
+    /** Whole-file ciphertext cap (HD caps are ~7/14 MB). */
+    const val MAX_STREAM_BYTES: Int = 16 * 1024 * 1024
+
+    /** DATA v2 payload per packet; backpressure paces the rest. */
+    const val DATA_V2_CHUNK_BYTES: Int = 64 * 1024
+
     private const val VERSION: Byte = 0x01
+    private const val SHA256_BYTES: Int = 32
     private val MAGIC: ByteArray = byteArrayOf(0x52, 0x4C, 0x59, 0x48)
     private const val HEADER_SIZE = 6
     private const val OP_ID_SIZE = 8
@@ -119,14 +142,37 @@ object DirectMediaCodec {
 
     data class Ack(val opId: Long, val phase: AckPhase, val status: AckStatus)
 
+    /** Whole-file BEGIN v2: one ciphertext file, one key payload. */
+    class BeginV2(
+        val opId: Long,
+        /** Chunked-transfer id this send replaces (cancel/dedupe). */
+        val transferId: String,
+        val sentAtMs: Long,
+        val partName: String,
+        val totalBytes: Int,
+        /** SHA-256 of the ciphertext bytes. */
+        val sha256: ByteArray,
+        val keyPayload: ByteArray,
+    )
+
+    class DataV2(
+        val opId: Long,
+        val offset: Int,
+        val bytes: ByteArray,
+    )
+
     fun isPartName(name: String): Boolean = PART_NAME.matches(name)
 
     /** True for a BEGIN/DATA/ACK/CANCEL packet (header checked). */
     fun isMediaPacket(bytes: ByteArray): Boolean =
         bytes.size >= HEADER_SIZE &&
             bytes.copyOfRange(0, 4).contentEquals(MAGIC) &&
-            bytes[4] == VERSION &&
+            (bytes[4] == VERSION || bytes[4] == VERSION_V2) &&
             bytes[5] in byteArrayOf(TYPE_BEGIN, TYPE_DATA, TYPE_ACK, TYPE_CANCEL)
+
+    /** True when [bytes] is a whole-file (v2) media packet. */
+    fun isStreamPacket(bytes: ByteArray): Boolean =
+        isMediaPacket(bytes) && bytes[4] == VERSION_V2
 
     fun encodeBegin(begin: Begin): ByteArray {
         require(begin.sentAtMs > 0L)
@@ -218,10 +264,110 @@ object DirectMediaCodec {
         return Data(opId, partIndex, offset, bytes.copyOfRange(fixed, bytes.size))
     }
 
-    fun encodeAck(opId: Long, phase: AckPhase, status: AckStatus): ByteArray {
+    fun encodeBeginV2(begin: BeginV2): ByteArray {
+        require(begin.sentAtMs > 0L)
+        require(begin.transferId.matches(Regex("[0-9a-f]{16,64}")))
+        require(isPartName(begin.partName))
+        require(begin.totalBytes in 1..MAX_STREAM_BYTES)
+        require(begin.sha256.size == SHA256_BYTES)
+        require(begin.keyPayload.size in 1..MAX_KEY_PAYLOAD_BYTES)
+        val size = HEADER_SIZE + OP_ID_SIZE + 8 + 1 +
+            begin.transferId.length + 1 + begin.partName.length +
+            4 + SHA256_BYTES + 2 + begin.keyPayload.size
+        val out = ByteArray(size)
+        val buf = ByteBuffer.wrap(out)
+        writeHeader(buf, TYPE_BEGIN, VERSION_V2)
+        buf.putLong(begin.opId)
+        buf.putLong(begin.sentAtMs)
+        buf.put(begin.transferId.length.toByte())
+        buf.put(begin.transferId.toByteArray(Charsets.US_ASCII))
+        buf.put(begin.partName.length.toByte())
+        buf.put(begin.partName.toByteArray(Charsets.US_ASCII))
+        buf.putInt(begin.totalBytes)
+        buf.put(begin.sha256)
+        buf.putShort(begin.keyPayload.size.toShort())
+        buf.put(begin.keyPayload)
+        return out
+    }
+
+    @Suppress("ReturnCount")
+    fun decodeBeginV2(bytes: ByteArray): BeginV2? {
+        if (!hasHeader(bytes, TYPE_BEGIN, VERSION_V2)) return null
+        if (bytes.size < HEADER_SIZE + OP_ID_SIZE + 8 + 1) return null
+        val buf = ByteBuffer.wrap(bytes)
+        buf.position(HEADER_SIZE)
+        val opId = buf.long
+        val sentAtMs = buf.long
+        if (sentAtMs <= 0L) return null
+        val tidLen = buf.get().toInt() and 0xFF
+        if (tidLen !in 16..64 || buf.remaining() < tidLen + 1) return null
+        val transferId = ByteArray(tidLen).also { buf.get(it) }
+            .toString(Charsets.US_ASCII)
+        if (!transferId.matches(Regex("[0-9a-f]{16,64}"))) return null
+        val nameLen = buf.get().toInt() and 0xFF
+        if (buf.remaining() < nameLen + 4 + SHA256_BYTES + 2) return null
+        val partName = ByteArray(nameLen).also { buf.get(it) }
+            .toString(Charsets.US_ASCII)
+        if (!isPartName(partName)) return null
+        val totalBytes = buf.int
+        if (totalBytes !in 1..MAX_STREAM_BYTES) return null
+        val sha256 = ByteArray(SHA256_BYTES).also { buf.get(it) }
+        val keyLen = buf.short.toInt() and 0xFFFF
+        if (keyLen !in 1..MAX_KEY_PAYLOAD_BYTES ||
+            buf.remaining() != keyLen
+        ) {
+            return null
+        }
+        val keyPayload = ByteArray(keyLen).also { buf.get(it) }
+        return BeginV2(
+            opId,
+            transferId,
+            sentAtMs,
+            partName,
+            totalBytes,
+            sha256,
+            keyPayload,
+        )
+    }
+
+    fun encodeDataV2(opId: Long, offset: Int, bytes: ByteArray): ByteArray {
+        require(offset >= 0)
+        require(bytes.isNotEmpty() && bytes.size <= DATA_V2_CHUNK_BYTES)
+        val out = ByteArray(HEADER_SIZE + OP_ID_SIZE + 4 + bytes.size)
+        val buf = ByteBuffer.wrap(out)
+        writeHeader(buf, TYPE_DATA, VERSION_V2)
+        buf.putLong(opId)
+        buf.putInt(offset)
+        buf.put(bytes)
+        return out
+    }
+
+    @Suppress("ReturnCount")
+    fun decodeDataV2(bytes: ByteArray): DataV2? {
+        if (!hasHeader(bytes, TYPE_DATA, VERSION_V2)) return null
+        val fixed = HEADER_SIZE + OP_ID_SIZE + 4
+        if (bytes.size <= fixed ||
+            bytes.size - fixed > DATA_V2_CHUNK_BYTES
+        ) {
+            return null
+        }
+        val buf = ByteBuffer.wrap(bytes)
+        buf.position(HEADER_SIZE)
+        val opId = buf.long
+        val offset = buf.int
+        if (offset < 0) return null
+        return DataV2(opId, offset, bytes.copyOfRange(fixed, bytes.size))
+    }
+
+    fun encodeAck(
+        opId: Long,
+        phase: AckPhase,
+        status: AckStatus,
+        version: Byte = VERSION,
+    ): ByteArray {
         val out = ByteArray(HEADER_SIZE + OP_ID_SIZE + 2)
         val buf = ByteBuffer.wrap(out)
-        writeHeader(buf, TYPE_ACK)
+        writeHeader(buf, TYPE_ACK, version)
         buf.putLong(opId)
         buf.put(phase.wire)
         buf.put(status.wire)
@@ -230,7 +376,11 @@ object DirectMediaCodec {
 
     @Suppress("ReturnCount")
     fun decodeAck(bytes: ByteArray): Ack? {
-        if (!hasHeader(bytes, TYPE_ACK)) return null
+        if (!hasHeader(bytes, TYPE_ACK) &&
+            !hasHeader(bytes, TYPE_ACK, VERSION_V2)
+        ) {
+            return null
+        }
         if (bytes.size != HEADER_SIZE + OP_ID_SIZE + 2) return null
         val phase = AckPhase.fromWire(bytes[HEADER_SIZE + OP_ID_SIZE]) ?: return null
         val status = AckStatus.fromWire(bytes[HEADER_SIZE + OP_ID_SIZE + 1]) ?: return null
@@ -238,29 +388,73 @@ object DirectMediaCodec {
         return Ack(opId, phase, status)
     }
 
-    fun encodeCancel(opId: Long): ByteArray {
+    fun encodeCancel(opId: Long, version: Byte = VERSION): ByteArray {
         val out = ByteArray(HEADER_SIZE + OP_ID_SIZE)
         val buf = ByteBuffer.wrap(out)
-        writeHeader(buf, TYPE_CANCEL)
+        writeHeader(buf, TYPE_CANCEL, version)
         buf.putLong(opId)
         return out
     }
 
     fun decodeCancel(bytes: ByteArray): Long? {
-        if (!hasHeader(bytes, TYPE_CANCEL)) return null
+        if (!hasHeader(bytes, TYPE_CANCEL) &&
+            !hasHeader(bytes, TYPE_CANCEL, VERSION_V2)
+        ) {
+            return null
+        }
         if (bytes.size != HEADER_SIZE + OP_ID_SIZE) return null
         return ByteBuffer.wrap(bytes, HEADER_SIZE, OP_ID_SIZE).long
     }
 
-    private fun writeHeader(buf: ByteBuffer, type: Byte) {
+    /**
+     * Kristin 2026-12-31 — receiver-initiated transfer cancel
+     * over the established direct channel: the whole chunked
+     * transfer id, not one op, so the sender stops the
+     * in-flight chunk AND never starts the next one, with
+     * zero SMS. Rides TYPE_CANCEL with a zero op id plus the
+     * tid; an older build's [decodeCancel] rejects the size
+     * and drops it, so the SMS chunk-cancel remains the
+     * fallback for old peers / no channel.
+     */
+    fun encodeTransferCancel(transferId: String): ByteArray {
+        val tid = transferId.lowercase()
+        require(tid.matches(Regex("[0-9a-f]{16,64}")))
+        val out = ByteArray(HEADER_SIZE + OP_ID_SIZE + tid.length)
+        val buf = ByteBuffer.wrap(out)
+        writeHeader(buf, TYPE_CANCEL)
+        buf.putLong(0L)
+        buf.put(tid.toByteArray(Charsets.US_ASCII))
+        return out
+    }
+
+    fun decodeTransferCancel(bytes: ByteArray): String? {
+        if (!hasHeader(bytes, TYPE_CANCEL)) return null
+        if (bytes.size <= HEADER_SIZE + OP_ID_SIZE) return null
+        if (ByteBuffer.wrap(bytes, HEADER_SIZE, OP_ID_SIZE).long != 0L) {
+            return null
+        }
+        val tid = bytes.copyOfRange(HEADER_SIZE + OP_ID_SIZE, bytes.size)
+            .toString(Charsets.US_ASCII)
+        return tid.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }
+    }
+
+    private fun writeHeader(
+        buf: ByteBuffer,
+        type: Byte,
+        version: Byte = VERSION,
+    ) {
         buf.put(MAGIC)
-        buf.put(VERSION)
+        buf.put(version)
         buf.put(type)
     }
 
-    private fun hasHeader(bytes: ByteArray, type: Byte): Boolean =
+    private fun hasHeader(
+        bytes: ByteArray,
+        type: Byte,
+        version: Byte = VERSION,
+    ): Boolean =
         bytes.size >= HEADER_SIZE &&
             bytes.copyOfRange(0, 4).contentEquals(MAGIC) &&
-            bytes[4] == VERSION &&
+            bytes[4] == version &&
             bytes[5] == type
 }

@@ -45,6 +45,31 @@ class LargeAttachmentPolicyTest {
         ).isEqualTo(LargeAttachmentPolicy.Decision.RefuseTooLarge)
     }
 
+    @Test fun `established direct skips the warning, MMS path keeps it`() {
+        // Kristin 2026-12-31: established Relay direct rides
+        // the file without the popup; not-connected (the MMS
+        // path, including direct merely enabled/connecting)
+        // still warns. The ceiling refusal is not skipped.
+        assertThat(
+            LargeAttachmentPolicy.decision(
+                LargeAttachmentPolicy.WARN_BYTES + 1,
+                directEstablished = true,
+            ),
+        ).isEqualTo(LargeAttachmentPolicy.Decision.Proceed)
+        assertThat(
+            LargeAttachmentPolicy.decision(
+                LargeAttachmentPolicy.WARN_BYTES + 1,
+                directEstablished = false,
+            ),
+        ).isEqualTo(LargeAttachmentPolicy.Decision.Warn)
+        assertThat(
+            LargeAttachmentPolicy.decision(
+                LargeAttachmentPolicy.CEILING_BYTES + 1,
+                directEstablished = true,
+            ),
+        ).isEqualTo(LargeAttachmentPolicy.Decision.RefuseTooLarge)
+    }
+
     @Test fun `unknown size proceeds to the bounded copy`() {
         assertThat(LargeAttachmentPolicy.decision(null))
             .isEqualTo(LargeAttachmentPolicy.Decision.Proceed)

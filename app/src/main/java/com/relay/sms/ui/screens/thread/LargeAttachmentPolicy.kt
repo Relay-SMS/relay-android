@@ -37,11 +37,22 @@ internal object LargeAttachmentPolicy {
      * bounded by [CEILING_BYTES], and the caller re-checks the
      * copied length against [WARN_BYTES] before staging, so an
      * undeclared large file still warns before it can send.
+     *
+     * Kristin 2026-12-31: [directEstablished] — this peer's
+     * Relay direct channel is actually CONNECTED right now
+     * (never merely enabled/connecting) — skips the warning:
+     * the file rides direct, not chunked MMS. The ceiling
+     * refusal stays. Tradeoff, accepted: if direct dies
+     * mid-send and falls back to MMS, no second warning
+     * appears for that fallback.
      */
-    fun decision(sizeBytes: Long?): Decision = when {
+    fun decision(
+        sizeBytes: Long?,
+        directEstablished: Boolean = false,
+    ): Decision = when {
         sizeBytes == null -> Decision.Proceed
         sizeBytes > CEILING_BYTES -> Decision.RefuseTooLarge
-        sizeBytes > WARN_BYTES -> Decision.Warn
+        sizeBytes > WARN_BYTES && !directEstablished -> Decision.Warn
         else -> Decision.Proceed
     }
 }

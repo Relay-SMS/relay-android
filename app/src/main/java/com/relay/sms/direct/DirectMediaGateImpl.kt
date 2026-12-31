@@ -67,11 +67,19 @@ class DirectMediaGateImpl @Inject constructor(
     private fun mutexFor(address: String): Mutex =
         synchronized(mutexLock) { sendMutexes.getOrPut(address) { Mutex() } }
 
-    override suspend fun isEligible(address: String): Boolean {
+    override suspend fun isEligible(address: String): Boolean =
+        eligible(address, streaming = false)
+
+    override suspend fun isStreamingEligible(address: String): Boolean =
+        eligible(address, streaming = true)
+
+    private suspend fun eligible(address: String, streaming: Boolean): Boolean {
         val appSettings = settings.hydratedOrNull() ?: return false
         val capable = runCatching {
+            val flags = peers.laterCapabilityFlags(address)
             peers.state(address) == E2ePeerState.ENCRYPTED &&
-                peers.laterCapabilityFlags(address).directMediaCapable
+                flags.directMediaCapable &&
+                (!streaming || flags.directMediaStreamV2Capable)
         }.getOrDefault(false)
         val blocked = runCatching { blockedRepo.isBlocked(address) }
             .getOrDefault(false)
@@ -107,8 +115,17 @@ class DirectMediaGateImpl @Inject constructor(
                 lastCancelVerdict
             } else {
                 lastCancelCheckMs = now
-                val transferCancelled = transferId != null &&
-                    cancelStore.isCancelled(transferId)
+                // Kristin 2026-12-31 — a receiver cancel over
+                // direct counts exactly like a local cancel:
+                // stop this chunk, tombstone so no next chunk
+                // starts, and never fall back to MMS.
+                val peerCancelled = transferId != null &&
+                    directManager.isPeerTransferCancelled(transferId)
+                if (peerCancelled && transferId != null) {
+                    cancelStore.cancel(transferId)
+                }
+                val transferCancelled = peerCancelled ||
+                    (transferId != null && cancelStore.isCancelled(transferId))
                 lastCancelVerdict = transferCancelled ||
                     messageDao.findById(request.localMessageId) == null
                 lastCancelVerdict
@@ -172,6 +189,130 @@ class DirectMediaGateImpl @Inject constructor(
                 DirectMediaGate.Outcome.Cancelled
             DirectMediaSendResult.FALLBACK ->
                 fallback(request, recordFailureNotice = true)
+        }
+    }
+
+    override suspend fun attemptWholeFile(
+        request: DirectMediaGate.WholeFileRequest,
+    ): DirectMediaGate.Outcome = mutexFor(request.address).withLock {
+        attemptWholeFileLocked(request)
+    }
+
+    /**
+     * Whole-file streaming (Kristin, 2026-12-31): no chunks
+     * on direct. Fallback sends NO key SMS — the caller
+     * restarts chunked MMS, whose slim envelope carries
+     * its own key. Past half progress, one whole-stream
+     * retry first (BEGIN dedupes a lost-final-ack insert).
+     */
+    @Suppress("ReturnCount")
+    private suspend fun attemptWholeFileLocked(
+        request: DirectMediaGate.WholeFileRequest,
+    ): DirectMediaGate.Outcome {
+        val transferId = request.transferId.lowercase()
+        var lastCancelCheckMs = 0L
+        var lastCancelVerdict = false
+        val isCancelled: suspend () -> Boolean = {
+            val now = System.currentTimeMillis()
+            if (now - lastCancelCheckMs < CANCEL_CHECK_INTERVAL_MS) {
+                lastCancelVerdict
+            } else {
+                lastCancelCheckMs = now
+                val peerCancelled =
+                    directManager.isPeerTransferCancelled(transferId)
+                if (peerCancelled) cancelStore.cancel(transferId)
+                val rowGone = request.localMessageId > 0L &&
+                    messageDao.findById(request.localMessageId) == null
+                lastCancelVerdict = peerCancelled ||
+                    cancelStore.isCancelled(transferId) || rowGone
+                lastCancelVerdict
+            }
+        }
+        if (isCancelled()) return DirectMediaGate.Outcome.Cancelled
+        if (!isStreamingEligible(request.address)) {
+            return DirectMediaGate.Outcome.FallbackToMms
+        }
+        val sha256 = runCatching {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            request.attachment.file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            digest.digest()
+        }.getOrNull() ?: return DirectMediaGate.Outcome.FallbackToMms
+
+        var retried = false
+        while (true) {
+            when (
+                val connected = directManager.ensureConnectedForMedia(
+                    request.address,
+                    request.subId,
+                    isCancelled,
+                )
+            ) {
+                DirectMediaSendResult.CANCELLED ->
+                    return DirectMediaGate.Outcome.Cancelled
+                DirectMediaSendResult.FALLBACK -> {
+                    smsCounter?.recordDirectMediaFallback()
+                    directManager.recordPendingMediaFailureNotice(
+                        request.address,
+                    )
+                    return DirectMediaGate.Outcome.FallbackToMms
+                }
+                DirectMediaSendResult.DELIVERED -> Unit
+            }
+            val outcome = directManager.sendMediaStreamDirect(
+                address = request.address,
+                transferId = transferId,
+                partName = request.attachment.file.name,
+                ciphertextFile = request.attachment.file,
+                sha256 = sha256,
+                keyPayload = request.keyPayload,
+                sentAtMs = request.dateMs,
+                isCancelled = isCancelled,
+                onProgress = request.onProgress,
+            )
+            when (outcome.result) {
+                DirectMediaSendResult.DELIVERED -> {
+                    runCatching {
+                        messageDao.markViaDirect(request.localMessageId)
+                    }.onFailure {
+                        Timber.w(it, "Direct stream bolt stamp failed")
+                    }
+                    smsCounter?.recordDirectMediaCarried(
+                        request.attachment.file.length(),
+                    )
+                    providerWriter.writeOutgoing(
+                        localMessageId = request.localMessageId,
+                        recipient = request.address,
+                        plaintext = listOf(request.plaintext),
+                        ciphertext = listOf(request.attachment),
+                        caption = request.caption,
+                    )
+                    return DirectMediaGate.Outcome.Delivered
+                }
+                DirectMediaSendResult.CANCELLED ->
+                    return DirectMediaGate.Outcome.Cancelled
+                DirectMediaSendResult.FALLBACK -> {
+                    if (DirectMediaPolicy.shouldRetryStream(
+                            outcome.progressFraction,
+                            retried,
+                        ) && !isCancelled()
+                    ) {
+                        retried = true
+                        continue
+                    }
+                    smsCounter?.recordDirectMediaFallback()
+                    directManager.recordPendingMediaFailureNotice(
+                        request.address,
+                    )
+                    return DirectMediaGate.Outcome.FallbackToMms
+                }
+            }
         }
     }
 

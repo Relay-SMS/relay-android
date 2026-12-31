@@ -17,7 +17,10 @@ import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.E2eReceiveManager
 import com.relay.sms.system.receiver.IncomingBlockPolicy
 import com.relay.sms.system.receiver.TraitementMmsRecu
+import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
+import java.io.File
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,6 +58,7 @@ class DirectMediaReceiver @Inject constructor(
     private val receiveManager: E2eReceiveManager,
     private val traitement: TraitementMmsRecu,
     private val providerWriter: DirectMediaProviderWriter,
+    @ApplicationContext private val context: android.content.Context,
 ) {
 
     private class Partial(
@@ -70,12 +74,37 @@ class DirectMediaReceiver @Inject constructor(
             get() = begin.parts.indices.all { filled[it] == begin.parts[it].totalBytes }
     }
 
+    /**
+     * Whole-file stream reassembly (Kristin, 2026-12-31):
+     * DATA v2 appends to a temp file, never memory buffers;
+     * the hash verifies before the one durable insert, and
+     * cancel / channel close / expiry delete the temp file.
+     * A partial is never inserted, so an MMS fallback after
+     * a mid-stream death cannot duplicate it.
+     */
+    private class StreamPartial(
+        val begin: DirectMediaCodec.BeginV2,
+        val file: File?,
+        var filled: Int = 0,
+        var lastDataAtMs: Long = System.currentTimeMillis(),
+        val dropOnly: Boolean = false,
+    ) {
+        val complete: Boolean get() = filled == begin.totalBytes
+    }
+
     private val lock = Any()
     private val partials = mutableMapOf<String, MutableMap<Long, Partial>>()
+    private val streamPartials =
+        mutableMapOf<String, MutableMap<Long, StreamPartial>>()
 
     /** Drops a peer's partials (channel closed / replaced). */
     fun onChannelClosed(address: String) {
-        synchronized(lock) { partials.remove(address) }
+        synchronized(lock) {
+            partials.remove(address)
+            streamPartials.remove(address)?.values?.forEach {
+                it.file?.let { file -> runCatching { file.delete() } }
+            }
+        }
     }
 
     suspend fun onBegin(
@@ -185,8 +214,190 @@ class DirectMediaReceiver @Inject constructor(
     }
 
     fun onCancel(address: String, opId: Long) {
-        synchronized(lock) { partials[address]?.remove(opId) }
+        synchronized(lock) {
+            partials[address]?.remove(opId)
+            streamPartials[address]?.remove(opId)?.file?.let {
+                runCatching { it.delete() }
+            }
+        }
     }
+
+    suspend fun onBeginV2(
+        address: String,
+        begin: DirectMediaCodec.BeginV2,
+        reply: (ByteArray) -> Unit,
+    ) {
+        fun ack(status: DirectMediaCodec.AckStatus) = reply(
+            DirectMediaCodec.encodeAck(
+                begin.opId,
+                DirectMediaCodec.AckPhase.BEGIN,
+                status,
+                DirectMediaCodec.VERSION_V2,
+            ),
+        )
+        val appSettings = settings.hydratedOrNull()
+        val refused = appSettings == null ||
+            appSettings.mode == DeviceMode.CLIENT ||
+            !appSettings.encryption.directExtras ||
+            peers.state(address) != E2ePeerState.ENCRYPTED
+        if (refused) {
+            ack(DirectMediaCodec.AckStatus.REFUSED)
+            return
+        }
+        // Lost-final-ack dedupe: the whole file already
+        // inserted under its part name — delivered without
+        // moving a byte, and the sender never falls back to
+        // a duplicate chunked MMS.
+        if (attachmentDao.findByFileName(begin.partName) != null) {
+            ack(DirectMediaCodec.AckStatus.ALREADY_HAVE)
+            return
+        }
+        val blocked = blockPolicy.doitEcarter(address)
+        val accepted = synchronized(lock) {
+            pruneLocked(address)
+            val mine = streamPartials.getOrPut(address) { mutableMapOf() }
+            when {
+                mine.containsKey(begin.opId) -> true
+                mine.size >= DirectMediaPolicy.MAX_PARTIALS_PER_PEER -> false
+                else -> {
+                    val file = if (blocked) {
+                        null
+                    } else {
+                        runCatching {
+                            val dir = File(
+                                context.cacheDir,
+                                "direct_media_stream",
+                            ).apply { mkdirs() }
+                            File(dir, "${begin.transferId}-${begin.opId}.bin")
+                                .apply { writeBytes(ByteArray(0)) }
+                        }.getOrNull()
+                    }
+                    if (!blocked && file == null) {
+                        false
+                    } else {
+                        mine[begin.opId] = StreamPartial(
+                            begin,
+                            file,
+                            dropOnly = blocked,
+                        )
+                        true
+                    }
+                }
+            }
+        }
+        ack(
+            if (accepted) {
+                DirectMediaCodec.AckStatus.OK
+            } else {
+                DirectMediaCodec.AckStatus.REFUSED
+            },
+        )
+    }
+
+    @Suppress("ReturnCount")
+    suspend fun onDataV2(
+        address: String,
+        data: DirectMediaCodec.DataV2,
+        reply: (ByteArray) -> Unit,
+    ) {
+        val partial = synchronized(lock) {
+            pruneLocked(address)
+            val candidate = streamPartials[address]?.get(data.opId)
+                ?: return
+            if (data.offset != candidate.filled ||
+                data.offset + data.bytes.size > candidate.begin.totalBytes
+            ) {
+                streamPartials[address]?.remove(data.opId)
+                candidate.file?.let { runCatching { it.delete() } }
+                return
+            }
+            if (!candidate.dropOnly) {
+                val file = candidate.file ?: return
+                val written = runCatching {
+                    file.appendBytes(data.bytes)
+                }.isSuccess
+                if (!written) {
+                    streamPartials[address]?.remove(data.opId)
+                    runCatching { file.delete() }
+                    return
+                }
+            }
+            candidate.filled += data.bytes.size
+            candidate.lastDataAtMs = System.currentTimeMillis()
+            if (!candidate.complete) return
+            streamPartials[address]?.remove(data.opId)
+            candidate
+        }
+        if (partial.dropOnly) {
+            reply(finalAckV2(data.opId))
+            return
+        }
+        finishStream(address, partial, reply)
+    }
+
+    /**
+     * Hash first, then the one key, the one durable insert,
+     * the provider row, and only then the final ack. Any
+     * failure withholds the ack and deletes the temp file:
+     * the sender retries once past half progress, else
+     * falls back to chunked MMS with no partial inserted.
+     */
+    @Suppress("ReturnCount")
+    private suspend fun finishStream(
+        address: String,
+        partial: StreamPartial,
+        reply: (ByteArray) -> Unit,
+    ) {
+        val begin = partial.begin
+        val file = partial.file ?: return
+        try {
+            val bytes = runCatching { file.readBytes() }.getOrNull()
+                ?: return
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            if (!digest.contentEquals(begin.sha256)) {
+                Timber.w("Direct media stream: hash mismatch, ack withheld")
+                return
+            }
+            if (!receiveManager.onDirectMediaKey(begin.keyPayload)) {
+                Timber.w("Direct media stream: malformed key, ack withheld")
+                return
+            }
+            val now = System.currentTimeMillis()
+            val contenu = ContenuMmsRecu(
+                expediteur = address,
+                date = begin.sentAtMs.coerceAtMost(now),
+                sujet = null,
+                legende = null,
+                parties = listOf(
+                    PartieMms(
+                        octets = bytes,
+                        mime = "application/octet-stream",
+                        name = begin.partName,
+                    ),
+                ),
+                destinataires = emptyList(),
+                copies = emptyList(),
+            )
+            val messageId = runCatching {
+                traitement.traiterDirect(contenu, subId = null)
+            }.onFailure {
+                Timber.w(it, "Direct media stream: insert failed")
+            }.getOrNull() ?: return
+            if (messageId != TraitementMmsRecu.DIRECT_BLOCKED) {
+                providerWriter.writeIncoming(messageId, address, contenu.date)
+            }
+            reply(finalAckV2(begin.opId))
+        } finally {
+            runCatching { file.delete() }
+        }
+    }
+
+    private fun finalAckV2(opId: Long): ByteArray = DirectMediaCodec.encodeAck(
+        opId,
+        DirectMediaCodec.AckPhase.FINAL,
+        DirectMediaCodec.AckStatus.OK,
+        DirectMediaCodec.VERSION_V2,
+    )
 
     /**
      * Keys first (so the caption restore and the readable
@@ -246,10 +457,20 @@ class DirectMediaReceiver @Inject constructor(
     )
 
     private fun pruneLocked(address: String) {
-        val mine = partials[address] ?: return
         val cutoff = System.currentTimeMillis() -
             DirectMediaPolicy.PARTIAL_EXPIRY_MS
-        mine.entries.removeAll { it.value.lastDataAtMs < cutoff }
-        if (mine.isEmpty()) partials.remove(address)
+        partials[address]?.let { mine ->
+            mine.entries.removeAll { it.value.lastDataAtMs < cutoff }
+            if (mine.isEmpty()) partials.remove(address)
+        }
+        streamPartials[address]?.let { mine ->
+            val expired = mine.entries
+                .filter { it.value.lastDataAtMs < cutoff }
+            expired.forEach { entry ->
+                entry.value.file?.let { runCatching { it.delete() } }
+                mine.remove(entry.key)
+            }
+            if (mine.isEmpty()) streamPartials.remove(address)
+        }
     }
 }
