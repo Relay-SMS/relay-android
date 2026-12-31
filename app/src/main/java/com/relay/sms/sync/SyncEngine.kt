@@ -2322,6 +2322,7 @@ class SyncEngine(
                 editRevision = message.editRevision,
                 e2eMessageId = message.e2eMessageId,
                 errorCode = message.errorCode,
+                viaDirect = message.viaDirect,
             )
         }
         watchedIds.update { current -> (current + ids).distinct().takeLast(WATCHED_STATES_LIMIT) }
@@ -2891,6 +2892,8 @@ private fun buildMessageUpdated(old: MessageState, new: MessageState): String {
         // Failed; a clear needs its own flag (nulls are omitted).
         errorCode = new.errorCode.takeIf { it != old.errorCode },
         errorCodeCleared = old.errorCode != null && new.errorCode == null,
+        // Direct bolt rides only the false -> true stamp.
+        viaDirect = true.takeIf { new.viaDirect && !old.viaDirect },
     )
     return SyncProtocol.encodeMessageUpdated(updated)
 }

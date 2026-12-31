@@ -1802,6 +1802,21 @@ object Migrations {
         }
     }
 
+    /**
+     * v58 -> v59 (direct bolt) — strictly additive:
+     * `messages.via_direct` (`INTEGER NOT NULL DEFAULT 0`).
+     * Existing rows project 0: no bolt for history whose
+     * transport was never recorded.
+     */
+    val MIGRATION_58_59: Migration = object : Migration(58, 59) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `messages` ADD COLUMN `via_direct` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1860,5 +1875,6 @@ object Migrations {
         MIGRATION_55_56,
         MIGRATION_56_57,
         MIGRATION_57_58,
+        MIGRATION_58_59,
     )
 }

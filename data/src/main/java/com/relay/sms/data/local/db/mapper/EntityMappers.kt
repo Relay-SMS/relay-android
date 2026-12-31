@@ -139,6 +139,7 @@ fun MessageEntity.toDomain(attachments: List<Attachment> = emptyList()): Message
     // rides the same mapping, so the bubble renders "Read 2:34 PM"
     // from the domain model.
     readAt = readAt,
+    viaDirect = viaDirect,
     // The system MMS row id: retry uses it to tell a real group-MMS
     // dispatch from a group echo copy (same `a;b` address shape).
     mmsSystemId = mmsSystemId,
@@ -198,6 +199,7 @@ fun MessageStateRow.toDomain(): MessageState = MessageState(
     editRevision = editRevision,
     e2eMessageId = e2eMessageId,
     errorCode = errorCode,
+    viaDirect = viaDirect,
 )
 
 fun QuickReplyEntity.toDomain(): QuickReply = QuickReply(

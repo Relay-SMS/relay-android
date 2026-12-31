@@ -321,6 +321,9 @@ class ConversationMirrorAdapter @Inject constructor(
                     existing.editRevision,
                 ),
                 e2eMessageId = update.e2eMessageId ?: existing.e2eMessageId,
+                // Direct bolt: literal true stamps, absent/false
+                // never clears (monotonic, like desktop).
+                viaDirect = existing.viaDirect || update.viaDirect == true,
             ),
         )
     }

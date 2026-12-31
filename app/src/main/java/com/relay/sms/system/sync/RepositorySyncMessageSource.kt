@@ -695,6 +695,7 @@ class RepositorySyncMessageSource @Inject constructor(
         e2eMessageId = e2eMessageId,
         editedAt = editedAt,
         editRevision = editRevision,
+        viaDirect = viaDirect,
     )
 
     /** Round 48 — one attachment → its wire DTO, substituting key metadata when keyed. */
@@ -3840,6 +3841,7 @@ private fun DomainMessageState.toSynced(): MessageState = MessageState(
     editRevision = editRevision,
     e2eMessageId = e2eMessageId,
     errorCode = errorCode,
+    viaDirect = viaDirect,
 )
 
 /**

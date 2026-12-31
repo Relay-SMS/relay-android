@@ -1096,6 +1096,14 @@ internal fun ComposingRow(
     // panel replaces that now.
     val composerFocus = focusRequester
 
+    // Kristin 2026-12-30 — Relay direct choreography (border sweep,
+    // placeholder glide, send/mic pulse) on the transition into
+    // direct only; see DirectComposerAnimation.kt. Direct requires
+    // the encrypted 1:1 placeholder, so plain/group threads never
+    // animate (their isDirectConnected is always false anyway).
+    val directComposer = isEncrypted && isDirectConnected
+    val directAnimation = rememberDirectComposerAnimation(directComposer)
+
     // Live cancel hint: true once the finger has dragged past the cancel threshold while pressing.
     var cancelHinted by remember { mutableStateOf(false) }
     // Reset the hint when leaving Recording (release/cancel finished).
@@ -1141,6 +1149,28 @@ internal fun ComposingRow(
                                     else -> R.string.thread_compose_placeholder
                                 },
                             ),
+                            // Kristin 2026-12-30 — the placeholder
+                            // glides "Relay message" -> "Relay
+                            // direct" on the transition into direct
+                            // (quiet crossfade back); settled states
+                            // render the same single text as above.
+                            placeholderContent = {
+                                DirectComposerPlaceholder(
+                                    direct = directComposer,
+                                    state = directAnimation,
+                                    encryptedPlaceholder = stringResource(
+                                        R.string.thread_compose_placeholder_encrypted,
+                                    ),
+                                    directPlaceholder = stringResource(
+                                        R.string.thread_compose_placeholder_direct,
+                                    ),
+                                    plainPlaceholder = stringResource(
+                                        R.string.thread_compose_placeholder,
+                                    ),
+                                    isEncrypted = isEncrypted,
+                                    textStyle = MaterialTheme.typography.bodyLarge,
+                                )
+                            },
                             maxLines = 5,
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.Sentences,
@@ -1241,23 +1271,39 @@ internal fun ComposingRow(
                             },
                         )
                     }
+                    // Kristin 2026-12-30 — settled direct border
+                    // tint + the sweep beam, overlaid on the pill
+                    // (no layout shift; hidden while recording,
+                    // when the strip replaces the pill).
+                    DirectComposerBorder(
+                        direct = directComposer,
+                        state = directAnimation,
+                        modifier = Modifier.matchParentSize(),
+                    )
                 }
             }
             if (showMic) {
-                MicButton(
-                    isRecording = isRecording,
-                    cancelHinted = cancelHinted,
-                    permissionGranted = permissionGranted,
-                    isEncrypted = isEncrypted,
-                    onRequestPermission = onRequestPermission,
-                    onPressStart = onPressStart,
-                    onReleaseStop = onReleaseStop,
-                    onReleaseCancel = onReleaseCancel,
-                    onCancelHintChanged = { hinted ->
-                        if (hinted && !cancelHinted) onCancelHintCrossed()
-                        cancelHinted = hinted
-                    },
-                )
+                // Kristin 2026-12-30 — pulse handoff on entering
+                // direct; the mic keeps its push-to-talk gesture.
+                DirectComposerPulse(
+                    state = directAnimation,
+                    buttonSize = if (isRecording) 56.dp else 48.dp,
+                ) {
+                    MicButton(
+                        isRecording = isRecording,
+                        cancelHinted = cancelHinted,
+                        permissionGranted = permissionGranted,
+                        isEncrypted = isEncrypted,
+                        onRequestPermission = onRequestPermission,
+                        onPressStart = onPressStart,
+                        onReleaseStop = onReleaseStop,
+                        onReleaseCancel = onReleaseCancel,
+                        onCancelHintChanged = { hinted ->
+                            if (hinted && !cancelHinted) onCancelHintCrossed()
+                            cancelHinted = hinted
+                        },
+                    )
+                }
             } else {
                 // Round 13 — long-press the send button to schedule. The menu is
                 // anchored to this Box so it floats near the button; a tap still
@@ -1266,23 +1312,31 @@ internal fun ComposingRow(
                 // nothing. v1.26.1 (audit H7) — désactivé pendant l'envoi, comme
                 // le bouton vocal l'est déjà.
                 Box {
-                    SendCircleButton(
-                        // E2E edit/delete — Save disables on a
-                        // blank edit text (an edit cannot empty
-                        // the message; delete is the way).
-                        enabled = !isSending && (!editMode || draft.isNotBlank()),
-                        isEncrypted = isEncrypted,
-                        saveMode = editMode,
-                        onClick = onSendText,
-                        onLongClick = if (canSchedule) {
-                            {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                scheduleMenuOpen = true
-                            }
-                        } else {
-                            null
-                        },
-                    )
+                    // Kristin 2026-12-30 — pulse handoff on
+                    // entering direct (the schedule menu anchored
+                    // to this Box does not scale with it).
+                    DirectComposerPulse(
+                        state = directAnimation,
+                        buttonSize = 48.dp,
+                    ) {
+                        SendCircleButton(
+                            // E2E edit/delete — Save disables on a
+                            // blank edit text (an edit cannot empty
+                            // the message; delete is the way).
+                            enabled = !isSending && (!editMode || draft.isNotBlank()),
+                            isEncrypted = isEncrypted,
+                            saveMode = editMode,
+                            onClick = onSendText,
+                            onLongClick = if (canSchedule) {
+                                {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    scheduleMenuOpen = true
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    }
                     SchedulePresetMenu(
                         expanded = scheduleMenuOpen,
                         onDismissRequest = { scheduleMenuOpen = false },

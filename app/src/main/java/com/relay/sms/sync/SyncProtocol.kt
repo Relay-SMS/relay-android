@@ -656,6 +656,9 @@ object SyncProtocol {
         // promotion (e.g. read receipt) clearing a prior error.
         @SerialName("error_code") val errorCode: Int? = null,
         @SerialName("error_code_cleared") val errorCodeCleared: Boolean = false,
+        // Direct bolt: literal true only, on the direct ack;
+        // absent = unchanged, never clears a stored bolt.
+        @SerialName("via_direct") val viaDirect: Boolean? = null,
     )
 
     /**

@@ -819,6 +819,14 @@ interface MessageDao {
     ): Int
 
     /**
+     * Direct bolt (schema v59) — stamp actual direct delivery
+     * once, on the peer's ack. Idempotent; fallback paths
+     * never call this, so no bolt on SMS/MMS delivery.
+     */
+    @Query("UPDATE messages SET via_direct = 1 WHERE id = :id")
+    suspend fun markViaDirect(id: Long)
+
+    /**
      * v1.28.3 (F23) — ouvre une NOUVELLE tentative d'envoi : statut ramené à `PENDING`, erreur
      * effacée, compteur incrémenté.
      *
@@ -2275,7 +2283,7 @@ interface MessageDao {
         """
         SELECT id, conversation_id, status, reaction_emoji,
           reaction_by_address, reaction_is_own, read, starred, read_at,
-          body, edited_at, edit_revision, e2e_message_id, error_code FROM messages
+          body, edited_at, edit_revision, e2e_message_id, error_code, via_direct FROM messages
         WHERE id IN (:ids)
         """,
     )

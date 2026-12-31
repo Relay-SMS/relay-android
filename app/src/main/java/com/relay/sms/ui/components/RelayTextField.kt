@@ -81,6 +81,9 @@ import com.relay.sms.ui.theme.textFieldCursorColor
  * requests focus the moment it slides open.
  */
 @OptIn(ExperimentalFoundationApi::class)
+// Optional design-system knobs, all defaulted — the same suppression
+// ComposerBar carries; bundling them would churn every call site.
+@Suppress("LongParameterList")
 @Composable
 fun RelayTextField(
     value: String,
@@ -110,6 +113,13 @@ fun RelayTextField(
     onPasteImages: ((List<Uri>) -> Unit)? = null,
     /** Fill behind the field; defaults to the design-system surfaceVariant. */
     containerColor: Color? = null,
+    /**
+     * Animated placeholder (the composer's Relay direct glide): when
+     * set, it replaces the plain [placeholder] text while the value
+     * is empty. The content owns its colour — the design-system
+     * placeholder colour is [placeholderColor].
+     */
+    placeholderContent: (@Composable () -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
@@ -170,7 +180,9 @@ fun RelayTextField(
                 ) {
                     leadingIcon?.invoke()
                     Box(modifier = Modifier.weight(1f)) {
-                        if (value.isEmpty() && placeholder != null) {
+                        if (value.isEmpty() && placeholderContent != null) {
+                            placeholderContent()
+                        } else if (value.isEmpty() && placeholder != null) {
                             Text(
                                 text = placeholder,
                                 style = textStyle,

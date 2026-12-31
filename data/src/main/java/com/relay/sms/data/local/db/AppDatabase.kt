@@ -431,6 +431,6 @@ abstract class AppDatabase : RoomDatabase() {
         // the flags3 bit 2 pair). Strictly additive: existing
         // rows project 0 / 0 = peer not declared, declaration
         // carrying flags3 bit 2 not sent yet.
-        const val SCHEMA_VERSION = 58
+        const val SCHEMA_VERSION = 59
     }
 }

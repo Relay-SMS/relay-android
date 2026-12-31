@@ -327,6 +327,16 @@ data class MessageEntity(
     @kotlinx.serialization.Transient
     @ColumnInfo(name = "read_at") val readAt: Long? = null,
     /**
+     * Schema v59 (direct bolt) — true only when this outgoing
+     * message was actually delivered over Relay direct (peer
+     * acked). Stamped once, never cleared by fallback/retry
+     * bookkeeping except a fresh attempt that falls back keeps
+     * it false because it was never stamped. `@Transient` for
+     * the backup like [readAt]: wire history of this install.
+     */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "via_direct") val viaDirect: Boolean = false,
+    /**
      * Schema v41 (edit/delete, capability flags bit 4) — **the
      * stable UUID this encrypted text was identified by on the
      * wire**, so a later edit/delete mutation can name it. NULL

@@ -350,6 +350,9 @@ class E2eSendManager @Inject constructor(
                 Timber.w(it, "E2E: direct text provider row failed")
             }
         }
+        // Direct bolt: the ack IS actual direct delivery.
+        runCatching { messageDao.markViaDirect(localMessageId) }
+            .onFailure { Timber.w(it, "E2E: direct bolt stamp failed") }
         runCatching {
             messageDao.promoteStatusMonotonic(
                 localMessageId,

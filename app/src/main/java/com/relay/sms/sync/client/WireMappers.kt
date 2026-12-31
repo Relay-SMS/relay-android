@@ -135,6 +135,7 @@ fun SyncedMessage.toData(): SyncedMessageData? {
         e2eMessageId = e2eMessageId,
         editedAt = editedAt,
         editRevision = editRevision,
+        viaDirect = viaDirect,
     )
 }
 

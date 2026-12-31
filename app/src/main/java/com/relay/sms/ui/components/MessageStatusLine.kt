@@ -22,9 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.domain.model.Message
@@ -153,23 +151,20 @@ internal fun BubbleTimestamp(
     val statusColor = metaColor
     val labelText = if (showLabel) label else null
     val editedText = if (showEdited) stringResource(R.string.thread_message_edited) else null
-    val text = buildAnnotatedString {
+    // Direct bolt — Kristin's bolt before Delivered/Read, only
+    // on a message actually delivered over Relay direct
+    // ("10:49 PM • bolt Delivered lock"). Fallback, sending
+    // and failed rows never carry it (see shouldShowDirectBolt).
+    val statusText = if (showRead) readLabel else labelText
+    val showBolt = shouldShowDirectBolt(message) && statusText != null
+    val prefixText = buildAnnotatedString {
         editedText?.let { edited ->
             append(edited)
             if (showRead || showTime || labelText != null) append(" • ")
         }
-        if (showRead) {
-            // `showRead` implies a non-null label, but the
-            // compiler cannot see through the Boolean — re-check.
-            readLabel?.let { read ->
-                withStyle(SpanStyle(color = statusColor)) { append(read) }
-            }
-        } else {
+        if (!showRead) {
             if (showTime) append(time)
             if (showTime && labelText != null) append(" • ")
-            labelText?.let { status ->
-                withStyle(SpanStyle(color = statusColor)) { append(status) }
-            }
         }
     }
     FixedTypeSize {
@@ -178,11 +173,29 @@ internal fun BubbleTimestamp(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = text,
-                color = metaColor,
-                style = RelayText.BubbleMeta,
-            )
+            if (prefixText.isNotEmpty()) {
+                Text(
+                    text = prefixText,
+                    color = metaColor,
+                    style = RelayText.BubbleMeta,
+                )
+            }
+            if (showBolt) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_direct_bolt),
+                    contentDescription = null,
+                    tint = metaColor,
+                    modifier = Modifier.size(8.dp, 11.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+            }
+            statusText?.let { status ->
+                Text(
+                    text = status,
+                    color = statusColor,
+                    style = RelayText.BubbleMeta,
+                )
+            }
             // E2E — the lock glyph at the end of an encrypted message's
             // timestamp line (sent and received, e.g. "8:10 PM •
             // Delivered 🔒", per the encrypted-thread reference).
@@ -232,3 +245,18 @@ internal fun BubbleTimestamp(
  * is encrypted", which holds for both.
  */
 internal fun shouldShowLock(message: Message): Boolean = message.encrypted
+
+/**
+ * Direct bolt decision: only an outgoing message stamped
+ * [Message.viaDirect] (peer acked over Relay direct) whose
+ * status has actually landed — DELIVERED, or read (readAt
+ * set). Sending (PENDING/SENT), failed and SMS/MMS-fallback
+ * rows (never stamped) show no bolt, so the line tells which
+ * transport delivered it. The caller additionally requires
+ * the Delivered/Read label itself to be showing.
+ */
+internal fun shouldShowDirectBolt(message: Message): Boolean =
+    message.viaDirect &&
+        message.direction == Message.Direction.OUTGOING &&
+        message.status != Message.Status.FAILED &&
+        (message.status == Message.Status.DELIVERED || message.readAt != null)

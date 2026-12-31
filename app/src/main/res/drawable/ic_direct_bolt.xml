@@ -1,0 +1,17 @@
+<!-- Kristin's icon (relay-direct-connect.svg, 8x11 viewBox, exact path):
+     the bolt before Delivered/Read on a message actually delivered over
+     Relay direct. Stroke-only glyph; tint applied at the Icon() call site
+     from the bubble meta colour, like the encrypted lock. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="8dp"
+    android:height="11dp"
+    android:viewportWidth="8"
+    android:viewportHeight="11">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="0.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M5.14663 0.371851L0.350098 6.29998H3.1501L2.46082 10.0894C2.4595 10.0968 2.45984 10.1044 2.4618 10.1117C2.46376 10.119 2.46729 10.1258 2.47215 10.1316C2.47701 10.1374 2.48308 10.142 2.48993 10.1452C2.49677 10.1484 2.50424 10.15 2.51179 10.15C2.51982 10.15 2.52774 10.1481 2.53492 10.1445C2.54209 10.1409 2.54833 10.1356 2.55313 10.1292L7.3501 4.19998H4.5501L5.24266 0.410132C5.24359 0.402582 5.24291 0.39492 5.24065 0.387655C5.23839 0.380391 5.23461 0.37369 5.22956 0.368C5.22451 0.362309 5.21831 0.357759 5.21136 0.354651C5.20442 0.351543 5.19689 0.34995 5.18929 0.349976C5.18096 0.350009 5.17275 0.352007 5.16534 0.355808C5.15793 0.359609 5.15152 0.365106 5.14663 0.371851Z" />
+</vector>

@@ -150,6 +150,9 @@ class DirectMediaGateImpl @Inject constructor(
         )
         return when (result) {
             DirectMediaSendResult.DELIVERED -> {
+                // Direct bolt: peer acked the media insert.
+                runCatching { messageDao.markViaDirect(request.localMessageId) }
+                    .onFailure { Timber.w(it, "Direct media bolt stamp failed") }
                 smsCounter?.recordDirectMediaCarried(
                     parts.sumOf { it.totalBytes.toLong() },
                 )

@@ -258,3 +258,34 @@ class ShouldShowLockTest {
         assertThat(shouldShowLock(noteEntry(attachments = emptyList(), body = "a note"))).isTrue()
     }
 }
+
+/** Direct bolt decision — only actual direct delivery, landed status. */
+class ShouldShowDirectBoltTest {
+    private fun msg(
+        viaDirect: Boolean = true,
+        status: Message.Status = Message.Status.DELIVERED,
+        direction: Message.Direction = Message.Direction.OUTGOING,
+        readAt: Long? = null,
+    ) = Message(
+        id = 1L, conversationId = 1L, address = "+33600000000", body = "hi",
+        type = Message.Type.SMS, direction = direction, date = 0L, dateSent = null,
+        read = true, starred = false, status = status, errorCode = null,
+        attachmentsCount = 0, subId = null, scheduledAt = null,
+        encrypted = true, readAt = readAt, viaDirect = viaDirect,
+    )
+
+    @Test fun `direct delivered and read show bolt`() {
+        assertThat(shouldShowDirectBolt(msg())).isTrue()
+        assertThat(shouldShowDirectBolt(msg(readAt = 5L))).isTrue()
+    }
+
+    @Test fun `fallback sending failed incoming show no bolt`() {
+        assertThat(shouldShowDirectBolt(msg(viaDirect = false))).isFalse()
+        assertThat(shouldShowDirectBolt(msg(status = Message.Status.PENDING))).isFalse()
+        assertThat(shouldShowDirectBolt(msg(status = Message.Status.SENT))).isFalse()
+        assertThat(shouldShowDirectBolt(msg(status = Message.Status.FAILED))).isFalse()
+        assertThat(
+            shouldShowDirectBolt(msg(direction = Message.Direction.INCOMING)),
+        ).isFalse()
+    }
+}

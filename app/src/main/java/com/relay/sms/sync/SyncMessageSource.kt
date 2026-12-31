@@ -1269,6 +1269,12 @@ data class SyncedMessage(
     @SerialName("e2e_message_id") val e2eMessageId: String? = null,
     @SerialName("edited_at") val editedAt: Long? = null,
     @SerialName("edit_revision") val editRevision: Int = 0,
+    /**
+     * Direct bolt — true only when the hub actually delivered
+     * this outgoing message over Relay direct (peer ack).
+     * Omitted while false; older hubs omit it (no bolt).
+     */
+    @SerialName("via_direct") val viaDirect: Boolean = false,
 )
 
 /** One attachment's metadata on the wire (§3.3 ATTACHMENT) — no bytes in Slice 2. */
@@ -1416,6 +1422,8 @@ data class MessageState(
     val e2eMessageId: String? = null,
     /** Terminal send error; distinguishes May-have-sent from definite Failed on clients. */
     val errorCode: Int? = null,
+    /** Direct bolt — part of the watch so the ack pushes `via_direct`. */
+    val viaDirect: Boolean = false,
 )
 
 /** What [SyncMessageSource.readiness] reports: syncable, or why not. */

@@ -113,6 +113,39 @@ class SyncProtocolMessageTest {
         assertThat(decoded.readAt).isNull()
     }
 
+    @Test fun `via_direct rides message_new and message_updated only when true`() {
+        val direct = sampleMessage(id = 789, conversationId = 123).copy(viaDirect = true)
+        val payload = Json.parseToJsonElement(
+            SyncProtocol.encodeMessageNew(SyncProtocol.MessageNew(direct)),
+        ).jsonObject["message"]!!.jsonObject
+        assertThat(payload["via_direct"]?.jsonPrimitive?.content).isEqualTo("true")
+
+        val fallback = sampleMessage(id = 789, conversationId = 123)
+        val payloadFallback = Json.parseToJsonElement(
+            SyncProtocol.encodeMessageNew(SyncProtocol.MessageNew(fallback)),
+        ).jsonObject["message"]!!.jsonObject
+        assertThat(payloadFallback.containsKey("via_direct")).isFalse()
+
+        val updated = Json.parseToJsonElement(
+            SyncProtocol.encodeMessageUpdated(
+                SyncProtocol.MessageUpdated(
+                    messageId = "789",
+                    conversationId = "123",
+                    status = "delivered",
+                    viaDirect = true,
+                ),
+            ),
+        ).jsonObject
+        assertThat(updated["via_direct"]?.jsonPrimitive?.content).isEqualTo("true")
+
+        // Older hub frame without the key decodes as no bolt.
+        val oldFrame =
+            """{"type":"message_updated","message_id":"789","conversation_id":"123"}"""
+        val decoded =
+            SyncProtocol.json.decodeFromString<SyncProtocol.MessageUpdated>(oldFrame)
+        assertThat(decoded.viaDirect).isNull()
+    }
+
     @Test fun `message_updated encodes a removed reaction as a flag`() {
         val encoded = SyncProtocol.encodeMessageUpdated(
             SyncProtocol.MessageUpdated(
