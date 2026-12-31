@@ -12,6 +12,10 @@
     <!-- v1.3.10 — Foreground KeepAliveService (opt-in mode for aggressive OEM ROMs). -->
     <string name="keep_alive_notification_title">Relay è attiva</string>
     <string name="keep_alive_notification_text">Necessaria per ricevere SMS / MMS in modo affidabile sul suo telefono.</string>
+    <string name="direct_service_notification_title">Connessione diretta attiva</string>
+    <string name="direct_service_notification_text">Mantiene attiva la connessione diretta Relay.</string>
+    <string name="channel_direct_connection_label">Connessione diretta</string>
+    <string name="channel_direct_connection_desc">Mostrata mentre una connessione diretta Relay è attiva.</string>
     <string name="settings_keep_alive_title">Modalità resistente (Xiaomi / Huawei…)</string>
     <string name="settings_keep_alive_desc">Mantiene Relay attiva in secondo piano tramite una notifica permanente nella barra di stato (obbligo Android per qualsiasi servizio in primo piano — non può essere chiusa finché l\'interruttore è acceso). Utile sulle ROM aggressive (Xiaomi MIUI/HyperOS, Huawei EMUI/HarmonyOS, Honor MagicOS, Oppo/Realme/OnePlus ColorOS, Vivo/iQOO FunTouch, Meizu Flyme, ASUS Zen UI), che altrimenti chiudono le app SMS di terze parti e bloccano MMS e notifiche. Inutile su Pixel, Samsung Galaxy, Sony, Fairphone, Motorola, Nokia, Nothing Phone — lì la lasci spenta.</string>
 
@@ -188,6 +192,7 @@
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
     <string name="e2e_notice_carrier_blocked">Il tuo operatore sta bloccando alcuni messaggi. Gli extra Relay e l’HD sono in pausa per 24 ore. I tuoi testi si inviano ancora.</string>
+    <string name="e2e_notice_direct_connect_failed">Impossibile stabilire una connessione diretta. Controlla la connessione internet o tocca Riprova in Dettagli. Il media è stato inviato via MMS.</string>
     <string name="call_notice_missed">Chiamata persa da %1$s</string>
     <string name="call_notice_incoming">Chiamata in arrivo da %1$s</string>
     <string name="call_notice_incoming_duration">Chiamata in arrivo da %1$s · %2$s</string>
@@ -2165,6 +2170,9 @@
     <string name="diagnostics_direct_extras_carried">Extra trasportati direttamente</string>
     <string name="diagnostics_direct_mutations_carried">Modifiche/eliminazioni trasportate direttamente</string>
     <string name="diagnostics_direct_texts_carried">Testi trasportati direttamente</string>
+    <string name="diagnostics_direct_media_fallbacks">Media inviati via MMS dopo il fallimento della connessione diretta</string>
+    <string name="diagnostics_direct_media_bytes_carried">Byte media trasportati direttamente</string>
+    <string name="diagnostics_direct_media_carried">Media trasportati direttamente</string>
     <string name="diagnostics_direct_connected_minutes">Minuti collegato direttamente</string>
     <string name="diagnostics_fallback_extras_sms_segments">Segmenti SMS extra di riserva</string>
     <string name="diagnostics_fallback_extras_suppressed">Extra saltati invece di SMS</string>
@@ -2321,6 +2329,7 @@
     <string name="lost_phone_attempt_replied_unavailable">Ultimo SMS con la frase %1$s: risposta inviata, posizione non disponibile.</string>
     <string name="lost_phone_attempt_send_failed">Ultimo SMS con la frase %1$s: impossibile inviare la risposta.</string>
     <string name="lost_phone_attempt_rate_limited">Ultimo SMS con la frase %1$s: nessuna risposta, le risposte sono limitate.</string>
+    <string name="lost_phone_attempt_already_replied">Ultimo SMS con la frase %1$s: una risposta con la posizione era già stata inviata poco prima.</string>
     <string name="lost_phone_attempt_not_pro">Ultimo SMS con la frase %1$s: nessuna risposta, Relay Pro non è attivo.</string>
     <string name="lost_phone_attempt_client">Ultimo SMS con la frase %1$s: nessuna risposta, questo è un dispositivo collegato.</string>
     <string name="lost_phone_attempt_disabled">Ultimo SMS con la frase %1$s: nessuna risposta, Telefono smarrito è disattivato.</string>

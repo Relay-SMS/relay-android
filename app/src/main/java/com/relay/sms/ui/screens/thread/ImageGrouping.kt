@@ -614,12 +614,21 @@ internal fun imageGroupAttachmentExpandFractions(
  * whole group — a same-sender text/emoji right after the stack
  * takes the time, and the stack pill shows none (Kristin
  * 2026-12-02). Judging from the first photo (where the stack
- * renders) would use the wrong gap/day.
+ * renders) would use the wrong gap/day. A same-sender PHOTO
+ * right after the stack does not take its time: that photo
+ * carries its own pill, and the stack keeps its last photo's
+ * (Kristin 2026-12-30 — one group's front photo showed no
+ * date because a later photo followed the stack).
  */
 internal fun imageGroupShowTimestamp(
     group: ImageGroup,
     nextAfterGroup: com.relay.sms.domain.model.Message?,
-): Boolean = isLastOfSenderRun(group.last, nextAfterGroup)
+): Boolean = isLastOfSenderRun(group.last, nextAfterGroup) ||
+    (nextAfterGroup != null && isPhotoMessage(nextAfterGroup))
+
+/** Whether [message] carries a photo attachment (any image MIME). */
+internal fun isPhotoMessage(message: Message): Boolean =
+    message.attachments.any { it.mimeType.startsWith("image/") }
 
 /** Delivery-status twin of [imageGroupShowTimestamp] for a sent stack. */
 internal fun imageGroupShowStatus(
@@ -644,7 +653,12 @@ internal fun imageGroupMemberShowTimestamp(
     expanded: Boolean,
     message: Message,
     next: Message?,
-): Boolean = expanded || isLastOfSenderRun(message, next)
+): Boolean = expanded || isLastOfSenderRun(message, next) ||
+    // A photo followed by another photo keeps its own time
+    // even when the pair did not stack (caption/day/flight
+    // break) — the later photo's pill is its own, not this
+    // one's (Kristin 2026-12-30, second image dateless).
+    (next != null && isPhotoMessage(message) && isPhotoMessage(next))
 
 /**
  * Arrival slide key: a newly arrived or newly sent photo joining this lone

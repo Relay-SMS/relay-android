@@ -12,6 +12,10 @@
     <!-- v1.3.10 — Foreground KeepAliveService (opt-in mode for aggressive OEM ROMs). -->
     <string name="keep_alive_notification_title">Relay ist aktiv</string>
     <string name="keep_alive_notification_text">Notwendig, um SMS / MMS auf Ihrem Telefon zuverlässig zu empfangen.</string>
+    <string name="direct_service_notification_title">Direkte Verbindung aktiv</string>
+    <string name="direct_service_notification_text">Hält Ihre direkte Relay-Verbindung aktiv.</string>
+    <string name="channel_direct_connection_label">Direkte Verbindung</string>
+    <string name="channel_direct_connection_desc">Wird angezeigt, solange eine direkte Relay-Verbindung aktiv ist.</string>
     <string name="settings_keep_alive_title">Robuster Modus (Xiaomi / Huawei…)</string>
     <string name="settings_keep_alive_desc">Hält Relay im Hintergrund am Leben, über eine dauerhafte Benachrichtigung in der Statusleiste (zwingende Android-Vorgabe für jeden Vordergrunddienst — sie lässt sich nicht schließen, solange der Schalter AN ist). Nützlich auf aggressiven ROMs (Xiaomi MIUI/HyperOS, Huawei EMUI/HarmonyOS, Honor MagicOS, Oppo/Realme/OnePlus ColorOS, Vivo/iQOO FunTouch, Meizu Flyme, ASUS Zen UI), die sonst SMS-Apps von Drittanbietern beenden und MMS/Benachrichtigungen blockieren. Auf Pixel, Samsung Galaxy, Sony, Fairphone, Motorola, Nokia, Nothing Phone unnötig — dort AUS lassen.</string>
 
@@ -187,6 +191,7 @@
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
     <string name="e2e_notice_carrier_blocked">Ihr Anbieter blockiert einige Nachrichten. Relay-Extras und HD pausieren 24 Stunden. Ihre eigenen Texte werden weiterhin gesendet.</string>
+    <string name="e2e_notice_direct_connect_failed">Direktverbindung konnte nicht hergestellt werden. Prüfe deine Internetverbindung oder tippe in den Details auf Erneut versuchen. Die Medien wurden stattdessen per MMS gesendet.</string>
     <string name="call_notice_missed">Verpasster Anruf von %1$s</string>
     <string name="call_notice_incoming">Eingehender Anruf von %1$s</string>
     <string name="call_notice_incoming_duration">Eingehender Anruf von %1$s · %2$s</string>
@@ -2135,6 +2140,9 @@
     <string name="diagnostics_direct_extras_carried">Direkt übertragene Extras</string>
     <string name="diagnostics_direct_mutations_carried">Direkt übertragene Bearbeitungen/Löschungen</string>
     <string name="diagnostics_direct_texts_carried">Direkt übertragene Texte</string>
+    <string name="diagnostics_direct_media_fallbacks">Medien nach fehlgeschlagener Direktverbindung per MMS gesendet</string>
+    <string name="diagnostics_direct_media_bytes_carried">Direkt übertragene Medien-Bytes</string>
+    <string name="diagnostics_direct_media_carried">Direkt übertragene Medien</string>
     <string name="diagnostics_direct_connected_minutes">Minuten direkt verbunden</string>
     <string name="diagnostics_fallback_extras_sms_segments">SMS-Segmente für Ersatz-Extras</string>
     <string name="diagnostics_fallback_extras_suppressed">Statt SMS übersprungene Extras</string>
@@ -2291,6 +2299,7 @@
     <string name="lost_phone_attempt_replied_unavailable">Letzte Phrasen-SMS %1$s: Antwort gesendet, Standort nicht verfügbar.</string>
     <string name="lost_phone_attempt_send_failed">Letzte Phrasen-SMS %1$s: Die Antwort konnte nicht gesendet werden.</string>
     <string name="lost_phone_attempt_rate_limited">Letzte Phrasen-SMS %1$s: Keine Antwort, Antworten sind begrenzt.</string>
+    <string name="lost_phone_attempt_already_replied">Letzte Phrasen-SMS %1$s: Eine Standortantwort wurde kurz zuvor bereits gesendet.</string>
     <string name="lost_phone_attempt_not_pro">Letzte Phrasen-SMS %1$s: Keine Antwort, Relay Pro ist nicht aktiv.</string>
     <string name="lost_phone_attempt_client">Letzte Phrasen-SMS %1$s: Keine Antwort, dies ist ein verbundenes Gerät.</string>
     <string name="lost_phone_attempt_disabled">Letzte Phrasen-SMS %1$s: Keine Antwort, Verlorenes Telefon ist aus.</string>

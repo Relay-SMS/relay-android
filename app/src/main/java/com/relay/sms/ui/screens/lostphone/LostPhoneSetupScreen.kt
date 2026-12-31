@@ -444,16 +444,7 @@ fun LostPhoneSetupScreen(
                 ).format(Date(state.lastAttemptAtMs))
                 RelayHint(
                     text = stringResource(
-                        when (state.lastAttemptOutcome) {
-                            "REPLIED" -> R.string.lost_phone_attempt_replied
-                            "REPLIED_LOCATION_UNAVAILABLE" ->
-                                R.string.lost_phone_attempt_replied_unavailable
-                            "SEND_FAILED" -> R.string.lost_phone_attempt_send_failed
-                            "RATE_LIMITED" -> R.string.lost_phone_attempt_rate_limited
-                            "NOT_PRO" -> R.string.lost_phone_attempt_not_pro
-                            "CLIENT_MODE" -> R.string.lost_phone_attempt_client
-                            else -> R.string.lost_phone_attempt_disabled
-                        },
+                        lostPhoneAttemptOutcomeRes(state.lastAttemptOutcome),
                         attemptTime,
                     ),
                 )
@@ -461,4 +452,18 @@ fun LostPhoneSetupScreen(
             RelayHint(text = stringResource(R.string.lost_phone_rate_note))
         }
     }
+}
+
+/** String resource for a recorded Lost Phone attempt outcome. */
+private fun lostPhoneAttemptOutcomeRes(outcome: String?): Int = when (outcome) {
+    "REPLIED" -> R.string.lost_phone_attempt_replied
+    "REPLIED_LOCATION_UNAVAILABLE" ->
+        R.string.lost_phone_attempt_replied_unavailable
+    "SEND_FAILED" -> R.string.lost_phone_attempt_send_failed
+    "RATE_LIMITED" -> R.string.lost_phone_attempt_rate_limited
+    "ALREADY_REPLIED_RECENTLY" ->
+        R.string.lost_phone_attempt_already_replied
+    "NOT_PRO" -> R.string.lost_phone_attempt_not_pro
+    "CLIENT_MODE" -> R.string.lost_phone_attempt_client
+    else -> R.string.lost_phone_attempt_disabled
 }

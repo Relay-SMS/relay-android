@@ -115,6 +115,8 @@ fun E2eNoticeRow(
         // apply. The duration label reuses the Details
         // picker's strings so the pill and the picker can
         // never name the same timer differently.
+        E2eNoticeKind.DIRECT_CONNECT_FAILED ->
+            stringResource(R.string.e2e_notice_direct_connect_failed)
         E2eNoticeKind.DISAPPEARING_CHANGED -> {
             val timerSeconds = notice.subject
                 ?.substringBefore('|')?.toLongOrNull() ?: 0L

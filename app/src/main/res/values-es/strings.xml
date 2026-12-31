@@ -13,6 +13,10 @@
     <!-- v1.3.10 — Foreground KeepAliveService (opt-in mode for aggressive OEM ROMs). -->
     <string name="keep_alive_notification_title">Relay está activa</string>
     <string name="keep_alive_notification_text">Necesaria para recibir SMS / MMS de forma fiable en su teléfono.</string>
+    <string name="direct_service_notification_title">Conexión directa activa</string>
+    <string name="direct_service_notification_text">Manteniendo activa su conexión directa de Relay.</string>
+    <string name="channel_direct_connection_label">Conexión directa</string>
+    <string name="channel_direct_connection_desc">Se muestra mientras una conexión directa de Relay está activa.</string>
     <string name="settings_keep_alive_title">Modo resistente (Xiaomi / Huawei…)</string>
     <string name="settings_keep_alive_desc">Mantiene Relay activa en segundo plano mediante una notificación permanente en la barra de estado (obligación de Android para cualquier servicio en primer plano: no se puede descartar mientras el interruptor esté activado). Útil en las ROM agresivas (Xiaomi MIUI/HyperOS, Huawei EMUI/HarmonyOS, Honor MagicOS, Oppo/Realme/OnePlus ColorOS, Vivo/iQOO FunTouch, Meizu Flyme, ASUS Zen UI), que de lo contrario cierran las apps de SMS de terceros y bloquean los MMS y las notificaciones. Inútil en Pixel, Samsung Galaxy, Sony, Fairphone, Motorola, Nokia, Nothing Phone: en estos, déjelo desactivado.</string>
 
@@ -189,6 +193,7 @@
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
     <string name="e2e_notice_carrier_blocked">Tu operador está bloqueando algunos mensajes. Los extras de Relay y el HD se pausan 24 horas. Tus propios textos se siguen enviando.</string>
+    <string name="e2e_notice_direct_connect_failed">No se pudo establecer una conexión directa. Comprueba tu conexión a internet o toca Reintentar en Detalles. El contenido se envió por MMS en su lugar.</string>
     <string name="call_notice_missed">Llamada perdida de %1$s</string>
     <string name="call_notice_incoming">Llamada entrante de %1$s</string>
     <string name="call_notice_incoming_duration">Llamada entrante de %1$s · %2$s</string>
@@ -2165,6 +2170,9 @@
     <string name="diagnostics_direct_extras_carried">Extras llevados directamente</string>
     <string name="diagnostics_direct_mutations_carried">Ediciones/eliminaciones llevadas directamente</string>
     <string name="diagnostics_direct_texts_carried">Textos llevados directamente</string>
+    <string name="diagnostics_direct_media_fallbacks">Multimedia enviado por MMS tras fallar la conexión directa</string>
+    <string name="diagnostics_direct_media_bytes_carried">Bytes multimedia llevados directamente</string>
+    <string name="diagnostics_direct_media_carried">Multimedia llevado directamente</string>
     <string name="diagnostics_direct_connected_minutes">Minutos conectado directamente</string>
     <string name="diagnostics_fallback_extras_sms_segments">Segmentos SMS de extras de reserva</string>
     <string name="diagnostics_fallback_extras_suppressed">Extras omitidos en lugar de SMS</string>
@@ -2321,6 +2329,7 @@
     <string name="lost_phone_attempt_replied_unavailable">Último SMS con la frase %1$s: respuesta enviada, ubicación no disponible.</string>
     <string name="lost_phone_attempt_send_failed">Último SMS con la frase %1$s: no se pudo enviar la respuesta.</string>
     <string name="lost_phone_attempt_rate_limited">Último SMS con la frase %1$s: sin respuesta, las respuestas están limitadas.</string>
+    <string name="lost_phone_attempt_already_replied">Último SMS con la frase %1$s: ya se envió una respuesta de ubicación momentos antes.</string>
     <string name="lost_phone_attempt_not_pro">Último SMS con la frase %1$s: sin respuesta, Relay Pro no está activo.</string>
     <string name="lost_phone_attempt_client">Último SMS con la frase %1$s: sin respuesta, este es un dispositivo vinculado.</string>
     <string name="lost_phone_attempt_disabled">Último SMS con la frase %1$s: sin respuesta, Teléfono perdido está desactivado.</string>

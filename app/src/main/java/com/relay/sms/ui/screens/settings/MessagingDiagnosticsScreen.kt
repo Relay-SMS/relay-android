@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
+import com.relay.sms.ui.components.RelayGroupScope
 import com.relay.sms.ui.components.RelayPickerDialog
 import com.relay.sms.ui.components.RelayPickerOption
 import com.relay.sms.ui.components.RelaySettingRow
@@ -376,6 +377,7 @@ private fun DiagnosticsBreakdownGroup(
                 modifier = Modifier.padding(start = 16.dp),
             )
         }
+        directMediaRows(snapshot, numberFormat)
         item {
             RelaySettingRow(
                 title = stringResource(
@@ -693,4 +695,44 @@ private fun formatDiagnosticsBytes(bytes: Long): String = when {
     bytes >= 1_000_000L -> String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
     bytes >= 1_000L -> String.format(Locale.US, "%.1f KB", bytes / 1_000.0)
     else -> "$bytes B"
+}
+
+/** Direct-media counters, split out of the breakdown group. */
+private fun RelayGroupScope.directMediaRows(
+    snapshot: com.relay.sms.data.carrier.EncryptedSmsSnapshot,
+    numberFormat: NumberFormat,
+) {
+    item {
+        RelaySettingRow(
+            title = stringResource(
+                R.string.diagnostics_direct_media_carried,
+            ),
+            subtitle = numberFormat.format(
+                snapshot.directMediaCarried,
+            ),
+            modifier = Modifier.padding(start = 16.dp),
+        )
+    }
+    item {
+        RelaySettingRow(
+            title = stringResource(
+                R.string.diagnostics_direct_media_bytes_carried,
+            ),
+            subtitle = numberFormat.format(
+                snapshot.directMediaBytesCarried,
+            ),
+            modifier = Modifier.padding(start = 16.dp),
+        )
+    }
+    item {
+        RelaySettingRow(
+            title = stringResource(
+                R.string.diagnostics_direct_media_fallbacks,
+            ),
+            subtitle = numberFormat.format(
+                snapshot.directMediaFallbacks,
+            ),
+            modifier = Modifier.padding(start = 16.dp),
+        )
+    }
 }
