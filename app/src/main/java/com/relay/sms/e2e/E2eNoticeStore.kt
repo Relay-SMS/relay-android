@@ -181,21 +181,30 @@ class E2eNoticeStore @Inject constructor(
     }
 
     /**
-     * Direct-connect failure pill: records unless the
-     * conversation already has one inside
-     * [DIRECT_CONNECT_FAILED_DEDUPE_MS]. Returns true when
-     * recorded.
+     * Direct-failure pill (no-internet, peer-offline,
+     * and the two media variants): records unless the
+     * conversation already has a pill OF THE SAME KIND
+     * inside [DIRECT_CONNECT_FAILED_DEDUPE_MS]. A kind
+     * change inside the window records immediately —
+     * "no internet on your phone" becoming "they may
+     * be offline" (or the reverse) is new information,
+     * never silently swallowed — and the new kind then
+     * dedupes against itself for its own window.
+     * Returns true when recorded.
      */
-    suspend fun recordDirectConnectFailed(
+    suspend fun recordDirectFailure(
         conversationId: Long,
+        kind: E2eNoticeKind,
         now: Long = System.currentTimeMillis(),
     ): Boolean {
-        val latest = noticesForConversation(conversationId)
-            .lastOrNull { it.kind == E2eNoticeKind.DIRECT_CONNECT_FAILED }
-        if (latest != null && now - latest.date < DIRECT_CONNECT_FAILED_DEDUPE_MS) {
+        val latestSameKind = noticesForConversation(conversationId)
+            .lastOrNull { it.kind == kind }
+        if (latestSameKind != null &&
+            now - latestSameKind.date < DIRECT_CONNECT_FAILED_DEDUPE_MS
+        ) {
             return false
         }
-        record(conversationId, E2eNoticeKind.DIRECT_CONNECT_FAILED, now)
+        record(conversationId, kind, now)
         return true
     }
 

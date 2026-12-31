@@ -193,12 +193,17 @@ class DirectExtrasManager @Inject constructor(
         var lastExtrasSubId: Int? = null
         var attemptStarting: Boolean = false
 
-        // A bounded attempt was started for media (or on
-        // thread open): its setup failure leaves the
-        // in-thread "couldn't establish direct connection"
-        // pill. Cleared on connect, on a suppressed
-        // attempt, and when the pill is recorded.
-        var mediaNoticeArmed: Boolean = false
+        // A bounded attempt was armed by a thread open /
+        // manual Retry (THREAD) or a media send (MEDIA):
+        // its failure leaves the in-thread direct-failure
+        // pill of the matching kind. Cleared on connect,
+        // on a suppressed attempt, and when the failure
+        // is reported. A media arm's kind is parked in
+        // [pendingMediaNoticeKind] until the MMS fallback
+        // decision is real.
+        var failureNoticeArm: DirectFailureNoticePolicy.Arm? = null
+        var pendingMediaNoticeKind:
+            com.relay.sms.data.local.db.entity.E2eNoticeKind? = null
 
         // Attempt diagnostics; reset by beginAttemptDiagnostics
         // at each offer/answer start, kept after failure so
@@ -498,10 +503,17 @@ class DirectExtrasManager @Inject constructor(
                 if (capable != false) {
                     // Thread-open attempt: arm the failure
                     // pill (the recorder itself checks the
-                    // peer declared direct media).
+                    // peer declared direct extras). A media
+                    // arm already waiting on this attempt
+                    // keeps its media variant.
                     synchronized(lock) {
-                        peerStates.getOrPut(canonical) { PeerState() }
-                            .mediaNoticeArmed = true
+                        val peer = peerStates.getOrPut(canonical) {
+                            PeerState()
+                        }
+                        if (peer.failureNoticeArm == null) {
+                            peer.failureNoticeArm =
+                                DirectFailureNoticePolicy.Arm.THREAD
+                        }
                     }
                     maybeAttempt(canonical, subId, capable)
                 }
@@ -707,6 +719,19 @@ class DirectExtrasManager @Inject constructor(
         }
         val capable = synchronized(lock) { capableCache[canonical] }
         noteEvent(canonical, "Manual direct retry requested")
+        // A deliberate tap that runs and fails (or finds
+        // no path to try) leaves the same pill a
+        // thread-open attempt would; a suppressed tap
+        // (already connected/connecting, manual floor)
+        // clears the arm in maybeAttempt and pills
+        // nothing. A media arm is never downgraded.
+        synchronized(lock) {
+            val peer = peerStates.getOrPut(canonical) { PeerState() }
+            if (peer.failureNoticeArm == null) {
+                peer.failureNoticeArm =
+                    DirectFailureNoticePolicy.Arm.THREAD
+            }
+        }
         maybeAttempt(canonical, subId, capable, manual = true)
     }
 
@@ -1003,7 +1028,8 @@ class DirectExtrasManager @Inject constructor(
             // starts a new one.
             peer.lastFailureAtMs = 0L
             peer.expandedRetryArmedAtMs = 0L
-            peer.mediaNoticeArmed = false
+            peer.failureNoticeArm = null
+            peer.pendingMediaNoticeKind = null
             peer.timeoutJob?.cancel()
             listOfNotNull(peer.latestPresence, peer.latestRead)
         }

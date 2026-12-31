@@ -193,7 +193,10 @@
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
     <string name="e2e_notice_carrier_blocked">Tu operador está bloqueando algunos mensajes. Los extras de Relay y el HD se pausan 24 horas. Tus propios textos se siguen enviando.</string>
-    <string name="e2e_notice_direct_connect_failed">No se pudo establecer una conexión directa. Comprueba tu conexión a internet o toca Reintentar en Detalles. El contenido se envió por MMS en su lugar.</string>
+    <string name="e2e_notice_direct_connect_failed">No se pudo establecer una conexión directa: es posible que la otra persona esté sin conexión. Los textos se siguen enviando como SMS cifrados, y el contenido va por MMS en su lugar.</string>
+    <string name="e2e_notice_direct_media_no_internet">Sin conexión a internet, Relay direct no puede conectarse. Los textos se siguen enviando como SMS cifrados, y el contenido va por MMS en su lugar.</string>
+    <string name="e2e_notice_direct_peer_offline">No se pudo establecer una conexión directa: es posible que la otra persona esté sin conexión. Los textos se siguen enviando como SMS cifrados, o toca Reintentar en Detalles.</string>
+    <string name="e2e_notice_direct_no_internet">Sin conexión a internet, Relay direct no puede conectarse. Los textos se siguen enviando como SMS cifrados.</string>
     <string name="call_notice_missed">Llamada perdida de %1$s</string>
     <string name="call_notice_incoming">Llamada entrante de %1$s</string>
     <string name="call_notice_incoming_duration">Llamada entrante de %1$s · %2$s</string>

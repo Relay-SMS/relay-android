@@ -117,12 +117,22 @@ internal suspend fun DirectExtrasManager.ensureConnectedForMedia(
     when (state) {
         DirectExtrasPolicy.ConnectionState.CONNECTED ->
             return DirectMediaSendResult.FALLBACK
-        DirectExtrasPolicy.ConnectionState.CONNECTING -> Unit
+        // Waiting on a thread-open attempt: upgrade its
+        // arm so a failure leaves the media variant,
+        // not the texts-only pill.
+        DirectExtrasPolicy.ConnectionState.CONNECTING ->
+            synchronized(lock) {
+                peerStates.getOrPut(canonical) {
+                    DirectExtrasManager.PeerState()
+                }.failureNoticeArm =
+                    DirectFailureNoticePolicy.Arm.MEDIA
+            }
         else -> {
             synchronized(lock) {
                 peerStates.getOrPut(canonical) {
                     DirectExtrasManager.PeerState()
-                }.mediaNoticeArmed = true
+                }.failureNoticeArm =
+                    DirectFailureNoticePolicy.Arm.MEDIA
             }
             val capable = synchronized(lock) { capableCache[canonical] }
             maybeAttempt(canonical, subId, capable)
@@ -132,8 +142,11 @@ internal suspend fun DirectExtrasManager.ensureConnectedForMedia(
     val deadline = startedAtMs + DirectMediaPolicy.CONNECT_WAIT_MS
     while (System.currentTimeMillis() < deadline) {
         if (isCancelled()) {
+            // Cancelled media dispatches nothing: no pill
+            // may claim an MMS fallback that never ran.
             synchronized(lock) {
-                peerStates[canonical]?.mediaNoticeArmed = false
+                peerStates[canonical]?.failureNoticeArm = null
+                peerStates[canonical]?.pendingMediaNoticeKind = null
             }
             return DirectMediaSendResult.CANCELLED
         }
@@ -153,7 +166,8 @@ internal suspend fun DirectExtrasManager.ensureConnectedForMedia(
             DirectExtrasPolicy.ATTEMPT_COOLDOWN_MS
         if (inCooldown) {
             synchronized(lock) {
-                peerStates[canonical]?.mediaNoticeArmed = false
+                peerStates[canonical]?.failureNoticeArm = null
+                peerStates[canonical]?.pendingMediaNoticeKind = null
             }
             return DirectMediaSendResult.FALLBACK
         }

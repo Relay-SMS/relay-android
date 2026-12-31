@@ -935,6 +935,12 @@ internal fun DirectExtrasManager.maybeAttempt(
         // extras keep pausing/SMS-ing on a stale verdict.
         val isCapable = capable == true || refreshCapability(canonical)
         if (!isCapable) {
+            // No attempt will run for an incapable peer:
+            // the armed pill is not owed and must not
+            // linger onto a later attempt.
+            synchronized(lock) {
+                peerStates[canonical]?.failureNoticeArm = null
+            }
             noteEvent(
                 canonical,
                 if (manual) {
@@ -981,8 +987,16 @@ internal fun DirectExtrasManager.maybeAttempt(
         }
         if (!due) {
             // No attempt was made, so no failure pill is
-            // owed for this suppression.
-            synchronized(lock) { peer.mediaNoticeArmed = false }
+            // owed for this suppression — unless an
+            // attempt is already connecting, whose arm
+            // this suppression must not steal.
+            synchronized(lock) {
+                if (peer.state !=
+                    DirectExtrasPolicy.ConnectionState.CONNECTING
+                ) {
+                    peer.failureNoticeArm = null
+                }
+            }
             // Advanced log, throttled to one entry per
             // minute per decision so route-triggered
             // suppressions cannot flood it. Names the
@@ -1038,6 +1052,42 @@ internal fun DirectExtrasManager.maybeAttempt(
             }
             return@launch
         }
+        // No-path preflight (Kristin, 2026-12-30): with
+        // no internet anywhere and no local transport
+        // there is no IP path to try, so the offer SMS
+        // would be spent on an attempt that cannot
+        // connect. Spend nothing, start no cooldown (a
+        // later thread open retries the moment a path
+        // exists), and leave the no-internet pill when
+        // this attempt was armed. Wi-Fi/Ethernet without
+        // internet is LOCAL_ONLY and still tries: host
+        // candidates can reach a same-network peer.
+        if (DirectFailureNoticePolicy.currentPath(context) ==
+            DirectFailureNoticePolicy.NetworkPath.NO_PATH
+        ) {
+            val arm = synchronized(lock) {
+                val armed = peer.failureNoticeArm
+                peer.failureNoticeArm = null
+                armed
+            }
+            noteEvent(
+                canonical,
+                "No direct attempt: no internet or local network path",
+                error = true,
+            )
+            recorder.recordEvent(
+                "direct-no-path",
+                "armed=${arm != null}" + diagnosticSummary(canonical),
+            )
+            if (arm != null) {
+                reportFailureNotice(
+                    canonical,
+                    arm,
+                    DirectFailureNoticePolicy.NetworkPath.NO_PATH,
+                )
+            }
+            return@launch
+        }
         // Claim the start synchronously so rapid taps (or a
         // route-triggered attempt racing the tap) cannot
         // send two offers. Released when startOffer returns;
@@ -1074,6 +1124,7 @@ internal fun DirectExtrasManager.maybeAttempt(
         if (!claimed) return@launch
         try {
             if (runCatching { blockedRepo.isBlocked(canonical) }.getOrDefault(true)) {
+                synchronized(lock) { peer.failureNoticeArm = null }
                 noteEvent(canonical, "No direct attempt: peer is blocked", error = true)
                 return@launch
             }
@@ -1392,6 +1443,10 @@ internal fun DirectExtrasManager.markFailure(canonical: String, reason: String) 
         peerStates.getOrPut(canonical) { DirectExtrasManager.PeerState() }.also {
             it.state = DirectExtrasPolicy.ConnectionState.FAILED
             it.lastFailureAtMs = System.currentTimeMillis()
+            // A local factory failure is neither "no
+            // internet" nor "they may be offline": no
+            // pill, and the arm must not linger.
+            it.failureNoticeArm = null
         }
     }
     publishState(canonical)
@@ -1474,23 +1529,27 @@ internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, fa
         )
     }
     if (failed && !establishedDrop) armExpandedRetry(canonical)
-    // A bounded attempt started for media (or on thread
-    // open) failed to establish: one deduped in-thread
-    // pill. An established drop never pills — the
-    // connection DID establish — and a suppressed attempt
-    // cleared the arm in maybeAttempt.
-    val mediaNoticeDue = synchronized(lock) {
+    // A bounded attempt armed by a thread open, manual
+    // Retry, or media send failed to establish: one
+    // deduped in-thread pill of the matching kind. An
+    // established drop never pills — the connection DID
+    // establish — a clean close never pills, and a
+    // suppressed attempt cleared the arm in
+    // maybeAttempt. The kind reads the path at failure
+    // time: a network lost mid-attempt is honestly
+    // "no internet", anything else is "may be offline".
+    val noticeArm = synchronized(lock) {
         val peer = peerStates[canonical]
-        val armed = peer?.mediaNoticeArmed == true
-        peer?.mediaNoticeArmed = false
-        armed && failed && !establishedDrop
+        val armed = peer?.failureNoticeArm
+        peer?.failureNoticeArm = null
+        if (failed && !establishedDrop) armed else null
     }
-    if (mediaNoticeDue) {
-        appScope.launch {
-            runCatching {
-                mediaNoticeRecorder?.get()?.recordAttemptFailed(canonical)
-            }
-        }
+    if (noticeArm != null) {
+        reportFailureNotice(
+            canonical,
+            noticeArm,
+            DirectFailureNoticePolicy.currentPath(context),
+        )
     }
     // A dead channel keeps no partial media reassembly.
     runCatching { mediaReceiver?.get()?.onChannelClosed(canonical) }
@@ -1516,4 +1575,55 @@ internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, fa
         if (failed && !establishedDrop) "direct-failed" else "direct-closed",
         "reason=$reason" + diagnosticSummary(canonical),
     )
+}
+
+/**
+ * Reports one armed direct failure: a THREAD arm
+ * records its pill now; a MEDIA arm parks its kind
+ * until the media gate's MMS fallback decision is
+ * real, so the pill never claims media went by MMS
+ * when the send failed instead (see
+ * [recordPendingMediaFailureNotice]).
+ */
+internal fun DirectExtrasManager.reportFailureNotice(
+    canonical: String,
+    arm: DirectFailureNoticePolicy.Arm,
+    path: DirectFailureNoticePolicy.NetworkPath,
+) {
+    val kind = DirectFailureNoticePolicy.kindFor(arm, path)
+    when (arm) {
+        DirectFailureNoticePolicy.Arm.MEDIA -> synchronized(lock) {
+            peerStates.getOrPut(canonical) {
+                DirectExtrasManager.PeerState()
+            }.pendingMediaNoticeKind = kind
+        }
+        DirectFailureNoticePolicy.Arm.THREAD -> appScope.launch {
+            runCatching {
+                mediaNoticeRecorder?.get()?.recordFailure(canonical, kind)
+            }
+        }
+    }
+}
+
+/**
+ * Records the parked media-failure pill, if any, once
+ * the caller has decided the media is going by MMS.
+ * Consumes the parked kind either way; a media send
+ * that failed outright never calls this, so no pill
+ * claims an MMS that did not happen.
+ */
+internal suspend fun DirectExtrasManager.recordPendingMediaFailureNotice(
+    address: String,
+) {
+    val canonical = address.canonicalPhone()
+    if (canonical.isEmpty()) return
+    val kind = synchronized(lock) {
+        val peer = peerStates[canonical]
+        val parked = peer?.pendingMediaNoticeKind
+        peer?.pendingMediaNoticeKind = null
+        parked
+    } ?: return
+    runCatching {
+        mediaNoticeRecorder?.get()?.recordFailure(canonical, kind)
+    }
 }

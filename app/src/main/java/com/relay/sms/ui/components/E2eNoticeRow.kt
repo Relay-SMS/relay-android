@@ -117,6 +117,12 @@ fun E2eNoticeRow(
         // never name the same timer differently.
         E2eNoticeKind.DIRECT_CONNECT_FAILED ->
             stringResource(R.string.e2e_notice_direct_connect_failed)
+        E2eNoticeKind.DIRECT_NO_INTERNET ->
+            stringResource(R.string.e2e_notice_direct_no_internet)
+        E2eNoticeKind.DIRECT_PEER_OFFLINE ->
+            stringResource(R.string.e2e_notice_direct_peer_offline)
+        E2eNoticeKind.DIRECT_MEDIA_NO_INTERNET ->
+            stringResource(R.string.e2e_notice_direct_media_no_internet)
         E2eNoticeKind.DISAPPEARING_CHANGED -> {
             val timerSeconds = notice.subject
                 ?.substringBefore('|')?.toLongOrNull() ?: 0L

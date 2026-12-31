@@ -2806,6 +2806,10 @@ class ClientSyncEngine @Inject constructor(
         "call_outgoing" -> E2eNoticeKind.CALL_OUTGOING
         "disappearing_changed" -> E2eNoticeKind.DISAPPEARING_CHANGED
         "direct_connect_failed" -> E2eNoticeKind.DIRECT_CONNECT_FAILED
+        "direct_no_internet" -> E2eNoticeKind.DIRECT_NO_INTERNET
+        "direct_peer_offline" -> E2eNoticeKind.DIRECT_PEER_OFFLINE
+        "direct_media_no_internet" ->
+            E2eNoticeKind.DIRECT_MEDIA_NO_INTERNET
         else -> null
     }
 

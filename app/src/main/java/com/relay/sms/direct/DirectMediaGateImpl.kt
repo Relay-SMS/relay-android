@@ -119,7 +119,9 @@ class DirectMediaGateImpl @Inject constructor(
         // Re-check eligibility: a peer that stopped being
         // eligible since prepare falls back with its keys.
         if (!isEligible(request.address)) {
-            return fallback(request)
+            // Suppressed before any attempt: no failure
+            // pill is owed for this fallback.
+            return fallback(request, recordFailureNotice = false)
         }
         val connected = directManager.ensureConnectedForMedia(
             request.address,
@@ -129,7 +131,8 @@ class DirectMediaGateImpl @Inject constructor(
         when (connected) {
             DirectMediaSendResult.CANCELLED ->
                 return DirectMediaGate.Outcome.Cancelled
-            DirectMediaSendResult.FALLBACK -> return fallback(request)
+            DirectMediaSendResult.FALLBACK ->
+                return fallback(request, recordFailureNotice = true)
             DirectMediaSendResult.DELIVERED -> Unit
         }
         val parts = request.attachments.mapIndexed { index, attachment ->
@@ -167,7 +170,8 @@ class DirectMediaGateImpl @Inject constructor(
             }
             DirectMediaSendResult.CANCELLED ->
                 DirectMediaGate.Outcome.Cancelled
-            DirectMediaSendResult.FALLBACK -> fallback(request)
+            DirectMediaSendResult.FALLBACK ->
+                fallback(request, recordFailureNotice = true)
         }
     }
 
@@ -180,6 +184,7 @@ class DirectMediaGateImpl @Inject constructor(
      */
     private suspend fun fallback(
         request: DirectMediaGate.Request,
+        recordFailureNotice: Boolean,
     ): DirectMediaGate.Outcome {
         smsCounter?.recordDirectMediaFallback()
         for (payload in request.keyPayloads) {
@@ -201,6 +206,13 @@ class DirectMediaGateImpl @Inject constructor(
                     "the media key could not be sent",
                 )
             }
+        }
+        // The MMS fallback is now decided and the keys
+        // are on their way: only now may the parked
+        // media-failure pill record, so it never claims
+        // an MMS for media that failed outright above.
+        if (recordFailureNotice) {
+            directManager.recordPendingMediaFailureNotice(request.address)
         }
         return DirectMediaGate.Outcome.FallbackToMms
     }

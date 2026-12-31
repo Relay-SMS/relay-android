@@ -190,7 +190,10 @@
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
     <string name="e2e_notice_carrier_blocked">Votre opérateur bloque certains messages. Les extras Relay et le HD sont en pause 24 heures. Vos propres textes s’envoient toujours.</string>
-    <string name="e2e_notice_direct_connect_failed">Impossible d\'établir une connexion directe. Vérifiez votre connexion internet ou touchez Réessayer dans Détails. Le média a été envoyé par MMS à la place.</string>
+    <string name="e2e_notice_direct_connect_failed">Impossible d\'établir une connexion directe — cette personne est peut-être hors ligne. Les textes sont toujours envoyés par SMS chiffré, et le média part par MMS à la place.</string>
+    <string name="e2e_notice_direct_media_no_internet">Aucune connexion internet, Relay direct ne peut donc pas se connecter. Les textes sont toujours envoyés par SMS chiffré, et le média part par MMS à la place.</string>
+    <string name="e2e_notice_direct_peer_offline">Impossible d\'établir une connexion directe — cette personne est peut-être hors ligne. Les textes sont toujours envoyés par SMS chiffré, ou touchez Réessayer dans Détails.</string>
+    <string name="e2e_notice_direct_no_internet">Aucune connexion internet, Relay direct ne peut donc pas se connecter. Les textes sont toujours envoyés par SMS chiffré.</string>
     <string name="call_notice_missed">Appel manqué de %1$s</string>
     <string name="call_notice_incoming">Appel entrant de %1$s</string>
     <string name="call_notice_incoming_duration">Appel entrant de %1$s · %2$s</string>

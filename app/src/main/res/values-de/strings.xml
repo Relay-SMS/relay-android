@@ -191,7 +191,10 @@
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
     <string name="e2e_notice_carrier_blocked">Ihr Anbieter blockiert einige Nachrichten. Relay-Extras und HD pausieren 24 Stunden. Ihre eigenen Texte werden weiterhin gesendet.</string>
-    <string name="e2e_notice_direct_connect_failed">Direktverbindung konnte nicht hergestellt werden. Prüfe deine Internetverbindung oder tippe in den Details auf Erneut versuchen. Die Medien wurden stattdessen per MMS gesendet.</string>
+    <string name="e2e_notice_direct_connect_failed">Direktverbindung konnte nicht hergestellt werden — die Person ist möglicherweise offline. Texte werden weiterhin als verschlüsselte SMS gesendet, und die Medien gehen stattdessen per MMS.</string>
+    <string name="e2e_notice_direct_media_no_internet">Keine Internetverbindung, daher kann sich Relay direct nicht verbinden. Texte werden weiterhin als verschlüsselte SMS gesendet, und die Medien gehen stattdessen per MMS.</string>
+    <string name="e2e_notice_direct_peer_offline">Direktverbindung konnte nicht hergestellt werden — die Person ist möglicherweise offline. Texte werden weiterhin als verschlüsselte SMS gesendet, oder tippe in den Details auf Erneut versuchen.</string>
+    <string name="e2e_notice_direct_no_internet">Keine Internetverbindung, daher kann sich Relay direct nicht verbinden. Texte werden weiterhin als verschlüsselte SMS gesendet.</string>
     <string name="call_notice_missed">Verpasster Anruf von %1$s</string>
     <string name="call_notice_incoming">Eingehender Anruf von %1$s</string>
     <string name="call_notice_incoming_duration">Eingehender Anruf von %1$s · %2$s</string>
