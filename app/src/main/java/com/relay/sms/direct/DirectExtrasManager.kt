@@ -39,10 +39,15 @@ import javax.inject.Singleton
 /**
  * 1:1 direct extras over a WebRTC data channel: typing,
  * presence, and read packets, plus edit/delete mutations
- * and (Slice 1) 1:1 encrypted texts riding a channel that
- * is already open. Media never enters this class, and a
- * text never starts a connection — not connected means the
- * encrypted SMS path, exactly as before.
+ * and 1:1 encrypted texts riding a channel that is
+ * already open. A text never starts a connection — not
+ * connected means the encrypted SMS path, exactly as
+ * before. Media (flags3 bit 2) lives in its own files
+ * ([DirectMediaTransport], [DirectMediaReceiver],
+ * [DirectMediaGateImpl]); this class only holds the
+ * channel, the pending media acks, and the failure-notice
+ * arm, and a media send MAY start a connection inside the
+ * same attempt budget.
  *
  * Signaling rides the existing pairwise Olm session as an
  * encrypted payload, so SDP/ICE data (which contains IP
@@ -85,6 +90,18 @@ class DirectExtrasManager @Inject constructor(
     // ranks the VPN interface below the underlying
     // network, so priority order alone buries it.
     internal val vpnAddressProvider: VpnAddressProvider? = null,
+    // Bounded partial wakelock held while a connected
+    // peer is inside its idle window, so screen-off
+    // does not freeze the keepalive loop and consent
+    // checks (Kristin, 2026-12-30). Null in tests.
+    internal val directWakeLock: DirectWakeLock? = null,
+    // Direct-media receiver + failure-notice recorder,
+    // lazy to keep the graph acyclic (the receiver reaches
+    // the receive manager, which holds a lazy reference
+    // back here); null in hand-built tests.
+    internal val mediaReceiver: dagger.Lazy<DirectMediaReceiver>? = null,
+    internal val mediaNoticeRecorder:
+    dagger.Lazy<DirectMediaNoticeRecorder>? = null,
 ) {
     /** Plain diagnostic snapshot for the Details panel bottom. */
     data class DiagnosticStatus(
@@ -176,6 +193,13 @@ class DirectExtrasManager @Inject constructor(
         var lastExtrasSubId: Int? = null
         var attemptStarting: Boolean = false
 
+        // A bounded attempt was started for media (or on
+        // thread open): its setup failure leaves the
+        // in-thread "couldn't establish direct connection"
+        // pill. Cleared on connect, on a suppressed
+        // attempt, and when the pill is recorded.
+        var mediaNoticeArmed: Boolean = false
+
         // Attempt diagnostics; reset by beginAttemptDiagnostics
         // at each offer/answer start, kept after failure so
         // Details shows where the last attempt stopped.
@@ -259,6 +283,8 @@ class DirectExtrasManager @Inject constructor(
         mutableMapOf<Long, CompletableDeferred<Boolean>>()
     internal val pendingTextAcks =
         mutableMapOf<Long, CompletableDeferred<Boolean>>()
+    internal val pendingMediaAcks =
+        mutableMapOf<Long, CompletableDeferred<DirectMediaCodec.Ack>>()
     internal val peerStates = mutableMapOf<String, PeerState>()
 
     // Automatic offer starts across peers, for the global
@@ -470,6 +496,13 @@ class DirectExtrasManager @Inject constructor(
             DirectExtrasPolicy.ConnectionState.DISCONNECTED, null -> {
                 val capable = synchronized(lock) { capableCache[canonical] }
                 if (capable != false) {
+                    // Thread-open attempt: arm the failure
+                    // pill (the recorder itself checks the
+                    // peer declared direct media).
+                    synchronized(lock) {
+                        peerStates.getOrPut(canonical) { PeerState() }
+                            .mediaNoticeArmed = true
+                    }
                     maybeAttempt(canonical, subId, capable)
                 }
             }
@@ -970,6 +1003,7 @@ class DirectExtrasManager @Inject constructor(
             // starts a new one.
             peer.lastFailureAtMs = 0L
             peer.expandedRetryArmedAtMs = 0L
+            peer.mediaNoticeArmed = false
             peer.timeoutJob?.cancel()
             listOfNotNull(peer.latestPresence, peer.latestRead)
         }
@@ -994,6 +1028,11 @@ class DirectExtrasManager @Inject constructor(
         }
         touchIdle(canonical)
         armKeepalive(canonical)
+        // Warm-connection foreground service: keeps the
+        // process alive screen-off / after a recents
+        // swipe for the idle window. Stopped in
+        // closePeer when the last peer closes.
+        DirectConnectionService.start(context)
     }
 
     internal fun sendOnChannel(channel: DataChannel, packet: ByteArray): Boolean =

@@ -10,6 +10,8 @@ package com.relay.sms.e2e
 import android.content.Context
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.diagnostics.ThreadOpenDiagnostics
+import com.relay.sms.direct.DirectMediaCodec
+import com.relay.sms.domain.e2e.DirectMediaGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.MediaFileInput
 import com.relay.sms.domain.mms.MmsAttachment
@@ -99,6 +101,13 @@ class E2eMediaGateImpl @Inject constructor(
     private val mediaKeys: E2eMediaKeyStore,
     private val smsCounter: com.relay.sms.data.carrier.EncryptedSmsCounter? = null,
     @ApplicationContext private val context: Context? = null,
+    // Direct media (flags3 bit 2): when the peer is
+    // eligible, the key SMS is deferred and the key
+    // payloads ride the direct BEGIN header instead; the
+    // direct gate sends them by SMS only on MMS fallback.
+    // Lazy + nullable so hand-built tests keep the
+    // key-SMS-first path.
+    private val directGate: dagger.Lazy<DirectMediaGate>? = null,
 ) : E2eMediaGate {
 
     private fun diag(message: String) {
@@ -252,8 +261,32 @@ class E2eMediaGateImpl @Inject constructor(
             // value, not an early return (Detekt ReturnCount):
             // the loop records the failure and the `if` below
             // yields the fallback as the `try` value.
+            // Direct media: an eligible peer (flags3 bit 2,
+            // direct on, hub, unblocked, warm or allowed to
+            // start) defers the key SMS — the payloads ride
+            // the direct header, and a direct-delivered media
+            // spends no key segment. Oversize ops keep the
+            // key-SMS path (the codec caps are defensive;
+            // a legit MMS unit is far under them).
+            val deferKeys = directGate != null &&
+                prepared.size <= DirectMediaCodec.MAX_PARTS &&
+                total <= DirectMediaCodec.MAX_TOTAL_BYTES &&
+                prepared.all {
+                    it.file.length() <= DirectMediaCodec.MAX_PART_BYTES &&
+                        it.keyPayload.size <=
+                        DirectMediaCodec.MAX_KEY_PAYLOAD_BYTES
+                } &&
+                runCatching {
+                    directGate?.get()?.isEligible(address) == true
+                }.getOrDefault(false)
             var keyFailure: String? = null
             for (item in prepared) {
+                if (deferKeys) {
+                    // Retain for key-request recovery exactly
+                    // as an accepted key message would.
+                    mediaKeys.storeSent(item.key)
+                    continue
+                }
                 if (keyFailure == null) {
                     // Empty keyPayload = suppressed chunk of a transfer
                     // whose one envelope another chunk carries.
@@ -305,6 +338,11 @@ class E2eMediaGateImpl @Inject constructor(
                             mimeType = E2eMediaKeyMessage.MEDIA_PART_MIME,
                             kind = MmsAttachment.Kind.OTHER,
                         )
+                    },
+                    directKeyPayloads = if (deferKeys) {
+                        prepared.map { it.keyPayload }
+                    } else {
+                        null
                     },
                 )
             }

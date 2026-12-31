@@ -167,7 +167,7 @@
          multicast packets addressed to the local network. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
-    <!-- WAKE_LOCK (normal, granted at install, no prompt): held only while a sync run is actively streaming. -->
+    <!-- WAKE_LOCK (normal, granted at install, no prompt): held only while a sync run is actively streaming, or while a direct (WebRTC) connection is inside its 5-minute idle window so screen-off does not freeze its keepalive traffic. Both bounded, never indefinite. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- v1.27.1 (N3) — requise par `Window.setHideOverlayWindows()`, qui masque les
@@ -659,6 +659,25 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="keep_process_alive_on_oem_roms_that_kill_the_default_sms_app" />
+        </service>
+
+        <!-- Direct-connection foreground service (Kristin, 2026-12-30):
+             held only while a direct (WebRTC) connection is warm
+             (inside its 5-minute idle window), so screen-off or a
+             recents swipe does not freeze/kill the process and drop
+             the connection. Bounded, not always-on: stopped when the
+             last connected peer closes. stopWithTask=false so the
+             swipe does not stop it; force-stop still ends everything.
+             specialUse like the services above (dataSync is capped
+             6 h/day on Android 15 and misdescribes this). -->
+        <service
+            android:name=".direct.DirectConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="keep_warm_direct_connection_alive_screen_off" />
         </service>
 
         <!-- 7-ter) Slice 1 — the LAN server (SYNC_PROTOCOL.md): Ktor over

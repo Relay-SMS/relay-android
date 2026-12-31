@@ -2805,6 +2805,7 @@ class ClientSyncEngine @Inject constructor(
         "call_incoming" -> E2eNoticeKind.CALL_INCOMING
         "call_outgoing" -> E2eNoticeKind.CALL_OUTGOING
         "disappearing_changed" -> E2eNoticeKind.DISAPPEARING_CHANGED
+        "direct_connect_failed" -> E2eNoticeKind.DIRECT_CONNECT_FAILED
         else -> null
     }
 

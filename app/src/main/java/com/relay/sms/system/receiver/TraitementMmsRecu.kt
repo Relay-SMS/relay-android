@@ -168,6 +168,54 @@ class TraitementMmsRecu @Inject constructor(
     }
 
     /**
+     * Direct media: the same write + notify + missing-key
+     * path as a downloaded 1:1 MMS, for ciphertext parts
+     * that arrived over the direct channel instead of a PDU.
+     * The caller (the direct receiver) has already checked
+     * the peer is encrypted and unblocked and stored the key
+     * payloads from the BEGIN header; the block policy is
+     * re-checked here as a backstop. No Lost Phone / avatar
+     * / tapback intercept: the parts are relay-media
+     * ciphertext by construction. Returns the message id
+     * when the row is durably stored (new or dedupe hit),
+     * [DIRECT_BLOCKED] for a blocked sender, or null when
+     * nothing durable was written — the caller acks only a
+     * stored row (or a blocked drop), never a failure.
+     */
+    suspend fun traiterDirect(contenu: ContenuMmsRecu, subId: Int?): Long? {
+        if (contenu.expediteur.isBlank()) return null
+        if (blockPolicy.doitEcarter(contenu.expediteur)) return DIRECT_BLOCKED
+        val cle = "direct-media:" +
+            contenu.parties.mapNotNull { it.name }.joinToString(",")
+        return when (
+            val resultat = integration.integrer(
+                contenu,
+                subId,
+                membres = null,
+                inclutSoi = false,
+                cle = cle,
+                pduPresent = { true },
+            )
+        ) {
+            is Resultat.Ecrit -> {
+                notifierArrivee(contenu, resultat.messageId)
+                demanderClesManquantes(contenu, subId)
+                resultat.messageId
+            }
+            is Resultat.EcritIncomplet -> {
+                signalerMediaNonEcrit(contenu)
+                notifierArrivee(contenu, resultat.messageId)
+                demanderClesManquantes(contenu, subId)
+                null
+            }
+            is Resultat.DejaComplet -> resultat.messageId
+            is Resultat.Complete -> resultat.messageId
+            is Resultat.ToujoursIncomplet -> null
+            Resultat.Disparu -> null
+        }
+    }
+
+    /**
      * The exits before any write, in order. Returns the
      * [Issue] to answer with, or `null` to write the MMS
      * normally.
@@ -445,5 +493,10 @@ class TraitementMmsRecu @Inject constructor(
                 }
             }
         }.onFailure { Timber.w(it, "MMS: media key request at ingest failed") }
+    }
+
+    companion object {
+        /** [traiterDirect] sentinel: blocked sender, dropped on purpose. */
+        const val DIRECT_BLOCKED: Long = -1L
     }
 }

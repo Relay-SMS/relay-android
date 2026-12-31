@@ -3623,6 +3623,15 @@ object SyncProtocol {
         @SerialName("direct_texts_carried")
         val directTextsCarried: Long = 0L,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("direct_media_carried")
+        val directMediaCarried: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("direct_media_bytes_carried")
+        val directMediaBytesCarried: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("direct_media_fallbacks")
+        val directMediaFallbacks: Long = 0L,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
         @SerialName("direct_connected_minutes")
         val directConnectedMinutes: Long = 0L,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS)
@@ -3648,7 +3657,9 @@ object SyncProtocol {
                 encryptedMediaStickers, encryptedMediaOther, repairRuns,
                 repairAttempted, repairRecovered, repairFailed,
                 repairSmsSegments, directSetupSmsSegments, directExtrasCarried,
-                directTextsCarried, directConnectedMinutes,
+                directTextsCarried, directMediaCarried,
+                directMediaBytesCarried, directMediaFallbacks,
+                directConnectedMinutes,
                 fallbackExtrasSmsSegments, fallbackExtrasSuppressed,
             )
             return counts.all { it >= 0 } &&

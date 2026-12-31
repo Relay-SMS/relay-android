@@ -74,8 +74,15 @@ class E2eHandshakeSmsGate(
             "e2e-handshake-sms-received",
             "Handshake SMS received from $address.",
         )
-        telephonyReader.insertInboxSms(address, body, ts, subId)
-        if ((settings.hydratedOrNull() ?: AppSettings()).mode == DeviceMode.CLIENT) {
+        val hydrated = settings.hydratedOrNull()
+        // Readable Android storage ON: a handshake packet is
+        // not a message — no garbled inbox row for another
+        // SMS app to show (Kristin 2026-12-30). Unreadable
+        // settings keep the row, like the fragment paths.
+        if (hydrated?.encryption?.plaintextSystemStorage != true) {
+            telephonyReader.insertInboxSms(address, body, ts, subId)
+        }
+        if ((hydrated ?: AppSettings()).mode == DeviceMode.CLIENT) {
             recorder.recordEvent(
                 "e2e-handshake-sms-client-mode",
                 "Handshake SMS from $address swallowed in client mode; no identity provisioned.",

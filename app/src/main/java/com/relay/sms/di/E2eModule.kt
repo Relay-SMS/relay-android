@@ -21,6 +21,8 @@ import com.relay.sms.data.local.datastore.LastViewedStore
 import com.relay.sms.data.local.datastore.OwnProfileStore
 import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.PresenceLastSeenStore
+import com.relay.sms.direct.DirectMediaGateImpl
+import com.relay.sms.domain.e2e.DirectMediaGate
 import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.E2eSendGate
@@ -87,6 +89,11 @@ abstract class E2eModule {
     @Binds
     @Singleton
     abstract fun bindE2eMediaGate(impl: E2eMediaGateImpl): E2eMediaGate
+
+    /** Direct media (flags3 bit 2) for the 1:1 media use cases. */
+    @Binds
+    @Singleton
+    abstract fun bindDirectMediaGate(impl: DirectMediaGateImpl): DirectMediaGate
 
     /** Round 49 — the encrypted-group gate for the group send path. */
     @Binds

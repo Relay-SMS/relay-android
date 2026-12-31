@@ -753,6 +753,25 @@ class E2eReceiveManager @Inject constructor(
             E2eWireFormat.PayloadType.GROUP_DISAPPEARING_SETTING,
             -> Unit
         }
+        // Readable Android storage ON (Kristin 2026-12-30):
+        // internal payloads (direct setup, keys, reactions,
+        // mutations) are not messages — their ciphertext
+        // fragment rows in the system inbox are the garbled
+        // texts another SMS app showed beside the readable
+        // direct texts. Drop them once handled; toggle OFF
+        // keeps fragments exactly as before.
+        if (payload.payloadType !in TEXT_PAYLOAD_TYPES) {
+            runCatching {
+                if (plaintextSystemStorage()) {
+                    telephonyReader?.deleteFragmentRows(
+                        address,
+                        fragmentMessageId,
+                    )
+                }
+            }.onFailure {
+                Timber.w(it, "E2E: control fragment cleanup failed")
+            }
+        }
     }
 
     /**
@@ -865,6 +884,8 @@ class E2eReceiveManager @Inject constructor(
          * callers (tests) leave it null.
          */
         messageDateMs: Long? = null,
+        /** Body of the plain text, for the Lost Phone reply exemption. */
+        body: String? = null,
     ) {
         // Last-seen on receipt — FIRST, before the ENCRYPTED gate
         // below: every plain text proves its sender was active,
@@ -877,8 +898,13 @@ class E2eReceiveManager @Inject constructor(
             nowMs = now,
         )
         activityDeps.typingManager?.onMessageReceived(conversationId, address)
+        // Lost Phone reply exemption: a machine-sent location
+        // reply arriving plain (encrypted route unavailable on
+        // the lost phone) is not the peer leaving Relay.
+        val lostPhoneReply = body != null &&
+            com.relay.sms.domain.lostphone.LostPhoneReply.isReply(body)
         val peer = peers.getPeer(address)
-        if (peer?.state != StoredPeerState.ENCRYPTED) return
+        if (lostPhoneReply || peer?.state != StoredPeerState.ENCRYPTED) return
         // Round 47 — the peer could only have flipped after our first
         // encrypted (pre-key) message reached them, so the grace
         // window runs from that send, not from our establishment.
@@ -976,6 +1002,21 @@ class E2eReceiveManager @Inject constructor(
             runCatchingCancellable {
                 mirror.upsertReactionSentinel(address, telephonyUri, dateMs)
             }.onFailure { Timber.w(it, "LostPhone: sentinel write failed") }
+            // The phrase was a message: it ends the sender's
+            // typing episode like any text. Without this the
+            // dots lingered until expiry (Kristin, 2026-12-30),
+            // since the consumed phrase never reaches the
+            // insert path that clears typing.
+            val conversationId = activityDeps.conversationRepo
+                ?.findOneToOneConversationId(address)
+            if (conversationId != null) {
+                activityDeps.typingManager?.onMessageReceived(conversationId, address)
+                activityDeps.presenceManager?.onMessageReceived(
+                    conversationId,
+                    sentAtMs = dateMs,
+                    nowMs = System.currentTimeMillis(),
+                )
+            }
         }
         return handled
     }
@@ -1516,6 +1557,18 @@ class E2eReceiveManager @Inject constructor(
             E2eWireFormat.PayloadType.WEBRTC_SIGNAL,
             -> Unit
         }
+        // Readable storage ON: group internal payloads leave
+        // no garbled fragment rows either (see the 1:1
+        // dispatch cleanup).
+        if (payload.payloadType !in GROUP_TEXT_PAYLOAD_TYPES) {
+            runCatching {
+                if (plaintextSystemStorage()) {
+                    telephonyReader?.deleteFragmentRows(address, messageId)
+                }
+            }.onFailure {
+                Timber.w(it, "E2E: group control fragment cleanup failed")
+            }
+        }
     }
 
     /** Round 54 — a decrypted group media key: decode + store, nothing else. */
@@ -1845,6 +1898,20 @@ class E2eReceiveManager @Inject constructor(
      * was a key message). Only a successfully-decrypted but
      * malformed key skips the re-probe.
      */
+    /**
+     * Direct media: the key payload rode the BEGIN header
+     * instead of an Olm SMS. The payload bytes are the same
+     * plaintext a decrypted key message carries, so the
+     * store path is identical. Returns false on a malformed
+     * payload so the receiver can refuse the op and the
+     * sender falls back to key SMS + MMS.
+     */
+    suspend fun onDirectMediaKey(payload: ByteArray): Boolean {
+        if (decodeMediaKeys(payload).isEmpty()) return false
+        handleDecryptedMediaKey(payload, System.currentTimeMillis())
+        return true
+    }
+
     private suspend fun handleDecryptedMediaKey(plaintext: ByteArray, now: Long) {
         val keys = decodeMediaKeys(plaintext)
         if (keys.isEmpty()) {
@@ -2036,6 +2103,20 @@ class E2eReceiveManager @Inject constructor(
     }
 
     companion object {
+        /** Payload types that insert a visible text bubble. */
+        private val TEXT_PAYLOAD_TYPES = setOf(
+            E2eWireFormat.PayloadType.TEXT,
+            E2eWireFormat.PayloadType.TEXT_REPLY,
+            E2eWireFormat.PayloadType.IDENTIFIED_TEXT,
+        )
+
+        /** Group payload types that insert a visible text bubble. */
+        private val GROUP_TEXT_PAYLOAD_TYPES = setOf(
+            E2eWireFormat.PayloadType.GROUP_TEXT,
+            E2eWireFormat.PayloadType.GROUP_TEXT_REPLY,
+            E2eWireFormat.PayloadType.GROUP_IDENTIFIED_TEXT,
+        )
+
         /** Completed sets remembered as handled (duplicate suppression for sender retries). */
         const val MAX_PROCESSED_SETS = 256
 

@@ -513,6 +513,10 @@ object DirectExtrasPolicy {
             DirectTextCodec.TYPE_TEXT_ACK,
             DirectKeepaliveCodec.TYPE_PING,
             DirectKeepaliveCodec.TYPE_PONG,
+            DirectMediaCodec.TYPE_BEGIN,
+            DirectMediaCodec.TYPE_DATA,
+            DirectMediaCodec.TYPE_ACK,
+            DirectMediaCodec.TYPE_CANCEL,
             -> true
             else -> false
         }

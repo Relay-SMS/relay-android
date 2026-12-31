@@ -438,6 +438,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                             convId,
                             subId,
                             messageDateMs = ts,
+                            body = body,
                         )
                     }.onFailure { Timber.w(it, "E2E: peer-left fallback failed") }
                     // Invite/marker evidence: auto-connect. AFTER

@@ -145,6 +145,21 @@ class NotificationChannelInitializer @Inject constructor(
             enableVibration(false)
             setSound(null, null)
         }
+        // Direct-connection foreground service (Kristin,
+        // 2026-12-30): shown only while a direct
+        // connection is warm. IMPORTANCE_LOW like the
+        // keep-alive channel; separate channel so users
+        // can silence it without touching resistant mode.
+        val directConnection = NotificationChannel(
+            CHANNEL_DIRECT_CONNECTION,
+            context.getString(LABEL_DIRECT_CONNECTION_RES),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = context.getString(DESC_DIRECT_CONNECTION_RES)
+            setShowBadge(false)
+            enableVibration(false)
+            setSound(null, null)
+        }
         nm.createNotificationChannels(
             listOf(
                 incoming,
@@ -152,6 +167,7 @@ class NotificationChannelInitializer @Inject constructor(
                 sent,
                 failed,
                 keepAlive,
+                directConnection,
                 safetyCallWarning,
                 safetyCallReceipt,
                 emergencyShortcut,
@@ -180,6 +196,9 @@ class NotificationChannelInitializer @Inject constructor(
         /** v1.27.11 (revue externe GitLab !38458, constat 4) — canal du mode resistant. */
         const val CHANNEL_KEEP_ALIVE = "keep_alive_service"
 
+        /** Direct-connection foreground service channel. */
+        const val CHANNEL_DIRECT_CONNECTION = "direct_connection_service"
+
         /** v1.9.0 — canal dédié au warning Safety Call (avant trigger). */
         const val CHANNEL_SAFETY_CALL_WARNING = "safety_call_warning"
 
@@ -204,6 +223,8 @@ class NotificationChannelInitializer @Inject constructor(
         private val DESC_FAILED_RES = com.relay.sms.R.string.channel_failed_desc
         private val LABEL_KEEP_ALIVE_RES = com.relay.sms.R.string.channel_keep_alive_label
         private val DESC_KEEP_ALIVE_RES = com.relay.sms.R.string.channel_keep_alive_desc
+        private val LABEL_DIRECT_CONNECTION_RES = com.relay.sms.R.string.channel_direct_connection_label
+        private val DESC_DIRECT_CONNECTION_RES = com.relay.sms.R.string.channel_direct_connection_desc
         private val LABEL_SAFETY_CALL_WARNING_RES = com.relay.sms.R.string.channel_safety_call_warning_label
         private val DESC_SAFETY_CALL_WARNING_RES = com.relay.sms.R.string.channel_safety_call_warning_desc
         private val LABEL_SAFETY_CALL_RECEIPT_RES = com.relay.sms.R.string.channel_safety_call_receipt_label

@@ -274,7 +274,22 @@ class E2eSendManager @Inject constructor(
             }.onFailure {
                 Timber.w(it, "E2E: plaintext sent-box row failed")
             }
-            else -> recorder.insertSentSmsBatch(address, dispatched, date, subId)
+            // Non-text payloads are internal traffic: with
+            // readable storage ON they leave no garbled
+            // sent-box rows (see recordControlFragments).
+            // Text payloads here are toggle-OFF or Vault —
+            // fragments stay, exactly as before.
+            else -> if (payloadType in COUNTED_TEXT_TYPES) {
+                recorder.insertSentSmsBatch(address, dispatched, date, subId)
+            } else {
+                recorder.recordControlFragments(
+                    settings,
+                    address,
+                    dispatched,
+                    date,
+                    subId,
+                )
+            }
         }
         Timber.i("E2E: encrypted send dispatched (%d fragment(s))", plan.fragments.size)
         if (payloadType in COUNTED_TEXT_TYPES) {
@@ -795,7 +810,19 @@ class E2eSendManager @Inject constructor(
                 kind = kind,
             )
             if (!sent) {
-                recorder.insertSentSmsBatch(address, dispatched, date, subId)
+                recorder.recordControlFragments(
+
+                    settings,
+
+                    address,
+
+                    dispatched,
+
+                    date,
+
+                    subId,
+
+                )
                 Timber.w("E2E: %s fragment refused by the radio", logLabel)
                 return Outcome.Failure(
                     AppError.Telephony("$logLabel message could not be sent"),
@@ -803,7 +830,19 @@ class E2eSendManager @Inject constructor(
             }
             dispatched += fragment
         }
-        recorder.insertSentSmsBatch(address, dispatched, date, subId)
+        recorder.recordControlFragments(
+
+            settings,
+
+            address,
+
+            dispatched,
+
+            date,
+
+            subId,
+
+        )
         Timber.i("E2E: %s sent (%d fragment(s))", logLabel, fragments.size)
         return Outcome.Success(Unit)
     }
@@ -855,7 +894,19 @@ class E2eSendManager @Inject constructor(
                 kind = kind,
             )
             if (!sent) {
-                recorder.insertSentSmsBatch(address, dispatched, date, subId)
+                recorder.recordControlFragments(
+
+                    settings,
+
+                    address,
+
+                    dispatched,
+
+                    date,
+
+                    subId,
+
+                )
                 Timber.w("E2E: %s fragment refused by the radio", logLabel)
                 return Outcome.Failure(
                     AppError.Telephony("$logLabel message could not be sent"),
@@ -863,7 +914,19 @@ class E2eSendManager @Inject constructor(
             }
             dispatched += fragment
         }
-        recorder.insertSentSmsBatch(address, dispatched, date, subId)
+        recorder.recordControlFragments(
+
+            settings,
+
+            address,
+
+            dispatched,
+
+            date,
+
+            subId,
+
+        )
         Timber.i("E2E: %s sent (%d fragment(s))", logLabel, plan.fragments.size)
         return Outcome.Success(Unit)
     }
@@ -1072,6 +1135,25 @@ class E2eSendManager @Inject constructor(
  * the receive path. Top-level so the manager stays under
  * its function-count budget.
  */
+/**
+ * Records dispatched control-payload fragments in the system
+ * sent box — unless readable Android storage is ON, when
+ * internal payloads (direct setup, keys, mutations) leave no
+ * garbled rows for another SMS app (Kristin 2026-12-30).
+ * Toggle OFF / unreadable settings keep fragments as before.
+ */
+private suspend fun SentSmsRecorder.recordControlFragments(
+    settings: com.relay.sms.domain.settings.AppSettingsSource?,
+    address: String,
+    dispatched: List<String>,
+    date: Long,
+    subId: Int?,
+) {
+    val readable = settings?.hydratedOrNull()
+        ?.encryption?.plaintextSystemStorage == true
+    if (!readable) insertSentSmsBatch(address, dispatched, date, subId)
+}
+
 private suspend fun readableStorageAllowed(
     settings: com.relay.sms.domain.settings.AppSettingsSource?,
     messageDao: MessageDao,

@@ -729,6 +729,8 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                     textAckOpId != null -> synchronized(lock) {
                         pendingTextAcks.remove(textAckOpId)
                     }?.complete(true)
+                    DirectMediaCodec.isMediaPacket(bytes) ->
+                        onMediaPacket(canonical, bytes)
                     else -> appScope.launch {
                         runCatching {
                             handshakeHandler.get()
@@ -978,6 +980,9 @@ internal fun DirectExtrasManager.maybeAttempt(
             }
         }
         if (!due) {
+            // No attempt was made, so no failure pill is
+            // owed for this suppression.
+            synchronized(lock) { peer.mediaNoticeArmed = false }
             // Advanced log, throttled to one entry per
             // minute per decision so route-triggered
             // suppressions cannot flood it. Names the
@@ -1252,12 +1257,20 @@ internal fun DirectExtrasManager.touchIdle(canonical: String) {
         delay(DirectExtrasPolicy.IDLE_TEARDOWN_MS)
         closePeer(canonical, "idle, no extras for 5 minutes")
     }
-    synchronized(lock) {
+    val connected = synchronized(lock) {
         peerStates[canonical]?.let {
             it.idleJob?.cancel()
             it.idleJob = job
-        }
+            it.state == DirectExtrasPolicy.ConnectionState.CONNECTED
+        } ?: false
     }
+    // Real activity is also the wakelock refresh: the
+    // lock deadline tracks the idle deadline, so
+    // screen-off inside the idle window keeps the CPU
+    // (and therefore heartbeat/consent traffic) alive,
+    // while heartbeat traffic itself never refreshes
+    // either bound. Only a connected peer holds it.
+    if (connected) directWakeLock?.onRealActivity(canonical)
 }
 
 internal fun DirectExtrasManager.fail(canonical: String, reason: String) {
@@ -1443,12 +1456,44 @@ internal fun DirectExtrasManager.closePeer(canonical: String, reason: String, fa
         }
         Triple(channel, connection, connectedAt)
     }
+    // Connection over for any reason (idle, drop,
+    // disabled, failure): this peer no longer holds
+    // the screen-off wakelock.
+    directWakeLock?.onPeerClosed(canonical)
+    // Last connected peer gone: the warm-connection
+    // foreground service and its notification go too.
+    val anyConnected = synchronized(lock) {
+        peerStates.values.any {
+            it.state == DirectExtrasPolicy.ConnectionState.CONNECTED
+        }
+    }
+    if (!anyConnected) DirectConnectionService.stop(context)
     if (closing.third > 0L) {
         smsCounter?.recordDirectConnectedDuration(
             System.currentTimeMillis() - closing.third,
         )
     }
     if (failed && !establishedDrop) armExpandedRetry(canonical)
+    // A bounded attempt started for media (or on thread
+    // open) failed to establish: one deduped in-thread
+    // pill. An established drop never pills — the
+    // connection DID establish — and a suppressed attempt
+    // cleared the arm in maybeAttempt.
+    val mediaNoticeDue = synchronized(lock) {
+        val peer = peerStates[canonical]
+        val armed = peer?.mediaNoticeArmed == true
+        peer?.mediaNoticeArmed = false
+        armed && failed && !establishedDrop
+    }
+    if (mediaNoticeDue) {
+        appScope.launch {
+            runCatching {
+                mediaNoticeRecorder?.get()?.recordAttemptFailed(canonical)
+            }
+        }
+    }
+    // A dead channel keeps no partial media reassembly.
+    runCatching { mediaReceiver?.get()?.onChannelClosed(canonical) }
     runCatching { closing.first?.close() }
     runCatching { closing.first?.dispose() }
     runCatching { closing.second?.close() }

@@ -60,6 +60,11 @@ internal fun DirectExtrasManager.armKeepalive(canonical: String) {
     val job = appScope.launch {
         while (true) {
             delay(DirectExtrasPolicy.KEEPALIVE_CHECK_MS)
+            // Expiry sweep for the screen-off wakelock:
+            // heartbeat traffic must never extend it, and
+            // a missed close must not hold it past its
+            // deadline while this loop still runs.
+            directWakeLock?.sweep()
             val now = System.currentTimeMillis()
             val appSettings = settings.state.value
             val presenceAllowed =

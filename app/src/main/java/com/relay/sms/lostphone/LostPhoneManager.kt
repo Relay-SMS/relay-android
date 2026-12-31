@@ -18,6 +18,7 @@ import com.relay.sms.core.result.Outcome
 import com.relay.sms.core.result.runCatchingCancellable
 import com.relay.sms.data.local.datastore.SecurityStore
 import com.relay.sms.data.location.LocationResolver
+import com.relay.sms.domain.e2e.E2eSendGate
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.lostphone.LostPhoneFix
 import com.relay.sms.domain.lostphone.LostPhonePolicy
@@ -29,6 +30,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.text.DateFormat
@@ -95,7 +98,15 @@ class LostPhoneManager @Inject constructor(
     private val securityStore: SecurityStore,
     private val locationResolver: LocationResolver,
     private val smsSender: SmsSender,
+    // Lazy: E2eSendManager's graph reaches back toward receive-side
+    // managers; the reply only needs the gate at trigger time.
+    private val e2eSendGate: dagger.Lazy<E2eSendGate>? = null,
 ) {
+
+    /** Serializes matched-phrase handling: duplicate arrivals
+     * (direct + SMS fallback, repair re-feed) must not race the
+     * rate-limit read or overwrite a REPLIED status. */
+    private val triggerMutex = Mutex()
 
     /** Live setup state (phrase set, last trigger) for the setup screen. */
     val state: Flow<SecurityStore.LostPhoneState> = securityStore.lostPhoneFlow
@@ -197,7 +208,10 @@ class LostPhoneManager @Inject constructor(
             )
         }
         if (!matches) return false
+        return triggerMutex.withLock { handleMatched(address, subId) }
+    }
 
+    private suspend fun handleMatched(address: String, subId: Int?): Boolean {
         // Matched. From here the phrase is handled no matter what:
         // an unreadable settings store or a failed gate read must
         // fail CLOSED (hidden, outcome recorded), never fall back
@@ -233,8 +247,23 @@ class LostPhoneManager @Inject constructor(
             )
         }
         if (gate != LostPhonePolicy.AttemptOutcome.REPLIED) {
-            recordAttempt(now, gate)
-            Timber.i("LostPhone: phrase matched, no reply (%s)", gate)
+            // A duplicate/second phrase inside the reply interval
+            // after a successful reply is not a failure: say so,
+            // instead of overwriting REPLIED with RATE_LIMITED
+            // (Kristin, 2026-12-30: first trigger 7:05 PM replied,
+            // status then read rate limited).
+            val lastReply = pastReplies?.maxOrNull()
+            val outcome = if (
+                gate == LostPhonePolicy.AttemptOutcome.RATE_LIMITED &&
+                lastReply != null &&
+                now - lastReply in 0 until LostPhonePolicy.MIN_REPLY_INTERVAL_MS
+            ) {
+                LostPhonePolicy.AttemptOutcome.ALREADY_REPLIED_RECENTLY
+            } else {
+                gate
+            }
+            recordAttempt(now, outcome)
+            Timber.i("LostPhone: phrase matched, no reply (%s)", outcome)
             return true
         }
 
@@ -259,14 +288,8 @@ class LostPhoneManager @Inject constructor(
             // A throwing sender is a failed send, recorded as such
             // below — never an exception escaping to the caller,
             // which would render the matched phrase as a text.
-            val sent = runCatching {
-                smsSender.send(
-                    localMessageId = -1L,
-                    destination = address,
-                    text = text,
-                    subId = subId,
-                )
-            }.onFailure { Timber.w(it, "LostPhone: reply send threw") }
+            val sent = runCatching { sendReply(address, text, subId, now) }
+                .onFailure { Timber.w(it, "LostPhone: reply send threw") }
                 .getOrNull()
             if (sent == null || sent is Outcome.Failure) {
                 Timber.w("LostPhone: reply dispatch failed")
@@ -296,6 +319,54 @@ class LostPhoneManager @Inject constructor(
             releaseWakeLock(wakeLock)
         }
         return true
+    }
+
+    /**
+     * Reply transport: encrypted when the sender is an ENCRYPTED
+     * Relay peer, plain SMS otherwise. A plain reply to an E2E
+     * peer reads as "peer left Relay" on their phone — one plain
+     * text on an old session fires their DEACTIVATED fallback
+     * (Kristin, 2026-12-30: partner phone reported she no longer
+     * uses Relay and the location text was nowhere visible).
+     * Encrypted, the reply lands as an ordinary bubble in the
+     * thread they sent the phrase from. Plain stays the route
+     * for a borrowed non-Relay phone, and the fallback if the
+     * encrypted dispatch fails — a location reply that arrives
+     * plain beats silence, and the receive side exempts the
+     * reply prefix from deactivation.
+     */
+    private suspend fun sendReply(
+        address: String,
+        text: String,
+        subId: Int?,
+        now: Long,
+    ): Outcome<Unit> {
+        val gate = e2eSendGate?.get()
+        if (gate != null) {
+            val decision = runCatching { gate.decideSend(address, text) }.getOrNull()
+            if (decision is E2eSendGate.Decision.Encrypted) {
+                // Negative, unique per trigger: no Room row tracks
+                // this reply, and the fragment-set id derives from
+                // the local id — a fixed -1 would make every reply
+                // dedupe against the first on the peer.
+                val encrypted = gate.sendEncrypted(
+                    localMessageId = -now,
+                    address = address,
+                    body = text,
+                    date = now,
+                    subId = subId,
+                    requestDeliveryReport = false,
+                )
+                if (encrypted is Outcome.Success) return encrypted
+                Timber.w("LostPhone: encrypted reply failed, plain fallback")
+            }
+        }
+        return smsSender.send(
+            localMessageId = -1L,
+            destination = address,
+            text = text,
+            subId = subId,
+        )
     }
 
     private suspend fun recordAttempt(

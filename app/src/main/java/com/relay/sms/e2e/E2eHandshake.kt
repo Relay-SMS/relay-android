@@ -103,7 +103,12 @@ package com.relay.sms.e2e
  * encrypted text over the direct channel and ack it after
  * the durable insert". Same rule — an older build ignores
  * the bit, never claims it, and its texts keep the SMS path.
- * Bits 2-7 of flags3 are reserved for future capabilities.
+ * Flags3 bit 2 declares direct media: "I can receive 1:1
+ * encrypted media parts (with their key payloads) over the
+ * direct channel and ack after the durable insert". Same
+ * rule — an older build never claims it, and its media
+ * keeps the key-SMS + MMS path. Bits 3-7 of flags3 are
+ * reserved for future capabilities.
  *
  * The declaration is deliberately PROBE-SIZED (70 bytes, flags in
  * the first payload byte, the rest zeroes) — not the 6-byte header
@@ -217,7 +222,9 @@ object E2eHandshake {
      * capabilities: bit 0 ([WEBRTC_EXTRAS_FLAG]) says the
      * sender can carry extras over WebRTC, bit 1
      * ([DIRECT_TEXT_FLAG]) says the sender can receive a 1:1
-     * text over that channel, and bits 2-7 are reserved
+     * text over that channel, bit 2 ([DIRECT_MEDIA_FLAG])
+     * says it can receive 1:1 encrypted media over that
+     * channel, and bits 3-7 are reserved
      * (zero today) so a future capability can ride the same
      * packet without a new type.
      */
@@ -282,6 +289,9 @@ object E2eHandshake {
 
     /** Flags3 bit 1: 1:1 encrypted text over the direct channel. */
     private const val DIRECT_TEXT_FLAG: Int = 0x02
+
+    /** Flags3 bit 2: 1:1 encrypted media over the direct channel. */
+    private const val DIRECT_MEDIA_FLAG: Int = 0x04
 
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
@@ -473,6 +483,13 @@ object E2eHandshake {
              * so its texts keep the encrypted SMS path.
              */
             val directTextCapable: Boolean = false,
+            /**
+             * Direct media (flags3 bit 2). Defaults to false
+             * so a declaration built before direct media
+             * existed still decodes — an older build never
+             * claims it, so its media keeps key SMS + MMS.
+             */
+            val directMediaCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -552,8 +569,8 @@ object E2eHandshake {
      * byte with bits 0 (media), 1 (groups, round 49), 2 (group
      * media, round 54), 3 (chunk recovery), 4 (edit/delete)
      * 5 (media delete) and 6 (avatar MMS) set, the full flags2
-     * byte, flags3 bits 0 (WebRTC extras) and 1 (direct
-     * text), and zeroes.
+     * byte, flags3 bits 0 (WebRTC extras), 1 (direct text)
+     * and 2 (direct media), and zeroes.
      * Sent after the
      * session is established, never before — a declaration from
      * a peer with no session is meaningless, and the receiver
@@ -580,7 +597,7 @@ object E2eHandshake {
                     )
                     .toByte()
             this[CAPABILITY_FLAGS_OFFSET + 2] =
-                (WEBRTC_EXTRAS_FLAG or DIRECT_TEXT_FLAG).toByte()
+                (WEBRTC_EXTRAS_FLAG or DIRECT_TEXT_FLAG or DIRECT_MEDIA_FLAG).toByte()
         }
     }
 
@@ -761,9 +778,9 @@ object E2eHandshake {
 
     /**
      * Decode a capability declaration: exactly [CAPABILITY_SIZE]
-     * bytes, flags, flags2 and flags3 bits 0-1 (WebRTC extras,
-     * direct text) read leniently — reserved bits (flags3
-     * bits 2-7 today)
+     * bytes, flags, flags2 and flags3 bits 0-2 (WebRTC extras,
+     * direct text, direct media) read leniently — reserved
+     * bits (flags3 bits 3-7 today)
      * are for future capabilities and must not break decoding
      * when a newer build sets them. A declaration from a build
      * before flags3 leaves that byte zero, so it decodes as
@@ -798,6 +815,8 @@ object E2eHandshake {
                 (bytes[CAPABILITY_FLAGS_OFFSET + 2].toInt() and WEBRTC_EXTRAS_FLAG) != 0,
                 directTextCapable =
                 (bytes[CAPABILITY_FLAGS_OFFSET + 2].toInt() and DIRECT_TEXT_FLAG) != 0,
+                directMediaCapable =
+                (bytes[CAPABILITY_FLAGS_OFFSET + 2].toInt() and DIRECT_MEDIA_FLAG) != 0,
             )
         }
 

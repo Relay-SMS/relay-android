@@ -181,6 +181,25 @@ class E2eNoticeStore @Inject constructor(
     }
 
     /**
+     * Direct-connect failure pill: records unless the
+     * conversation already has one inside
+     * [DIRECT_CONNECT_FAILED_DEDUPE_MS]. Returns true when
+     * recorded.
+     */
+    suspend fun recordDirectConnectFailed(
+        conversationId: Long,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val latest = noticesForConversation(conversationId)
+            .lastOrNull { it.kind == E2eNoticeKind.DIRECT_CONNECT_FAILED }
+        if (latest != null && now - latest.date < DIRECT_CONNECT_FAILED_DEDUPE_MS) {
+            return false
+        }
+        record(conversationId, E2eNoticeKind.DIRECT_CONNECT_FAILED, now)
+        return true
+    }
+
+    /**
      * Records a notice only when the conversation has none of this kind yet.
      * Returns true when the notice was recorded, false when one already existed.
      */
@@ -298,6 +317,9 @@ class E2eNoticeStore @Inject constructor(
          * announced again.
          */
         const val CARRIER_BLOCKED_DEDUPE_MS: Long = 6L * 60 * 60 * 1000
+
+        /** One direct-connect-failed pill per conversation per window. */
+        const val DIRECT_CONNECT_FAILED_DEDUPE_MS: Long = 6L * 60 * 60 * 1000
 
         /** Legacy carrier pills carry no expiry; 24h is the longest gate. */
         const val CARRIER_BLOCKED_LEGACY_TTL_MS: Long = 24L * 60 * 60 * 1000
