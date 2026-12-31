@@ -142,6 +142,14 @@ data class Message(
      * Starred and Vault messages expire too — no exemption.
      */
     val expiresAt: Long? = null,
+    /**
+     * Direct bolt — true only when this outgoing message was
+     * actually delivered over Relay direct (peer acked the
+     * text/media insert). SMS/MMS fallback, sending and failed
+     * rows stay false; the UI shows Kristin's bolt before
+     * Delivered/Read only when this is true.
+     */
+    val viaDirect: Boolean = false,
 ) {
     enum class Type { SMS, MMS }
     enum class Direction { INCOMING, OUTGOING }

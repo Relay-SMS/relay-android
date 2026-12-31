@@ -132,6 +132,8 @@ data class SyncedMessageData(
     val e2eMessageId: String? = null,
     val editedAt: Long? = null,
     val editRevision: Int = 0,
+    /** Direct bolt — hub-stamped actual direct delivery; monotonic. */
+    val viaDirect: Boolean = false,
 )
 
 /** A synced conversation, parsed — mirrors `SyncedConversation` on the wire. */

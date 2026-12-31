@@ -3249,6 +3249,7 @@ class ConversationMirror @Inject constructor(
                             // still-unread message) never clears a
                             // stored read time.
                             readAt = data.readAt ?: existing.readAt,
+                            viaDirect = data.viaDirect || existing.viaDirect,
                             // E2E edit/delete — the identity and
                             // edited markers ride the update under
                             // the same revision guard as the body.
@@ -3319,6 +3320,7 @@ class ConversationMirror @Inject constructor(
                                 // message was already read; an echo
                                 // without it leaves the row alone.
                                 readAt = data.readAt ?: optimistic.readAt,
+                                viaDirect = data.viaDirect || optimistic.viaDirect,
                                 // E2E edit/delete — the echo carries
                                 // the identity the hub stamped on
                                 // our send (the optimistic row has
@@ -3391,6 +3393,7 @@ class ConversationMirror @Inject constructor(
                         encrypted = data.encrypted,
                         decryptFailed = data.decryptFailed,
                         readAt = data.readAt,
+                        viaDirect = data.viaDirect,
                         // E2E edit/delete — a fresh row lands
                         // with its identity + edited markers.
                         e2eMessageId = data.e2eMessageId,

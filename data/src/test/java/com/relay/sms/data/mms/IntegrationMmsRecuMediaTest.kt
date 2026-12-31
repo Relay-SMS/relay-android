@@ -11,6 +11,7 @@ import android.content.Context
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.data.local.db.entity.AttachmentEntity
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.repository.FichiersDePiecesJointes
 import com.relay.sms.data.repository.IncomingAttachment
@@ -60,6 +61,11 @@ class IntegrationMmsRecuMediaTest {
 
     private fun preparerInscription() {
         coEvery { messages.findIdByTransactionKey(any()) } returns null
+        // Direct-media hybrid resume: no part is already on file,
+        // so the MMS fallback writes normally. Without this stub
+        // the relaxed AttachmentDao returns a mock entity and the
+        // dedupe answers DejaComplet(0) before the mirror.
+        coEvery { attachments.findByFileName(any()) } returns null
         coEvery {
             mirror.inscrireMmsRecu(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns ConversationMirror.InscriptionMmsRecu(MESSAGE_ID, nouveau = true)
@@ -149,6 +155,32 @@ class IntegrationMmsRecuMediaTest {
         assertThat(resultat).isEqualTo(IntegrationMmsRecu.Resultat.Ecrit(MESSAGE_ID))
         coVerify {
             mirror.inscrireMmsRecu(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), true)
+        }
+    }
+
+    @Test
+    fun `a 1-1 relay-media MMS already stored direct dedupes without the mirror`() = runTest {
+        preparerInscription()
+        coEvery { attachments.findByFileName("relay-media-0123456789abcdef.bin") } returns
+            AttachmentEntity(
+                messageId = MESSAGE_ID,
+                mimeType = "application/octet-stream",
+                fileName = "relay-media-0123456789abcdef.bin",
+                sizeBytes = 3L,
+                localUri = "file:///part.bin",
+            )
+
+        val resultat = integration().integrer(
+            contenu(listOf(relayPart())),
+            SUB_ID,
+            null,
+            inclutSoi = false,
+            CLE,
+        ) { true }
+
+        assertThat(resultat).isEqualTo(IntegrationMmsRecu.Resultat.DejaComplet(MESSAGE_ID))
+        coVerify(exactly = 0) {
+            mirror.inscrireMmsRecu(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 

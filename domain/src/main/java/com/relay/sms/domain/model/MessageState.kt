@@ -46,4 +46,6 @@ data class MessageState(
     val e2eMessageId: String? = null,
     /** Terminal send error (watchdog/ambiguous vs definite); null = none/cleared. */
     val errorCode: Int? = null,
+    /** Direct bolt — stamped once on direct ack; watch pushes `via_direct`. */
+    val viaDirect: Boolean = false,
 )
