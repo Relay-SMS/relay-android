@@ -2675,6 +2675,14 @@ fun ThreadScreen(
                             viewModel.cancelCompressingVideo(id)
                         }
                     },
+                    streamBytes = compressing.streamTotalBytes?.let { total ->
+                        com.relay.sms.stickers.HdTransferBytes(
+                            transferredBytes = (
+                                (compressing.progress ?: 0f) * total
+                                ).toLong(),
+                            totalBytes = total,
+                        )
+                    },
                 )
             }
         }
@@ -4804,10 +4812,32 @@ fun ThreadScreen(
         // instead of refusing: Cancel drops it, Proceed stages it
         // and the usual compression/transcode fits it to the caps.
         if (state.pendingLargeAttachmentSize != null) {
+            // Kristin 2026-12-31 — recommend Relay direct for
+            // large files, only where direct is actually
+            // possible for this peer (encrypted Relay 1:1,
+            // direct enabled, peer not known-incapable); never
+            // on plain/group/non-Relay threads where it would
+            // be false. Established direct skips this dialog
+            // entirely (LargeAttachmentPolicy).
+            val directPossible = state.conversation?.isGroup != true &&
+                state.e2ePeerState ==
+                com.relay.sms.data.local.db.entity.E2ePeerState.ENCRYPTED &&
+                state.directDiagnosticStatus?.directEnabled != false &&
+                state.directDiagnosticStatus?.peerCapable != false
             RelayDialog(
                 onDismissRequest = { viewModel.cancelLargeAttachment() },
                 title = stringResource(R.string.large_file_warning_title),
-                content = { Text(stringResource(R.string.large_file_warning_body)) },
+                content = {
+                    Text(
+                        stringResource(
+                            if (directPossible) {
+                                R.string.large_file_warning_body_direct
+                            } else {
+                                R.string.large_file_warning_body
+                            },
+                        ),
+                    )
+                },
                 confirmButton = {
                     RelayPillButton(
                         text = stringResource(R.string.large_file_proceed),

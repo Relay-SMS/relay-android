@@ -24,6 +24,7 @@ import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.data.voice.VoiceRecorder
 import com.relay.sms.diagnostics.ThreadOpenDiagnostics
 import com.relay.sms.diagnostics.ThreadOpenTrace
+import com.relay.sms.direct.sendDirectTransferCancel
 import com.relay.sms.domain.clientmode.MessageDeleteScope
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.licensing.VaultAccessPolicy
@@ -1167,6 +1168,8 @@ class ThreadViewModel @Inject constructor(
         val file: java.io.File,
         val progress: Float? = null,
         val transferId: String? = null,
+        /** Whole-file direct stream: total bytes for the MB pill. */
+        val streamTotalBytes: Long? = null,
     )
 
     data class EditingMessage(
@@ -4988,6 +4991,22 @@ class ThreadViewModel @Inject constructor(
      * resumes staging. Contacts skip it (a vCard is never large;
      * its URI declares no meaningful size). True = stage now.
      */
+    /**
+     * Kristin 2026-12-31 — the over-64MB warning is skipped
+     * only while this encrypted 1:1 peer's Relay direct
+     * channel is established ([UiState.directExtrasConnected]
+     * is CONNECTED-only; on a linked tablet it mirrors the
+     * hub phone's channel, which is where the media rides).
+     * Direct merely enabled or connecting still warns, as
+     * does every MMS-path send.
+     */
+    private fun directEstablishedForLargeFile(): Boolean {
+        val state = _state.value
+        return state.directExtrasConnected &&
+            state.conversation?.isGroup != true &&
+            state.e2ePeerState == E2ePeerState.ENCRYPTED
+    }
+
     private suspend fun largeGateAllows(
         uri: android.net.Uri,
         kind: com.relay.sms.ui.components.AttachmentKind,
@@ -5000,7 +5019,12 @@ class ThreadViewModel @Inject constructor(
             return true
         }
         val declaredSize = tailleDeclareeDe(source)
-        return when (LargeAttachmentPolicy.decision(declaredSize)) {
+        return when (
+            LargeAttachmentPolicy.decision(
+                declaredSize,
+                directEstablishedForLargeFile(),
+            )
+        ) {
             LargeAttachmentPolicy.Decision.Warn -> {
                 queueLargeAttachment(
                     PendingLargeAttachment(
@@ -5040,8 +5064,10 @@ class ThreadViewModel @Inject constructor(
         largeConfirmed: Boolean,
     ): Boolean {
         val warn = !largeConfirmed &&
-            LargeAttachmentPolicy.decision(file.length()) ==
-            LargeAttachmentPolicy.Decision.Warn
+            LargeAttachmentPolicy.decision(
+                file.length(),
+                directEstablishedForLargeFile(),
+            ) == LargeAttachmentPolicy.Decision.Warn
         if (warn) {
             queueLargeAttachment(
                 PendingLargeAttachment(
@@ -7671,6 +7697,23 @@ class ThreadViewModel @Inject constructor(
                     onEncryptRefused = { encryptRefused = true },
                 )
                 if (singleOutcome != null) return@withContext singleOutcome
+                // Whole-file streaming (Kristin, 2026-12-31):
+                // no chunks on direct. A streaming-eligible
+                // 1:1 peer gets the file as ONE direct op
+                // with smooth MB progress on the sending
+                // tile; only a fallback restarts the chunked
+                // transfer below (MMS chunking lives there).
+                // Groups and client mode never reach it.
+                val wholeOutcome = maybeDispatchWholeFileDirect(
+                    pending = pending,
+                    caption = caption,
+                    transferId = transferId,
+                    sendFile = sendFile,
+                    ext = ext,
+                    addresses = conv.addresses,
+                    onCancelled = { cancelledByUser = true },
+                )
+                if (wholeOutcome != null) return@withContext wholeOutcome
                 if (sendFile != pending.file) runCatching { sendFile.delete() }
                 val chunks = com.relay.sms.data.stickers.splitMediaChunks(bytes, ext)
                     ?: return@withContext false
@@ -7927,6 +7970,130 @@ class ThreadViewModel @Inject constructor(
             return false
         }
         return true
+    }
+
+    /**
+     * Whole-file direct stream attempt for [dispatchChunkedMedia]:
+     * true when delivered, false when cancelled (dispatch
+     * nothing), null to fall through to the chunked transfer
+     * (not streaming-eligible, or direct died and the gate's
+     * one >50% retry already ran). The sending tile shows
+     * smooth MB progress and the cancel X for the stream's
+     * duration; the mirror row lands only on the peer ack.
+     */
+    /** Gate for [tryDispatchWholeFileDirect]: 1:1 hub sends only. */
+    @Suppress("LongParameterList")
+    private suspend fun maybeDispatchWholeFileDirect(
+        pending: PendingAttachment,
+        caption: String,
+        transferId: String,
+        sendFile: File,
+        ext: String,
+        addresses: List<com.relay.sms.domain.model.PhoneAddress>,
+        onCancelled: () -> Unit,
+    ): Boolean? {
+        if (addresses.size != 1 ||
+            _state.value.isClientMode ||
+            hdCancelStore.isCancelled(transferId)
+        ) {
+            return null
+        }
+        val outcome = tryDispatchWholeFileDirect(
+            pending = pending,
+            caption = caption,
+            transferId = transferId,
+            sendFile = sendFile,
+            ext = ext,
+            address = addresses.single().raw,
+            onCancelled = onCancelled,
+        )
+        if (outcome != null && sendFile != pending.file) {
+            runCatching { sendFile.delete() }
+        }
+        return outcome
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun tryDispatchWholeFileDirect(
+        pending: PendingAttachment,
+        caption: String,
+        transferId: String,
+        sendFile: File,
+        ext: String,
+        address: String,
+        onCancelled: () -> Unit,
+    ): Boolean? {
+        val sender = runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                com.relay.sms.direct.DirectExtrasEntryPoint::class.java,
+            ).wholeFileDirectSender()
+        }.getOrNull() ?: return null
+        val totalBytes = sendFile.length()
+        _state.update {
+            it.copy(
+                compressingVideo = CompressingVideo(
+                    pending.file,
+                    progress = 0f,
+                    transferId = transferId,
+                    streamTotalBytes = totalBytes,
+                ),
+            )
+        }
+        try {
+            val displayName = pending.displayName
+                .substringBeforeLast('.', pending.displayName) + "." + ext
+            return when (
+                sender.trySend(
+                    address = address,
+                    transferId = transferId,
+                    file = sendFile,
+                    mimeType = pending.mimeType,
+                    displayName = displayName,
+                    caption = caption,
+                    subId = null,
+                    onProgress = { sent, total ->
+                        _state.update { state ->
+                            val current = state.compressingVideo
+                            if (current?.transferId == transferId &&
+                                current.streamTotalBytes != null
+                            ) {
+                                state.copy(
+                                    compressingVideo = current.copy(
+                                        progress = if (total > 0L) {
+                                            sent.toFloat() / total
+                                        } else {
+                                            0f
+                                        },
+                                    ),
+                                )
+                            } else {
+                                state
+                            }
+                        }
+                    },
+                )
+            ) {
+                com.relay.sms.direct.WholeFileDirectSender.Result.DELIVERED ->
+                    true
+                com.relay.sms.direct.WholeFileDirectSender.Result.CANCELLED -> {
+                    onCancelled()
+                    false
+                }
+                com.relay.sms.direct.WholeFileDirectSender.Result.FALLBACK ->
+                    null
+            }
+        } finally {
+            _state.update { state ->
+                if (state.compressingVideo?.transferId == transferId &&
+                    state.compressingVideo?.streamTotalBytes != null
+                ) {
+                    state.copy(compressingVideo = null)
+                } else {
+                    state
+                }
+            }
+        }
     }
 
     private fun restagePendingAttachment(pending: PendingAttachment, restageOnFailure: Boolean) {
@@ -8195,8 +8362,24 @@ class ThreadViewModel @Inject constructor(
             } else {
                 convAddresses
             }
+            // Kristin 2026-12-31 — an incoming cancel rides the
+            // established direct channel when there is one
+            // (zero SMS, sender stops promptly); the SMS
+            // chunk-cancel is only for no-channel / old peers.
+            val directManager = directExtrasManagerOrNull()
+            val remaining = if (request.incoming && directManager != null) {
+                addresses.filter { address ->
+                    !directManager.sendDirectTransferCancel(
+                        address,
+                        request.transferId,
+                    )
+                }
+            } else {
+                addresses
+            }
+            if (remaining.isEmpty()) continue
             manager.sendChunkCancel(
-                addresses = addresses,
+                addresses = remaining,
                 tid = request.transferId,
                 kind = if (request.isSticker) {
                     com.relay.sms.e2e.E2eChunkRequestMessage.KIND_STICKER

@@ -1424,6 +1424,7 @@
     <string name="transfer_retry">Erneut versuchen</string>
     <string name="large_file_warning_title">Große Datei</string>
     <string name="large_file_warning_body">Diese Datei ist größer als 64 MB. Die Vorbereitung kann eine Weile dauern und möglicherweise fehlschlagen. Relay komprimiert oder transkodiert sie nach Möglichkeit passend.</string>
+    <string name="large_file_warning_body_direct">Diese Datei ist größer als 64 MB. Die Vorbereitung kann eine Weile dauern und möglicherweise fehlschlagen. Relay komprimiert oder transkodiert sie nach Möglichkeit passend. Große Dateien werden über Relay direct viel schneller gesendet, wenn beide Telefone online sind.</string>
     <string name="large_file_proceed">Fortfahren</string>
     <string name="large_file_too_large">Diese Datei ist größer als 512 MB und kann nicht ausgewählt werden.</string>
     <string name="hd_cancel_transfer">Übertragung abbrechen</string>

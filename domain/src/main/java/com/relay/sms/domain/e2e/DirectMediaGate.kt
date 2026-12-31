@@ -107,6 +107,47 @@ interface DirectMediaGate {
     /** Attempts [request] over direct; see the interface KDoc. */
     suspend fun attempt(request: Request): Outcome
 
+    /**
+     * Whole-file streaming (Kristin, 2026-12-31): one op is
+     * the whole ciphertext file — no MMS-sized chunks on
+     * direct. The chunking decision happens upstream of
+     * [attempt], so eligibility is queried before the HD
+     * pipeline splits the file: peer declared flags3 bits
+     * 2 AND 3, plus every [isEligible] condition.
+     */
+    suspend fun isStreamingEligible(address: String): Boolean = false
+
+    /** One whole-file stream offered to the direct channel. */
+    data class WholeFileRequest(
+        val address: String,
+        val localMessageId: Long,
+        /** Chunked-transfer id this stream replaces (cancel/dedupe). */
+        val transferId: String,
+        /** Ciphertext part (`relay-media-<id>.bin`). */
+        val attachment: MmsAttachment,
+        /** The one deferred media-key payload (caption inside it). */
+        val keyPayload: ByteArray,
+        /** Plaintext sender copy for the provider row. */
+        val plaintext: MediaAttachmentSpec,
+        val caption: String?,
+        val dateMs: Long,
+        val subId: Int?,
+        /** Smooth progress: bytes that left the channel buffer. */
+        val onProgress: (sentBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    )
+
+    /**
+     * Attempts [request] as one whole-file stream. Unlike
+     * [attempt], [Outcome.FallbackToMms] here sends NO key
+     * SMS: the caller restarts as the chunked transfer,
+     * whose own slim key envelope rides its first chunk.
+     * Direct dying past half progress retries the whole
+     * stream once (its BEGIN dedupes a lost-final-ack
+     * insert) before falling back.
+     */
+    suspend fun attemptWholeFile(request: WholeFileRequest): Outcome =
+        Outcome.FallbackToMms
+
     companion object {
         /** Never eligible; every media send keeps the MMS path. */
         val NoOp: DirectMediaGate = object : DirectMediaGate {

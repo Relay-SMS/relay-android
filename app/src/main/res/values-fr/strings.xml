@@ -1415,6 +1415,7 @@
     <string name="transfer_retry">Réessayer</string>
     <string name="large_file_warning_title">Fichier volumineux</string>
     <string name="large_file_warning_body">Ce fichier dépasse 64 Mo. Sa préparation peut prendre un certain temps et peut échouer. Relay le compressera ou le transcodera pour l’adapter lorsque c’est possible.</string>
+    <string name="large_file_warning_body_direct">Ce fichier dépasse 64 Mo. Sa préparation peut prendre un certain temps et peut échouer. Relay le compressera ou le transcodera pour l’adapter lorsque c’est possible. Les fichiers volumineux s’envoient beaucoup plus vite via Relay direct lorsque les deux téléphones sont en ligne.</string>
     <string name="large_file_proceed">Continuer</string>
     <string name="large_file_too_large">Ce fichier dépasse 512 Mo et ne peut pas être sélectionné.</string>
     <string name="hd_cancel_transfer">Annuler le transfert</string>

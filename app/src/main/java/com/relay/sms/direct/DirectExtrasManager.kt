@@ -290,6 +290,16 @@ class DirectExtrasManager @Inject constructor(
         mutableMapOf<Long, CompletableDeferred<Boolean>>()
     internal val pendingMediaAcks =
         mutableMapOf<Long, CompletableDeferred<DirectMediaCodec.Ack>>()
+
+    /**
+     * Kristin 2026-12-31 — transfer ids the peer cancelled
+     * over the direct channel (receiver hit cancel). The
+     * media gate polls this beside its local tombstone, so
+     * the in-flight chunk stops and no next chunk starts,
+     * with no MMS fallback and no SMS spent. Bounded by
+     * pruning on insert; a tid is single-use.
+     */
+    internal val peerCancelledTransfers = mutableSetOf<String>()
     internal val peerStates = mutableMapOf<String, PeerState>()
 
     // Automatic offer starts across peers, for the global

@@ -22,4 +22,6 @@ import dagger.hilt.components.SingletonComponent
 interface DirectExtrasEntryPoint {
 
     fun directExtrasManager(): DirectExtrasManager
+
+    fun wholeFileDirectSender(): WholeFileDirectSender
 }
