@@ -103,8 +103,9 @@ class DirectTextCodecTest {
                 DirectTextCodec.encodeAck(1L),
             ),
         )
-        // A group/profile/boot type byte never rides direct.
-        val group = DirectTextCodec.encodeAck(1L).also { it[5] = 0x0C }
-        assertFalse(DirectExtrasPolicy.isDirectPacket(group))
+        // A profile/boot type byte never rides direct (group
+        // extras ride a member's open channel since 2027-01-01).
+        val profile = DirectTextCodec.encodeAck(1L).also { it[5] = 0x0F }
+        assertFalse(DirectExtrasPolicy.isDirectPacket(profile))
     }
 }

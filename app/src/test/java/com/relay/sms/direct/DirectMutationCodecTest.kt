@@ -66,8 +66,9 @@ class DirectMutationCodecTest {
                 DirectMutationCodec.encodeAck(1L),
             ),
         )
-        // Group presence (0x0C) stays on SMS.
-        val group = byteArrayOf(0x52, 0x4C, 0x59, 0x48, 1, 0x0C, 1)
-        assertFalse(DirectExtrasPolicy.isDirectPacket(group))
+        // Profile (0x0F) stays on SMS; group presence (0x0C)
+        // rides a member's open channel since 2027-01-01.
+        val profile = byteArrayOf(0x52, 0x4C, 0x59, 0x48, 1, 0x0F, 1)
+        assertFalse(DirectExtrasPolicy.isDirectPacket(profile))
     }
 }

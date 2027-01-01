@@ -380,13 +380,19 @@ class DirectExtrasPolicyTest {
     }
 
     @Test
-    fun `only 1 to 1 extras packets ride direct`() {
+    fun `extras packets ride direct, profile and boot do not`() {
         fun packet(type: Byte) = byteArrayOf(0x52, 0x4C, 0x59, 0x48, 1, type, 1)
         assertTrue(DirectExtrasPolicy.isDirectPacket(packet(0x04)))
         assertTrue(DirectExtrasPolicy.isDirectPacket(packet(0x06)))
         assertTrue(DirectExtrasPolicy.isDirectPacket(packet(0x07)))
-        assertFalse(DirectExtrasPolicy.isDirectPacket(packet(0x05)))
-        assertFalse(DirectExtrasPolicy.isDirectPacket(packet(0x0C)))
+        // Group typing / group read / group presence ride a
+        // member's open 1:1 channel (Kristin 2027-01-01).
+        assertTrue(DirectExtrasPolicy.isDirectPacket(packet(0x05)))
+        assertTrue(DirectExtrasPolicy.isDirectPacket(packet(0x08)))
+        assertTrue(DirectExtrasPolicy.isDirectPacket(packet(0x0C)))
+        // Boot status (0x09) and profile (0x0F) stay on SMS.
+        assertFalse(DirectExtrasPolicy.isDirectPacket(packet(0x09)))
+        assertFalse(DirectExtrasPolicy.isDirectPacket(packet(0x0F)))
     }
 
     @Test

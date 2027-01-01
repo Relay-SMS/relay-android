@@ -80,9 +80,11 @@ class DirectReactionCodecTest {
                 DirectReactionCodec.encodeAck(1L),
             ),
         )
+        // Profile (0x0F) never rides direct. (0x1F was the
+        // unknown example here until group fragments took it.)
         assertFalse(
             DirectExtrasPolicy.isDirectPacket(
-                byteArrayOf(0x52, 0x4C, 0x59, 0x48, 0x01, 0x1F),
+                byteArrayOf(0x52, 0x4C, 0x59, 0x48, 0x01, 0x0F),
             ),
         )
     }
