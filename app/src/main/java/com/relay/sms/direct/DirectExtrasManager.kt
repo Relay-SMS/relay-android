@@ -103,6 +103,14 @@ class DirectExtrasManager @Inject constructor(
     internal val mediaReceiver: dagger.Lazy<DirectMediaReceiver>? = null,
     internal val mediaNoticeRecorder:
     dagger.Lazy<DirectMediaNoticeRecorder>? = null,
+    // Chunked-transfer cancel handler for a transfer-cancel
+    // packet received on the channel (group media is chunked
+    // MMS, never direct-streamed, so its dispatch loop only
+    // stops on the cancel tombstone this lands). Lazy: the
+    // resender's send funnel reaches the direct media gate,
+    // which holds this manager. Null in hand-built tests.
+    internal val chunkResender:
+    dagger.Lazy<com.relay.sms.e2e.E2eChunkResender>? = null,
 ) {
     /** Plain diagnostic snapshot for the Details panel bottom. */
     data class DiagnosticStatus(

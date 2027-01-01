@@ -129,7 +129,12 @@ class E2eReceiveManagerGroupTest {
             coEvery {
                 mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
             } returns MSG_ID
-            coEvery { mirror.applyIncomingReaction(any(), any(), any(), any(), any(), any(), any()) } returns null
+            coEvery {
+                mirror.applyIncomingReaction(
+                    any(), any(), any(), any(), any(), any(), any(),
+                    onlyConversationId = any(),
+                )
+            } returns null
             // Round 68 — a folded E2E reaction writes its sentinel.
             coEvery { mirror.upsertReactionSentinel(any(), any(), any()) } just Runs
             coEvery { messageDao.markDecryptFailed(any(), any()) } just Runs
@@ -328,7 +333,13 @@ class E2eReceiveManagerGroupTest {
             harness.groupSessions.decryptGroupMessage(any(), any())
         } returns GroupDecrypted("Reacted ❤️ to «Hello»", GROUP_ID, MEMBERS, KEY_ID)
         coEvery {
-            harness.mirror.applyIncomingReaction(any(), any(), any(), any(), any(), any(), any())
+            harness.groupSessions.conversationIdForGroup(GROUP_ID, MEMBERS)
+        } returns CONV_ID
+        coEvery {
+            harness.mirror.applyIncomingReaction(
+                any(), any(), any(), any(), any(), any(), any(),
+                onlyConversationId = any(),
+            )
         } returns ConversationMirror.ReactionApplied(
             conversationId = CONV_ID,
             targetMessageId = 55L,
@@ -349,6 +360,11 @@ class E2eReceiveManagerGroupTest {
                 wasTruncated = false,
                 isRemoval = false,
                 reactionDateMs = NOW,
+                // Relay direct groups (2027-01-01): the fold is
+                // scoped to the decrypted group conversation, so
+                // it can never land in the reactor's 1:1 thread
+                // (notification posted, group thread bare).
+                onlyConversationId = CONV_ID,
             )
         }
         coVerify(exactly = 1) { harness.groupSessions.recordGroupActivated(CONV_ID, NOW) }

@@ -633,6 +633,22 @@ class ConversationMirror @Inject constructor(
         /** `Liked an image`: target the most recent attachment message. */
         targetsImage: Boolean = false,
         targetMedia: ReactionTargetMedia? = null,
+        /**
+         * Relay direct groups (2027-01-01) — when the caller KNOWS
+         * the conversation (a decrypted GROUP_REACTION names its
+         * group), the fold is scoped to exactly that conversation.
+         * The unscoped search tries the reactor's 1:1 thread FIRST,
+         * so a group reaction whose quoted text also sits in the
+         * 1:1 thread — or a no-preview reaction, which matches the
+         * 1:1 thread's most recent message unconditionally — folded
+         * there: the notification posted, but the group thread
+         * showed no reaction, and the fragment-set dedupe meant the
+         * SMS copy never re-folded it onto the group target. Null
+         * (plain SMS/MMS tapbacks, the reparse) keeps the
+         * 1:1-then-groups search, where the conversation is
+         * genuinely unknown.
+         */
+        onlyConversationId: Long? = null,
     ): ReactionApplied? = withContext(io) {
         val addr = PhoneAddress.of(address)
         if (addr.normalized.isEmpty()) return@withContext null
@@ -647,22 +663,29 @@ class ConversationMirror @Inject constructor(
         // `blockKey` seul ferait poser une réaction reçue de `+1 561 234 5678` sur la conversation
         // de `+33 6 12 34 56 78`.
         val ident = phoneIdentity.snapshot()
-        val oneToOne = conversationDao.findByAddressesCsv(csv)
-            ?: conversationDao.snapshotOneToOneConversations().firstOrNull { conv ->
-                val convRaw = PhoneAddress.list(conv.addressesCsv).firstOrNull()?.raw
-                convRaw != null && ident.matches(convRaw, addr.raw)
-            }
-        // Group threads: the sender is one participant among several. Any group
-        // containing them is a candidate; the quoted text disambiguates between
-        // groups sharing that sender. Most recently active first.
-        val groups = conversationDao.snapshotGroupConversations()
-            .filter { conv ->
-                PhoneAddress.list(conv.addressesCsv).any { member ->
-                    ident.matches(member.raw, addr.raw)
+        val candidates = if (onlyConversationId != null) {
+            // Scoped fold (see [onlyConversationId]): the known
+            // conversation is the ONLY candidate — never the
+            // reactor's 1:1 thread, never another group.
+            listOfNotNull(conversationDao.findById(onlyConversationId))
+        } else {
+            val oneToOne = conversationDao.findByAddressesCsv(csv)
+                ?: conversationDao.snapshotOneToOneConversations().firstOrNull { conv ->
+                    val convRaw = PhoneAddress.list(conv.addressesCsv).firstOrNull()?.raw
+                    convRaw != null && ident.matches(convRaw, addr.raw)
                 }
-            }
-            .sortedByDescending { it.lastMessageAt }
-        val candidates = listOfNotNull(oneToOne) + groups
+            // Group threads: the sender is one participant among several. Any group
+            // containing them is a candidate; the quoted text disambiguates between
+            // groups sharing that sender. Most recently active first.
+            val groups = conversationDao.snapshotGroupConversations()
+                .filter { conv ->
+                    PhoneAddress.list(conv.addressesCsv).any { member ->
+                        ident.matches(member.raw, addr.raw)
+                    }
+                }
+                .sortedByDescending { it.lastMessageAt }
+            listOfNotNull(oneToOne) + groups
+        }
         if (candidates.isEmpty()) return@withContext null
         val maxDateMs = reactionDateMs?.let { it + REACTION_DATE_TOLERANCE_MS }
         for (conv in candidates) {

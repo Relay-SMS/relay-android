@@ -76,6 +76,29 @@ internal fun DirectExtrasManager.onMediaPacket(canonical: String, bytes: ByteArr
                 }
                 peerCancelledTransfers += transferId
             }
+            // A chunked transfer (group media is chunked MMS
+            // to every member; direct streaming is 1:1 only)
+            // has no media gate polling the set above — its
+            // dispatch loop stops only on the cancel
+            // tombstone. Route the cancel through the same
+            // validated stop as the SMS chunk-cancel, or a
+            // receiver with an open channel cancels here, the
+            // SMS cancel is skipped as redundant, and the
+            // sender keeps dispatching every remaining chunk
+            // (Kristin, 2027-01-01 group video: every
+            // receiver cancelled, sender never stopped).
+            chunkResender?.let { resender ->
+                appScope.launch {
+                    runCatching {
+                        resender.get().onDirectTransferCancel(
+                            canonical,
+                            transferId,
+                        )
+                    }.onFailure {
+                        recorder.record("direct-chunk-cancel", it)
+                    }
+                }
+            }
             noteEvent(canonical, "Peer cancelled media transfer directly")
             return
         }

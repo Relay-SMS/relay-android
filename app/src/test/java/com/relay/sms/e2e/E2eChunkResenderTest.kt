@@ -9,6 +9,7 @@ package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
 import com.relay.sms.data.stickers.mediaChunkFileName
 import com.relay.sms.domain.model.PhoneAddress
@@ -55,6 +56,8 @@ class E2eChunkResenderTest {
         val sendManager = mockk<E2eSendManager>()
         val mediaKeys = E2eMediaKeyStore(FakeE2eMediaKeyDao())
         val store = E2eChunkRetainedStore(File(tempDir, "chunked_retained"))
+        val cancelStore = HdTransferCancelStore(File(tempDir, "cancelled.txt"))
+        val attachmentDao = mockk<AttachmentDao>()
         val resender = E2eChunkResender(
             cacheDir = File(tempDir, "cache"),
             retainedStore = store,
@@ -62,6 +65,8 @@ class E2eChunkResenderTest {
             repo = repo,
             mediaKeys = mediaKeys,
             sendManager = sendManager,
+            cancelStore = cancelStore,
+            attachmentDao = attachmentDao,
         )
         val sentNames = mutableListOf<String>()
         val sentRecipients = mutableListOf<List<PhoneAddress>>()
@@ -92,6 +97,8 @@ class E2eChunkResenderTest {
                 Outcome.Success(SendReport(listOf(1L), emptyList(), emptyList()))
             }
             coEvery { repo.findOneToOneConversationId(any()) } returns 42L
+            coEvery { repo.deleteMessage(any(), any()) } returns listOf(7L)
+            coEvery { attachmentDao.findChunkTransferRows(any()) } returns emptyList()
             coEvery {
                 sendManager.sendMediaKey(any(), any<ByteArray>(), any(), any())
             } returns Outcome.Success(Unit)
@@ -268,5 +275,84 @@ class E2eChunkResenderTest {
             harness.sendManager.sendMediaKey(any(), any<ByteArray>(), any(), any())
         }
         assertThat(harness.sentNames).isEmpty()
+    }
+
+    /** Outgoing chunk rows for indices [indices] of the harness transfer. */
+    private fun Harness.stubOutgoingRows(indices: List<Int>) {
+        coEvery { attachmentDao.findChunkTransferRows(TID) } returns
+            indices.map { index ->
+                AttachmentDao.ChunkTransferRow(
+                    messageId = 6L + index,
+                    conversationId = 42L,
+                    address = BOB,
+                    direction = 1,
+                    fileName = mediaChunkFileName(TID, index, 3, "mp4"),
+                )
+            }
+    }
+
+    // Kristin, 2027-01-01: group video (chunked MMS to every
+    // member), each receiver cancelled on its open direct
+    // channel and the sender kept dispatching — the direct
+    // cancel only fed a set the 1:1 media gate polls, and
+    // the SMS chunk-cancel was skipped as redundant. The
+    // direct cancel must land the same tombstone + retained
+    // drop as the SMS cancel so the dispatch loop stops.
+    @Test
+    fun `direct cancel from a group member stops the chunked transfer`() = runTest {
+        val harness = Harness(addresses = listOf(BOB, CAROL))
+        harness.stubOutgoingRows(listOf(1))
+
+        harness.resender.onDirectTransferCancel(CAROL, TID, NOW)
+
+        assertThat(harness.cancelStore.isCancelled(TID)).isTrue()
+        assertThat(harness.store.getMeta(TID, NOW)).isNull()
+        coVerify(exactly = 1) { harness.repo.deleteMessage(7L, setOf(TID)) }
+        // And no later missing-chunk request revives it.
+        harness.resender.onChunkRequest(
+            BOB,
+            harness.request(missing = listOf(2, 3)),
+            SUB_ID,
+            NOW,
+        )
+        assertThat(harness.sentNames).isEmpty()
+    }
+
+    @Test
+    fun `direct cancel from a non-participant is ignored`() = runTest {
+        val harness = Harness(addresses = listOf(BOB))
+
+        harness.resender.onDirectTransferCancel(CAROL, TID, NOW)
+
+        assertThat(harness.cancelStore.isCancelled(TID)).isFalse()
+        assertThat(harness.store.getMeta(TID, NOW)).isNotNull()
+        coVerify(exactly = 0) { harness.repo.deleteMessage(any(), any()) }
+    }
+
+    @Test
+    fun `direct cancel for an unknown transfer is a no-op`() = runTest {
+        val harness = Harness()
+        val unknown = "fedcba9876543210fedcba9876543210"
+
+        harness.resender.onDirectTransferCancel(BOB, unknown, NOW)
+
+        assertThat(harness.cancelStore.isCancelled(unknown)).isFalse()
+        assertThat(harness.store.getMeta(TID, NOW)).isNotNull()
+    }
+
+    // Every chunk already dispatched (receivers still
+    // receiving): the sender's rows stay, but the tombstone
+    // still lands so a missing-chunk request from another
+    // member cannot re-send refused chunks.
+    @Test
+    fun `direct cancel after full dispatch tombstones without deleting rows`() = runTest {
+        val harness = Harness(addresses = listOf(BOB, CAROL))
+        harness.stubOutgoingRows(listOf(1, 2, 3))
+
+        harness.resender.onDirectTransferCancel(BOB, TID, NOW)
+
+        assertThat(harness.cancelStore.isCancelled(TID)).isTrue()
+        assertThat(harness.store.getMeta(TID, NOW)).isNull()
+        coVerify(exactly = 0) { harness.repo.deleteMessage(any(), any()) }
     }
 }

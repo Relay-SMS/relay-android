@@ -383,11 +383,22 @@ class E2eChunkResender internal constructor(
             if (!incomingFromPeer && !outgoingToPeer) {
                 return@runCatching
             }
-            // Complete = every index present: not cancellable.
+            // Complete = every index present. An incoming
+            // transfer that finished is not cancellable (cancel
+            // is not delete-for-everyone). An outgoing one whose
+            // chunks all dispatched keeps its rows too, but the
+            // tombstone and retained drop still land: without
+            // them a later missing-chunk request (another group
+            // member still receiving) would re-send chunks the
+            // cancelling peer already refused.
             val present = rows.mapNotNull { row ->
                 parseChunkTransfer(row.fileName)?.index
             }.distinct()
             if (rows.isNotEmpty() && present.size >= cancel.total) {
+                if (outgoingToPeer) {
+                    cancelStore?.cancel(cancel.tid, now)
+                    retainedStore.delete(cancel.tid)
+                }
                 return@runCatching
             }
             cancelStore?.cancel(cancel.tid, now)
@@ -401,6 +412,86 @@ class E2eChunkResender internal constructor(
                 erased.map { it to leader.conversationId },
             )
         }.onFailure { Timber.w(it, "E2E: chunk cancel failed") }
+    }
+
+    /**
+     * The peer cancelled [transferId] over an established
+     * direct channel (Kristin, 2026-12-31 zero-SMS cancel;
+     * group fix 2027-01-01). The direct packet carries only
+     * the transfer id, so kind/ext/total come from local
+     * state — the retained metadata on the sending side, or
+     * a chunk row's wire name on the receiving side — and
+     * the cancel then runs the exact [onChunkCancel]
+     * validation and stop as the SMS chunk-cancel.
+     *
+     * This is the group-media path: a group video is chunked
+     * MMS to every member (direct streaming is 1:1 only), so
+     * no direct-media gate ever polls the peer-cancelled set
+     * for it — before this, a receiver whose direct channel
+     * to the sender was open cancelled on that channel, the
+     * SMS chunk-cancel was skipped as redundant, and the
+     * sender's dispatch loop (which checks only the
+     * tombstone) kept sending every remaining chunk even
+     * after every receiver had cancelled.
+     *
+     * No retained entry and no chunk rows means a pure
+     * direct stream: nothing to do here, the media gate
+     * polls the peer-cancelled set and stops itself.
+     * Never throws.
+     */
+    suspend fun onDirectTransferCancel(
+        address: String,
+        transferId: String,
+        now: Long = System.currentTimeMillis(),
+    ) {
+        runCatching {
+            val tid = transferId.lowercase()
+            val retained = retainedStore.getMeta(tid, now)
+            val cancel = if (retained != null) {
+                E2eChunkCancelMessage.Cancel(
+                    tid = tid,
+                    kind = if (retained.kind == E2eChunkRequest.KIND_MEDIA) {
+                        E2eChunkRequestMessage.KIND_MEDIA
+                    } else {
+                        E2eChunkRequestMessage.KIND_STICKER
+                    },
+                    ext = if (retained.kind == E2eChunkRequest.KIND_PACK) {
+                        "zip"
+                    } else {
+                        retained.extension
+                    },
+                    total = retained.total,
+                )
+            } else {
+                val ref = attachmentDao?.findChunkTransferRows(tid)
+                    .orEmpty()
+                    .firstNotNullOfOrNull { parseChunkTransfer(it.fileName) }
+                    ?: return@runCatching
+                when {
+                    ref.kindKey == "pack" -> E2eChunkCancelMessage.Cancel(
+                        tid,
+                        E2eChunkRequestMessage.KIND_STICKER,
+                        "zip",
+                        ref.total,
+                    )
+                    ref.kindKey.startsWith("m:") -> E2eChunkCancelMessage.Cancel(
+                        tid,
+                        E2eChunkRequestMessage.KIND_MEDIA,
+                        ref.kindKey.removePrefix("m:"),
+                        ref.total,
+                    )
+                    ref.kindKey.startsWith("s:") -> E2eChunkCancelMessage.Cancel(
+                        tid,
+                        E2eChunkRequestMessage.KIND_STICKER,
+                        ref.kindKey.removePrefix("s:"),
+                        ref.total,
+                    )
+                    else -> return@runCatching
+                }
+            }
+            if (!E2eChunkCancelMessage.isValid(cancel)) return@runCatching
+            onChunkCancel(address, cancel, now)
+        }.onFailure { Timber.w(it, "E2E: direct chunk cancel failed") }
     }
 
     /** Wire kind/ext of [cancel] against a chunk row's kind key. */

@@ -1885,10 +1885,23 @@ class E2eReceiveManager @Inject constructor(
      * its target like a plain tapback; when no target matches, store the
      * decrypted body verbatim (the plain path's fall-through) so nothing
      * is silently lost. Round 49 — [group] is the decrypted group
-     * message for a GROUP_REACTION: the fold already searches group
-     * conversations, the fall-through inserts into the GROUP
-     * conversation (never the 1:1), and a folded group reaction
-     * records the group activation instead of the 1:1 one.
+     * message for a GROUP_REACTION: the fall-through inserts into
+     * the GROUP conversation (never the 1:1), and a folded group
+     * reaction records the group activation instead of the 1:1 one.
+     *
+     * Relay direct groups (2027-01-01) — the fold itself is now
+     * SCOPED to the decrypted group conversation
+     * ([ConversationMirror.applyIncomingReaction]'s
+     * `onlyConversationId`). Unscoped, it searched the reactor's
+     * 1:1 thread first: on phones where that thread held the same
+     * quoted text (or any message, for a no-preview reaction) the
+     * badge landed there — notification posted, group thread
+     * showing no reaction — while other phones folded onto the
+     * group target. The fragment-set dedupe then dropped the SMS
+     * copy, so nothing ever corrected the misfold. A group whose
+     * conversation cannot resolve does not fold at all (never the
+     * 1:1); the fall-through below drops it with the group text
+     * path's same resolution.
      */
     private suspend fun handleDecryptedReaction(
         address: String,
@@ -1902,20 +1915,32 @@ class E2eReceiveManager @Inject constructor(
         direct: Boolean = false,
     ): Boolean {
         val decoded = IncomingReactionDecoder.decode(plaintext)
+        // The decrypted group names its conversation: resolve it
+        // once and scope the fold to it (see the header note). A
+        // group reaction whose conversation does not resolve must
+        // not fall back to the unscoped 1:1-first search.
+        val groupConversationId = group?.let {
+            groupSessions.conversationIdForGroup(it.groupId, it.members)
+        }
         val applied = decoded?.let {
-            runCatching {
-                mirror.applyIncomingReaction(
-                    address = address,
-                    emoji = it.emoji,
-                    bodyPrefix = it.previewPrefix,
-                    kind = it.kind,
-                    wasTruncated = it.wasTruncated,
-                    isRemoval = it.isRemoval,
-                    targetsImage = it.targetsImage,
-                    targetMedia = it.targetMedia,
-                    reactionDateMs = dateMs,
-                )
-            }.getOrNull()
+            if (group != null && groupConversationId == null) {
+                null
+            } else {
+                runCatching {
+                    mirror.applyIncomingReaction(
+                        address = address,
+                        emoji = it.emoji,
+                        bodyPrefix = it.previewPrefix,
+                        kind = it.kind,
+                        wasTruncated = it.wasTruncated,
+                        isRemoval = it.isRemoval,
+                        targetsImage = it.targetsImage,
+                        targetMedia = it.targetMedia,
+                        reactionDateMs = dateMs,
+                        onlyConversationId = groupConversationId,
+                    )
+                }.getOrNull()
+            }
         }
         if (decoded == null || applied == null) {
             // Direct: no fold, no ack — the sender's one SMS
