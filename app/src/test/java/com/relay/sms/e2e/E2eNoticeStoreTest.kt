@@ -443,13 +443,21 @@ class E2eNoticeStoreTest {
         val kind = E2eNoticeKind.DIRECT_PEER_OFFLINE
 
         assertThat(store.recordDirectFailure(conversationId, kind, now)).isTrue()
+        // Inside one attempt's window: deduped.
         assertThat(
-            store.recordDirectFailure(conversationId, kind, now + hour),
+            store.recordDirectFailure(
+                conversationId,
+                kind,
+                now + E2eNoticeStore.DIRECT_THREAD_FAILED_DEDUPE_MS - 1,
+            ),
         ).isFalse()
         assertThat(dao.notices).hasSize(1)
         assertThat(dao.notices.single().kind).isEqualTo(kind)
 
-        val later = now + E2eNoticeStore.DIRECT_CONNECT_FAILED_DEDUPE_MS
+        // A later exhausted attempt (a cooldown apart, well
+        // inside the old 6-hour window) pills again: Kristin
+        // 2027-01-01, morning pill vs the 12:53 attempt.
+        val later = now + hour
         assertThat(
             store.recordDirectFailure(conversationId, kind, later),
         ).isTrue()
@@ -479,12 +487,13 @@ class E2eNoticeStoreTest {
                 now + hour,
             ),
         ).isTrue()
-        // The new kind then dedupes against itself.
+        // The new kind then dedupes against itself inside
+        // the thread window.
         assertThat(
             store.recordDirectFailure(
                 conversationId,
                 E2eNoticeKind.DIRECT_PEER_OFFLINE,
-                now + 2 * hour,
+                now + hour + 60_000L,
             ),
         ).isFalse()
         assertThat(dao.notices.map { it.kind }).containsExactly(

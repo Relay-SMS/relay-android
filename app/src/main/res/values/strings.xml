@@ -144,6 +144,7 @@
     <!-- Details side panel -->
     <string name="details_panel_title">Details</string>
     <string name="details_schedule">Schedule</string>
+    <string name="details_search_chat">Search chat</string>
     <string name="details_disappearing_messages">Disappearing messages</string>
     <string name="details_disappearing_off">Off</string>
     <string name="details_disappearing_30_seconds">30 seconds</string>
@@ -1429,6 +1430,10 @@
     <string name="mms_failure_notification_body_too_large">Message from %1$s was too large to download (%2$d KB).</string>
     <string name="mms_failure_notification_body_download_failed">Failed to download MMS from %1$s. Check signal coverage and retry.</string>
     <string name="mms_failure_notification_body_unknown_sender">an unknown contact</string>
+    <string name="mms_failure_notification_body_expired">The MMS from %1$s is no longer available from your carrier.</string>
+    <string name="mms_retry_download">Retry download</string>
+    <string name="mms_download_in_progress">Downloading…</string>
+    <string name="mms_no_longer_available">No longer available from your carrier</string>
 
     <!-- v1.14.8 R3 — confirmation before retrying a watchdog-timed-out message (potential duplicate). -->
     <string name="thread_retry_watchdog_title">Resend this message?</string>

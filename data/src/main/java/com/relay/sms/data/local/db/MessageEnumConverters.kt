@@ -11,6 +11,7 @@ package com.relay.sms.data.local.db
 import androidx.room.TypeConverter
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.local.db.entity.E2ePeerState
+import com.relay.sms.data.local.db.entity.PendingMmsDownloadState
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.domain.model.MessageStatus
@@ -92,4 +93,15 @@ class MessageEnumConverters {
 
     @TypeConverter
     fun e2eNoticeKindToRaw(kind: E2eNoticeKind): String = kind.name
+
+    // Schema v61 — the pending MMS download state, stored BY NAME. An
+    // unknown name reads as FAILED: the row then offers a manual retry
+    // until its expiry instead of crashing the read.
+    @TypeConverter
+    fun pendingMmsDownloadStateFromRaw(rawValue: String?): PendingMmsDownloadState =
+        rawValue?.let { runCatching { PendingMmsDownloadState.valueOf(it) }.getOrNull() }
+            ?: PendingMmsDownloadState.FAILED
+
+    @TypeConverter
+    fun pendingMmsDownloadStateToRaw(state: PendingMmsDownloadState): String = state.name
 }

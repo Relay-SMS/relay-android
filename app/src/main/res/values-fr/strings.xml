@@ -142,6 +142,7 @@
     <!-- Details side panel -->
     <string name="details_panel_title">Détails</string>
     <string name="details_schedule">Programmer</string>
+    <string name="details_search_chat">Rechercher dans la discussion</string>
     <string name="details_disappearing_messages">Messages éphémères</string>
     <string name="details_disappearing_off">Désactivé</string>
     <string name="details_disappearing_30_seconds">30 secondes</string>
@@ -1556,6 +1557,10 @@
     <string name="mms_failure_notification_body_too_large">Le MMS de %1$s était trop volumineux pour être téléchargé (%2$d Ko).</string>
     <string name="mms_failure_notification_body_download_failed">Échec du téléchargement du MMS de %1$s. Vérifiez la couverture réseau et réessayez.</string>
     <string name="mms_failure_notification_body_unknown_sender">un contact inconnu</string>
+    <string name="mms_failure_notification_body_expired">Le MMS de %1$s n\'est plus disponible chez votre opérateur.</string>
+    <string name="mms_retry_download">Réessayer le téléchargement</string>
+    <string name="mms_download_in_progress">Téléchargement…</string>
+    <string name="mms_no_longer_available">N\'est plus disponible chez votre opérateur</string>
 
     <!-- v1.14.8 R3 — confirmation avant retry d\'un message en timeout watchdog (risque doublon). -->
     <string name="thread_retry_watchdog_title">Renvoyer ce message ?</string>

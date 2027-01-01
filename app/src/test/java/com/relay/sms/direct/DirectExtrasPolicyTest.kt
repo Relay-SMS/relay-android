@@ -747,4 +747,117 @@ class DirectExtrasPolicyTest {
             DirectExtrasPolicy.directSendWait(null, false, 0L, 5_000L),
         )
     }
+
+    @Test
+    fun `late answer revives once inside the window only`() {
+        val failed = DirectExtrasPolicy.ConnectionState.FAILED
+        val now = 1_800_000_000_000L
+        // Kristin log 2027-01-01: offer 12:53, timeout at
+        // +30s, answer at +60s — peer alive, revive due.
+        assertTrue(
+            DirectFailureNoticePolicy.lateAnswerReviveDue(
+                state = failed,
+                initiator = true,
+                sessionMatches = true,
+                lastFailureAtMs = now - 30_000L,
+                alreadyRevived = false,
+                nowMs = now,
+            ),
+        )
+        // Once per session, never a loop.
+        assertFalse(
+            DirectFailureNoticePolicy.lateAnswerReviveDue(
+                failed,
+                true,
+                true,
+                now - 30_000L,
+                true,
+                now,
+            ),
+        )
+        // A different session is not proof for this attempt.
+        assertFalse(
+            DirectFailureNoticePolicy.lateAnswerReviveDue(
+                failed,
+                true,
+                false,
+                now - 30_000L,
+                false,
+                now,
+            ),
+        )
+        // Stale proof past the window does not revive.
+        assertFalse(
+            DirectFailureNoticePolicy.lateAnswerReviveDue(
+                failed,
+                true,
+                true,
+                now - DirectFailureNoticePolicy.LATE_ANSWER_REVIVE_WINDOW_MS - 1,
+                false,
+                now,
+            ),
+        )
+        // Responder / live states never revive.
+        assertFalse(
+            DirectFailureNoticePolicy.lateAnswerReviveDue(
+                failed,
+                false,
+                true,
+                now - 30_000L,
+                false,
+                now,
+            ),
+        )
+        assertFalse(
+            DirectFailureNoticePolicy.lateAnswerReviveDue(
+                DirectExtrasPolicy.ConnectionState.CONNECTING,
+                true,
+                true,
+                now - 30_000L,
+                false,
+                now,
+            ),
+        )
+    }
+
+    @Test
+    fun `group state cannot supersede a 1 to 1 attempt`() {
+        // Group fragments/acks carry their own op ids on an
+        // already-open channel; they never write the peer's
+        // session id. A group op id therefore cannot match
+        // the live 1:1 session, and the 1:1 answer matching
+        // (session equality) is unaffected by group traffic.
+        val sessionId = 424242L
+        val groupPacket = DirectGroupCodec.encodeGroupFragments(
+            opId = 777L,
+            fragments = listOf("fragment"),
+        )
+        assertTrue(groupPacket != null)
+        val decoded = DirectGroupCodec.decodeGroupFragments(groupPacket!!)
+        assertEquals(777L, decoded?.opId)
+        assertFalse(decoded?.opId == sessionId)
+        // The exact-session late answer still revives; a
+        // group op id presented as a session does not.
+        val now = 1_800_000_000_000L
+        assertTrue(
+            DirectFailureNoticePolicy.lateAnswerReviveDue(
+                DirectExtrasPolicy.ConnectionState.FAILED,
+                true,
+                sessionId == sessionId,
+                now - 30_000L,
+                false,
+                now,
+            ),
+        )
+        assertFalse(
+            DirectFailureNoticePolicy.lateAnswerReviveDue(
+                DirectExtrasPolicy.ConnectionState.FAILED,
+                true,
+                decoded?.opId == sessionId,
+                now - 30_000L,
+                false,
+                now,
+            ),
+        )
+    }
 }

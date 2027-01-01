@@ -144,6 +144,7 @@
     <!-- Details side panel -->
     <string name="details_panel_title">Dettagli</string>
     <string name="details_schedule">Programma</string>
+    <string name="details_search_chat">Cerca nella chat</string>
     <string name="details_disappearing_messages">Messaggi a scomparsa</string>
     <string name="details_disappearing_off">Disattivato</string>
     <string name="details_disappearing_30_seconds">30 secondi</string>
@@ -1571,6 +1572,10 @@
     <string name="mms_failure_notification_body_too_large">Il messaggio di %1$s era troppo grande da scaricare (%2$d KB).</string>
     <string name="mms_failure_notification_body_download_failed">Impossibile scaricare l\'MMS da %1$s. Controlli la copertura e riprovi.</string>
     <string name="mms_failure_notification_body_unknown_sender">un contatto sconosciuto</string>
+    <string name="mms_failure_notification_body_expired">L\'MMS da %1$s non è più disponibile presso il suo operatore.</string>
+    <string name="mms_retry_download">Riprova il download</string>
+    <string name="mms_download_in_progress">Download in corso…</string>
+    <string name="mms_no_longer_available">Non più disponibile presso il suo operatore</string>
 
     <!-- v1.14.8 R3 — confirmation before retrying a watchdog-timed-out message (potential duplicate). -->
     <string name="thread_retry_watchdog_title">Rinviare questo messaggio?</string>

@@ -34,6 +34,7 @@ import com.relay.sms.data.local.db.dao.NoteAttachmentDao
 import com.relay.sms.data.local.db.dao.NoteDao
 import com.relay.sms.data.local.db.dao.NoteMessageDao
 import com.relay.sms.data.local.db.dao.NotePinDao
+import com.relay.sms.data.local.db.dao.PendingMmsDownloadDao
 import com.relay.sms.data.local.db.dao.QuickReplyDao
 import com.relay.sms.data.local.db.dao.RelayAnnouncementDao
 import com.relay.sms.data.local.db.dao.ScheduledMessageDao
@@ -63,6 +64,7 @@ import com.relay.sms.data.local.db.entity.MessageFts
 import com.relay.sms.data.local.db.entity.NoteAttachmentEntity
 import com.relay.sms.data.local.db.entity.NoteEntity
 import com.relay.sms.data.local.db.entity.NoteMessageEntity
+import com.relay.sms.data.local.db.entity.PendingMmsDownloadEntity
 import com.relay.sms.data.local.db.entity.QuickReplyEntity
 import com.relay.sms.data.local.db.entity.RelayAnnouncementEntity
 import com.relay.sms.data.local.db.entity.RelayAnnouncementStateEntity
@@ -108,6 +110,7 @@ import com.relay.sms.data.local.db.entity.SyncedContactEntity
         RelayAnnouncementEntity::class,
         RelayAnnouncementTombstoneEntity::class,
         RelayAnnouncementStateEntity::class,
+        PendingMmsDownloadEntity::class,
     ],
 )
 // v1.16.0 — TypeConverters pour les 3 enums MessageStatus/Type/Direction ↔ Int.
@@ -142,6 +145,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun customFilterRuleDao(): CustomFilterRuleDao
     abstract fun stickerPackDao(): StickerPackDao
     abstract fun relayAnnouncementDao(): RelayAnnouncementDao
+    abstract fun pendingMmsDownloadDao(): PendingMmsDownloadDao
 
     companion object {
         const val DATABASE_NAME = "relay.db"
@@ -441,6 +445,11 @@ abstract class AppDatabase : RoomDatabase() {
         // DEFAULT 0, the flags3 bit 3 pair). Strictly additive:
         // existing rows project 0 / 0 = peer not declared,
         // declaration carrying flags3 bit 3 not sent yet.
-        const val SCHEMA_VERSION = 60
+        // v61 (MMS download retry): one table neuve —
+        //   `pending_mms_downloads` (an incoming MMS persisted before
+        //   its first download attempt, so a failed download can be
+        //   retried automatically and by hand until the carrier
+        //   expiry). Strictly additive: the table is born empty.
+        const val SCHEMA_VERSION = 61
     }
 }

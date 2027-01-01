@@ -35,18 +35,29 @@ class MmsDownloader @Inject constructor(
         transactionId: String?,
         senderAddress: String?,
         subId: Int? = null,
+        // Schema v61 — the persisted pending-download row this attempt
+        // belongs to, threaded to the result receiver so a failure can
+        // mark and retry that exact row. Null for a download with no
+        // persisted row (the pre-v61 behaviour).
+        pendingId: Long? = null,
     ): Outcome<Unit> {
-        if (contentLocation.isBlank()) return Outcome.Failure(AppError.Validation("empty contentLocation"))
+        val scheme = contentLocation.substringBefore("://", missingDelimiterValue = "").lowercase()
+        if (contentLocation.isBlank() || (scheme != "http" && scheme != "https")) {
+            if (contentLocation.isNotBlank()) {
+                Timber.w("Rejected MMS contentLocation with non-HTTP scheme: %s", scheme)
+            }
+            val why = if (contentLocation.isBlank()) {
+                "empty contentLocation"
+            } else {
+                "contentLocation scheme not allowed: $scheme"
+            }
+            return Outcome.Failure(AppError.Validation(why))
+        }
         // v1.3.10 (SEC-05) — defense in depth: reject any contentLocation whose scheme is
         // not `http(s)://`. The WAP push receiver is OS-protected (BROADCAST_WAP_PUSH), and
         // every production AOSP telephony stack rejects non-HTTP schemes downstream, but
         // some legacy OEM stacks were observed honouring `file://` / `content://` URIs —
         // we'd rather fail the download loudly than let `SmsManager` chase an arbitrary URI.
-        val scheme = contentLocation.substringBefore("://", missingDelimiterValue = "").lowercase()
-        if (scheme != "http" && scheme != "https") {
-            Timber.w("Rejected MMS contentLocation with non-HTTP scheme: %s", scheme)
-            return Outcome.Failure(AppError.Validation("contentLocation scheme not allowed: $scheme"))
-        }
 
         val dir = File(context.cacheDir, MMS_IN_DIR).apply { mkdirs() }
         // v1.28.9 (F17) — le nom porte la clé de transaction et la SIM : si le traitement échoue et que le
@@ -91,6 +102,7 @@ class MmsDownloader @Inject constructor(
                 // ([MmsDownloadedReceiver]). `null` (mono-SIM ou ROM sans extra) est encodé
                 // comme INVALID_SUBSCRIPTION_ID et retraduit en `null` côté réception.
                 putExtra(EXTRA_SUBSCRIPTION_ID, subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                putExtra(EXTRA_PENDING_ID, pendingId ?: NO_PENDING_ID)
             }
         val reqCode = (pduFile.absolutePath.hashCode() and 0x7FFFFFFF)
         val pi = PendingIntent.getBroadcast(
@@ -128,6 +140,10 @@ class MmsDownloader @Inject constructor(
         const val EXTRA_SENDER: String = "com.relay.sms.extra.SENDER"
         /** v1.22.0 — SIM d'arrivée du MMS, propagée du WAP push jusqu'au write-back Room. */
         const val EXTRA_SUBSCRIPTION_ID: String = "com.relay.sms.extra.SUBSCRIPTION_ID"
+
+        /** Schema v61 — pending-download row id, or [NO_PENDING_ID]. */
+        const val EXTRA_PENDING_ID: String = "com.relay.sms.extra.PENDING_MMS_DOWNLOAD_ID"
+        const val NO_PENDING_ID: Long = -1L
 
         /**
          * Cache subdirectory (relative to [Context.getCacheDir]) where this class drops the

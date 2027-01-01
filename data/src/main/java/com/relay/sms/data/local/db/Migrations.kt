@@ -1841,6 +1841,41 @@ object Migrations {
         }
     }
 
+    /**
+     * v60 -> v61 (MMS download retry) — strictly additive: the new
+     * `pending_mms_downloads` table, born empty. An incoming MMS is
+     * persisted here before its first download attempt so a failed
+     * download can be retried until the carrier expiry instead of
+     * being lost with its WAP-push notification.
+     */
+    val MIGRATION_60_61: Migration = object : Migration(60, 61) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `pending_mms_downloads` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`dedupe_key` TEXT NOT NULL, " +
+                    "`content_location` TEXT NOT NULL, " +
+                    "`transaction_id` TEXT, " +
+                    "`sender` TEXT, " +
+                    "`sub_id` INTEGER, " +
+                    "`expiry_at` INTEGER NOT NULL, " +
+                    "`attempts` INTEGER NOT NULL DEFAULT 0, " +
+                    "`state` TEXT NOT NULL, " +
+                    "`created_at` INTEGER NOT NULL, " +
+                    "`updated_at` INTEGER NOT NULL)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                    "`index_pending_mms_downloads_dedupe_key` " +
+                    "ON `pending_mms_downloads` (`dedupe_key`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_pending_mms_downloads_expiry_at` " +
+                    "ON `pending_mms_downloads` (`expiry_at`)",
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1901,5 +1936,6 @@ object Migrations {
         MIGRATION_57_58,
         MIGRATION_58_59,
         MIGRATION_59_60,
+        MIGRATION_60_61,
     )
 }
