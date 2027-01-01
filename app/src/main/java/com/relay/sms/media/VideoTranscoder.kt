@@ -32,10 +32,13 @@ import java.nio.ByteBuffer
  * dropped (the video still sends). Any failure returns null and
  * the caller reports honestly; the original is never modified.
  *
- * Decode goes to an [ImageReader] (YUV_420_888) and frames are
- * scaled in software into the encoder's flexible-YUV input image.
- * That is slower than a GL pipeline but needs no surface plumbing
- * and works on every device with an H.264 encoder.
+ * Fast path (Kristin, 2026-12-31): decoder -> SurfaceTexture
+ * -> GL quad -> hardware encoder input surface, scaled on the
+ * GPU. The old path packed and scaled every YUV frame in
+ * Kotlin byte loops — seconds for a 16 MB video where a
+ * surface pipeline is near-instant. Any GL/encoder-surface
+ * failure falls back to that CPU path ([ImageReader] YUV into
+ * flexible-YUV), so odd devices keep working, just slower.
  */
 object VideoTranscoder {
 
@@ -83,8 +86,34 @@ object VideoTranscoder {
         shouldCancel: () -> Boolean = { false },
         onProgress: (Float?) -> Unit = {},
     ): File? {
-        val result = runCatching {
-            transcodeOrThrow(source, output, capBytes, onProgress, shouldCancel)
+        var result = runCatching {
+            transcodeOrThrow(
+                source,
+                output,
+                capBytes,
+                onProgress,
+                shouldCancel,
+                useSurface = true,
+            )
+        }
+        if (result.isFailure && !shouldCancel()) {
+            result.exceptionOrNull()?.let {
+                timber.log.Timber.w(
+                    it,
+                    "surface transcode failed, CPU fallback",
+                )
+            }
+            runCatching { output.delete() }
+            result = runCatching {
+                transcodeOrThrow(
+                    source,
+                    output,
+                    capBytes,
+                    onProgress,
+                    shouldCancel,
+                    useSurface = false,
+                )
+            }
         }
         result.exceptionOrNull()?.let {
             timber.log.Timber.w(it, "video transcode failed")
@@ -103,6 +132,7 @@ object VideoTranscoder {
         capBytes: Long,
         onProgress: (Float?) -> Unit,
         shouldCancel: () -> Boolean,
+        useSurface: Boolean,
     ): File {
         check(!shouldCancel()) { "video compression cancelled" }
         val extractor = MediaExtractor()
@@ -110,6 +140,8 @@ object VideoTranscoder {
         var encoder: MediaCodec? = null
         var muxer: MediaMuxer? = null
         var reader: ImageReader? = null
+        var scaler: GlFrameScaler? = null
+        var encoderSurface: android.view.Surface? = null
         try {
             extractor.setDataSource(source.absolutePath)
             val videoTrack = selectTrack(extractor, "video/")
@@ -154,20 +186,36 @@ object VideoTranscoder {
                 minBitrate = if (smallCap) 40_000 else 150_000,
             )
 
-            reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 2)
-            decoder = MediaCodec.createDecoderByType(
-                format.getString(MediaFormat.KEY_MIME) ?: error("no mime"),
-            ).apply {
-                configure(format, reader.surface, null, 0)
-                start()
-            }
-            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+            encoder = createAvcEncoder().apply {
                 configure(
-                    encoderFormat(outWidth, outHeight, bitrate),
+                    encoderFormat(outWidth, outHeight, bitrate, useSurface),
                     null,
                     null,
                     MediaCodec.CONFIGURE_FLAG_ENCODE,
                 )
+            }
+            val decoderSurface = if (useSurface) {
+                encoderSurface = encoder.createInputSurface()
+                scaler = GlFrameScaler(
+                    encoderSurface!!,
+                    outWidth,
+                    outHeight,
+                )
+                scaler!!.decoderSurface
+            } else {
+                reader = ImageReader.newInstance(
+                    width,
+                    height,
+                    ImageFormat.YUV_420_888,
+                    2,
+                )
+                reader!!.surface
+            }
+            encoder.start()
+            decoder = MediaCodec.createDecoderByType(
+                format.getString(MediaFormat.KEY_MIME) ?: error("no mime"),
+            ).apply {
+                configure(format, decoderSurface, null, 0)
                 start()
             }
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -182,6 +230,7 @@ object VideoTranscoder {
                 decoder = decoder,
                 encoder = encoder,
                 reader = reader,
+                scaler = scaler,
                 muxer = muxer,
                 outWidth = outWidth,
                 outHeight = outHeight,
@@ -205,20 +254,72 @@ object VideoTranscoder {
             runCatching { decoder?.release() }
             runCatching { muxer?.release() }
             runCatching { reader?.close() }
+            runCatching { scaler?.release() }
+            runCatching { encoderSurface?.release() }
             extractor.release()
         }
     }
 
-    private fun encoderFormat(width: Int, height: Int, bitrate: Int): MediaFormat =
-        MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+    private fun encoderFormat(
+        width: Int,
+        height: Int,
+        bitrate: Int,
+        useSurface: Boolean,
+    ): MediaFormat =
+        MediaFormat.createVideoFormat(
+            MediaFormat.MIMETYPE_VIDEO_AVC,
+            width,
+            height,
+        ).apply {
             setInteger(
                 MediaFormat.KEY_COLOR_FORMAT,
-                android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
+                if (useSurface) {
+                    android.media.MediaCodecInfo.CodecCapabilities
+                        .COLOR_FormatSurface
+                } else {
+                    android.media.MediaCodecInfo.CodecCapabilities
+                        .COLOR_FormatYUV420Flexible
+                },
             )
             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, 30)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            if (useSurface) {
+                // Fastest sane hardware path (Kristin,
+                // 2026-12-31): lowest encoder complexity and
+                // realtime priority. Quality tradeoff at the
+                // same bitrate is small next to the CPU-scale
+                // seconds this replaces; flagged for her
+                // device comparison.
+                setInteger(MediaFormat.KEY_COMPLEXITY, 0)
+                setInteger(MediaFormat.KEY_PRIORITY, 0)
+            }
         }
+
+    /** Hardware AVC encoder when the device offers one. */
+    private fun createAvcEncoder(): MediaCodec {
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val hardware = runCatching {
+                android.media.MediaCodecList(
+                    android.media.MediaCodecList.REGULAR_CODECS,
+                ).codecInfos.firstOrNull { info ->
+                    info.isEncoder && info.isHardwareAccelerated &&
+                        info.supportedTypes.any {
+                            it.equals(
+                                MediaFormat.MIMETYPE_VIDEO_AVC,
+                                ignoreCase = true,
+                            )
+                        }
+                }
+            }.getOrNull()
+            if (hardware != null) {
+                return MediaCodec.createByCodecName(hardware.name)
+            }
+        }
+        return MediaCodec.createEncoderByType(
+            MediaFormat.MIMETYPE_VIDEO_AVC,
+        )
+    }
 
     private class AudioInfo(val track: Int, val format: MediaFormat, val bitrate: Int)
 
@@ -292,7 +393,8 @@ object VideoTranscoder {
         private val extractor: MediaExtractor,
         private val decoder: MediaCodec,
         private val encoder: MediaCodec,
-        private val reader: ImageReader,
+        private val reader: ImageReader?,
+        private val scaler: GlFrameScaler? = null,
         private val muxer: MediaMuxer,
         private val outWidth: Int,
         private val outHeight: Int,
@@ -363,20 +465,40 @@ object VideoTranscoder {
             if (lastQueuedPtsUs != Long.MIN_VALUE &&
                 ptsUs - lastQueuedPtsUs < MIN_FRAME_INTERVAL_US
             ) {
-                reader.acquireLatestImage()?.close()
+                reader?.acquireLatestImage()?.close()
                 return
             }
-            val image = acquireImage() ?: return
-            try {
-                val index = encoder.dequeueInputBuffer(TIMEOUT_US * 10)
-                if (index < 0) return
-                val input = encoder.getInputImage(index) ?: return
-                copyScaled(image, input, outWidth, outHeight)
-                encoder.queueInputBuffer(index, 0, outWidth * outHeight * 3 / 2, ptsUs, 0)
-                lastQueuedPtsUs = ptsUs
-                reportProgress(ptsUs)
-            } finally {
-                image.close()
+            if (scaler != null) {
+                if (scaler.drawFrame(ptsUs)) {
+                    lastQueuedPtsUs = ptsUs
+                    reportProgress(ptsUs)
+                }
+                return
+            }
+            val image = acquireImage()
+            if (image != null) {
+                try {
+                    val index = encoder.dequeueInputBuffer(TIMEOUT_US * 10)
+                    val input = if (index >= 0) {
+                        encoder.getInputImage(index)
+                    } else {
+                        null
+                    }
+                    if (input != null) {
+                        copyScaled(image, input, outWidth, outHeight)
+                        encoder.queueInputBuffer(
+                            index,
+                            0,
+                            outWidth * outHeight * 3 / 2,
+                            ptsUs,
+                            0,
+                        )
+                        lastQueuedPtsUs = ptsUs
+                        reportProgress(ptsUs)
+                    }
+                } finally {
+                    image.close()
+                }
             }
         }
 
@@ -398,13 +520,17 @@ object VideoTranscoder {
 
         private fun acquireImage(): Image? {
             repeat(50) {
-                reader.acquireLatestImage()?.let { return it }
+                reader?.acquireLatestImage()?.let { return it }
                 Thread.sleep(2)
             }
             return null
         }
 
         private fun signalEncoderEnd() {
+            if (scaler != null) {
+                encoder.signalEndOfInputStream()
+                return
+            }
             val index = encoder.dequeueInputBuffer(TIMEOUT_US * 10)
             if (index >= 0) {
                 encoder.queueInputBuffer(

@@ -24,4 +24,8 @@ interface DirectExtrasEntryPoint {
     fun directExtrasManager(): DirectExtrasManager
 
     fun wholeFileDirectSender(): WholeFileDirectSender
+
+    fun directStreamProgressStore(): DirectStreamProgressStore
+
+    fun directMediaReceiver(): DirectMediaReceiver
 }

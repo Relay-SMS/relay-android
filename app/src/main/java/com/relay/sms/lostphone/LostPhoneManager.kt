@@ -281,6 +281,12 @@ class LostPhoneManager @Inject constructor(
                 nowMs = System.currentTimeMillis(),
                 timeLabel = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date()),
                 batteryPercent = runCatching { batteryPercent() }.getOrNull(),
+                // Owner's Appearance Maps setting shapes the
+                // link (Kristin, 2026-12-31); unreadable
+                // settings keep the universal geo: link.
+                mapsProvider = snapshot?.smartActions?.mapsProvider
+                    ?: com.relay.sms.domain.settings.MapsProvider
+                        .SYSTEM_DEFAULT,
             )
             // localMessageId -1: no Room row exists for this reply, and
             // SmsSentReceiver ignores negative ids. Diagnostics counts

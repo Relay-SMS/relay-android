@@ -53,9 +53,11 @@ import com.relay.sms.R
 import com.relay.sms.domain.lostphone.LostPhonePolicy
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.domain.settings.MapsProvider
 import com.relay.sms.lostphone.LostPhoneLocationAccess
 import com.relay.sms.lostphone.LostPhoneManager
 import com.relay.sms.system.settings.ouvrirLaFicheDeLApplication
+import com.relay.sms.ui.components.MapProviderSheet
 import com.relay.sms.ui.components.RelayDestructivePillButton
 import com.relay.sms.ui.components.RelayHint
 import com.relay.sms.ui.components.RelayPrimaryButton
@@ -67,6 +69,7 @@ import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.rememberPermissionLocalisation
+import com.relay.sms.ui.components.shouldShowMapProviderSheet
 import com.relay.sms.ui.screens.license.rememberIsPro
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,11 +90,32 @@ data class LostPhoneUiState(
     val lastSender: String? = null,
     val lastAttemptAtMs: Long = 0L,
     val lastAttemptOutcome: String? = null,
+    /** Settings flow has emitted (prompt never flashes pre-hydration). */
+    val loaded: Boolean = false,
+    val mapsProvider: MapsProvider = MapsProvider.SYSTEM_DEFAULT,
+    val mapsProviderAsked: Boolean = false,
 )
+
+/**
+ * Lost Phone setup maps prompt gate (Kristin, 2026-12-31):
+ * prompt once at setup entry when no provider was ever
+ * chosen; Free view-only and client mode never prompt
+ * (canEdit false), an already-set-up phone is not "trying
+ * to set up", and dismissal marks asked so it never
+ * re-prompts. Dismiss keeps system default, setup proceeds.
+ */
+internal fun shouldPromptLostPhoneMaps(
+    loaded: Boolean,
+    canEdit: Boolean,
+    phraseSet: Boolean,
+    provider: MapsProvider,
+    mapsProviderAsked: Boolean,
+): Boolean = loaded && canEdit && !phraseSet &&
+    shouldShowMapProviderSheet(provider, mapsProviderAsked)
 
 @HiltViewModel
 class LostPhoneViewModel @Inject constructor(
-    settings: AppSettingsSource,
+    private val settings: AppSettingsSource,
     private val manager: LostPhoneManager,
 ) : ViewModel() {
 
@@ -107,6 +131,9 @@ class LostPhoneViewModel @Inject constructor(
             lastSender = lost.lastSender,
             lastAttemptAtMs = lost.lastAttemptAtMs,
             lastAttemptOutcome = lost.lastAttemptOutcome,
+            loaded = true,
+            mapsProvider = appSettings.smartActions.mapsProvider,
+            mapsProviderAsked = appSettings.smartActions.mapsProviderAsked,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LostPhoneUiState())
 
@@ -135,6 +162,34 @@ class LostPhoneViewModel @Inject constructor(
 
     fun removePhrase() {
         viewModelScope.launch { manager.clearPhrase() }
+    }
+
+    /** Setup maps prompt choice: same Appearance setting + sync marker. */
+    fun setMapsProvider(provider: MapsProvider) {
+        viewModelScope.launch {
+            settings.update {
+                it.copy(
+                    smartActions = it.smartActions.copy(
+                        mapsProvider = provider,
+                        mapsProviderAsked = true,
+                        mapsProviderUpdatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Prompt dismissed: keep system default, never re-prompt. */
+    fun markMapsProviderAsked() {
+        viewModelScope.launch {
+            settings.update {
+                it.copy(
+                    smartActions = it.smartActions.copy(
+                        mapsProviderAsked = true,
+                    ),
+                )
+            }
+        }
     }
 }
 
@@ -191,6 +246,7 @@ fun LostPhoneSetupScreen(
     var phraseConfirm by remember { mutableStateOf("") }
     var phraseError by remember { mutableStateOf<Int?>(null) }
     val canEdit = isPro && !state.isClientMode
+    LostPhoneMapsPrompt(state, canEdit, viewModel)
 
     Scaffold(
         topBar = {
@@ -470,4 +526,35 @@ private fun lostPhoneAttemptOutcomeRes(outcome: String?): Int = when (outcome) {
     "NOT_PRO" -> R.string.lost_phone_attempt_not_pro
     "CLIENT_MODE" -> R.string.lost_phone_attempt_client
     else -> R.string.lost_phone_attempt_disabled
+}
+
+/** Setup-entry maps prompt; dismiss keeps system default. */
+@Composable
+private fun LostPhoneMapsPrompt(
+    state: LostPhoneUiState,
+    canEdit: Boolean,
+    viewModel: LostPhoneViewModel,
+) {
+    var dismissed by remember { mutableStateOf(false) }
+    if (dismissed || !shouldPromptLostPhoneMaps(
+            loaded = state.loaded,
+            canEdit = canEdit,
+            phraseSet = state.phraseSet,
+            provider = state.mapsProvider,
+            mapsProviderAsked = state.mapsProviderAsked,
+        )
+    ) {
+        return
+    }
+    MapProviderSheet(
+        current = state.mapsProvider,
+        onSelect = { provider ->
+            dismissed = true
+            viewModel.setMapsProvider(provider)
+        },
+        onDismiss = {
+            dismissed = true
+            viewModel.markMapsProviderAsked()
+        },
+    )
 }

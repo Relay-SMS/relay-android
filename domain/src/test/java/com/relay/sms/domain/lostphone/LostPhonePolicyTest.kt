@@ -8,6 +8,7 @@
 package com.relay.sms.domain.lostphone
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.domain.settings.MapsProvider
 import org.junit.jupiter.api.Test
 import java.security.SecureRandom
 
@@ -182,7 +183,7 @@ class LostPhonePolicyTest {
         assertThat(text).contains("40.12346,-73.12346")
         assertThat(text).contains("+/-12m")
         assertThat(text).contains("batt 39%")
-        assertThat(text).contains("openstreetmap.org")
+        assertThat(text).contains("geo:40.12346,-73.12346?q=40.12346,-73.12346")
         assertThat(text).doesNotContain("last known")
         assertThat(LostPhoneReply.gsmSegments(text)).isEqualTo(1)
         assertThat(text.all { it.code < 128 }).isTrue()
@@ -214,6 +215,37 @@ class LostPhonePolicyTest {
             "Relay lost phone: location unavailable 11:42 AM batt 39%",
         )
         assertThat(LostPhoneReply.gsmSegments(text)).isEqualTo(1)
+    }
+
+    @Test
+    fun `reply link follows maps provider`() {
+        val now = 1_000_000_000L
+        fun link(provider: MapsProvider) = LostPhoneReply.format(
+            fix = LostPhoneFix(40.123456, -73.123456, 12f, now),
+            nowMs = now,
+            timeLabel = "11:42 AM",
+            batteryPercent = null,
+            mapsProvider = provider,
+        )
+        assertThat(link(MapsProvider.SYSTEM_DEFAULT))
+            .contains("geo:40.12346,-73.12346?q=40.12346,-73.12346")
+        assertThat(link(MapsProvider.GOOGLE_MAPS)).contains(
+            "https://www.google.com/maps/search/?api=1" +
+                "&query=40.12346,-73.12346",
+        )
+        assertThat(link(MapsProvider.APPLE_MAPS)).contains(
+            "https://maps.apple.com/?ll=40.12346,-73.12346" +
+                "&q=40.12346,-73.12346",
+        )
+        assertThat(link(MapsProvider.OPENSTREETMAP)).contains(
+            "https://www.openstreetmap.org/?mlat=40.12346" +
+                "&mlon=-73.12346#map=16/40.12346/-73.12346",
+        )
+        // Coordinates/accuracy/time unchanged across providers.
+        for (provider in MapsProvider.entries) {
+            assertThat(link(provider))
+                .contains("40.12346,-73.12346 +/-12m 11:42 AM")
+        }
     }
 
     @Test

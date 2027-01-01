@@ -1420,6 +1420,7 @@
     <string name="receiving_hd_image">Recibiendo imagen HD…</string>
     <string name="receiving_hd_images">Recibiendo imágenes HD…</string>
     <string name="receiving_hd_video">Recibiendo video HD…</string>
+    <string name="receiving_direct_file">Recibiendo archivo…</string>
     <string name="receiving_sticker">Recibiendo pegatina…</string>
     <string name="sending_hd_image">Enviando imagen HD…</string>
     <string name="sending_hd_video">Enviando video HD…</string>

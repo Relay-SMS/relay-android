@@ -58,6 +58,7 @@ class DirectMediaReceiver @Inject constructor(
     private val receiveManager: E2eReceiveManager,
     private val traitement: TraitementMmsRecu,
     private val providerWriter: DirectMediaProviderWriter,
+    private val streamProgress: DirectStreamProgressStore,
     @ApplicationContext private val context: android.content.Context,
 ) {
 
@@ -99,6 +100,7 @@ class DirectMediaReceiver @Inject constructor(
 
     /** Drops a peer's partials (channel closed / replaced). */
     fun onChannelClosed(address: String) {
+        streamProgress.retireAddress(address)
         synchronized(lock) {
             partials.remove(address)
             streamPartials.remove(address)?.values?.forEach {
@@ -214,11 +216,38 @@ class DirectMediaReceiver @Inject constructor(
     }
 
     fun onCancel(address: String, opId: Long) {
+        streamProgress.retire(address, opId)
         synchronized(lock) {
             partials[address]?.remove(opId)
             streamPartials[address]?.remove(opId)?.file?.let {
                 runCatching { it.delete() }
             }
+        }
+    }
+
+    /**
+     * Local receiver cancel (Kristin, 2026-12-31): drop the
+     * in-flight stream partial + temp file and retire its
+     * incoming tile. The caller sends the transfer-cancel
+     * packet on the channel (zero SMS) so the sender stops
+     * with no MMS fallback; this half is idempotent with the
+     * manager's channel-close drop.
+     */
+    fun cancelStream(address: String, transferId: String) {
+        streamProgress.retireTransfer(address, transferId)
+        synchronized(lock) {
+            val mine = streamPartials[address] ?: return
+            val doomed = mine.entries.filter {
+                it.value.begin.transferId.equals(
+                    transferId,
+                    ignoreCase = true,
+                )
+            }
+            doomed.forEach { entry ->
+                entry.value.file?.let { runCatching { it.delete() } }
+                mine.remove(entry.key)
+            }
+            if (mine.isEmpty()) streamPartials.remove(address)
         }
     }
 
@@ -285,6 +314,21 @@ class DirectMediaReceiver @Inject constructor(
                 }
             }
         }
+        if (accepted && !blocked) {
+            // Incoming tile from BEGIN (Kristin, 2026-12-31):
+            // loader bar + MB received/total + cancel X while
+            // the stream lands, exactly like a chunked HD
+            // receive. Blocked senders never render.
+            streamProgress.begin(
+                DirectStreamProgressStore.Incoming(
+                    address = address,
+                    transferId = begin.transferId,
+                    opId = begin.opId,
+                    receivedBytes = 0L,
+                    totalBytes = begin.totalBytes.toLong(),
+                ),
+            )
+        }
         ack(
             if (accepted) {
                 DirectMediaCodec.AckStatus.OK
@@ -309,6 +353,7 @@ class DirectMediaReceiver @Inject constructor(
             ) {
                 streamPartials[address]?.remove(data.opId)
                 candidate.file?.let { runCatching { it.delete() } }
+                streamProgress.retire(address, data.opId)
                 return
             }
             if (!candidate.dropOnly) {
@@ -319,11 +364,17 @@ class DirectMediaReceiver @Inject constructor(
                 if (!written) {
                     streamPartials[address]?.remove(data.opId)
                     runCatching { file.delete() }
+                    streamProgress.retire(address, data.opId)
                     return
                 }
             }
             candidate.filled += data.bytes.size
             candidate.lastDataAtMs = System.currentTimeMillis()
+            streamProgress.progress(
+                address,
+                data.opId,
+                candidate.filled.toLong(),
+            )
             if (!candidate.complete) return
             streamPartials[address]?.remove(data.opId)
             candidate
@@ -389,6 +440,10 @@ class DirectMediaReceiver @Inject constructor(
             reply(finalAckV2(begin.opId))
         } finally {
             runCatching { file.delete() }
+            // Terminal either way: the real bubble (insert)
+            // or nothing (withheld ack -> sender fallback)
+            // replaces the incoming tile, same height.
+            streamProgress.retire(address, begin.opId)
         }
     }
 
@@ -469,6 +524,7 @@ class DirectMediaReceiver @Inject constructor(
             expired.forEach { entry ->
                 entry.value.file?.let { runCatching { it.delete() } }
                 mine.remove(entry.key)
+                streamProgress.retire(address, entry.key)
             }
             if (mine.isEmpty()) streamPartials.remove(address)
         }

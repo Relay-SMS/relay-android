@@ -1851,6 +1851,7 @@
     <string name="receiving_hd_image">Receiving HD image…</string>
     <string name="receiving_hd_images">Receiving HD images…</string>
     <string name="receiving_hd_video">Receiving HD video…</string>
+    <string name="receiving_direct_file">Receiving file…</string>
     <string name="receiving_sticker">Receiving sticker…</string>
     <string name="sending_hd_image">Sending HD image…</string>
     <string name="sending_hd_video">Sending HD video…</string>

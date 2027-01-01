@@ -509,9 +509,11 @@ internal fun HdTransferStatusPill(
     bytes: HdTransferBytes,
     modifier: Modifier = Modifier,
     grouped: Boolean = false,
+    /** Label override (direct stream: kind unknown at BEGIN). */
+    labelOverride: String? = null,
 ) {
     val mbText = formatHdTransferMb(bytes)
-    val label = stringResource(
+    val label = labelOverride ?: stringResource(
         when {
             grouped && incoming -> R.string.receiving_hd_images
             incoming && isVideo -> R.string.receiving_hd_video
@@ -623,8 +625,32 @@ internal fun CompressingVideoTile(
             if (onCancel != null) {
                 HdTransferCancelButton(
                     onCancel = onCancel,
-                    modifier = Modifier.align(Alignment.TopEnd),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp),
                 )
+            }
+            if (streamBytes != null) {
+                // Loader bar centred on the tile, exactly the
+                // chunked HD card (Kristin, 2026-12-31: the
+                // stream showed only the small MB count — no
+                // bar, and the X sat flush in the corner).
+                Box(modifier = Modifier.align(Alignment.Center)) {
+                    ChunkTransferProgress(
+                        parts = streamBytes.transferredBytes
+                            .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                        total = streamBytes.totalBytes
+                            .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                        contentDescription = stringResource(
+                            if (streamIsVideo) {
+                                R.string.sending_hd_video
+                            } else {
+                                R.string.sending_hd_image
+                            },
+                        ),
+                        barWidth = 160.dp,
+                    )
+                }
             }
             if (streamBytes != null) {
                 HdTransferStatusPill(
@@ -662,6 +688,68 @@ internal fun CompressingVideoTile(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Incoming whole-file direct stream tile (Kristin,
+ * 2026-12-31): the recipient saw nothing until the insert
+ * landed. Same 240x325 box, shimmer (BEGIN carries no
+ * preview — ciphertext only, and incoming chunked HD never
+ * shows a blurry thumb either), centred loader bar, MB
+ * received/total pill and the white X top-right with its
+ * confirm, exactly the chunked HD receive card. The real
+ * bubble replaces it at the same height on insert.
+ */
+@Composable
+internal fun IncomingDirectStreamTile(
+    bytes: HdTransferBytes,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp, top = 3.dp, bottom = 3.dp),
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(HD_MEDIA_TILE_WIDTH_DP.dp)
+                .height(HD_MEDIA_TILE_HEIGHT_DP.dp)
+                .clip(RoundedCornerShape(24.dp)),
+        ) {
+            TransferShimmerBackground(modifier = Modifier.fillMaxSize())
+            Box(modifier = Modifier.align(Alignment.Center)) {
+                ChunkTransferProgress(
+                    parts = bytes.transferredBytes
+                        .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                    total = bytes.totalBytes
+                        .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                    contentDescription = stringResource(
+                        R.string.receiving_direct_file,
+                    ),
+                    barWidth = 160.dp,
+                )
+            }
+            HdTransferCancelButton(
+                onCancel = onCancel,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+            )
+            HdTransferStatusPill(
+                isVideo = false,
+                incoming = true,
+                bytes = bytes,
+                labelOverride = stringResource(
+                    R.string.receiving_direct_file,
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 8.dp),
+            )
         }
     }
 }

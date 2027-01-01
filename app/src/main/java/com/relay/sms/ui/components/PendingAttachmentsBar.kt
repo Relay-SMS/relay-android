@@ -99,6 +99,8 @@ data class PendingAttachmentChipData(
     val file: File,
     val mimeType: String,
     val displayName: String,
+    /** Instant transcode size estimate ("~4.0 MB"), or null. */
+    val estimatedSendBytes: Long? = null,
 )
 
 @Composable
@@ -219,6 +221,28 @@ private fun AttachmentChip(
                     )
                 }
             }
+        }
+        // Instant send-size estimate, bottom-start pill in
+        // the transfer pill's black/white language.
+        chip.estimatedSendBytes?.let { estimate ->
+            Text(
+                text = "~" + String.format(
+                    java.util.Locale.US,
+                    "%.1f MB",
+                    estimate / (1024.0 * 1024.0),
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = androidx.compose.ui.graphics.Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Color.Black
+                            .copy(alpha = 0.5f),
+                    )
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
         }
         // Bouton X de retrait (en haut-droite, sur-positionné).
         // **Box + clickable** (pas IconButton) : IconButton force

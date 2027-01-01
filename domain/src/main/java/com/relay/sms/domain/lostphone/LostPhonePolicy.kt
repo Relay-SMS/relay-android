@@ -7,6 +7,7 @@
 
 package com.relay.sms.domain.lostphone
 
+import com.relay.sms.domain.settings.MapsProvider
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
@@ -292,9 +293,11 @@ data class LostPhoneFix(
 /**
  * The reply SMS text. ASCII only (GSM-7, so one segment holds 160
  * chars), coordinates at five decimals, accuracy stated honestly,
- * an OpenStreetMap link (no Google services needed to open it),
- * battery when known. A stale fix says how old it is; no fix at all
- * says location is unavailable instead of inventing one.
+ * a maps link in the lost phone's Appearance Maps provider
+ * (Kristin, 2026-12-31 — the owner's setting shapes the link the
+ * recipient receives), battery when known. A stale fix says how
+ * old it is; no fix at all says location is unavailable instead
+ * of inventing one.
  */
 object LostPhoneReply {
 
@@ -315,6 +318,7 @@ object LostPhoneReply {
         nowMs: Long,
         timeLabel: String,
         batteryPercent: Int?,
+        mapsProvider: MapsProvider = MapsProvider.SYSTEM_DEFAULT,
     ): String {
         val battery = batteryPercent?.let { " batt $it%" } ?: ""
         if (fix == null) {
@@ -331,9 +335,23 @@ object LostPhoneReply {
         } ?: ""
         val ageMs = nowMs - fix.fixTimeMs
         val age = if (ageMs > FRESH_MS) " last known ${ageLabel(ageMs)} ago" else ""
-        val link = "https://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=16/$lat/$lon"
+        val link = mapsLink(mapsProvider, lat, lon)
         return "$PREFIX $lat,$lon$accuracy $timeLabel$age$battery $link"
     }
+
+    /** Provider link for [lat]/[lon] (already 5-decimal strings). */
+    fun mapsLink(provider: MapsProvider, lat: String, lon: String): String =
+        when (provider) {
+            // Universal: recipient's own maps app resolves it.
+            MapsProvider.SYSTEM_DEFAULT -> "geo:$lat,$lon?q=$lat,$lon"
+            MapsProvider.GOOGLE_MAPS ->
+                "https://www.google.com/maps/search/?api=1&query=$lat,$lon"
+            MapsProvider.APPLE_MAPS ->
+                "https://maps.apple.com/?ll=$lat,$lon&q=$lat,$lon"
+            MapsProvider.OPENSTREETMAP ->
+                "https://www.openstreetmap.org/?mlat=$lat&mlon=$lon" +
+                    "#map=16/$lat/$lon"
+        }
 
     /** GSM-7 segment count for [text] (160 chars single, 153 concatenated). */
     fun gsmSegments(text: String): Int = when {
