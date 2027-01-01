@@ -648,6 +648,10 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                 val ackOpId = DirectMutationCodec.decodeAck(bytes)
                 val directText = DirectTextCodec.decodeText(bytes)
                 val textAckOpId = DirectTextCodec.decodeAck(bytes)
+                val reaction = DirectReactionCodec.decodeReaction(bytes)
+                val reactionAckOpId = DirectReactionCodec.decodeAck(bytes)
+                val groupFragments = DirectGroupCodec.decodeGroupFragments(bytes)
+                val groupAckOpId = DirectGroupCodec.decodeAck(bytes)
                 when {
                     mutation != null -> appScope.launch {
                         // Apply first, ack only on success:
@@ -728,6 +732,81 @@ internal fun DirectExtrasManager.observeChannel(canonical: String, channel: Data
                     }
                     textAckOpId != null -> synchronized(lock) {
                         pendingTextAcks.remove(textAckOpId)
+                    }?.complete(true)
+                    reaction != null -> appScope.launch {
+                        // Fold first, ack only on success:
+                        // the ack is the sender's proof it
+                        // can skip the SMS fallback.
+                        val applied = runCatching {
+                            receiveManager?.get()?.onDirectReaction(
+                                canonical,
+                                reaction,
+                            ) == true
+                        }.getOrDefault(false)
+                        if (applied) {
+                            val replyChannel = synchronized(lock) {
+                                peerStates[canonical]?.channel
+                            }
+                            if (replyChannel != null) {
+                                stampOutboundPacket(canonical)
+                                runCatching {
+                                    replyChannel.send(
+                                        DataChannel.Buffer(
+                                            java.nio.ByteBuffer.wrap(
+                                                DirectReactionCodec
+                                                    .encodeAck(reaction.opId),
+                                            ),
+                                            true,
+                                        ),
+                                    )
+                                }
+                            }
+                            noteEvent(
+                                canonical,
+                                "Reaction received directly and applied",
+                            )
+                        }
+                    }
+                    reactionAckOpId != null -> synchronized(lock) {
+                        pendingReactionAcks.remove(reactionAckOpId)
+                    }?.complete(true)
+                    groupFragments != null -> appScope.launch {
+                        // Reassemble + decrypt first, ack only
+                        // on recovery: the ack is the sender's
+                        // proof it can skip this member's SMS
+                        // fragment set.
+                        val applied = runCatching {
+                            receiveManager?.get()?.onDirectGroupFragments(
+                                canonical,
+                                groupFragments,
+                            ) == true
+                        }.getOrDefault(false)
+                        if (applied) {
+                            val replyChannel = synchronized(lock) {
+                                peerStates[canonical]?.channel
+                            }
+                            if (replyChannel != null) {
+                                stampOutboundPacket(canonical)
+                                runCatching {
+                                    replyChannel.send(
+                                        DataChannel.Buffer(
+                                            java.nio.ByteBuffer.wrap(
+                                                DirectGroupCodec
+                                                    .encodeAck(groupFragments.opId),
+                                            ),
+                                            true,
+                                        ),
+                                    )
+                                }
+                            }
+                            noteEvent(
+                                canonical,
+                                "Group message received directly and applied",
+                            )
+                        }
+                    }
+                    groupAckOpId != null -> synchronized(lock) {
+                        pendingGroupAcks.remove(groupAckOpId)
                     }?.complete(true)
                     DirectMediaCodec.isMediaPacket(bytes) ->
                         onMediaPacket(canonical, bytes)

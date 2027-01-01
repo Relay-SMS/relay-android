@@ -377,6 +377,28 @@ private fun DiagnosticsBreakdownGroup(
                 modifier = Modifier.padding(start = 16.dp),
             )
         }
+        item {
+            RelaySettingRow(
+                title = stringResource(
+                    R.string.diagnostics_direct_reactions_carried,
+                ),
+                subtitle = numberFormat.format(
+                    snapshot.directReactionsCarried,
+                ),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            RelaySettingRow(
+                title = stringResource(
+                    R.string.diagnostics_direct_group_carried,
+                ),
+                subtitle = numberFormat.format(
+                    snapshot.directGroupCarried,
+                ),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
         directMediaRows(snapshot, numberFormat)
         item {
             RelaySettingRow(

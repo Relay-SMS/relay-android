@@ -351,19 +351,50 @@ class E2eSendManager @Inject constructor(
             }
         }
         // Direct bolt: the ack IS actual direct delivery.
-        runCatching { messageDao.markViaDirect(localMessageId) }
-            .onFailure { Timber.w(it, "E2E: direct bolt stamp failed") }
+        // Stamp + DELIVERED in ONE update: separate writes
+        // could emit Delivered without the bolt between them.
         runCatching {
-            messageDao.promoteStatusMonotonic(
+            messageDao.markViaDirectDelivered(
                 localMessageId,
-                com.relay.sms.domain.model.MessageStatus.DELIVERED,
                 com.relay.sms.domain.model.MessageStatus.DELIVERED.rawValue,
             )
         }.onFailure {
-            Timber.w(it, "E2E: direct text DELIVERED promotion failed")
+            Timber.w(it, "E2E: direct bolt stamp failed")
         }
         return true
     }
+
+    /**
+     * Reaction direct (Kristin, 2027-01-01): delegates to
+     * the direct manager, which rides an already-open
+     * channel or refuses without spending anything. On the
+     * peer's ack the reaction is folded there and no SMS
+     * is spent; `false` leaves the caller's one encrypted
+     * SMS fallback. No provider row and no bolt stamp: a
+     * reaction has no bubble of its own — its sentinel row
+     * stays hidden exactly as on the SMS path.
+     */
+    override suspend fun sendDirectReaction(
+        address: String,
+        tapbackBody: String,
+        date: Long,
+    ): Boolean = runCatching {
+        directExtras?.get()?.sendReactionDirect(
+            address = address,
+            tapbackBody = tapbackBody,
+            sentAtMs = date,
+        ) == true
+    }.getOrDefault(false)
+
+    override suspend fun sendDirectGroupFragments(
+        address: String,
+        fragments: List<String>,
+    ): Boolean = runCatching {
+        directExtras?.get()?.sendGroupFragmentsDirect(
+            address = address,
+            fragments = fragments,
+        ) == true
+    }.getOrDefault(false)
 
     override fun probeForSend(address: String, subId: Int?) {
         probeManager.probeForSend(address, subId)

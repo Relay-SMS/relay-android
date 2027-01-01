@@ -2495,8 +2495,6 @@ private fun VideoPreview(
     // synchronously below — keying by file length+mtime
     // missed that entry and flashed the solid bubble colour
     // before the frame snapped in (Kristin 2026-12-26).
-    val isHdTile = !hasOverride &&
-        hdTileTransferId(attachment.localUri) != null
     val videoMemoryCacheKey =
         videoPreviewMemoryCacheKey(hasOverride, attachment)
     // The staged chip / Processing tile first frame, painted
@@ -2526,14 +2524,16 @@ private fun VideoPreview(
                 .widthIn(min = 80.dp, max = MEDIA_IMAGE_WIDTH)
                 .heightIn(min = 80.dp, max = MEDIA_IMAGE_HEIGHT)
                 .clip(shape)
-                // HD tile: neutral surface behind the frame,
-                // never the solid bubble colour — a cache
-                // miss (evicted frame, scroll-back) must not
-                // flash blue before the thumbnail lands,
-                // same rule as the HD photo tile.
-                .background(
-                    if (isHdTile) cs.surfaceContainerHigh else bgColor,
-                )
+                // Neutral surface behind the frame, never the
+                // solid bubble colour — a cache miss (the
+                // streamed row's frame key differs from the
+                // staged chip's, evicted frame, scroll-back)
+                // must not flash solid blue before the
+                // thumbnail lands (Kristin 2027-01-01: the
+                // streamed video landed as a solid blue tile).
+                // Same rule as the HD photo tile, now for
+                // every video tile.
+                .background(cs.surfaceContainerHigh)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -2543,11 +2543,7 @@ private fun VideoPreview(
             Icon(
                 imageVector = Icons.Outlined.PlayCircleOutline,
                 contentDescription = null,
-                tint = if (isOutgoing && !isHdTile) {
-                    outgoingTextColor
-                } else {
-                    cs.onSurface
-                },
+                tint = cs.onSurface,
                 modifier = Modifier.size(48.dp),
             )
             // v1.3.10 (P5) — same 480px decode cap as [ImagePreview] so a

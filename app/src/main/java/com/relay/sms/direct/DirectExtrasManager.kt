@@ -23,6 +23,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -288,6 +289,10 @@ class DirectExtrasManager @Inject constructor(
         mutableMapOf<Long, CompletableDeferred<Boolean>>()
     internal val pendingTextAcks =
         mutableMapOf<Long, CompletableDeferred<Boolean>>()
+    internal val pendingReactionAcks =
+        mutableMapOf<Long, CompletableDeferred<Boolean>>()
+    internal val pendingGroupAcks =
+        mutableMapOf<Long, CompletableDeferred<Boolean>>()
     internal val pendingMediaAcks =
         mutableMapOf<Long, CompletableDeferred<DirectMediaCodec.Ack>>()
 
@@ -543,6 +548,45 @@ class DirectExtrasManager @Inject constructor(
     }
 
     /**
+     * The usable channel for an ack-gated send, waiting out a
+     * brief ICE interruption inside [budgetMs] (see
+     * [DirectExtrasPolicy.directSendWait]): the composer
+     * already reads Relay direct in that state, so refusing
+     * instantly spent an SMS and lost the bolt. Returns the
+     * channel plus the ack budget left; null means fall back
+     * to SMS exactly once. Never starts a connection.
+     */
+    private suspend fun awaitDirectChannel(
+        canonical: String,
+        budgetMs: Long,
+    ): Pair<DataChannel, Long>? {
+        val startedMs = System.currentTimeMillis()
+        while (true) {
+            val elapsedMs = System.currentTimeMillis() - startedMs
+            val snapshot = synchronized(lock) {
+                val peer = peerStates[canonical]
+                Triple(peer?.state, (peer?.iceDisconnectedAtMs ?: 0L) > 0L, peer?.channel)
+            }
+            when (
+                DirectExtrasPolicy.directSendWait(
+                    snapshot.first,
+                    snapshot.second,
+                    elapsedMs,
+                    budgetMs,
+                )
+            ) {
+                DirectExtrasPolicy.DirectSendWait.SEND -> {
+                    val channel = snapshot.third ?: return null
+                    return channel to (budgetMs - elapsedMs).coerceAtLeast(1L)
+                }
+                DirectExtrasPolicy.DirectSendWait.WAIT ->
+                    delay(minOf(100L, (budgetMs - elapsedMs).coerceAtLeast(1L)))
+                DirectExtrasPolicy.DirectSendWait.REFUSE -> return null
+            }
+        }
+    }
+
+    /**
      * Sends one edit/delete mutation over the live direct
      * channel and waits for the peer's ack. `true` only
      * when the peer acked applying it, so the caller can
@@ -570,15 +614,10 @@ class DirectExtrasManager @Inject constructor(
         ) {
             return false
         }
-        val channel = synchronized(lock) {
-            val peer = peerStates[canonical] ?: return false
-            if (peer.state != DirectExtrasPolicy.ConnectionState.CONNECTED ||
-                peer.iceDisconnectedAtMs > 0L
-            ) {
-                return false
-            }
-            peer.channel
-        } ?: return false
+        val (channel, ackBudgetMs) = awaitDirectChannel(
+            canonical,
+            DirectExtrasPolicy.MUTATION_ACK_TIMEOUT_MS,
+        ) ?: return false
         val opId = random.nextLong()
         val ack = CompletableDeferred<Boolean>()
         synchronized(lock) { pendingMutationAcks[opId] = ack }
@@ -592,7 +631,7 @@ class DirectExtrasManager @Inject constructor(
         stampOutboundPacket(canonical)
         touchIdle(canonical)
         val acked = kotlinx.coroutines.withTimeoutOrNull(
-            DirectExtrasPolicy.MUTATION_ACK_TIMEOUT_MS,
+            ackBudgetMs,
         ) { ack.await() } == true
         synchronized(lock) { pendingMutationAcks.remove(opId) }
         if (acked) {
@@ -609,6 +648,139 @@ class DirectExtrasManager @Inject constructor(
             noteEvent(
                 canonical,
                 "Direct edit/delete not acked; falling back to SMS once",
+                error = true,
+            )
+        }
+        return acked
+    }
+
+    /**
+     * Sends one 1:1 reaction (set / change / remove) over
+     * the live direct channel and waits for the peer's
+     * ack, mirroring [sendMutationDirect]. `true` only
+     * when the peer acked folding it, so the caller can
+     * skip SMS entirely; `false` (direct off, client mode,
+     * blocked, not connected, ICE interrupted, send
+     * refused, or no ack inside
+     * [DirectExtrasPolicy.REACTION_ACK_TIMEOUT_MS] — an
+     * older direct build drops the unknown type and never
+     * acks) means the caller falls back to the encrypted
+     * SMS packet exactly once. The receiver's tapback fold
+     * is idempotent, so ack-timeout plus SMS fallback
+     * cannot double-apply. Never starts a connection: a
+     * reaction rides a channel that is already up, it does
+     * not spend setup SMS to create one.
+     */
+    @Suppress("ReturnCount")
+    suspend fun sendReactionDirect(
+        address: String,
+        tapbackBody: String,
+        sentAtMs: Long,
+    ): Boolean {
+        val canonical = address.canonicalPhone()
+        if (canonical.isEmpty()) return false
+        val appSettings = settings.state.value
+        if (!appSettings.encryption.directExtras ||
+            appSettings.mode == DeviceMode.CLIENT
+        ) {
+            return false
+        }
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            return false
+        }
+        val (channel, ackBudgetMs) = awaitDirectChannel(
+            canonical,
+            DirectExtrasPolicy.REACTION_ACK_TIMEOUT_MS,
+        ) ?: return false
+        val opId = random.nextLong()
+        val ack = CompletableDeferred<Boolean>()
+        synchronized(lock) { pendingReactionAcks[opId] = ack }
+        val packet = runCatching {
+            DirectReactionCodec.encodeReaction(opId, sentAtMs, tapbackBody)
+        }.getOrNull()
+        if (packet == null || !sendOnChannel(channel, packet)) {
+            synchronized(lock) { pendingReactionAcks.remove(opId) }
+            return false
+        }
+        stampOutboundPacket(canonical)
+        touchIdle(canonical)
+        val acked = kotlinx.coroutines.withTimeoutOrNull(
+            ackBudgetMs,
+        ) { ack.await() } == true
+        synchronized(lock) { pendingReactionAcks.remove(opId) }
+        if (acked) {
+            smsCounter?.recordDirectReactionCarried()
+            noteEvent(canonical, "Reaction carried directly, peer acked")
+        } else {
+            noteEvent(
+                canonical,
+                "Direct reaction not acked; falling back to SMS once",
+                error = true,
+            )
+        }
+        return acked
+    }
+
+    /**
+     * Sends one encrypted group fragment set to ONE member
+     * over their already-open 1:1 direct channel and waits
+     * for their ack (Kristin 2027-01-01, Relay direct
+     * groups). Partial direct is the design: connected
+     * members ride direct, unconnected members get exactly
+     * one encrypted SMS fragment set from the caller.
+     * `true` only when the member acked reassembly +
+     * sender-key decrypt; `false` (direct off, client mode,
+     * blocked, not connected, send refused, oversized set,
+     * or no ack inside [DirectExtrasPolicy
+     * .GROUP_ACK_TIMEOUT_MS] — an older build drops the
+     * unknown type and never acks) means SMS fallback for
+     * this member exactly once. Fragment-id dedupe on the
+     * receiver makes ack-timeout plus fallback safe. Never
+     * starts a connection here: group thread open pokes
+     * each member through the bounded attempt path, a send
+     * itself spends no setup SMS.
+     */
+    @Suppress("ReturnCount")
+    suspend fun sendGroupFragmentsDirect(
+        address: String,
+        fragments: List<String>,
+    ): Boolean {
+        val canonical = address.canonicalPhone()
+        if (canonical.isEmpty()) return false
+        val appSettings = settings.state.value
+        if (!appSettings.encryption.directExtras ||
+            appSettings.mode == DeviceMode.CLIENT
+        ) {
+            return false
+        }
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            return false
+        }
+        val (channel, ackBudgetMs) = awaitDirectChannel(
+            canonical,
+            DirectExtrasPolicy.GROUP_ACK_TIMEOUT_MS,
+        ) ?: return false
+        val opId = random.nextLong()
+        val ack = CompletableDeferred<Boolean>()
+        synchronized(lock) { pendingGroupAcks[opId] = ack }
+        val packet = DirectGroupCodec.encodeGroupFragments(opId, fragments)
+        if (packet == null || !sendOnChannel(channel, packet)) {
+            synchronized(lock) { pendingGroupAcks.remove(opId) }
+            return false
+        }
+        stampOutboundPacket(canonical)
+        touchIdle(canonical)
+        val acked = kotlinx.coroutines.withTimeoutOrNull(
+            ackBudgetMs,
+        ) { ack.await() } == true
+        synchronized(lock) { pendingGroupAcks.remove(opId) }
+        if (acked) {
+            smsCounter?.recordDirectGroupCarried()
+            noteEvent(canonical, "Group message carried directly, member acked")
+        } else {
+            noteEvent(
+                canonical,
+                "Direct group message not acked; falling back to SMS once",
                 error = true,
             )
         }
@@ -657,15 +829,10 @@ class DirectExtrasManager @Inject constructor(
             peers.laterCapabilityFlags(canonical).directTextCapable
         }.getOrDefault(false)
         if (!capable) return false
-        val channel = synchronized(lock) {
-            val peer = peerStates[canonical] ?: return false
-            if (peer.state != DirectExtrasPolicy.ConnectionState.CONNECTED ||
-                peer.iceDisconnectedAtMs > 0L
-            ) {
-                return false
-            }
-            peer.channel
-        } ?: return false
+        val (channel, ackBudgetMs) = awaitDirectChannel(
+            canonical,
+            DirectExtrasPolicy.TEXT_ACK_TIMEOUT_MS,
+        ) ?: return false
         val opId = random.nextLong()
         val ack = CompletableDeferred<Boolean>()
         synchronized(lock) { pendingTextAcks[opId] = ack }
@@ -684,7 +851,7 @@ class DirectExtrasManager @Inject constructor(
         stampOutboundPacket(canonical)
         touchIdle(canonical)
         val acked = kotlinx.coroutines.withTimeoutOrNull(
-            DirectExtrasPolicy.TEXT_ACK_TIMEOUT_MS,
+            ackBudgetMs,
         ) { ack.await() } == true
         synchronized(lock) { pendingTextAcks.remove(opId) }
         if (acked) {

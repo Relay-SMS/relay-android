@@ -389,6 +389,13 @@ class E2eMessageMutationManager @Inject constructor(
         // local row stays untouched (see the class KDoc).
         var failures = 0
         for (member in members) {
+            // Partial direct: a connected member acks the
+            // mutation fragment set over their channel, zero
+            // SMS; anyone else gets the SMS set exactly once.
+            val directAcked = runCatching {
+                directExtras?.get()?.sendGroupFragmentsDirect(member, fragments) == true
+            }.getOrDefault(false)
+            if (directAcked) continue
             val sent = sendManager.sendGroupMessageMutation(
                 address = member,
                 fragments = fragments,

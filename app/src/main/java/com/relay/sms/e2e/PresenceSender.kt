@@ -672,6 +672,18 @@ class PresenceSender @Inject constructor(
         val full = runCatching { groupSessions.resolveMemberList(memberAddresses) }
             .getOrNull() ?: return false
         val groupIdHex = E2eGroupWireFormat.deriveGroupIdHex(full)
+        if (incoming.viewing && !bootAnswer) {
+            // Group thread open (Kristin 2027-01-01): poke
+            // each member's bounded direct attempt path —
+            // already-open channels reset idle, clean
+            // disconnects start one coalesced attempt under
+            // the existing churn/cooldown/caps (setup SMS
+            // per pair, named in Details). Never a send-time
+            // connection.
+            memberAddresses.forEach { address ->
+                directExtras?.get()?.onExtrasActivity(address, subId)
+            }
+        }
         var anySent = false
         for (address in memberAddresses) {
             val sent = sendGroupData(
@@ -698,7 +710,13 @@ class PresenceSender @Inject constructor(
         cancelledHeldStop: Boolean,
         bootAnswer: Boolean,
     ): Boolean {
-        if (carrierBlockStore?.isSignalBlocked() == true) return false
+        // A live direct channel spends no SMS, so carrier
+        // blocking must not suppress presence that can ride it.
+        if (carrierBlockStore?.isSignalBlocked() == true &&
+            directExtras?.get()?.isConnected(address) != true
+        ) {
+            return false
+        }
         val key = "group:$groupIdHex:${address.canonicalPhone()}"
         return when (
             val decision = decide(
@@ -716,6 +734,18 @@ class PresenceSender @Inject constructor(
                 val packet = runCatching {
                     GroupPresencePacket.encode(groupIdHex, decision.signal)
                 }.getOrNull() ?: return false
+                // Partial direct: a connected member gets
+                // presence over their channel; PAUSED keeps
+                // the existing SMS-fallback-extras policy.
+                when (directExtras?.get()?.route(address, packet, subId)) {
+                    com.relay.sms.direct.DirectExtrasPolicy.Route.DIRECT,
+                    com.relay.sms.direct.DirectExtrasPolicy.Route.PAUSED,
+                    -> {
+                        recordAccepted(key, decision.signal)
+                        return true
+                    }
+                    else -> Unit
+                }
                 val sent = dataSmsSender.sendDataMessage(
                     address = address,
                     subId = subId,
@@ -723,7 +753,10 @@ class PresenceSender @Inject constructor(
                     data = packet,
                     kind = DataSmsKind.PRESENCE,
                 )
-                if (sent) recordAccepted(key, decision.signal)
+                if (sent) {
+                    recordAccepted(key, decision.signal)
+                    directExtras?.get()?.noteFallbackSent(address)
+                }
                 sent
             }
         }

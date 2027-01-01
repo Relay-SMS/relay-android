@@ -1153,7 +1153,19 @@ fun ThreadScreen(
     // An oversized video compressing for HD sending leads too:
     // its tile sits below the newest message (above the typing
     // row, which stays bottom-most) until the HD card takes over.
-    val compressingItemCount = if (state.compressingVideo != null) 1 else 0
+    // The tile retires in the same emission that lands its
+    // real row (compressingTileLanded): clearing the state in
+    // a separate update after the ack showed both tiles, the
+    // list jumped up, then the bubble slid down (Kristin
+    // 2027-01-01).
+    val visibleCompressingVideo = state.compressingVideo?.takeUnless { compressing ->
+        compressingTileLanded(
+            baselineMaxMessageId = compressing.baselineMaxMessageId,
+            isVideo = compressing.streamIsVideo,
+            messages = state.messages,
+        )
+    }
+    val compressingItemCount = if (visibleCompressingVideo != null) 1 else 0
     val incomingStreamItemCount = state.incomingDirectStreams.size
     // Instant bubbles lead too (Kristin 2026-12-09): one tile per
     // media / sticker send whose real row has not landed. The
@@ -2701,7 +2713,7 @@ fun ThreadScreen(
         // newest message and above the typing row in screen
         // order (after it in this reversed feed). It leaves
         // when the HD sending card's first chunk row lands.
-        state.compressingVideo?.let { compressing ->
+        visibleCompressingVideo?.let { compressing ->
             item(
                 key = "compressing-video",
                 contentType = "compressing-video",
@@ -4541,10 +4553,13 @@ fun ThreadScreen(
                         },
                         directDiagnosticStatus = state.directDiagnosticStatus
                             .takeIf { !detailsConversation.isGroup },
-                        onRetryDirect = if (detailsConversation.isGroup) {
-                            null
+                        onRetryDirect = { viewModel.retryDirectConnection() },
+                        groupDirectMembers = if (detailsConversation.isGroup) {
+                            state.groupDirectMembers.map { (address, status) ->
+                                (state.memberNames[address] ?: address) to status
+                            }
                         } else {
-                            { viewModel.retryDirectConnection() }
+                            emptyList()
                         },
                     ),
                     onDismiss = { detailsPanelOpen = false },

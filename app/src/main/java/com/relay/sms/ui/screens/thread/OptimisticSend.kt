@@ -242,6 +242,34 @@ internal fun landedOptimisticKeyPairs(
 }
 
 /**
+ * True when the compressing / whole-file-stream tile's real
+ * row has landed: a newer outgoing row (past the tile's
+ * [baselineMaxMessageId]) carrying an attachment of the same
+ * family. The tile must retire in the SAME emission that
+ * lands its row — the stream's mirror row lands on the peer
+ * ack inside the send, and the tile state cleared in a
+ * separate update after, so for a frame or two BOTH showed:
+ * the real bubble inserted above the tile (solid blue while
+ * its frame decoded), the list jumped up, then the tile
+ * left and the bubble slid down into place (Kristin
+ * 2027-01-01 video). Pure, unit-tested.
+ */
+internal fun compressingTileLanded(
+    baselineMaxMessageId: Long,
+    isVideo: Boolean,
+    messages: List<Message>,
+): Boolean {
+    val family = if (isVideo) "video" else "image"
+    return messages.any { message ->
+        message.id > baselineMaxMessageId &&
+            message.isOutgoing &&
+            message.attachments.any { attachment ->
+                attachment.mimeType.substringBefore('/').lowercase() == family
+            }
+    }
+}
+
+/**
  * Kristin 2026-12-19 — a single-MMS photo/video send shows the
  * same loading bar as a chunked HD transfer while it is sending,
  * just without the close/cancel button (one MMS already handed

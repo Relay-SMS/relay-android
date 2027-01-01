@@ -250,8 +250,13 @@ data class ConversationDetailsActions(
      * and the success/error readout at the bottom of Details.
      */
     val directDiagnosticStatus: com.relay.sms.direct.DirectExtrasManager.DiagnosticStatus? = null,
-    /** Manual direct retry, 1:1 only; null hides both retry buttons. */
+    /** Manual direct retry (group: every member); null hides retry. */
     val onRetryDirect: (() -> Unit)? = null,
+    /**
+     * Relay direct groups: per-member direct state rows
+     * (display label to status), empty outside groups.
+     */
+    val groupDirectMembers: List<GroupDirectMember> = emptyList(),
 )
 
 /** One action in the Details rounded-square row, in display order. */
@@ -811,6 +816,19 @@ private fun DetailsPanelContent(
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
             )
+        }
+        if (actions.groupDirectMembers.isNotEmpty()) {
+            item(key = "group-direct-status") {
+                GroupDirectStatusText(actions.groupDirectMembers)
+            }
+            actions.onRetryDirect?.let { onRetryDirect ->
+                item(key = "group-direct-retry") {
+                    DirectRetryButton(
+                        actions.groupDirectMembers.first().second,
+                        onRetryDirect,
+                    )
+                }
+            }
         }
         actions.directDiagnosticStatus?.let { status ->
             item(key = "direct-status") {

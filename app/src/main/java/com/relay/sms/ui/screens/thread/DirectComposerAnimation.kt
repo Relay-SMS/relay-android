@@ -138,6 +138,20 @@ internal fun directComposerTransition(
 }
 
 /** Animation triggers for one composer; bumped once per transition. */
+/**
+ * Whether one animation consumer should play [trigger]: only
+ * a trigger that advanced AFTER that consumer first composed.
+ * The mic and send circles are two separate pulse consumers
+ * swapped by draft/attachment state, and the placeholder
+ * leaves composition while typing — a fresh consumer whose
+ * first composition sees an old trigger must not replay the
+ * choreography (Kristin 2027-01-01: the mic ring replayed
+ * when the send circle swapped back to mic after staging /
+ * sending, long after direct connected). Pure, unit-tested.
+ */
+internal fun directTriggerShouldPlay(seenTrigger: Int, trigger: Int): Boolean =
+    trigger > seenTrigger
+
 internal class DirectComposerAnimationState {
     var enterTrigger by mutableIntStateOf(0)
         private set
@@ -207,8 +221,12 @@ internal fun DirectComposerBorder(
     val beamPale = Color(0xFF93C5FD)
     val sweep = remember { Animatable(0f) }
     var sweeping by remember { mutableStateOf(false) }
+    var seenEnterTrigger by remember { mutableIntStateOf(state.enterTrigger) }
     LaunchedEffect(state.enterTrigger) {
-        if (state.enterTrigger == 0) return@LaunchedEffect
+        if (!directTriggerShouldPlay(seenEnterTrigger, state.enterTrigger)) {
+            return@LaunchedEffect
+        }
+        seenEnterTrigger = state.enterTrigger
         sweeping = true
         sweep.snapTo(0f)
         sweep.animateTo(1f, tween(DIRECT_SWEEP_MS, easing = DirectEasing))
@@ -275,9 +293,14 @@ internal fun DirectComposerPlaceholder(
     val newOffset = remember { Animatable(0f) }
     var gliding by remember { mutableStateOf(false) }
     var fadingBack by remember { mutableStateOf(false) }
+    var seenEnterTrigger by remember { mutableIntStateOf(state.enterTrigger) }
+    var seenExitTrigger by remember { mutableIntStateOf(state.exitTrigger) }
 
     LaunchedEffect(state.enterTrigger) {
-        if (state.enterTrigger == 0) return@LaunchedEffect
+        if (!directTriggerShouldPlay(seenEnterTrigger, state.enterTrigger)) {
+            return@LaunchedEffect
+        }
+        seenEnterTrigger = state.enterTrigger
         gliding = true
         fadingBack = false
         oldAlpha.snapTo(1f)
@@ -316,7 +339,10 @@ internal fun DirectComposerPlaceholder(
         gliding = false
     }
     LaunchedEffect(state.exitTrigger) {
-        if (state.exitTrigger == 0) return@LaunchedEffect
+        if (!directTriggerShouldPlay(seenExitTrigger, state.exitTrigger)) {
+            return@LaunchedEffect
+        }
+        seenExitTrigger = state.exitTrigger
         gliding = false
         fadingBack = true
         oldAlpha.snapTo(1f)
@@ -404,8 +430,12 @@ internal fun DirectComposerPulse(
     val scale = remember { Animatable(1f) }
     val ringScale = remember { Animatable(DIRECT_RING_START_SCALE) }
     val ringAlpha = remember { Animatable(0f) }
+    var seenEnterTrigger by remember { mutableIntStateOf(state.enterTrigger) }
     LaunchedEffect(state.enterTrigger) {
-        if (state.enterTrigger == 0) return@LaunchedEffect
+        if (!directTriggerShouldPlay(seenEnterTrigger, state.enterTrigger)) {
+            return@LaunchedEffect
+        }
+        seenEnterTrigger = state.enterTrigger
         delay(DIRECT_PULSE_DELAY_MS.toLong())
         ringAlpha.snapTo(DIRECT_RING_START_OPACITY)
         ringScale.snapTo(DIRECT_RING_START_SCALE)

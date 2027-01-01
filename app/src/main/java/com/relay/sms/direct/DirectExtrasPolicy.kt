@@ -204,6 +204,23 @@ object DirectExtrasPolicy {
     const val MUTATION_ACK_TIMEOUT_MS: Long = 3_000L
 
     /**
+     * How long a reaction sent over direct waits for the
+     * peer's ack before falling back to the encrypted SMS
+     * packet exactly once. Same bound as a mutation: the
+     * channel is already connected and the fold is one
+     * round trip; no ack means the peer build does not
+     * speak reaction-over-direct or the channel is dying.
+     */
+    const val REACTION_ACK_TIMEOUT_MS: Long = 3_000L
+
+    /**
+     * Group fragment-set ack wait, per member: the receiver
+     * reassembles and sender-key-decrypts before acking, so
+     * this matches the 1:1 text budget.
+     */
+    const val GROUP_ACK_TIMEOUT_MS: Long = 5_000L
+
+    /**
      * How long a 1:1 text sent over direct waits for the
      * peer's ack before falling back to the encrypted SMS
      * fragments exactly once. Longer than the mutation wait:
@@ -266,6 +283,43 @@ object DirectExtrasPolicy {
         CONNECTING,
         CONNECTED,
         FAILED,
+    }
+
+    /** What an ack-gated direct send does with the channel right now. */
+    enum class DirectSendWait {
+        /** Channel usable: send and wait for the ack. */
+        SEND,
+
+        /** Connected but ICE interrupted: wait out the recovery. */
+        WAIT,
+
+        /** No warm channel: SMS fallback, spend nothing waiting. */
+        REFUSE,
+    }
+
+    /**
+     * Ack-gated send (text / reaction / edit-delete) channel
+     * decision. The composer reads Relay direct while the
+     * state is CONNECTED, ICE interruption included — but the
+     * send used to refuse instantly on that interruption and
+     * fall back to SMS, so a text showed Delivered with no
+     * bolt under a Relay direct composer while the next text
+     * bolted (Kristin 2027-01-01). A brief interruption now
+     * waits inside the same ack budget for ICE to recover;
+     * only a channel that is not connected at all, or one
+     * still interrupted when the budget runs out, falls back
+     * to SMS exactly once. Pure, unit-tested.
+     */
+    fun directSendWait(
+        state: ConnectionState?,
+        iceInterrupted: Boolean,
+        elapsedMs: Long,
+        budgetMs: Long,
+    ): DirectSendWait = when {
+        state != ConnectionState.CONNECTED -> DirectSendWait.REFUSE
+        !iceInterrupted -> DirectSendWait.SEND
+        elapsedMs < budgetMs -> DirectSendWait.WAIT
+        else -> DirectSendWait.REFUSE
     }
 
     /**
@@ -496,8 +550,8 @@ object DirectExtrasPolicy {
         "$state@+${ageSec(nowMs, attemptStartedAtMs) ?: 0L}s"
 
     /**
-     * Only 1:1 extras, edit/delete mutation/ack, and 1:1
-     * text/ack packets may ride direct. Group forms,
+     * Only 1:1 extras, edit/delete mutation/ack, 1:1
+     * text/ack, and 1:1 reaction/ack packets may ride direct. Group forms,
      * profile, boot-status, and every other handshake
      * packet stay on their existing SMS paths.
      */
@@ -507,10 +561,19 @@ object DirectExtrasPolicy {
         if (!data.copyOfRange(0, 4).contentEquals(magic)) return false
         return when (data[5]) {
             0x04.toByte(), 0x06.toByte(), 0x07.toByte(),
+            // Group extras (Kristin 2027-01-01): group typing,
+            // group read receipt, group presence ride a
+            // member's open 1:1 channel like their 1:1 forms;
+            // unconnected members keep the existing SMS policy.
+            0x05.toByte(), 0x08.toByte(), 0x0C.toByte(),
+            DirectGroupCodec.TYPE_GROUP_FRAGMENTS,
+            DirectGroupCodec.TYPE_ACK,
             DirectMutationCodec.TYPE_MUTATION,
             DirectMutationCodec.TYPE_ACK,
             DirectTextCodec.TYPE_TEXT,
             DirectTextCodec.TYPE_TEXT_ACK,
+            DirectReactionCodec.TYPE_REACTION,
+            DirectReactionCodec.TYPE_ACK,
             DirectKeepaliveCodec.TYPE_PING,
             DirectKeepaliveCodec.TYPE_PONG,
             DirectMediaCodec.TYPE_BEGIN,

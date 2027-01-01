@@ -1230,6 +1230,118 @@ class E2eReceiveManager @Inject constructor(
     )
 
     /**
+     * One 1:1 reaction that arrived over the direct
+     * channel (Kristin, 2027-01-01): the DTLS session
+     * (fingerprint exchanged inside the Olm-encrypted
+     * signal) is the authentication, and the tapback
+     * folds through the same [handleDecryptedReaction]
+     * path as a decrypted SMS reaction — same target
+     * matching, same notification, same sync to linked
+     * devices. Returns `true` only when the reaction
+     * decoded and folded (or was already folded, the
+     * dedupe hit), which is what the direct ack claims;
+     * `false` (client mode, direct turned off, peer not
+     * ENCRYPTED, undecodable tapback, no target matched)
+     * withholds the ack and the sender falls back to the
+     * encrypted SMS packet exactly once, whose
+     * fall-through then preserves the body as a message
+     * exactly as today. A blocked sender's reaction is
+     * dropped and acked, like a direct text: withholding
+     * the ack would only spend the sender's SMS to reach
+     * the same drop.
+     */
+    @Suppress("ReturnCount")
+    suspend fun onDirectReaction(
+        address: String,
+        reaction: com.relay.sms.direct.DirectReactionCodec.Reaction,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val appSettings = settings?.hydratedOrNull() ?: AppSettings()
+        if (appSettings.mode == DeviceMode.CLIENT ||
+            !appSettings.encryption.directExtras
+        ) {
+            return false
+        }
+        if (runCatching { blockedRepo?.isBlocked(address) }.getOrNull() == true) {
+            return true
+        }
+        if (runCatching { peers.state(address) }.getOrNull() != StoredPeerState.ENCRYPTED) {
+            return false
+        }
+        val dateMs = reaction.sentAtMs.coerceIn(
+            now - DIRECT_TEXT_MAX_AGE_MS,
+            now + DIRECT_TEXT_MAX_SKEW_MS,
+        )
+        return handleDecryptedReaction(
+            address = address,
+            plaintext = reaction.tapbackBody,
+            telephonyUri = null,
+            dateMs = dateMs,
+            subId = null,
+            newSession = false,
+            now = now,
+            direct = true,
+        )
+    }
+
+    /**
+     * One encrypted group fragment set that arrived over a
+     * member's direct channel (Kristin 2027-01-01, Relay
+     * direct groups): the SAME sender-key fragments the SMS
+     * path carries, fed through the same [handleFragment]
+     * reassembly/decrypt/insert pipeline — group
+     * authentication, dedupe on the fragment message id,
+     * notification and linked-device sync are unchanged.
+     * Returns `true` only when the set decrypted (recovered,
+     * including a dedupe hit on an earlier SMS/direct copy),
+     * which is what the direct ack claims; `false` (client
+     * mode, direct off, peer not ENCRYPTED, malformed or
+     * mixed fragment set, decrypt failure) withholds the
+     * ack and the sender falls back to the encrypted SMS
+     * fragments exactly once for this member. A blocked
+     * sender's set is dropped and acked, like a direct text.
+     */
+    @Suppress("ReturnCount")
+    suspend fun onDirectGroupFragments(
+        address: String,
+        group: com.relay.sms.direct.DirectGroupCodec.GroupFragments,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val appSettings = settings?.hydratedOrNull() ?: AppSettings()
+        if (appSettings.mode == DeviceMode.CLIENT ||
+            !appSettings.encryption.directExtras
+        ) {
+            return false
+        }
+        if (runCatching { blockedRepo?.isBlocked(address) }.getOrNull() == true) {
+            return true
+        }
+        if (runCatching { peers.state(address) }.getOrNull() != StoredPeerState.ENCRYPTED) {
+            return false
+        }
+        val parsed = group.fragments.map { E2eWireFormat.parseFragment(it) }
+        if (parsed.any { it == null }) return false
+        val fragments = parsed.filterNotNull()
+        val messageId = fragments.first().messageId
+        val total = fragments.first().total
+        val completeSet = fragments.size == total &&
+            fragments.all { it.messageId == messageId && it.total == total } &&
+            fragments.map { it.index }.toSet() == (1..total).toSet()
+        if (!completeSet) return false
+        for (fragment in fragments) {
+            handleFragment(
+                address = address,
+                fragment = fragment,
+                telephonyUri = null,
+                dateMs = now,
+                subId = null,
+                now = now,
+            )
+        }
+        return isSetProcessed(address, messageId)
+    }
+
+    /**
      * One 1:1 text that arrived over the direct channel
      * (Slice 1): the DTLS session (fingerprint exchanged
      * inside the Olm-encrypted signal) is the authentication,
@@ -1787,7 +1899,8 @@ class E2eReceiveManager @Inject constructor(
         newSession: Boolean,
         now: Long,
         group: GroupDecrypted? = null,
-    ) {
+        direct: Boolean = false,
+    ): Boolean {
         val decoded = IncomingReactionDecoder.decode(plaintext)
         val applied = decoded?.let {
             runCatching {
@@ -1805,6 +1918,13 @@ class E2eReceiveManager @Inject constructor(
             }.getOrNull()
         }
         if (decoded == null || applied == null) {
+            // Direct: no fold, no ack — the sender's one SMS
+            // fallback carries it and that path's fall-through
+            // below preserves the body. Inserting here AND
+            // acking would strand a bubble the SMS path would
+            // have folded; inserting without acking would
+            // duplicate it when the fallback lands.
+            if (direct) return false
             // No fold: the decrypted body becomes a message, as on the
             // plain path when a tapback matches nothing — in the group
             // conversation for a group reaction, never the 1:1.
@@ -1822,7 +1942,7 @@ class E2eReceiveManager @Inject constructor(
             } else {
                 insertDecryptedText(address, plaintext, telephonyUri, dateMs, subId, newSession, now)
             }
-            return
+            return false
         }
         // Round 68 — the folded reaction's poison-pill sentinel,
         // mirroring the plain path (SmsDeliverReceiver): without
@@ -1845,14 +1965,13 @@ class E2eReceiveManager @Inject constructor(
                 activatedNotifier?.notifyActivated(address, applied.conversationId)
             }
         }
-        if (decoded.isRemoval) return
         // A removal only clears the badge — nothing to notify about.
         // Round 70 — same for a re-fold: the repair re-fed a fragment
         // set whose reaction was already folded (before round 68, so
         // it carries no sentinel), and the badge is already on the
         // target — nothing new to announce. The sentinel above is
         // still written, so the next repair run skips the set.
-        if (applied.wasAlreadyPresent) return
+        if (decoded.isRemoval || applied.wasAlreadyPresent) return true
         // Otherwise notify like the plain reaction path does.
         val targetPreview = applied.targetBody.stripInvisibleChars().trim().take(80)
         val notifBody = if (targetPreview.isEmpty()) {
@@ -1870,6 +1989,7 @@ class E2eReceiveManager @Inject constructor(
             messageId = applied.targetMessageId,
             conversationId = applied.conversationId,
         )
+        return true
     }
 
     /**
