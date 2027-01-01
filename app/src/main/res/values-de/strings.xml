@@ -1414,6 +1414,7 @@
     <string name="receiving_hd_image">HD-Bild wird empfangen…</string>
     <string name="receiving_hd_images">HD-Bilder werden empfangen…</string>
     <string name="receiving_hd_video">HD-Video wird empfangen…</string>
+    <string name="receiving_direct_file">Datei wird empfangen…</string>
     <string name="receiving_sticker">Sticker wird empfangen…</string>
     <string name="sending_hd_image">HD-Bild wird gesendet…</string>
     <string name="sending_hd_video">HD-Video wird gesendet…</string>

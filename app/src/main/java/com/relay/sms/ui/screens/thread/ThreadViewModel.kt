@@ -899,6 +899,17 @@ class ThreadViewModel @Inject constructor(
          */
         val compressingVideo: CompressingVideo? = null,
         /**
+         * Incoming whole-file direct streams for this peer
+         * (Kristin, 2026-12-31): loading tile + loader bar +
+         * cancel X from BEGIN until the insert lands. Hub
+         * only — a linked tablet's hub owns the channel and
+         * no sync frame carries stream progress yet (named
+         * parity gap, like tablet streaming sends).
+         */
+        val incomingDirectStreams: List<
+            com.relay.sms.direct.DirectStreamProgressStore.Incoming,
+            > = emptyList(),
+        /**
          * Kristin 2026-12-09 — instant bubbles for media /
          * sticker sends whose real row has not landed yet (see
          * [OptimisticSend]): added in the send tap, pruned by
@@ -1170,6 +1181,8 @@ class ThreadViewModel @Inject constructor(
         val transferId: String? = null,
         /** Whole-file direct stream: total bytes for the MB pill. */
         val streamTotalBytes: Long? = null,
+        /** Stream pill/bar label kind (photo vs video). */
+        val streamIsVideo: Boolean = true,
     )
 
     data class EditingMessage(
@@ -1227,6 +1240,13 @@ class ThreadViewModel @Inject constructor(
         val sizeBytes: Long,
         /** HD media to a Relay peer: chunk across MMS at send. */
         val chunkedMedia: Boolean = false,
+        /**
+         * Instant send-size estimate for a video that will
+         * transcode at send (duration x target bitrate,
+         * Kristin 2026-12-31 — Signal shows ~3.x MB on
+         * select). Null when it sends as-is.
+         */
+        val estimatedSendBytes: Long? = null,
     )
 
     /**
@@ -1531,6 +1551,41 @@ class ThreadViewModel @Inject constructor(
                                 directExtrasConnected = connected,
                                 directDiagnosticStatus = status,
                             )
+                        }
+                    }
+                }
+        }
+        // Incoming direct streams: mirror the receiver's
+        // progress store for this 1:1 peer so the loading
+        // tile shows from BEGIN and survives re-entry.
+        viewModelScope.launch {
+            val store = runCatching {
+                dagger.hilt.android.EntryPointAccessors.fromApplication(
+                    context,
+                    com.relay.sms.direct.DirectExtrasEntryPoint::class.java,
+                ).directStreamProgressStore()
+            }.getOrNull() ?: return@launch
+            combine(
+                store.incoming,
+                _state.map { state ->
+                    val address = state.conversation
+                        ?.takeIf { !it.isGroup && it.addresses.size == 1 }
+                        ?.addresses?.firstOrNull()?.raw
+                    address to state.isClientMode
+                }.distinctUntilChanged(),
+            ) { incoming, addressMode -> incoming to addressMode }
+                .collect { (incoming, addressMode) ->
+                    val (address, clientMode) = addressMode
+                    val mine = if (address == null || clientMode) {
+                        emptyList()
+                    } else {
+                        incoming.filter {
+                            it.address == address.canonicalPhone()
+                        }
+                    }
+                    if (_state.value.incomingDirectStreams != mine) {
+                        _state.update {
+                            it.copy(incomingDirectStreams = mine)
                         }
                     }
                 }
@@ -5254,6 +5309,14 @@ class ThreadViewModel @Inject constructor(
                         ),
                     )
                 }
+                val estimated = if (mime.startsWith("video/")) {
+                    withContext(io) {
+                        com.relay.sms.media.VideoTranscoder
+                            .plannedTargetBytes(file, chunkCapBytes)
+                    }?.takeIf { it < file.length() }
+                } else {
+                    null
+                }
                 _state.update {
                     it.copy(
                         pendingAttachments = it.pendingAttachments + PendingAttachment(
@@ -5262,6 +5325,7 @@ class ThreadViewModel @Inject constructor(
                             displayName = displayName,
                             sizeBytes = file.length(),
                             chunkedMedia = true,
+                            estimatedSendBytes = estimated,
                         ),
                     )
                 }
@@ -8037,6 +8101,8 @@ class ThreadViewModel @Inject constructor(
                     progress = 0f,
                     transferId = transferId,
                     streamTotalBytes = totalBytes,
+                    streamIsVideo = pending.mimeType
+                        .startsWith("video/"),
                 ),
             )
         }
@@ -8298,6 +8364,41 @@ class ThreadViewModel @Inject constructor(
      * local tombstone hides the card here meanwhile.
      */
     fun cancelCompressingVideo(transferId: String) { hdCancelStore.cancel(transferId) }
+
+    /**
+     * Receiver cancel of an incoming direct stream (Kristin,
+     * 2026-12-31): transfer-cancel packet on the established
+     * channel (zero SMS, sender stops, no MMS fallback),
+     * local partial + temp dropped, tile retired at once.
+     */
+    fun cancelIncomingDirectStream(transferId: String) {
+        val address = _state.value.conversation
+            ?.takeIf { !it.isGroup && it.addresses.size == 1 }
+            ?.addresses?.firstOrNull()?.raw ?: return
+        hdCancelStore.cancel(transferId)
+        directExtrasManagerOrNull()
+            ?.sendDirectTransferCancel(address, transferId)
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                com.relay.sms.direct.DirectExtrasEntryPoint::class.java,
+            ).directMediaReceiver().cancelStream(
+                address.canonicalPhone(),
+                transferId,
+            )
+        }
+        _state.update { state ->
+            state.copy(
+                incomingDirectStreams = state.incomingDirectStreams
+                    .filterNot {
+                        it.transferId.equals(
+                            transferId,
+                            ignoreCase = true,
+                        )
+                    },
+            )
+        }
+    }
 
     fun cancelChunkedTransfers(
         requests: List<com.relay.sms.stickers.ChunkedTransferCancelRequest>,

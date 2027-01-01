@@ -1405,6 +1405,7 @@
     <string name="receiving_hd_image">Réception de l\'image HD…</string>
     <string name="receiving_hd_images">Réception des images HD…</string>
     <string name="receiving_hd_video">Réception de la vidéo HD…</string>
+    <string name="receiving_direct_file">Réception du fichier…</string>
     <string name="receiving_sticker">Réception de l\'autocollant…</string>
     <string name="sending_hd_image">Envoi de l\'image HD…</string>
     <string name="sending_hd_video">Envoi de la vidéo HD…</string>

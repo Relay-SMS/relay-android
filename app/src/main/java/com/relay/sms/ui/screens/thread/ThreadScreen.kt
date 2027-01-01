@@ -1154,6 +1154,7 @@ fun ThreadScreen(
     // its tile sits below the newest message (above the typing
     // row, which stays bottom-most) until the HD card takes over.
     val compressingItemCount = if (state.compressingVideo != null) 1 else 0
+    val incomingStreamItemCount = state.incomingDirectStreams.size
     // Instant bubbles lead too (Kristin 2026-12-09): one tile per
     // media / sticker send whose real row has not landed. The
     // compressing-video tile covers its own send while it shows,
@@ -1164,7 +1165,7 @@ fun ThreadScreen(
     }
     val leadingItemCount = trailingNoticeCount + typingItemCount +
         scheduledItemCount + compressingItemCount +
-        visibleOptimisticSends.size
+        incomingStreamItemCount + visibleOptimisticSends.size
     val messageCount = state.messages.size
     val expansionDensity = LocalDensity.current
     fun expandImageGroup(key: Long) {
@@ -1717,6 +1718,19 @@ fun ThreadScreen(
     // outgoing rule in [ThreadListIndexing.shouldAutoScrollToBottom]).
     LaunchedEffect(compressingItemCount) {
         if (compressingItemCount > 0) {
+            listState.scrollToItem(0)
+        }
+    }
+    // Incoming direct-stream tile leads the same way; growth
+    // scrolls only for a reader already at the bottom.
+    var previousIncomingStreamCount by remember {
+        androidx.compose.runtime.mutableIntStateOf(0)
+    }
+    LaunchedEffect(incomingStreamItemCount) {
+        val grew = incomingStreamItemCount >
+            previousIncomingStreamCount
+        previousIncomingStreamCount = incomingStreamItemCount
+        if (grew && wasAtBottom && !isWindowAnchored) {
             listState.scrollToItem(0)
         }
     }
@@ -2627,6 +2641,32 @@ fun ThreadScreen(
                 )
             }
         }
+        // Incoming whole-file direct streams (Kristin,
+        // 2026-12-31): loading tile from BEGIN — loader bar,
+        // MB received/total, cancel X — until the insert
+        // lands and the real bubble replaces it.
+        items(
+            state.incomingDirectStreams,
+            key = { "incoming-direct-stream-${it.transferId}" },
+            contentType = { "media" },
+        ) { stream ->
+            com.relay.sms.stickers.IncomingDirectStreamTile(
+                bytes = com.relay.sms.stickers.HdTransferBytes(
+                    transferredBytes = stream.receivedBytes,
+                    totalBytes = stream.totalBytes,
+                ),
+                onCancel = {
+                    viewModel.cancelIncomingDirectStream(
+                        stream.transferId,
+                    )
+                },
+                modifier = Modifier.animateItem(
+                    fadeInSpec = RelayMotion.defaultEffects(),
+                    placementSpec = RelayMotion.defaultSpatial(),
+                    fadeOutSpec = RelayMotion.defaultEffects(),
+                ),
+            )
+        }
         // Instant bubbles (Kristin 2026-12-09): media / sticker
         // sends whose real row has not landed yet, newest first
         // in this reversed feed so the latest tap sits lowest,
@@ -2675,6 +2715,7 @@ fun ThreadScreen(
                             viewModel.cancelCompressingVideo(id)
                         }
                     },
+                    streamIsVideo = compressing.streamIsVideo,
                     streamBytes = compressing.streamTotalBytes?.let { total ->
                         com.relay.sms.stickers.HdTransferBytes(
                             transferredBytes = (
@@ -3310,6 +3351,8 @@ fun ThreadScreen(
                                     file = p.file,
                                     mimeType = p.mimeType,
                                     displayName = p.displayName,
+                                    estimatedSendBytes =
+                                        p.estimatedSendBytes,
                                 )
                             },
                             onRemove = { id -> viewModel.removePendingAttachment(id) },
