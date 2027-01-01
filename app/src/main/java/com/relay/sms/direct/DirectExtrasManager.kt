@@ -203,6 +203,11 @@ class DirectExtrasManager @Inject constructor(
         // [pendingMediaNoticeKind] until the MMS fallback
         // decision is real.
         var failureNoticeArm: DirectFailureNoticePolicy.Arm? = null
+
+        // Session whose late answer already revived one fresh
+        // attempt (see DirectFailureNoticePolicy.lateAnswerReviveDue):
+        // one revive per failed session, never a loop.
+        var revivedSessionId: Long = 0L
         var pendingMediaNoticeKind:
             com.relay.sms.data.local.db.entity.E2eNoticeKind? = null
 
@@ -1165,12 +1170,65 @@ class DirectExtrasManager @Inject constructor(
                 peer.state == DirectExtrasPolicy.ConnectionState.CONNECTING
         }
         if (!matches) {
-            noteEvent(
-                canonical,
-                "Direct answer received but ignored: " +
-                    "did not match the live attempt",
-                error = true,
-            )
+            // Late answer (Kristin log 2027-01-01): the
+            // answer SMS outlived the 30-second connect
+            // window, so the attempt already timed out into
+            // the 30-minute cooldown — yet the peer just
+            // proved itself alive. Revive ONE fresh bounded
+            // attempt for this exact session instead of
+            // ignoring the proof; the automatic gates
+            // (global hourly budget included) still apply,
+            // only the disproved cooldown is cleared.
+            val nowMs = System.currentTimeMillis()
+            val revive = synchronized(lock) {
+                val due = DirectFailureNoticePolicy.lateAnswerReviveDue(
+                    state = peer.state,
+                    initiator = peer.initiator,
+                    sessionMatches = peer.sessionId == signal.sessionId,
+                    lastFailureAtMs = peer.lastFailureAtMs,
+                    alreadyRevived = peer.revivedSessionId == signal.sessionId,
+                    nowMs = nowMs,
+                )
+                if (due) {
+                    peer.revivedSessionId = signal.sessionId
+                    peer.lastFailureAtMs = 0L
+                    peer.state = DirectExtrasPolicy.ConnectionState.DISCONNECTED
+                    // The revive is the bounded exception to
+                    // reconnect spacing: backdate the attempt
+                    // stamp so spacing passes, while the
+                    // global automatic budget still counts
+                    // this offer in maybeAttempt.
+                    peer.lastAttemptStartedAtMs =
+                        nowMs - DirectExtrasPolicy.RECONNECT_MIN_INTERVAL_MS
+                    if (peer.failureNoticeArm == null) {
+                        peer.failureNoticeArm =
+                            DirectFailureNoticePolicy.Arm.THREAD
+                    }
+                }
+                due
+            }
+            if (revive) {
+                noteEvent(
+                    canonical,
+                    "Direct answer arrived after the connect " +
+                        "timeout; peer is alive, retrying once",
+                )
+                recorder.recordEvent(
+                    "direct-late-answer-revive",
+                    "reason=answer-after-timeout" +
+                        diagnosticSummary(canonical),
+                )
+                publishState(canonical)
+                val subId = synchronized(lock) { peer.lastExtrasSubId }
+                maybeAttempt(canonical, subId, capable = true)
+            } else {
+                noteEvent(
+                    canonical,
+                    "Direct answer received but ignored: " +
+                        "did not match the live attempt",
+                    error = true,
+                )
+            }
             return
         }
         updateDiagnostics(canonical) {

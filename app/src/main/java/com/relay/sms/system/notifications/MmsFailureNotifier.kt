@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.relay.sms.MainActivity
 import com.relay.sms.R
 import com.relay.sms.core.ext.stripMmsAddressSuffix
+import com.relay.sms.system.mmsdownload.MmsDownloadRetryReceiver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -48,7 +49,7 @@ class MmsFailureNotifier @Inject constructor(
     private val categoryMuteGate: CategoryMuteGate,
 ) {
 
-    enum class Reason { TOO_LARGE, DOWNLOAD_FAILED }
+    enum class Reason { TOO_LARGE, DOWNLOAD_FAILED, EXPIRED }
 
     /**
      * v1.28.3 (F08) — **applique enfin la politique de confidentialite des notifications.**
@@ -73,7 +74,15 @@ class MmsFailureNotifier @Inject constructor(
      *    les apercus soient masques. Le motif de l'echec, lui, reste visible — c'est
      *    l'information utile, et elle ne designe personne.
      */
-    suspend fun notifyFailure(reason: Reason, senderAddress: String?, sizeBytes: Long? = null) {
+    suspend fun notifyFailure(
+        reason: Reason,
+        senderAddress: String?,
+        sizeBytes: Long? = null,
+        // Schema v61 — the persisted pending download behind a
+        // DOWNLOAD_FAILED: its presence adds the Retry download action.
+        // Null (no persisted row, or EXPIRED) offers no retry.
+        pendingId: Long? = null,
+    ) {
         if (
             categoryMuteGate.isMuted(
                 address = senderAddress,
@@ -109,6 +118,10 @@ class MmsFailureNotifier @Inject constructor(
                 R.string.mms_failure_notification_body_download_failed,
                 sender,
             )
+            Reason.EXPIRED -> context.getString(
+                R.string.mms_failure_notification_body_expired,
+                sender,
+            )
         }
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -134,14 +147,45 @@ class MmsFailureNotifier @Inject constructor(
             // v1.28.3 (audit global D-02) — le jumeau entrant suivait `previewMode` sur l'écran
             // verrouillé depuis SEC-01 ; celui-ci laissait le défaut du framework.
             .setVisibility(visibilite.ecranVerrouille().versNotificationCompat())
-            .build()
+        // Schema v61 — Retry download, only while the carrier still
+        // holds the MMS (a persisted row exists). The expired wording
+        // deliberately carries no action: there is nothing to retry.
+        if (reason == Reason.DOWNLOAD_FAILED && pendingId != null) {
+            val retryIntent = Intent(context, MmsDownloadRetryReceiver::class.java).apply {
+                action = MmsDownloadRetryReceiver.ACTION_RETRY_DOWNLOAD
+                putExtra(MmsDownloadRetryReceiver.EXTRA_PENDING_ID, pendingId)
+            }
+            val retryPi = PendingIntent.getBroadcast(
+                context,
+                (pendingId.hashCode() and 0x7FFFFFFF),
+                retryIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            notif.addAction(0, context.getString(R.string.mms_retry_download), retryPi)
+        }
+        val built = notif.build()
         runCatching {
             NotificationManagerCompat.from(context).notify(
-                NOTIF_ID_BASE + (reason.ordinal * 31 + (cleanSenderAddress?.hashCode() ?: 0)).absoluteValue % 10_000,
-                notif,
+                notificationId(reason, cleanSenderAddress),
+                built,
             )
         }
     }
+
+    /**
+     * Schema v61 — a download that finally succeeded dismisses its
+     * failure (and any expired) notification for that sender.
+     */
+    fun dismissFailure(senderAddress: String?) {
+        val cleanSenderAddress = senderAddress?.stripMmsAddressSuffix()
+        val manager = NotificationManagerCompat.from(context)
+        runCatching { manager.cancel(notificationId(Reason.DOWNLOAD_FAILED, cleanSenderAddress)) }
+        runCatching { manager.cancel(notificationId(Reason.EXPIRED, cleanSenderAddress)) }
+    }
+
+    private fun notificationId(reason: Reason, cleanSenderAddress: String?): Int =
+        NOTIF_ID_BASE + (reason.ordinal * 31 + (cleanSenderAddress?.hashCode() ?: 0))
+            .absoluteValue % 10_000
 
     companion object {
         // Plage dédiée [80_000 .. 89_999] — évite les collisions avec les autres notifiers

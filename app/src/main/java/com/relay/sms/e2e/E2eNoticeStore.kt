@@ -199,8 +199,16 @@ class E2eNoticeStore @Inject constructor(
     ): Boolean {
         val latestSameKind = noticesForConversation(conversationId)
             .lastOrNull { it.kind == kind }
+        val dedupeMs = if (
+            kind == E2eNoticeKind.DIRECT_PEER_OFFLINE ||
+            kind == E2eNoticeKind.DIRECT_NO_INTERNET
+        ) {
+            DIRECT_THREAD_FAILED_DEDUPE_MS
+        } else {
+            DIRECT_CONNECT_FAILED_DEDUPE_MS
+        }
         if (latestSameKind != null &&
-            now - latestSameKind.date < DIRECT_CONNECT_FAILED_DEDUPE_MS
+            now - latestSameKind.date < dedupeMs
         ) {
             return false
         }
@@ -329,6 +337,21 @@ class E2eNoticeStore @Inject constructor(
 
         /** One direct-connect-failed pill per conversation per window. */
         const val DIRECT_CONNECT_FAILED_DEDUPE_MS: Long = 6L * 60 * 60 * 1000
+
+        /**
+         * Thread/manual-attempt pills dedupe for less than
+         * the 30-minute failure cooldown (Kristin
+         * 2027-01-01: a morning peer-offline pill silently
+         * swallowed the 12:53 exhausted attempt's pill
+         * under the 6-hour window, so Details said Failed
+         * with no thread message). Attempts that actually
+         * ran are at least a cooldown apart, so each
+         * exhausted attempt leaves exactly one pill;
+         * repeats inside one attempt still dedupe. Media
+         * variants keep the 6-hour window above: chunk
+         * fallbacks can repeat inside one cooldown.
+         */
+        const val DIRECT_THREAD_FAILED_DEDUPE_MS: Long = 25L * 60 * 1000
 
         /** Legacy carrier pills carry no expiry; 24h is the longest gate. */
         const val CARRIER_BLOCKED_LEGACY_TTL_MS: Long = 24L * 60 * 60 * 1000

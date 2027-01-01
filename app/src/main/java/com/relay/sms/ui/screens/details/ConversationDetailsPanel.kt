@@ -148,6 +148,8 @@ data class ConversationDetailsActions(
     val onSchedule: () -> Unit,
     val onExportPdf: () -> Unit,
     val onChatColors: () -> Unit,
+    /** Kristin 2027-01-01 — "Search chat": opens in-conversation search. */
+    val onSearchChat: () -> Unit = {},
     val onToggleMute: () -> Unit,
     val onBlock: () -> Unit,
     val onDelete: (() -> Unit)?,
@@ -2159,6 +2161,12 @@ private fun DetailsMenuGroup(
                     .alpha(if (canExportNow) 1f else DISABLED_ALPHA)
                     .proDim(isPro),
                 trailing = if (isPro) null else ({ ProPill() }),
+            )
+        }
+        item(onClick = actions.onSearchChat) {
+            RelaySettingRow(
+                iconPainter = painterResource(R.drawable.ic_search),
+                title = stringResource(R.string.details_search_chat),
             )
         }
         item(onClick = actions.onChatColors) {

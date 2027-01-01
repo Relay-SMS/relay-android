@@ -75,6 +75,12 @@ class MmsSentReceiver : BroadcastReceiver() {
 
     @Inject lateinit var settings: SettingsRepository
 
+    // Local diagnostics only: MMS send verdicts (group sends included)
+    // were invisible in the error log, so a group May-have-sent left
+    // no trace to diagnose from. Counts and result class only —
+    // never addresses.
+    @Inject lateinit var recorder: com.relay.sms.e2e.E2eFailureRecorder
+
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -109,6 +115,19 @@ class MmsSentReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 if (localId >= 0) {
+                    val address = runCatching {
+                        messageDaoLazy.get().findById(localId)?.address
+                    }.getOrNull()
+                    val recipients = address
+                        ?.split(';')?.count { it.isNotBlank() } ?: 0
+                    recorder.recordEvent(
+                        "mms-send-result",
+                        "result=" + if (issue is IssueEnvoiMms.Envoye) {
+                            "sent"
+                        } else {
+                            "failed code=${(issue as IssueEnvoiMms.Echec).code}"
+                        } + " group=${recipients > 1} recipients=$recipients",
+                    )
                     when (issue) {
                         IssueEnvoiMms.Envoye -> handleOk(localId, mmsSystemId)
                         is IssueEnvoiMms.Echec -> handleFailure(

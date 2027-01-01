@@ -535,6 +535,17 @@ fun MessageBubble(
                                 searchHighlight = searchHighlight,
                             )
                         }
+                        // Schema v61 — a content-less MMS bubble that a
+                        // persisted pending download plausibly belongs
+                        // to offers Retry download (or the truthful
+                        // expired wording). Renders nothing otherwise.
+                        if (message.estUnMmsSansContenu()) {
+                            MmsDownloadRetryPill(
+                                message = message,
+                                textColor = textColor,
+                                modifier = Modifier.align(Alignment.Start),
+                            )
+                        }
                         // Feedback round 5 — detected login code: a copy pill under
                         // the text, incoming messages only (see [OtpCodePill]).
                         // The pill copies by itself (no extra parameter: the bubble

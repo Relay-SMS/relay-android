@@ -537,6 +537,13 @@
             android:name=".system.receiver.MmsDownloadedReceiver"
             android:exported="false" />
 
+        <!-- Schema v61 — "Retry download" action on the MMS
+             download-failed notification. Internal only: reachable
+             solely through our own notification PendingIntent. -->
+        <receiver
+            android:name=".system.mmsdownload.MmsDownloadRetryReceiver"
+            android:exported="false" />
+
         <!-- 4) Boot — reschedule scheduled messages.
              v1.6.1 audit SEC-11 clarification: les trois actions déclarées sont des
              "protected broadcasts" AOSP — seul le framework (ActivityManagerService) peut

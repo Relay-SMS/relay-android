@@ -364,8 +364,6 @@ internal fun ThreadHeader(
      * the name area then stays part of the Details tap, as today.
      */
     onTitleClick: (() -> Unit)? = null,
-    /** Feedback round 5 — opens the in-conversation search pill. */
-    onSearchClick: () -> Unit,
     /** The ⋮ opens the details side panel directly (no overflow menu). */
     onMoreClick: () -> Unit,
     /**
@@ -501,35 +499,12 @@ internal fun ThreadHeader(
                         }
                     }
                 }
-                // Feedback round 5 — header icon order matches the Figma thread:
-                // search (magnifier), call, ⋮. The magnifier opens the
-                // in-conversation search pill. Same icon and tint as the
-                // conversations list search (`ic_search`, on-surface-variant like
-                // the ⋮ next to it — feedback round 7: the thread used on-surface,
-                // darker than the home header).
+                // Kristin 2027-01-01 — no search magnifier in
+                // the top bar: in-conversation search lives
+                // in Details ("Search chat"), same pill.
                 Spacer(Modifier.width(8.dp))
                 smsSegmentPill()
-                Box(
-                    modifier = Modifier
-                        // Feedback round 5 — 44dp -> 36dp, matching the
-                        // pinned-thread screenshot (icon centres ~33-36dp apart).
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onSearchClick)
-                        .semantics { role = Role.Button },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_search),
-                        contentDescription = stringResource(R.string.thread_search_hint),
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
                 if (canCall) {
-                    // Feedback round 6 — 5dp between the search and the call
-                    // icon, so the magnifier sits a touch further left.
-                    Spacer(Modifier.width(5.dp))
                     // The outlined call icon (`ic_call_outline`, outline
                     // handset), like the desktop thread header. Tinted
                     // on-surface-variant at the call site, like the search

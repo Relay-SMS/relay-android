@@ -11,6 +11,7 @@ import com.relay.sms.data.mms.PdusEnAttente
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.pdu.PduParser
 import com.relay.sms.pdu.RetrieveConf
+import com.relay.sms.system.mmsdownload.MmsDownloadRetryManager
 import com.relay.sms.system.notifications.MmsFailureNotifier
 import com.relay.sms.system.scheduler.RepriseMmsWorker
 import dagger.hilt.EntryPoint
@@ -59,6 +60,10 @@ class MmsDownloadedReceiver : BroadcastReceiver() {
         // partagés avec la reprise des PDU gardés.
         fun traitementMmsRecu(): TraitementMmsRecu
 
+        // Schema v61 — marks the persisted download failed (and
+        // schedules its retry) or cleans it up on success.
+        fun mmsDownloadRetryManager(): MmsDownloadRetryManager
+
         @ApplicationScope
         fun applicationScope(): CoroutineScope
     }
@@ -73,6 +78,11 @@ class MmsDownloadedReceiver : BroadcastReceiver() {
         val subId = intent
             .getIntExtra(MmsDownloader.EXTRA_SUBSCRIPTION_ID, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
             .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+        // Schema v61 — the persisted pending-download row this attempt
+        // belongs to, threaded by MmsDownloader.
+        val pendingId = intent
+            .getLongExtra(MmsDownloader.EXTRA_PENDING_ID, MmsDownloader.NO_PENDING_ID)
+            .takeIf { it != MmsDownloader.NO_PENDING_ID }
         val rc = resultCode
         val appContext = context.applicationContext
 
@@ -114,15 +124,20 @@ class MmsDownloadedReceiver : BroadcastReceiver() {
                     // MmsDownloader n'a pas pu l'extraire — le notifier fallback alors sur
                     // "un contact inconnu".
                     Timber.w("MMS download failed rc=%d path=%s", rc, pduPath)
-                    entry.mmsFailureNotifier().notifyFailure(
-                        reason = MmsFailureNotifier.Reason.DOWNLOAD_FAILED,
-                        senderAddress = senderHint,
-                    )
+                    // Schema v61 — mark the persisted row failed and
+                    // schedule its bounded retry; the notification now
+                    // carries a Retry download action. With no row
+                    // (pre-v61 attempt) this notifies exactly as before.
+                    entry.mmsDownloadRetryManager()
+                        .onDownloadFailed(pendingId, senderHint, "rc-$rc")
                     return@launch
                 }
                 val pduFile = pduPath?.let { File(it) }
                 if (pduFile == null) {
                     Timber.w("MMS PDU missing or empty: %s", pduPath)
+                    // Schema v61 — OK with no body is a failed download;
+                    // never leave the row stuck DOWNLOADING.
+                    entry.mmsDownloadRetryManager().onDownloadFailed(pendingId, senderHint, "ok-unusable")
                     return@launch
                 }
                 // v1.3.10 (SEC-04) — sandbox check: the EXTRA_PDU_FILE path is set by
@@ -140,6 +155,7 @@ class MmsDownloadedReceiver : BroadcastReceiver() {
                     !canonicalPdu.toPath().startsWith(sandboxDir.toPath())
                 ) {
                     Timber.w("MMS PDU path outside sandbox: %s", pduPath)
+                    entry.mmsDownloadRetryManager().onDownloadFailed(pendingId, senderHint, "ok-unusable")
                     return@launch
                 }
                 validatedPdu = canonicalPdu
@@ -153,6 +169,10 @@ class MmsDownloadedReceiver : BroadcastReceiver() {
                     Timber.w("MMS PDU missing or empty: %s", pduPath)
                     // Rien à préserver : le fichier est absent ou vide.
                     pduConsumed = true
+                    // Schema v61 — the carrier said OK but delivered
+                    // nothing: that is a failed download, and the
+                    // persisted row can retry it.
+                    entry.mmsDownloadRetryManager().onDownloadFailed(pendingId, senderHint, "ok-unusable")
                     return@launch
                 }
                 // v1.28.3 (F27) — la lecture du PDU est BORNEE.
@@ -168,6 +188,7 @@ class MmsDownloadedReceiver : BroadcastReceiver() {
                     Timber.w("MMS PDU too large (%d B): %s", canonicalPdu.length(), pduPath)
                     // Definitivement inexploitable : le conserver n'ouvrirait aucune reprise.
                     pduConsumed = true
+                    entry.mmsDownloadRetryManager().onDownloadFailed(pendingId, senderHint, "ok-unusable")
                     return@launch
                 }
                 // v1.28.4 (F27) — la lecture passe par la borne TESTÉE (`LectureBornee.lire`),
@@ -176,6 +197,7 @@ class MmsDownloadedReceiver : BroadcastReceiver() {
                 val bytes = LectureBornee.lire(canonicalPdu, PdusEnAttente.PLAFOND_OCTETS)
                 if (bytes == null) {
                     Timber.w("Cannot read MMS PDU bytes: %s", pduPath)
+                    entry.mmsDownloadRetryManager().onDownloadFailed(pendingId, senderHint, "ok-unusable")
                     return@launch
                 }
                 val parsed = runCatching { PduParser(bytes).parse() }.getOrNull()
@@ -183,8 +205,17 @@ class MmsDownloadedReceiver : BroadcastReceiver() {
                     Timber.w("MMS PDU is not RetrieveConf (parsed=%s)", parsed?.javaClass?.simpleName)
                     // Contenu définitivement inexploitable : le conserver ne mènerait à rien.
                     pduConsumed = true
+                    // Schema v61 — an unreadable body is a failed
+                    // download; the persisted row can retry it.
+                    entry.mmsDownloadRetryManager().onDownloadFailed(pendingId, senderHint, "ok-unusable")
                     return@launch
                 }
+                // Schema v61 — a readable body means the download
+                // succeeded: delete the persisted row, cancel any
+                // scheduled retry, dismiss the failure notification.
+                // The message write below (and the kept-PDU reprise if
+                // it fails) owns the content from here.
+                entry.mmsDownloadRetryManager().onDownloadSucceeded(pendingId, senderHint)
 
                 // Audit M-10: in-memory replay guard. A flaky carrier can deliver the same
                 // `m-notification.ind` twice, which the OS dutifully turns into two

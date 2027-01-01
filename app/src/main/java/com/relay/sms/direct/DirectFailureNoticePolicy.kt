@@ -127,6 +127,44 @@ object DirectFailureNoticePolicy {
     }
 
     /**
+     * How long after a connect-timeout failure a late answer
+     * for that exact session still proves the peer alive
+     * (Kristin log 2027-01-01: offer 12:53, answer 12:54,
+     * ignored as a mismatch, retry not until 1:24). The
+     * answer SMS simply outlived the 30-second connect
+     * window; the peer was there all along.
+     */
+    const val LATE_ANSWER_REVIVE_WINDOW_MS: Long = 5L * 60L * 1000L
+
+    /**
+     * Whether a late answer may revive one fresh bounded
+     * attempt: we were the initiator, the answer names the
+     * exact failed session, the failure is inside
+     * [LATE_ANSWER_REVIVE_WINDOW_MS], and this session has
+     * not already revived once. Group state plays no part:
+     * group fragments ride an already-open 1:1 channel under
+     * their own op ids and never touch the session id, so a
+     * group ack can never satisfy [sessionMatches] here.
+     * The fresh attempt still goes through the automatic
+     * gates (global hourly budget included); only the
+     * failure cooldown it just disproved is cleared.
+     */
+    fun lateAnswerReviveDue(
+        state: DirectExtrasPolicy.ConnectionState,
+        initiator: Boolean,
+        sessionMatches: Boolean,
+        lastFailureAtMs: Long,
+        alreadyRevived: Boolean,
+        nowMs: Long,
+    ): Boolean =
+        initiator &&
+            sessionMatches &&
+            !alreadyRevived &&
+            state == DirectExtrasPolicy.ConnectionState.FAILED &&
+            lastFailureAtMs > 0L &&
+            nowMs - lastFailureAtMs <= LATE_ANSWER_REVIVE_WINDOW_MS
+
+    /**
      * Whether [kind] may be recorded for this peer:
      * encrypted 1:1 only, and the peer must have
      * declared the capability the attempt was for —

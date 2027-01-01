@@ -34,6 +34,7 @@ import com.relay.sms.data.local.db.dao.NoteAttachmentDao
 import com.relay.sms.data.local.db.dao.NoteDao
 import com.relay.sms.data.local.db.dao.NoteMessageDao
 import com.relay.sms.data.local.db.dao.NotePinDao
+import com.relay.sms.data.local.db.dao.PendingMmsDownloadDao
 import com.relay.sms.data.local.db.dao.QuickReplyDao
 import com.relay.sms.data.local.db.dao.RelayAnnouncementDao
 import com.relay.sms.data.local.db.dao.ScheduledMessageDao
@@ -132,6 +133,11 @@ object DatabaseModule {
     // Relay Official (schema v50) — the built-in announcement conversation.
     @Provides fun relayAnnouncementDao(db: AppDatabase): RelayAnnouncementDao =
         db.relayAnnouncementDao()
+
+    // MMS download retry (schema v61) — the persisted pending downloads.
+    @Provides
+    fun pendingMmsDownloadDao(db: AppDatabase): PendingMmsDownloadDao =
+        db.pendingMmsDownloadDao()
 
     // Edit/delete (schema v41) — the pending/tombstone mutation table.
     @Provides fun e2eMessageMutationDao(db: AppDatabase): E2eMessageMutationDao =

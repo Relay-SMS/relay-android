@@ -16,6 +16,7 @@ import com.relay.sms.data.mms.MmsDownloader
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.pdu.NotificationInd
 import com.relay.sms.pdu.PduParser
+import com.relay.sms.system.mmsdownload.MmsDownloadRetryManager
 import com.relay.sms.system.notifications.MmsFailureNotifier
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -53,6 +54,10 @@ class MmsWapPushReceiver : BroadcastReceiver() {
     interface MmsWapPushEntryPoint {
         fun mmsDownloader(): MmsDownloader
 
+        // Schema v61 — persists the download before the first attempt
+        // so a failure can be retried instead of lost.
+        fun mmsDownloadRetryManager(): MmsDownloadRetryManager
+
         // v1.28.3 (F26) — les DEUX regles d'ecartement en un seul point.
         fun incomingBlockPolicy(): IncomingBlockPolicy
         // Audit R1 (v1.14.8) — notification user lorsque le MMS dépasse le cap auto-download.
@@ -87,7 +92,7 @@ class MmsWapPushReceiver : BroadcastReceiver() {
             Timber.e(t, "Hilt entry point resolution failed in MmsWapPushReceiver")
             return
         }
-        val downloader = entry.mmsDownloader()
+        val retryManager = entry.mmsDownloadRetryManager()
         val failureNotifier = entry.mmsFailureNotifier()
         val blockPolicy = entry.incomingBlockPolicy()
         val scope = entry.applicationScope()
@@ -143,12 +148,25 @@ class MmsWapPushReceiver : BroadcastReceiver() {
                 if (sizeUnknown || sizeAcceptable) {
                     val transactionId = parsed.transactionId?.let { String(it) }
                     val sender = fromAddress
-                    val res = downloader.download(contentLocation, transactionId, sender, subId)
+                    // Schema v61 — persist before the first attempt (the
+                    // manager triggers the download itself, and falls
+                    // back to an unpersisted download if the database
+                    // is unavailable). The block check above still runs
+                    // first: a blocked sender is never persisted.
+                    // `expiry` is epoch seconds, already absolute (the
+                    // parser converts a relative value), -1 when absent.
+                    retryManager.onWapPush(
+                        contentLocation = contentLocation,
+                        transactionId = transactionId,
+                        sender = sender,
+                        subId = subId,
+                        expiryEpochSeconds = parsed.expiry,
+                    )
                     // v1.6.1 (audit SEC-06) — `loc=%s` retiré : `contentLocation` est
                     // l'URL MMSC opérateur qui peut contenir un token de session ou un
                     // identifiant de transaction dans le path/query. En debug logcat
                     // c'était lisible par toute app détentrice de READ_LOGS.
-                    Timber.i("MMS auto-download triggered size=%d outcome=%s", size, res)
+                    Timber.i("MMS auto-download triggered size=%d", size)
                 } else {
                     // Only the internal sanity cap lands here; there is no MMS
                     // size setting for the user to raise.

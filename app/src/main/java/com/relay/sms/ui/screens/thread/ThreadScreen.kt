@@ -3212,7 +3212,6 @@ fun ThreadScreen(
             } else {
                 null
             },
-            onSearchClick = { threadSearchOpen = true },
             onMoreClick = { detailsPanelOpen = true },
             // Live per-thread SMS segment pill (debug aid):
             // this conversation's segments this cycle, top
@@ -4401,6 +4400,14 @@ fun ThreadScreen(
                         },
                         onExportPdf = { viewModel.exportToPdf() },
                         onChatColors = { appearanceOpen = true },
+                        // Kristin 2027-01-01 — search moved from
+                        // the top bar into Details; closing the
+                        // panel first, then the exact same
+                        // in-conversation search pill opens.
+                        onSearchChat = {
+                            detailsPanelOpen = false
+                            threadSearchOpen = true
+                        },
                         onToggleMute = { viewModel.toggleMute() },
                         onBlock = {
                             if (state.conversation?.groupBlockedAt != null) {
