@@ -2145,6 +2145,8 @@
     <string name="diagnostics_direct_extras_carried">Direkt übertragene Extras</string>
     <string name="diagnostics_direct_mutations_carried">Direkt übertragene Bearbeitungen/Löschungen</string>
     <string name="diagnostics_direct_texts_carried">Direkt übertragene Texte</string>
+    <string name="diagnostics_direct_reactions_carried">Direkt übertragene Reaktionen</string>
+    <string name="diagnostics_direct_group_carried">Gruppennachrichten direkt übertragen</string>
     <string name="diagnostics_direct_media_fallbacks">Medien nach fehlgeschlagener Direktverbindung per MMS gesendet</string>
     <string name="diagnostics_direct_media_bytes_carried">Direkt übertragene Medien-Bytes</string>
     <string name="diagnostics_direct_media_carried">Direkt übertragene Medien</string>

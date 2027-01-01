@@ -1122,6 +1122,17 @@ class ThreadViewModel @Inject constructor(
         /** Direct success/error output for the Details panel bottom. */
         val directDiagnosticStatus: com.relay.sms.direct.DirectExtrasManager.DiagnosticStatus? = null,
         /**
+         * Relay direct groups: per-member direct state for
+         * Details (raw address to status). Empty in 1:1.
+         * [directExtrasConnected] in a group means EVERY
+         * member connected — the composer reads Relay
+         * message while partial, Relay direct only when all
+         * are connected (Kristin 2027-01-01).
+         */
+        val groupDirectMembers:
+        Map<String, com.relay.sms.direct.DirectExtrasManager.DiagnosticStatus> =
+            emptyMap(),
+        /**
          * E2E — this conversation's in-thread notices (activation /
          * key change), oldest first. The screen interleaves them with
          * the messages by date ([com.relay.sms.e2e.E2eThreadNotices]).
@@ -1183,6 +1194,14 @@ class ThreadViewModel @Inject constructor(
         val streamTotalBytes: Long? = null,
         /** Stream pill/bar label kind (photo vs video). */
         val streamIsVideo: Boolean = true,
+        /**
+         * Newest message id when the tile appeared: a newer
+         * outgoing media row is this send's real row, and the
+         * tile retires in that same emission
+         * ([compressingTileLanded]) instead of a separate
+         * clear after it.
+         */
+        val baselineMaxMessageId: Long = 0L,
     )
 
     data class EditingMessage(
@@ -1523,33 +1542,59 @@ class ThreadViewModel @Inject constructor(
                 manager.diagnostics,
                 hubStates,
                 _state.map { state ->
-                    val address = state.conversation
-                        ?.takeIf { !it.isGroup && it.addresses.size == 1 }
-                        ?.addresses?.firstOrNull()?.raw
-                    address to state.isClientMode
+                    val addresses = state.conversation
+                        ?.addresses?.map { it.raw }.orEmpty()
+                    val isGroup = state.conversation?.isGroup == true
+                    Triple(addresses, isGroup, state.isClientMode)
                 }.distinctUntilChanged(),
             ) { diagnostics, hub, addressMode ->
                 Triple(diagnostics, hub, addressMode)
             }
                 .collect { (diagnostics, hub, addressMode) ->
-                    val (address, clientMode) = addressMode
-                    val status = address?.let {
-                        if (clientMode) {
-                            hub[it.canonicalPhone()]
-                        } else {
-                            diagnostics[it.canonicalPhone()]
-                                ?: manager.diagnosticStatus(it)
-                        }
+                    val (addresses, isGroup, clientMode) = addressMode
+                    fun statusFor(address: String) = if (clientMode) {
+                        hub[address.canonicalPhone()]
+                    } else {
+                        diagnostics[address.canonicalPhone()]
+                            ?: manager.diagnosticStatus(address)
                     }
-                    val connected = status?.state ==
-                        com.relay.sms.direct.DirectExtrasPolicy.ConnectionState.CONNECTED
+                    val memberStatuses = if (isGroup) {
+                        addresses.mapNotNull { address ->
+                            statusFor(address)?.let { address to it }
+                        }.toMap()
+                    } else {
+                        emptyMap()
+                    }
+                    val status = if (isGroup) {
+                        null
+                    } else {
+                        addresses.firstOrNull()?.let { statusFor(it) }
+                    }
+                    // Group: Relay direct only when EVERY
+                    // member is connected; partial direct
+                    // rides underneath a Relay message
+                    // composer (Kristin 2027-01-01).
+                    val connected = if (isGroup) {
+                        addresses.isNotEmpty() &&
+                            addresses.all { address ->
+                                memberStatuses[address]?.state ==
+                                    com.relay.sms.direct.DirectExtrasPolicy
+                                        .ConnectionState.CONNECTED
+                            }
+                    } else {
+                        status?.state ==
+                            com.relay.sms.direct.DirectExtrasPolicy
+                                .ConnectionState.CONNECTED
+                    }
                     if (_state.value.directExtrasConnected != connected ||
-                        _state.value.directDiagnosticStatus != status
+                        _state.value.directDiagnosticStatus != status ||
+                        _state.value.groupDirectMembers != memberStatuses
                     ) {
                         _state.update {
                             it.copy(
                                 directExtrasConnected = connected,
                                 directDiagnosticStatus = status,
+                                groupDirectMembers = memberStatuses,
                             )
                         }
                     }
@@ -2761,16 +2806,22 @@ class ThreadViewModel @Inject constructor(
      * resulting state comes back as `direct_state` frames.
      */
     fun retryDirectConnection() {
-        val address = _state.value.conversation
-            ?.takeIf { !it.isGroup && it.addresses.size == 1 }
-            ?.addresses?.firstOrNull()?.raw ?: return
+        val conversation = _state.value.conversation ?: return
+        val addresses = conversation.addresses.map { it.raw }
+        if (addresses.isEmpty()) return
         if (_state.value.isClientMode) {
             val sender = clientDirectRetrySenderOrNull() ?: return
             viewModelScope.launch {
-                runCatching { sender.sendDirectRetry(conversationId, address) }
+                addresses.forEach { address ->
+                    runCatching { sender.sendDirectRetry(conversationId, address) }
+                }
             }
         } else {
-            directExtrasManagerOrNull()?.retryDirect(address)
+            // Group Retry pokes every member through the
+            // same bounded manual path (30s floor each).
+            addresses.forEach { address ->
+                directExtrasManagerOrNull()?.retryDirect(address)
+            }
         }
     }
 
@@ -7694,7 +7745,13 @@ class ThreadViewModel @Inject constructor(
                         "media_chunk_send/transcoded-${System.currentTimeMillis()}.mp4",
                     ).apply { parentFile?.mkdirs() }
                     _state.update {
-                        it.copy(compressingVideo = CompressingVideo(pending.file, transferId = transferId))
+                        it.copy(
+                            compressingVideo = CompressingVideo(
+                                pending.file,
+                                transferId = transferId,
+                                baselineMaxMessageId = newestMessageId(it),
+                            ),
+                        )
                     }
                     val done = com.relay.sms.media.VideoTranscoder
                         .transcode(
@@ -8103,6 +8160,11 @@ class ThreadViewModel @Inject constructor(
                     streamTotalBytes = totalBytes,
                     streamIsVideo = pending.mimeType
                         .startsWith("video/"),
+                    // Keep the compression tile's baseline when
+                    // the stream replaces it: the real row is
+                    // still newer than everything at tile start.
+                    baselineMaxMessageId = it.compressingVideo
+                        ?.baselineMaxMessageId ?: newestMessageId(it),
                 ),
             )
         }
@@ -8364,6 +8426,10 @@ class ThreadViewModel @Inject constructor(
      * local tombstone hides the card here meanwhile.
      */
     fun cancelCompressingVideo(transferId: String) { hdCancelStore.cancel(transferId) }
+
+    /** Newest message id in [state], the compressing tile's baseline. */
+    private fun newestMessageId(state: UiState): Long =
+        state.messages.maxOfOrNull { it.id } ?: 0L
 
     /**
      * Receiver cancel of an incoming direct stream (Kristin,
