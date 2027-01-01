@@ -46,6 +46,13 @@ interface OutgoingMessageMirror {
      */
     suspend fun stampE2eMessageId(localId: Long, e2eMessageId: String?) = Unit
 
+    /**
+     * Direct bolt — stamp actual direct delivery on a row
+     * (a group echo only when EVERY member acked direct).
+     * Default no-op for fakes.
+     */
+    suspend fun markViaDirect(localId: Long) = Unit
+
     suspend fun upsertOutgoingSms(
         address: String,
         body: String,

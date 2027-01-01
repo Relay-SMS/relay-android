@@ -1230,6 +1230,10 @@ class ConversationMirror @Inject constructor(
         withContext(io) { messageDao.setE2eMessageId(localId, e2eMessageId) }
     }
 
+    override suspend fun markViaDirect(localId: Long) {
+        withContext(io) { messageDao.markViaDirect(localId) }
+    }
+
     override suspend fun upsertOutgoingMms(
         address: String,
         audioFile: File,

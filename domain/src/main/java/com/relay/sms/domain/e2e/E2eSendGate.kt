@@ -180,6 +180,46 @@ interface E2eSendGate {
     ): Boolean = false
 
     /**
+     * Tries to carry one 1:1 reaction (set / change / remove)
+     * over an already-open direct channel, mirroring the
+     * edit/delete mutation policy. [tapbackBody] is the exact
+     * formatted tapback string the encrypted SMS path would
+     * carry as its REACTION plaintext. Returns `true` only
+     * when the peer acked folding it onto its target — the
+     * reaction then spends no SMS. `false` (direct off,
+     * client mode, blocked, not connected, no ack from an
+     * older build) means the caller sends the encrypted SMS
+     * fragments exactly once; the receiver's tapback fold is
+     * idempotent, so a late direct copy plus that fallback
+     * cannot double-apply. Never starts a connection: a
+     * reaction rides a channel that is already up or it goes
+     * by SMS. Default `false`: gates without direct support
+     * (tests, [NoOp]) always take the SMS path.
+     */
+    suspend fun sendDirectReaction(
+        address: String,
+        tapbackBody: String,
+        date: Long,
+    ): Boolean = false
+
+    /**
+     * Relay direct groups (Kristin 2027-01-01): carry one
+     * encrypted group fragment set to ONE member over their
+     * already-open 1:1 direct channel. `true` only when the
+     * member acked reassembly + decrypt, so the caller
+     * skips that member's SMS fragments; `false` means the
+     * caller sends the encrypted SMS fragment set to that
+     * member exactly once (partial direct: connected
+     * members direct, the rest SMS). Never starts a
+     * connection. Default `false`: gates without direct
+     * support always take the SMS path.
+     */
+    suspend fun sendDirectGroupFragments(
+        address: String,
+        fragments: List<String>,
+    ): Boolean = false
+
+    /**
      * Fire-and-forget probe trigger for the send path: a 1:1 send to a
      * peer that is not ENCRYPTED yet starts the key exchange in the
      * background. Returns immediately; the probe itself is

@@ -67,6 +67,24 @@ class DirectComposerAnimationTest {
             .isWithin(0.001f).of(36.45f)
     }
 
+    @Test fun `a consumer composing after the trigger never replays it`() {
+        // Mic/send swap: the send circle consumed enter trigger
+        // 1, then staging/sending swaps back to a FRESH mic
+        // pulse whose first composition already sees trigger 1.
+        assertThat(directTriggerShouldPlay(seenTrigger = 1, trigger = 1))
+            .isFalse()
+        // The consumer that was composed when direct connected
+        // (seen 0) plays trigger 1 exactly once.
+        assertThat(directTriggerShouldPlay(seenTrigger = 0, trigger = 1))
+            .isTrue()
+        // A later genuine reconnect (trigger 2) plays again.
+        assertThat(directTriggerShouldPlay(seenTrigger = 1, trigger = 2))
+            .isTrue()
+        // No trigger yet.
+        assertThat(directTriggerShouldPlay(seenTrigger = 0, trigger = 0))
+            .isFalse()
+    }
+
     @Test fun `dropping out of direct gets the quiet fallback`() {
         assertThat(directComposerTransition(true, current = false, 60_000L))
             .isEqualTo(DirectComposerTransition.ExitDirect)

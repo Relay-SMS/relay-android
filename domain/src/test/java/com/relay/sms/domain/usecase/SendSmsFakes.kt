@@ -112,6 +112,11 @@ internal class NoopMirror : OutgoingMessageMirror {
 
     val lignes = mutableListOf<LigneEcrite>()
     val statuts = mutableListOf<Triple<Long, MessageStatus, Int?>>()
+    val viaDirectIds = mutableListOf<Long>()
+
+    override suspend fun markViaDirect(localId: Long) {
+        viaDirectIds += localId
+    }
     private var prochainId = 1L
 
     override suspend fun upsertOutgoingSms(

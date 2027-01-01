@@ -2,6 +2,10 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
+    <!-- 2027-01-01 direct groups: the single SMS send choke
+         point crosses LargeClass; splitting it would scatter
+         send policy. -->
+    <ID>LargeClass:SendSmsUseCase.kt$SendSmsUseCase</ID>
     <ID>ArgumentListWrapping:TriggerEmergencyUseCase.kt$TriggerEmergencyUseCase$( "TriggerEmergencyUseCase: TRIGGER done — sent=%d failed=%d hadLocation=%s", sent, failed, hadLocation, )</ID>
     <ID>ArgumentListWrapping:TriggerEmergencyUseCase.kt$TriggerEmergencyUseCase$( "TriggerEmergencyUseCase: TRIGGER — sending to %d contact(s), template=%s, hadLocation=%s", contacts.size, emergency.template.name, hadLocation, )</ID>
     <ID>ArgumentListWrapping:TriggerSafetyCallUseCase.kt$TriggerSafetyCallUseCase$( "TriggerSafetyCallUseCase: TRIGGER done — sent=%d failed=%d, deadman now disabled", sent, failed, )</ID>

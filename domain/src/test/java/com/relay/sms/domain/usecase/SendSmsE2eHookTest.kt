@@ -83,6 +83,7 @@ class SendSmsE2eHookTest {
         val probed = mutableListOf<String>()
         val encryptedCalls = mutableListOf<EncryptedCall>()
         val directCalls = mutableListOf<String>()
+        val directReactionCalls = mutableListOf<Pair<String, String>>()
 
         override suspend fun decideSend(address: String, body: String): E2eSendGate.Decision {
             decidedFor += address
@@ -115,6 +116,15 @@ class SendSmsE2eHookTest {
             subId: Int?,
         ): Boolean {
             directCalls += address
+            return directAcked
+        }
+
+        override suspend fun sendDirectReaction(
+            address: String,
+            tapbackBody: String,
+            date: Long,
+        ): Boolean {
+            directReactionCalls += address to tapbackBody
             return directAcked
         }
 
@@ -252,6 +262,80 @@ class SendSmsE2eHookTest {
         assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
         assertThat(gate.directCalls).isEmpty()
         assertThat(gate.encryptedCalls).hasSize(1)
+    }
+
+    // ──────────────────────────── Direct reaction ────────────────────────────
+
+    @Test
+    fun `direct acked reaction spends no SMS`() {
+        val gate = FakeGate(
+            decision = E2eSendGate.Decision.Encrypted(),
+            directAcked = true,
+        )
+        val sender = RecordingSender()
+
+        val outcome = send(
+            listOf(ALICE),
+            body = "Liked \"hello\"",
+            gate = gate,
+            sender = sender,
+            localMirrorBody = "",
+            e2ePayloadType = E2ePayloadType.REACTION,
+        )
+
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        assertThat(gate.directReactionCalls)
+            .containsExactly(ALICE to "Liked \"hello\"")
+        // Acked on direct: no encrypted SMS dispatch, no plain send.
+        assertThat(gate.encryptedCalls).isEmpty()
+        assertThat(sender.callCount).isEqualTo(0)
+    }
+
+    @Test
+    fun `direct reaction without ack falls back to encrypted SMS exactly once`() {
+        val gate = FakeGate(
+            decision = E2eSendGate.Decision.Encrypted(),
+            directAcked = false,
+        )
+
+        val outcome = send(
+            listOf(ALICE),
+            body = "Removed a like from \"hello\"",
+            gate = gate,
+            localMirrorBody = "",
+            e2ePayloadType = E2ePayloadType.REACTION,
+        )
+
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        assertThat(gate.directReactionCalls).hasSize(1)
+        assertThat(gate.encryptedCalls).hasSize(1)
+        assertThat(gate.encryptedCalls.single().payloadType)
+            .isEqualTo(E2ePayloadType.REACTION)
+        assertThat(gate.encryptedCalls.single().body)
+            .isEqualTo("Removed a like from \"hello\"")
+    }
+
+    @Test
+    fun `plain reaction never tries direct and keeps the tapback SMS`() {
+        val gate = FakeGate(
+            decision = E2eSendGate.Decision.Plain,
+            directAcked = true,
+        )
+        val sender = RecordingSender()
+
+        val outcome = send(
+            listOf(ALICE),
+            body = "Liked \"hello\"",
+            gate = gate,
+            sender = sender,
+            localMirrorBody = "",
+            e2ePayloadType = E2ePayloadType.REACTION,
+        )
+
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        assertThat(gate.directReactionCalls).isEmpty()
+        assertThat(gate.encryptedCalls).isEmpty()
+        assertThat(sender.callCount).isEqualTo(1)
     }
 
     // ──────────────────────────── The plain path ────────────────────────────

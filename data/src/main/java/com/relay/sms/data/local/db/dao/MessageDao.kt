@@ -827,6 +827,26 @@ interface MessageDao {
     suspend fun markViaDirect(id: Long)
 
     /**
+     * Direct text ack: stamp the bolt AND promote to
+     * DELIVERED in ONE update, so no flow emission can show
+     * Delivered without the bolt (or the bolt before
+     * Delivered). Monotonic: a row already read keeps its
+     * status; only the stamp lands.
+     */
+    @Query(
+        """
+        UPDATE messages SET via_direct = 1,
+            status = CASE WHEN status IN (0, 1)
+                THEN :deliveredRaw ELSE status END
+        WHERE id = :id
+        """,
+    )
+    suspend fun markViaDirectDelivered(
+        id: Long,
+        deliveredRaw: Int,
+    )
+
+    /**
      * v1.28.3 (F23) — ouvre une NOUVELLE tentative d'envoi : statut ramené à `PENDING`, erreur
      * effacée, compteur incrémenté.
      *

@@ -385,6 +385,9 @@ class SendSmsUseCase @Inject constructor(
         // fan-out's echo step promotes it instead of inserting a
         // second echo.
         val earlyEchoId = groupPlan?.earlyEchoId
+        // Relay direct groups: members who acked the fragment
+        // set over their open 1:1 channel (partial direct).
+        val directGroupMembers = mutableSetOf<String>()
         val outcome = envoi.parDestinataire(
             recipients = recipients,
             sansRemise = "no message dispatched",
@@ -466,14 +469,15 @@ class SendSmsUseCase @Inject constructor(
                 // nullable fragment list.
                 val fragments = groupFragments
                 if (fragments != null) {
-                    sendGroupFragments(
-                        localMessageId = localId,
-                        destination = r.raw,
+                    dispatchGroupMember(
+                        localId = localId,
+                        address = r.raw,
                         fragments = fragments,
                         date = now,
                         subId = effectiveSubId,
-                        requestDeliveryReport = deliveryReports,
+                        deliveryReports = deliveryReports,
                         plainBody = groupPlainBody(earlyEchoId, finalBody, r.raw),
+                        directGroupMembers = directGroupMembers,
                     )
                 } else if (e2eEncrypted) {
                     dispatchEncrypted(
@@ -506,8 +510,12 @@ class SendSmsUseCase @Inject constructor(
                     // other group send inserts its echo here, as
                     // before.
                     if (earlyEchoId != null) {
-                        mirror.updateOutgoingStatus(earlyEchoId, statut)
-                        earlyEchoId
+                        promoteGroupEcho(
+                            earlyEchoId,
+                            statut,
+                            recipients,
+                            directGroupMembers,
+                        )
                     } else {
                         mirror.upsertGroupEcho(
                             addresses = recipients,
@@ -548,6 +556,63 @@ class SendSmsUseCase @Inject constructor(
     // on; off keeps ciphertext fragment rows. A member in
     // a Vault conversation always keeps fragments, toggle
     // or not.
+    /**
+     * One encrypted group member's dispatch, partial direct
+     * (Kristin 2027-01-01): a connected member rides their
+     * open 1:1 channel and spends no SMS; anyone else
+     * (unconnected, old build, no ack) gets the encrypted
+     * SMS fragment set exactly once. Never a plain fallback.
+     */
+    @Suppress("LongParameterList")
+    private suspend fun dispatchGroupMember(
+        localId: Long,
+        address: String,
+        fragments: List<String>,
+        date: Long,
+        subId: Int?,
+        deliveryReports: Boolean,
+        plainBody: String?,
+        directGroupMembers: MutableSet<String>,
+    ): Outcome<Unit> =
+        if (e2eGate.sendDirectGroupFragments(address, fragments)) {
+            directGroupMembers += address
+            Outcome.Success(Unit)
+        } else {
+            sendGroupFragments(
+                localMessageId = localId,
+                destination = address,
+                fragments = fragments,
+                date = date,
+                subId = subId,
+                requestDeliveryReport = deliveryReports,
+                plainBody = plainBody,
+            )
+        }
+
+    /**
+     * Promotes the encrypted group echo to its frozen
+     * whole-send status. Every member acked direct: the
+     * echo is Delivered with the bolt. Partial direct keeps
+     * SENT and no bolt — the bolt never claims more than
+     * every member direct.
+     */
+    private suspend fun promoteGroupEcho(
+        echoId: Long,
+        status: MessageStatus,
+        recipients: List<PhoneAddress>,
+        directGroupMembers: Set<String>,
+    ): Long {
+        val allDirect = status == MessageStatus.SENT &&
+            recipients.isNotEmpty() &&
+            recipients.all { it.raw in directGroupMembers }
+        mirror.updateOutgoingStatus(
+            echoId,
+            if (allDirect) MessageStatus.DELIVERED else status,
+        )
+        if (allDirect) mirror.markViaDirect(echoId)
+        return echoId
+    }
+
     private suspend fun groupPlainBody(
         earlyEchoId: Long?,
         finalBody: String,
@@ -648,12 +713,30 @@ class SendSmsUseCase @Inject constructor(
         // from an older build) falls through to the
         // encrypted SMS fragments below exactly
         // once, and the envelope UUID dedupes a
-        // late direct copy against them. Never a
-        // reaction (no UUID, no bubble), never a
+        // late direct copy against them. A reaction
+        // tries direct too (below), never a
         // legacy envelope (no UUID to dedupe on),
         // never the safety/emergency sends
         // (`appendSignature` false — they must not
         // wait out an ack timeout), never a group.
+        // Reaction direct (Kristin, 2027-01-01): a 1:1
+        // reaction to an ENCRYPTED peer tries the warm
+        // channel first, mirroring edit/delete — acked
+        // fold spends no SMS; anything else (not
+        // connected, direct off, client mode, blocked,
+        // no ack from an older build) falls through to
+        // the encrypted SMS fragments below exactly
+        // once, and the idempotent tapback fold dedupes
+        // a late direct copy. Never starts a
+        // connection. Groups never reach here (their
+        // fragments dispatch separately), plain and
+        // non-Relay reactions never encrypt, so they
+        // keep today's tapback SMS byte-identically.
+        val reactionAcked = wirePayloadType == E2ePayloadType.REACTION &&
+            decision is E2eSendGate.Decision.Encrypted &&
+            !echoInGroup &&
+            e2eGate.sendDirectReaction(address, finalBody, now)
+        if (reactionAcked) return Outcome.Success(Unit)
         val directAcked = directTextEligible(
             decision = decision,
             e2eMessageId = e2eMessageId,

@@ -127,8 +127,11 @@ class SendSmsGroupE2eTest {
     }
 
     /** Records the background probes (the 1:1 gate's only role on the group path). */
-    private class ProbingGate : E2eSendGate {
+    private class ProbingGate(
+        var directGroupAcked: Set<String> = emptySet(),
+    ) : E2eSendGate {
         val probed = mutableListOf<String>()
+        val directGroupCalls = mutableListOf<String>()
 
         override suspend fun decideSend(address: String, body: String): E2eSendGate.Decision =
             E2eSendGate.Decision.Plain
@@ -146,6 +149,14 @@ class SendSmsGroupE2eTest {
 
         override fun probeForSend(address: String, subId: Int?) {
             probed += address
+        }
+
+        override suspend fun sendDirectGroupFragments(
+            address: String,
+            fragments: List<String>,
+        ): Boolean {
+            directGroupCalls += address
+            return address in directGroupAcked
         }
     }
 
@@ -212,6 +223,70 @@ class SendSmsGroupE2eTest {
         // Plaintext system storage is on by default (2026-12-29):
         // one readable sent-box row per member, not fragment rows.
         assertThat(recorder.adressesEcrites).containsExactly(ALICE, BOB)
+    }
+
+    @Test
+    fun `partial direct group - connected member direct, other one SMS set`() {
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
+        val sender = RecordingFragmentSender()
+        val mirror = NoopMirror()
+        val e2eGate = ProbingGate(directGroupAcked = setOf(ALICE))
+        val outcome = sendGroup(
+            groupGate = gate,
+            sender = sender,
+            mirror = mirror,
+            e2eGate = e2eGate,
+        )
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        assertThat(e2eGate.directGroupCalls).containsExactly(ALICE, BOB).inOrder()
+        // Alice acked direct: zero SMS fragments. Bob: exactly
+        // one encrypted SMS fragment set, never plain.
+        assertThat(sender.fragments.filter { it.destination == ALICE }).isEmpty()
+        assertThat(
+            sender.fragments.filter { it.destination == BOB }.map { it.text },
+        ).containsExactly("FRAG-1", "FRAG-2").inOrder()
+        assertThat(sender.plainSends).isEmpty()
+        // Partial direct: echo stays SENT, no bolt stamp.
+        assertThat(mirror.viaDirectIds).isEmpty()
+        assertThat(mirror.statuts.map { it.second })
+            .doesNotContain(MessageStatus.DELIVERED)
+    }
+
+    @Test
+    fun `all direct group - zero SMS, echo delivered with bolt`() {
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
+        val sender = RecordingFragmentSender()
+        val mirror = NoopMirror()
+        val e2eGate = ProbingGate(directGroupAcked = setOf(ALICE, BOB))
+        val outcome = sendGroup(
+            groupGate = gate,
+            sender = sender,
+            mirror = mirror,
+            e2eGate = e2eGate,
+        )
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        assertThat(sender.fragments).isEmpty()
+        assertThat(sender.plainSends).isEmpty()
+        assertThat(mirror.statuts.map { it.second })
+            .contains(MessageStatus.DELIVERED)
+        assertThat(mirror.viaDirectIds).hasSize(1)
+    }
+
+    @Test
+    fun `no direct group - every member one SMS set, no bolt`() {
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
+        val sender = RecordingFragmentSender()
+        val mirror = NoopMirror()
+        val e2eGate = ProbingGate(directGroupAcked = emptySet())
+        val outcome = sendGroup(
+            groupGate = gate,
+            sender = sender,
+            mirror = mirror,
+            e2eGate = e2eGate,
+        )
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        assertThat(sender.fragments).hasSize(4)
+        assertThat(mirror.viaDirectIds).isEmpty()
     }
 
     @Test

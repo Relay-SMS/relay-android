@@ -702,4 +702,43 @@ class DirectExtrasPolicyTest {
         assertTrue(due(wasExpanded = true, manual = true))
         assertFalse(due(omitted = 0, manual = true))
     }
+
+    @Test
+    fun `ack-gated send waits out a brief ICE interruption`() {
+        // Kristin 2027-01-01: composer read Relay direct
+        // (CONNECTED, ICE interrupted) but the text refused
+        // instantly, fell back to SMS, Delivered with no bolt.
+        val connected = DirectExtrasPolicy.ConnectionState.CONNECTED
+        assertEquals(
+            DirectExtrasPolicy.DirectSendWait.SEND,
+            DirectExtrasPolicy.directSendWait(connected, false, 0L, 5_000L),
+        )
+        assertEquals(
+            DirectExtrasPolicy.DirectSendWait.WAIT,
+            DirectExtrasPolicy.directSendWait(connected, true, 0L, 5_000L),
+        )
+        assertEquals(
+            DirectExtrasPolicy.DirectSendWait.WAIT,
+            DirectExtrasPolicy.directSendWait(connected, true, 4_999L, 5_000L),
+        )
+        // Budget spent still interrupted: one SMS fallback.
+        assertEquals(
+            DirectExtrasPolicy.DirectSendWait.REFUSE,
+            DirectExtrasPolicy.directSendWait(connected, true, 5_000L, 5_000L),
+        )
+        // No warm channel: never wait, never start one.
+        assertEquals(
+            DirectExtrasPolicy.DirectSendWait.REFUSE,
+            DirectExtrasPolicy.directSendWait(
+                DirectExtrasPolicy.ConnectionState.DISCONNECTED,
+                false,
+                0L,
+                5_000L,
+            ),
+        )
+        assertEquals(
+            DirectExtrasPolicy.DirectSendWait.REFUSE,
+            DirectExtrasPolicy.directSendWait(null, false, 0L, 5_000L),
+        )
+    }
 }

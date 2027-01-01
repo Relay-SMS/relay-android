@@ -167,6 +167,10 @@ data class EncryptedSmsSnapshot(
     val directMutationsCarried: Long = 0L,
     /** 1:1 texts acked over direct instead of encrypted SMS fragments. */
     val directTextsCarried: Long = 0L,
+    /** 1:1 reactions acked over direct instead of an encrypted SMS. */
+    val directReactionsCarried: Long = 0L,
+    /** Group fragment sets a member acked over direct (zero SMS). */
+    val directGroupCarried: Long = 0L,
     /** Media dispatches (one MMS unit / HD chunk) acked over direct. */
     val directMediaCarried: Long = 0L,
     /** Ciphertext media bytes acked over direct. */
@@ -304,6 +308,8 @@ class EncryptedSmsCounter internal constructor(
     private var directExtrasCarried = 0L
     private var directMutationsCarried = 0L
     private var directTextsCarried = 0L
+    private var directReactionsCarried = 0L
+    private var directGroupCarried = 0L
     private var directMediaCarried = 0L
     private var directMediaBytesCarried = 0L
     private var directMediaFallbacks = 0L
@@ -456,6 +462,33 @@ class EncryptedSmsCounter internal constructor(
     }
 
     /**
+     * Counts one 1:1 reaction acked over a direct
+     * connection. Acked only: a reaction that fell back
+     * to SMS is counted in the encrypted segments like
+     * any encrypted reaction, never as a saving that did
+     * not happen.
+     */
+    @Synchronized
+    fun recordDirectReactionCarried() {
+        rollCycleIfNeeded()
+        directReactionsCarried++
+        persist()
+    }
+
+    /**
+     * Counts one group fragment set a member acked over
+     * their direct channel. Acked only, per member: a
+     * member who fell back to encrypted SMS fragments is
+     * counted in the encrypted segments, never as a saving.
+     */
+    @Synchronized
+    fun recordDirectGroupCarried() {
+        rollCycleIfNeeded()
+        directGroupCarried++
+        persist()
+    }
+
+    /**
      * Counts one media dispatch acked over a direct
      * connection (one MMS unit, or one HD chunk) and its
      * ciphertext bytes. Acked only, like direct texts: a
@@ -579,6 +612,8 @@ class EncryptedSmsCounter internal constructor(
             directExtrasCarried = directExtrasCarried,
             directMutationsCarried = directMutationsCarried,
             directTextsCarried = directTextsCarried,
+            directReactionsCarried = directReactionsCarried,
+            directGroupCarried = directGroupCarried,
             directMediaCarried = directMediaCarried,
             directMediaBytesCarried = directMediaBytesCarried,
             directMediaFallbacks = directMediaFallbacks,
@@ -689,6 +724,8 @@ class EncryptedSmsCounter internal constructor(
         directExtrasCarried = 0L
         directMutationsCarried = 0L
         directTextsCarried = 0L
+        directReactionsCarried = 0L
+        directGroupCarried = 0L
         directMediaCarried = 0L
         directMediaBytesCarried = 0L
         directMediaFallbacks = 0L
@@ -810,6 +847,8 @@ class EncryptedSmsCounter internal constructor(
             "directExtrasCarried" -> directExtrasCarried = count
             "directMutationsCarried" -> directMutationsCarried = count
             "directTextsCarried" -> directTextsCarried = count
+            "directReactionsCarried" -> directReactionsCarried = count
+            "directGroupCarried" -> directGroupCarried = count
             "directMediaCarried" -> directMediaCarried = count
             "directMediaBytesCarried" -> directMediaBytesCarried = count
             "directMediaFallbacks" -> directMediaFallbacks = count
@@ -844,6 +883,10 @@ class EncryptedSmsCounter internal constructor(
                     .append(directMutationsCarried).append('\n')
                 append("directTextsCarried\t")
                     .append(directTextsCarried).append('\n')
+                append("directReactionsCarried\t")
+                    .append(directReactionsCarried).append('\n')
+                append("directGroupCarried\t")
+                    .append(directGroupCarried).append('\n')
                 append("directMediaCarried\t")
                     .append(directMediaCarried).append('\n')
                 append("directMediaBytesCarried\t")

@@ -51,6 +51,36 @@ class OptimisticSendTest {
         assertThat(HD_MEDIA_TILE_HEIGHT_DP).isEqualTo(325)
     }
 
+    @Test
+    fun `stream tile retires in the emission its real row lands`() {
+        // Kristin 2027-01-01: the streamed video's mirror row
+        // landed on ack while the tile cleared in a separate
+        // update — both showed, list jumped, bubble slid down.
+        val older = message(10L, fileName = "old.mp4", mimeType = "video/mp4")
+        val landed = message(11L, fileName = "new.mp4", mimeType = "video/mp4")
+        assertThat(
+            compressingTileLanded(10L, isVideo = true, listOf(older)),
+        ).isFalse()
+        assertThat(
+            compressingTileLanded(10L, isVideo = true, listOf(older, landed)),
+        ).isTrue()
+        // An incoming video or a photo never retires a video tile.
+        assertThat(
+            compressingTileLanded(
+                10L,
+                isVideo = true,
+                listOf(message(11L, incoming = true, fileName = "x.mp4", mimeType = "video/mp4")),
+            ),
+        ).isFalse()
+        assertThat(
+            compressingTileLanded(
+                10L,
+                isVideo = true,
+                listOf(message(11L, fileName = "x.jpg", mimeType = "image/jpeg")),
+            ),
+        ).isFalse()
+    }
+
     private fun message(
         id: Long,
         incoming: Boolean = false,
